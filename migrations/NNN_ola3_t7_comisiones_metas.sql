@@ -64,15 +64,15 @@
 --     bundles viejos) y etiqueta con _origen_precio_de_lineas: escala del
 --     pedido (mayorista), descuento del cliente o de su categoría, lista o
 --     manual. La escala de una línea mayorista también la pone el server.
--- 5 · Com-B7 (decisión del dueño del 27/11): lo cobrado con adelanto de sueldo
---     es una venta a un empleado: no suma para las metas, como ya no comisiona.
---     _metas_logrado aplica a cada boleta el mismo factor que _comision_lineas
---     (la parte que no se pagó con adelanto, sobre la venta neta de las notas
---     que restan de esa meta). Ejemplo: boleta de $ 1.000 con $ 400 de
---     adelanto: suma $ 600 a la meta de facturación.
+-- 5 · Com-B7 (decisiones del dueño del 27/11 y del 28/11): un pedido que es
+--     consumo de un empleado, con cualquier pago con adelanto de sueldo (total o
+--     parcial), queda afuera ENTERO de todas las metas: monto, unidades,
+--     cobertura y clientes nuevos, sin proporciones (_metas_logrado). Ejemplo:
+--     3 u. por $ 3.000 con $ 1.500 de adelanto: 0 u. y $ 0. La comisión sigue
+--     sin comisionar sólo la parte pagada con adelanto (_comision_lineas).
 -- 6 · Com-B8 (decisión del dueño del 27/11): un pedido entregado de $ 0 (sólo
---     regalo o sólo canje) o pagado entero con adelanto no cuenta como cliente
---     atendido para la meta de cobertura.
+--     regalo o sólo canje) no cuenta como cliente atendido para la meta de
+--     cobertura.
 -- 7 · REP-7: calcular_comisiones sin sucursales usa _sucursales_red() (las
 --     activas asignadas), no todas las asignadas.
 -- 8 · Com-B6 (1562-b5): avance_metas_preventista y la policy de metas propias
@@ -1020,23 +1020,23 @@ AS $function$
       FROM m
      GROUP BY m.preventista_id, m.sucursal_id
   ),
+  -- Com-B7 (decisión del dueño del 28/11): el consumo de un empleado no cuenta
+  -- para ninguna meta. Un pedido con cualquier pago con adelanto de sueldo queda
+  -- afuera entero: sus renglones, sus notas, la cobertura y los clientes nuevos.
+  con_adelanto AS MATERIALIZED (
+    SELECT DISTINCT g.pedido_id FROM pagos g
+     WHERE g.forma_pago = 'adelanto_sueldo' AND g.pedido_id IS NOT NULL
+  ),
   ped AS MATERIALIZED (
-    SELECT p.id, p.cliente_id, p.usuario_id, p.sucursal_id, p.fecha, p.total,
-           -- Com-B7 (decisión del dueño del 27/11): lo cobrado con adelanto de
-           -- sueldo es una venta a un empleado y no suma para las metas, como no
-           -- comisiona (_comision_lineas): todos sus adelantos.
-           COALESCE(ad.monto, 0) AS adelanto
+    SELECT p.id, p.cliente_id, p.usuario_id, p.sucursal_id, p.fecha, p.total
       FROM rango r
       JOIN pedidos p ON p.usuario_id = r.preventista_id AND p.sucursal_id = r.sucursal_id
                     AND p.fecha BETWEEN r.desde AND r.hasta
-      LEFT JOIN LATERAL (
-        SELECT SUM(g.monto) AS monto FROM pagos g
-         WHERE g.pedido_id = p.id AND g.forma_pago = 'adelanto_sueldo'
-      ) ad ON true
      WHERE p.estado = 'entregado'
        AND p.canal <> 'cambio'
        -- 3XB: el vale blanco no cuenta para ninguna meta.
        AND p.tipo_factura IS DISTINCT FROM 'VB'
+       AND p.id NOT IN (SELECT con_adelanto.pedido_id FROM con_adelanto)
   ),
   -- Los renglones de cada boleta por su índice, boleta por boleta (LATERAL con
   -- OFFSET 0): sin estadísticas, el planner estimaba `ped` en una fila y
@@ -1077,41 +1077,21 @@ AS $function$
        AND bol.fecha BETWEEN m.periodo AND m.periodo_fin
        AND bol.estado = 'entregado' AND bol.canal <> 'cambio'
        AND bol.tipo_factura IS DISTINCT FROM 'VB'
-  ),
-  -- Com-B7: el factor de cada boleta en cada meta es el de _comision_lineas: la
-  -- parte que no se pagó con adelanto, sobre la venta neta de las notas que
-  -- restan de esa meta (boleta de 1.000 con 400 de adelanto: 0,6). Sin
-  -- adelanto, 1.
-  fac AS (
-    SELECT m.id AS meta_id, ped.id AS pedido_id,
-           CASE WHEN ped.adelanto <= 0 THEN 1
-                WHEN ped.total - COALESCE(nc.monto, 0) > 0
-                THEN 1 - LEAST(ped.adelanto, ped.total - COALESCE(nc.monto, 0)) / (ped.total - COALESCE(nc.monto, 0))
-                ELSE 1 END AS factor
-      FROM m
-      JOIN ped ON ped.usuario_id = m.preventista_id AND ped.sucursal_id = m.sucursal_id
-              AND ped.fecha BETWEEN m.periodo AND m.periodo_fin
-      LEFT JOIN (SELECT ncm.meta_id, ncm.pedido_id, -SUM(ncm.subtotal) AS monto
-                   FROM ncm GROUP BY ncm.meta_id, ncm.pedido_id) nc
-             ON nc.meta_id = m.id AND nc.pedido_id = ped.id
-     WHERE m.tipo_meta IN ('facturacion', 'unidades')
-       AND ped.adelanto > 0
+       AND n.pedido_id NOT IN (SELECT con_adelanto.pedido_id FROM con_adelanto)
   ),
   filas AS (
-    SELECT m.id AS meta_id, it.cantidad * COALESCE(f.factor, 1) AS cantidad, it.subtotal * COALESCE(f.factor, 1) AS subtotal
+    SELECT m.id AS meta_id, it.cantidad, it.subtotal
       FROM m
       JOIN it ON it.usuario_id = m.preventista_id AND it.sucursal_id = m.sucursal_id
              AND it.fecha BETWEEN m.periodo AND m.periodo_fin
-      LEFT JOIN fac f ON f.meta_id = m.id AND f.pedido_id = it.pedido_id
      WHERE m.tipo_meta IN ('facturacion', 'unidades')
        AND (m.marca_id     IS NULL OR it.marca_id     = m.marca_id)
        AND (m.categoria_id IS NULL OR it.categoria_id = m.categoria_id)
        AND (m.producto_ids IS NULL OR it.producto_id  = ANY(m.producto_ids))
     UNION ALL
-    SELECT m.id, ncm.cantidad * COALESCE(f.factor, 1), ncm.subtotal * COALESCE(f.factor, 1)
+    SELECT m.id, ncm.cantidad, ncm.subtotal
       FROM m
       JOIN ncm ON ncm.meta_id = m.id
-      LEFT JOIN fac f ON f.meta_id = m.id AND f.pedido_id = ncm.pedido_id
      WHERE m.tipo_meta IN ('facturacion', 'unidades')
        AND (m.marca_id     IS NULL OR ncm.marca_id     = m.marca_id)
        AND (m.categoria_id IS NULL OR ncm.categoria_id = m.categoria_id)
@@ -1128,11 +1108,10 @@ AS $function$
               AND ped.fecha BETWEEN m.periodo AND m.periodo_fin
      WHERE m.tipo_meta = 'cobertura'
        -- Com-B8 (decisión del dueño del 27/11): cuenta el cliente con una venta
-       -- de verdad, la que deja algo vendido que no se pagó con adelanto de
-       -- sueldo (Com-B7). Un pedido de $ 0 (sólo regalo o sólo canje: 0 no es
-       -- mayor que 0) o pagado entero con adelanto no lo hace atendido. (El envío
-       -- solo no existe: sin productos el pedido no lleva envío, VENTA-A.)
-       AND ped.total > ped.adelanto
+       -- de verdad. Un pedido de $ 0 (sólo regalo o sólo canje) no lo hace
+       -- atendido (el envío solo no existe: sin productos el pedido no lleva
+       -- envío, VENTA-A). El del adelanto ya quedó afuera en ped (Com-B7).
+       AND ped.total > 0
      GROUP BY m.id
   ),
   primer AS (
@@ -1140,6 +1119,8 @@ AS $function$
       FROM pedidos p
      WHERE p.estado = 'entregado' AND p.canal <> 'cambio'
        AND p.tipo_factura IS DISTINCT FROM 'VB'  -- 3XB: un vale no hace cliente nuevo
+       -- Com-B7: el consumo de un empleado no hace cliente nuevo.
+       AND p.id NOT IN (SELECT con_adelanto.pedido_id FROM con_adelanto)
        AND p.sucursal_id IN (SELECT m.sucursal_id FROM m WHERE m.tipo_meta = 'clientes_nuevos')
      ORDER BY p.cliente_id, p.sucursal_id, p.fecha, p.id
   ),
@@ -1230,7 +1211,7 @@ BEGIN
     ('public.registrar_origen_precio_items(bigint,jsonb,uuid)', 'b3f3f55a1ba883f8db7efd7179ab76fd'),
     ('public.calcular_comisiones(date,date,bigint[])', 'f38d4a50d825aed08e982c20069af5b2'),
     ('public.avance_metas_preventista(uuid,date)', '052db709ffdeb14d3b8c3b36d5277ec7'),
-    ('public._metas_logrado(bigint[])', '5bbbcb203407063cc218d669e2782be3'),
+    ('public._metas_logrado(bigint[])', '105852066651881554393f9d30b03f5a'),
     ('public.politica_comercial_reservada()', '01091e1286a85ff0cb8e7b2500023a24'),
     ('public.reporte_gerencial(bigint,date,date,boolean,boolean)', '4eb740b658a3703a670beefc4f3c3d7f'),
     ('public._liquidacion_json(public.empleados,date,date,numeric)', 'f172838f655762a269cae6e34a1c8056'),

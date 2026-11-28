@@ -35,9 +35,12 @@
 --     categoría, escala de 10 u. a $ 70. El teléfono manda «manual», «lista», «lista» y «mayorista»
 --     con una escala inventada; quedan desc_cliente (90), desc_categoria (80), mayorista con la
 --     escala de verdad (12 u. a 70), manual (55) y lista (100).
--- 7 · Com-B7 y Com-B8 las metas de Ana: boleta de $ 1.000 con $ 400 de adelanto (a una ficha de
---     empleado), boleta de $ 0 a otro cliente, boleta de $ 500 pagada entera con adelanto y boleta de
---     $ 300. Facturación 900 (antes 1.800), igual a la base de su comisión; cobertura 2 (antes 4).
+-- 7 · Com-B7 y Com-B8 las metas de Ana (decisión del dueño del 28/11: el consumo de un empleado no
+--     cuenta en ninguna meta, sin proporciones): boleta de $ 1.000 con $ 400 de adelanto (a una
+--     ficha de empleado), boleta de $ 0 a otro cliente, boleta de $ 500 pagada entera con adelanto,
+--     boleta de $ 300, y 3 u. de un producto por $ 3.000 con $ 1.500 de adelanto. Facturación 300
+--     (con proporción daba 900), unidades del producto 0 (con proporción, 1,5), cobertura 1 y
+--     clientes nuevos 1 (sólo la boleta de $ 300).
 -- 8 · REP-7 calcular_comisiones sin sucursales deja afuera una sucursal inactiva del admin.
 -- 9 · Com-B6 un preventista desactivado no ve sus metas (avance 42501, la policy 0 filas), un
 --     chofer tampoco; el preventista activo sí (regresión).
@@ -96,6 +99,11 @@ DECLARE
   v_pv     bigint;
   v_m_fac  bigint;
   v_m_cob  bigint;
+  v_m_uni  bigint;
+  v_m_nue  bigint;
+  v_u      bigint;
+  v_pa5    bigint;
+  v_ncv    bigint;
   v_m_a2   bigint;
   v_r1     bigint;
   v_r2     bigint;
@@ -560,17 +568,50 @@ BEGIN
     v_pa2 := pg_temp.pedido(v_ana, v_c2, v_hoy, 0);
     v_pa3 := pg_temp.pedido(v_ana, v_ce2, v_hoy, 500);
     v_pa4 := pg_temp.pedido(v_ana, v_c6, v_hoy, 300);
+    -- 3 u. de un producto propio a $ 1.000, con la mitad pagada con adelanto.
+    INSERT INTO productos (nombre, precio, stock, costo_promedio, sucursal_id)
+    VALUES ('ZZ t7 U', 1000, 1000, 600, v_s1) RETURNING id INTO v_u;
+    INSERT INTO pedidos (cliente_id, sucursal_id, fecha, total, usuario_id, creado_por)
+    VALUES (v_ce1, v_s1, v_hoy, 0, v_ana, v_ana) RETURNING id INTO v_pa5;
+    INSERT INTO pedido_items (pedido_id, sucursal_id, producto_id, cantidad, precio_unitario, subtotal, costo_unitario_al_crear)
+    VALUES (v_pa5, v_s1, v_u, 3, 1000, 3000, 600);
+    UPDATE pedidos SET total = 3000 WHERE id = v_pa5;
+    UPDATE pedidos SET estado = 'entregado', retiro_deposito = true,
+                       fecha_entrega = (v_hoy + time '12:00') AT TIME ZONE 'America/Argentina/Buenos_Aires'
+     WHERE id = v_pa5;
+    INSERT INTO metas_preventista (sucursal_id, preventista_id, periodo, periodo_fin, tipo_meta, valor_objetivo, usuario_id, producto_ids)
+    VALUES (v_s1, v_ana, v_mes, (v_mes + interval '1 month - 1 day')::date, 'unidades', 10, v_ua, ARRAY[v_u]) RETURNING id INTO v_m_uni;
+    INSERT INTO metas_preventista (sucursal_id, preventista_id, periodo, periodo_fin, tipo_meta, valor_objetivo, usuario_id)
+    VALUES (v_s1, v_ana, v_mes, (v_mes + interval '1 month - 1 day')::date, 'clientes_nuevos', 10, v_ua) RETURNING id INTO v_m_nue;
     PERFORM pg_temp.claims(v_ua, v_s1);
     INSERT INTO pagos (cliente_id, pedido_id, monto, forma_pago, fecha, usuario_id, sucursal_id) VALUES
       (v_ce1, v_pa1, 400, 'adelanto_sueldo', v_hoy, v_ua, v_s1),
-      (v_ce2, v_pa3, 500, 'adelanto_sueldo', v_hoy, v_ua, v_s1);
+      (v_ce2, v_pa3, 500, 'adelanto_sueldo', v_hoy, v_ua, v_s1),
+      (v_ce1, v_pa5, 1500, 'adelanto_sueldo', v_hoy, v_ua, v_s1);
     v_m := (SELECT logrado FROM public._metas_logrado(ARRAY[v_m_fac]));
-    v_fallas := v_fallas || pg_temp.chk(v_m = 900, format('7 Com-B7: la facturación de Ana es %s y no 900', v_m));
-    v_fallas := v_fallas || pg_temp.chk(v_m = (SELECT sum(base) FROM public._comision_lineas(ARRAY[v_pa1, v_pa2, v_pa3, v_pa4])),
-                  format('7 Com-B7: la meta (%s) no cierra con la base de la comisión (%s)', v_m,
-                         (SELECT sum(base) FROM public._comision_lineas(ARRAY[v_pa1, v_pa2, v_pa3, v_pa4]))));
+    v_fallas := v_fallas || pg_temp.chk(v_m = 300, format('7 Com-B7: la facturación de Ana es %s y no 300', v_m));
+    -- Una nota de crédito que resta de la meta, sobre la boleta con adelanto: tampoco cuenta
+    -- (sin la boleta, la nota sola dejaba la meta en -1 u.). Se arma sin triggers: lo que importa
+    -- es lo que lee la meta.
+    SET LOCAL session_replication_role = replica;
+    INSERT INTO notas_credito_venta (sucursal_id, cliente_id, pedido_id, fecha, motivo, total, neto, iva, usuario_id)
+    VALUES (v_s1, v_ce1, v_pa5, v_hoy, 'cliente_rechaza', 1000, 1000, 0, v_ua) RETURNING id INTO v_ncv;
+    INSERT INTO nota_credito_venta_items (nota_credito_id, sucursal_id, producto_id, cantidad, precio_unitario, subtotal)
+    VALUES (v_ncv, v_s1, v_u, 1, 1000, 1000);
+    INSERT INTO nota_credito_venta_metas (nota_credito_id, meta_id) VALUES (v_ncv, v_m_uni);
+    SET LOCAL session_replication_role = origin;
+    v_m := (SELECT logrado FROM public._metas_logrado(ARRAY[v_m_uni]));
+    v_fallas := v_fallas || pg_temp.chk(v_m = 0, format('7 Com-B7: las 3 u. con la mitad pagada con adelanto suman %s u. y no 0', v_m));
+    -- La nota armada a mano no tiene su crédito: se saca para no ensuciar la auditoría (R2).
+    SET LOCAL session_replication_role = replica;
+    DELETE FROM nota_credito_venta_metas WHERE nota_credito_id = v_ncv;
+    DELETE FROM nota_credito_venta_items WHERE nota_credito_id = v_ncv;
+    DELETE FROM notas_credito_venta WHERE id = v_ncv;
+    SET LOCAL session_replication_role = origin;
     v_m := (SELECT logrado FROM public._metas_logrado(ARRAY[v_m_cob]));
-    v_fallas := v_fallas || pg_temp.chk(v_m = 2, format('7 Com-B8: la cobertura de Ana es %s y no 2', v_m));
+    v_fallas := v_fallas || pg_temp.chk(v_m = 1, format('7 Com-B8: la cobertura de Ana es %s y no 1', v_m));
+    v_m := (SELECT logrado FROM public._metas_logrado(ARRAY[v_m_nue]));
+    v_fallas := v_fallas || pg_temp.chk(v_m = 1, format('7 Com-B7: los clientes nuevos de Ana son %s y no 1', v_m));
   EXCEPTION WHEN OTHERS THEN v_fallas := v_fallas || format('7 · error: %s', SQLERRM);
   END;
 
@@ -596,7 +637,7 @@ BEGIN
     v_fallas := v_fallas || pg_temp.anda('9 Ana activa ve su avance',
                   format('SELECT public.avance_metas_preventista(p_preventista_id => NULL, p_periodo => %L::date)::text', v_hoy), v_ana);
     v_t1 := pg_temp.como('SELECT count(*)::text FROM public.metas_preventista', v_ana);
-    v_fallas := v_fallas || pg_temp.chk(v_t1 = '2', format('9 Ana activa ve %s metas y no 2', v_t1));
+    v_fallas := v_fallas || pg_temp.chk(v_t1 = '4', format('9 Ana activa ve %s metas y no 4', v_t1));
     PERFORM pg_temp.claims(v_ua, v_s1);
     -- La base local no trae el Auth completo (banned_until): sin triggers, como test-ola3-t2.
     BEGIN

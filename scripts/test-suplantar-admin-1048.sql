@@ -90,8 +90,10 @@ BEGIN
   INSERT INTO comision_reglas (sucursal_id, porcentaje, vigente_desde)
   VALUES (v_suc_ajena, 1.5, current_date)
   RETURNING id INTO v_regla;
-  INSERT INTO comision_reglas (sucursal_id, porcentaje, vigente_desde)
-  VALUES (NULL, 1.5, current_date)
+  -- Con origen: el admin de la red carga abajo una global sin origen desde hoy, y desde T7
+  -- (Fr-B8) hay una sola regla activa por clave y día (de día, current_date es el día de hoy).
+  INSERT INTO comision_reglas (sucursal_id, origen_precio, porcentaje, vigente_desde)
+  VALUES (NULL, 'lista', 1.5, current_date)
   RETURNING id INTO v_global;
 
   -- ------------------------------------- 1 · suplantar a un admin -----------
