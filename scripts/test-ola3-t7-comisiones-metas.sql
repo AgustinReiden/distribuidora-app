@@ -54,6 +54,9 @@
 --     pedido de más de $ 0 o de su primer pago a cuenta. Nora, el mes pasado, entrega $ 0 a K1 (sin
 --     pago), a K2 (que paga $ 5.000 a cuenta este mes) y a K3 (que este mes compra $ 20.000): el mes
 --     pasado 0 nuevos; este mes 2 (K2 por el pago a cuenta, del vendedor de su primer pedido, y K3).
+--     11b · un pago a cuenta de un cliente sin ningún pedido es del preventista asignado (hoy): K4,
+--     asignado a Nora, suma (este mes 3); K5 (libre) y K6 (reservado para el admin), de nadie. K2 está
+--     asignado a Olga, pero su primer pedido es de Nora: es de Nora, y Olga queda en 0.
 -- R1 · Un preventista no cobra una boleta con adelanto de sueldo (registrar_pagos_pedido sólo acepta
 --     formas dinerarias).
 -- R2 · auditoria_integridad: ningún critical/high nuevo.
@@ -128,6 +131,11 @@ DECLARE
   v_k3     bigint;
   v_mn1    bigint;
   v_mn2    bigint;
+  v_olga   uuid;
+  v_k4     bigint;
+  v_k5     bigint;
+  v_k6     bigint;
+  v_mo     bigint;
   v_m_a2   bigint;
   v_r1     bigint;
   v_r2     bigint;
@@ -750,6 +758,34 @@ BEGIN
     v_fallas := v_fallas || pg_temp.chk(v_m = 0, format('11 el mes pasado Nora tiene %s clientes nuevos y no 0 (sólo pedidos de $ 0)', v_m));
     v_m := (SELECT logrado FROM public._metas_logrado(ARRAY[v_mn2]));
     v_fallas := v_fallas || pg_temp.chk(v_m = 2, format('11 este mes Nora tiene %s clientes nuevos y no 2 (el pago a cuenta y la compra)', v_m));
+    -- 11b · los pagos a cuenta de clientes sin pedido: del preventista asignado; libre o reservado, de nadie.
+    v_olga := pg_temp.u('preventista', v_s1);
+    PERFORM pg_temp.claims(v_ua, v_s1);
+    INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id) VALUES
+      ('ZZ t7 K4', 'ZZ t7 K4', 'Ensayo t7 k4', v_s1) RETURNING id INTO v_k4;
+    INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id) VALUES
+      ('ZZ t7 K5', 'ZZ t7 K5', 'Ensayo t7 k5', v_s1) RETURNING id INTO v_k5;
+    INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id, reservado_admin) VALUES
+      ('ZZ t7 K6', 'ZZ t7 K6', 'Ensayo t7 k6', v_s1, true) RETURNING id INTO v_k6;
+    INSERT INTO cliente_preventistas (cliente_id, preventista_id) VALUES (v_k4, v_nora), (v_k2, v_olga);
+    INSERT INTO metas_preventista (sucursal_id, preventista_id, periodo, periodo_fin, tipo_meta, valor_objetivo, usuario_id)
+    VALUES (v_s1, v_olga, v_mes, (v_mes + interval '1 month - 1 day')::date, 'clientes_nuevos', 10, v_ua) RETURNING id INTO v_mo;
+    -- Una meta también para el admin que carga los pagos: no le suma un cliente libre ni uno reservado.
+    INSERT INTO metas_preventista (sucursal_id, preventista_id, periodo, periodo_fin, tipo_meta, valor_objetivo, usuario_id)
+    VALUES (v_s1, v_ua, v_mes, (v_mes + interval '1 month - 1 day')::date, 'clientes_nuevos', 10, v_ua)
+    ON CONFLICT DO NOTHING;
+    INSERT INTO pagos (cliente_id, pedido_id, monto, forma_pago, fecha, usuario_id, sucursal_id, a_cuenta) VALUES
+      (v_k4, NULL, 1000, 'efectivo', v_hoy, v_ua, v_s1, true),
+      (v_k5, NULL, 1000, 'efectivo', v_hoy, v_ua, v_s1, true),
+      (v_k6, NULL, 1000, 'efectivo', v_hoy, v_ua, v_s1, true);
+    v_m := (SELECT logrado FROM public._metas_logrado(ARRAY[v_mn2]));
+    v_fallas := v_fallas || pg_temp.chk(v_m = 3, format('11b este mes Nora tiene %s clientes nuevos y no 3 (suma K4, asignado a ella y sin pedido)', v_m));
+    v_m := (SELECT logrado FROM public._metas_logrado(ARRAY[v_mo]));
+    v_fallas := v_fallas || pg_temp.chk(v_m = 0, format('11b Olga tiene %s clientes nuevos y no 0 (K2 es de Nora por su primer pedido)', v_m));
+    v_n := (SELECT count(*) FROM metas_preventista mp, LATERAL public._metas_logrado(ARRAY[mp.id]) l
+             WHERE mp.tipo_meta = 'clientes_nuevos' AND mp.sucursal_id = v_s1 AND mp.periodo = v_mes AND l.logrado > 0
+               AND mp.preventista_id NOT IN (v_nora, v_ana));
+    v_fallas := v_fallas || pg_temp.chk(v_n = 0, format('11b K5 (libre) o K6 (reservado) le suman a alguien: %s metas', v_n));
   EXCEPTION WHEN OTHERS THEN v_fallas := v_fallas || format('11 · error: %s', SQLERRM);
   END;
 

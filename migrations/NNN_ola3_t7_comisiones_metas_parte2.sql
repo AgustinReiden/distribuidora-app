@@ -32,7 +32,8 @@
 --     cobertura. Y para la de clientes nuevos (decisión del 28/11), el cliente
 --     es nuevo en la fecha de su primer pedido de más de $ 0 o de su primer
 --     pago a cuenta: un pedido de $ 0 el 05/11 y un pago a cuenta el 10/12 lo
---     hacen nuevo en diciembre, del vendedor de su primer pedido.
+--     hacen nuevo en diciembre, del vendedor de su primer pedido; sin ningún
+--     pedido, del preventista asignado hoy (libre o reservado: de nadie).
 -- 7 · REP-7: calcular_comisiones sin sucursales usa _sucursales_red() (las
 --     activas asignadas), no todas las asignadas.
 -- 8 · Com-B6 (1562-b5): avance_metas_preventista y la policy de metas propias
@@ -505,7 +506,8 @@ AS $function$
   -- pedido con adelanto, Com-B7) o un pago a cuenta (plata: nunca un adelanto).
   -- Un pedido de $ 0 sin pago no lo hace nuevo; si después llega un pedido de
   -- más de $ 0 o un pago a cuenta, es nuevo en esa fecha. El nuevo por un pago a
-  -- cuenta es del vendedor del primer pedido entregado del cliente.
+  -- cuenta es del vendedor del primer pedido entregado del cliente o, si no
+  -- tiene ninguno, del preventista asignado hoy.
   ped_cli AS (
     SELECT p.id, p.cliente_id, p.sucursal_id, p.usuario_id, p.fecha, p.total
       FROM pedidos p
@@ -526,11 +528,24 @@ AS $function$
      WHERE pc.total > 0
     UNION ALL
     -- El pago a cuenta de la ficha (la raíz, no los pedazos que imputa el FIFO).
-    SELECT g.cliente_id, g.sucursal_id, pp.usuario_id, g.fecha, 1, g.id
+    -- Con un pedido entregado, del vendedor de ese pedido; sin ninguno, del
+    -- preventista asignado al cliente (decisión del dueño del 28/11). Es la
+    -- asignación de HOY (cliente_preventistas): la tabla no guarda desde cuándo
+    -- deja de valer una asignación (el historial está sólo en audit_logs), así
+    -- que si después le cambian el preventista, el nuevo cliente pasa al de hoy.
+    -- Libre o reservado para el admin (sin fila en cliente_preventistas): de nadie.
+    SELECT g.cliente_id, g.sucursal_id, COALESCE(pp.usuario_id, asig.preventista_id), g.fecha, 1, g.id
       FROM pagos g
-      JOIN primer_ped pp ON pp.cliente_id = g.cliente_id AND pp.sucursal_id = g.sucursal_id
+      LEFT JOIN primer_ped pp ON pp.cliente_id = g.cliente_id AND pp.sucursal_id = g.sucursal_id
+      LEFT JOIN LATERAL (
+        SELECT cp.preventista_id FROM cliente_preventistas cp
+         WHERE cp.cliente_id = g.cliente_id
+         ORDER BY cp.creado_en, cp.preventista_id
+         LIMIT 1) asig ON pp.cliente_id IS NULL
      WHERE g.a_cuenta AND g.pago_origen_id IS NULL
        AND g.forma_pago IS DISTINCT FROM 'adelanto_sueldo'
+       AND g.sucursal_id IN (SELECT m.sucursal_id FROM m WHERE m.tipo_meta = 'clientes_nuevos')
+       AND COALESCE(pp.usuario_id, asig.preventista_id) IS NOT NULL
   ),
   primer AS (
     SELECT DISTINCT ON (h.cliente_id, h.sucursal_id) h.cliente_id, h.sucursal_id, h.usuario_id, h.fecha
@@ -621,7 +636,7 @@ BEGIN
     ('public.registrar_origen_precio_items(bigint,jsonb,uuid)', 'b3f3f55a1ba883f8db7efd7179ab76fd'),
     ('public.calcular_comisiones(date,date,bigint[])', 'f38d4a50d825aed08e982c20069af5b2'),
     ('public.avance_metas_preventista(uuid,date)', '052db709ffdeb14d3b8c3b36d5277ec7'),
-    ('public._metas_logrado(bigint[])', 'abafe187c9685e0785d3b1081f45fa6e'),
+    ('public._metas_logrado(bigint[])', 'f9f8f8c9f0b2227480b62d9a41828c43'),
     ('public.politica_comercial_reservada()', '01091e1286a85ff0cb8e7b2500023a24'),
     ('public.reporte_gerencial(bigint,date,date,boolean,boolean)', '4eb740b658a3703a670beefc4f3c3d7f'),
     ('public.actualizar_comision_pct_simulacion(numeric)', '23512b0ed973914e4914e7d53c8573b6'),
