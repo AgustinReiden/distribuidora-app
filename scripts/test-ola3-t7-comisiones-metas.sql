@@ -70,6 +70,11 @@
 --     13b · el crédito de una NC del mes pasado, aplicado entero a una boleta de este mes: 0/1.
 --     13c · la reposición de una salvedad: el pago de la ficha del mes pasado (a una boleta de este
 --     mes) lo borró el recorte y la anulación lo repone con sus marcas; sigue nuevo el mes pasado.
+--     Hoy ese camino (reponer un pago con a_cuenta) sólo pasa con un adelanto de sueldo, que los
+--     clientes nuevos ya excluyen: el caso cuida la marca por si mañana repone otro.
+--     13d · el relleno de los pagos de antes (_pago_nacio_a_cuenta, sobre su alta en audit_logs):
+--     con la clave a_cuenta, lo que diga; sin la clave, sólo el excedente de la ficha (suelto, sin
+--     NC, con la nota «[saldo a favor]»).
 -- R1 · Un preventista no cobra una boleta con adelanto de sueldo (registrar_pagos_pedido sólo acepta
 --     formas dinerarias).
 -- R2 · auditoria_integridad: ningún critical/high nuevo.
@@ -926,6 +931,21 @@ BEGIN
     VALUES (v_kc, v_bo, 500, 'efectivo', v_mes - 5, v_ua, v_s1, true, NULL, NULL);
     v_t13 := (SELECT logrado FROM public._metas_logrado(ARRAY[v_mv1])) || '/' || (SELECT logrado FROM public._metas_logrado(ARRAY[v_mv2]));
     v_fallas := v_fallas || pg_temp.chk(v_t13 = '1/2', format('13c con el pago de la ficha repuesto: %s y no 1/2', v_t13));
+
+    -- 13d · el relleno: qué alta de audit_logs nació a cuenta.
+    v_t13 := (SELECT string_agg(CASE WHEN public._pago_nacio_a_cuenta(x.j) THEN '1' ELSE '0' END, '' ORDER BY x.n)
+                FROM (VALUES
+                  (1, '{"a_cuenta": true, "pedido_id": 5}'::jsonb),
+                  (2, '{"a_cuenta": false, "pedido_id": null, "nota_credito_id": null, "notas": "[saldo a favor]"}'),
+                  (3, '{"pedido_id": null, "nota_credito_id": null, "notas": "[saldo a favor]"}'),
+                  (4, '{"pedido_id": null, "notas": "[saldo a favor]"}'),
+                  (5, '{"pedido_id": 7, "nota_credito_id": null, "notas": "[saldo a favor]"}'),
+                  (6, '{"pedido_id": null, "nota_credito_id": 3, "notas": "[saldo a favor]"}'),
+                  (7, '{"pedido_id": null, "nota_credito_id": null, "notas": "cobro suelto"}'),
+                  (8, '{"pedido_id": null, "nota_credito_id": null}'),
+                  (9, '{"a_cuenta": null, "pedido_id": null, "notas": "[saldo a favor]"}')) AS x(n, j));
+    v_fallas := v_fallas || pg_temp.chk(v_t13 = '101100000',
+                  format('13d el relleno de los pagos de antes da %s y no 101100000', v_t13));
   EXCEPTION WHEN OTHERS THEN v_fallas := v_fallas || format('13 · error: %s', SQLERRM);
   END;
 

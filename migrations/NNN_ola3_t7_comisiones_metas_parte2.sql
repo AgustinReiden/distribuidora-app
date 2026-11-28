@@ -44,9 +44,17 @@
 --     marca a_cuenta al aplicarlo entero (el cobro de una boleta cancelada, el de
 --     una NC), que conserva su fecha y mudaba al cliente nuevo de mes. Lo guarda
 --     pagos.a_cuenta_al_cargar, que pone un trigger al insertar y que un UPDATE
---     no cambia; los pagos de antes salen de su alta en audit_logs (en prod, el
---     28/11, los 8.825 pagos la tienen: 97 nacieron a cuenta y 5 se marcaron
---     después). No se toca ninguna función de cobros.
+--     no cambia. Los pagos de antes salen de su alta en audit_logs
+--     (_pago_nacio_a_cuenta): con la clave a_cuenta, lo que diga; un alta de antes
+--     de que existiera la columna (sin la clave) nació a cuenta si es la forma del
+--     excedente de la ficha de registrar_pago_cliente_fifo_impl: suelta, sin nota
+--     de crédito y con la nota «[saldo a favor]» (decisión del dueño del 28/11: se
+--     decide por cómo nació, no por la marca que le quedó). En prod, el 28/11, los
+--     8.825 pagos tienen su alta; nacen a cuenta 103: 97 con la clave y 6 del
+--     excedente (3 hoy con la marca y 3 sin ella; de 4 clientes, a ninguno le
+--     cambian el mes ni el vendedor como cliente nuevo). Los otros 2 con la marca
+--     y sin la clave son créditos de NC y quedan afuera. No se toca ninguna
+--     función de cobros.
 -- 7 · REP-7: calcular_comisiones sin sucursales usa _sucursales_red() (las
 --     activas asignadas), no todas las asignadas.
 -- 8 · Com-B6 (1562-b5): avance_metas_preventista y la policy de metas propias
@@ -502,14 +510,34 @@ ALTER TABLE public.pagos ADD COLUMN a_cuenta_al_cargar boolean NOT NULL DEFAULT 
 COMMENT ON COLUMN public.pagos.a_cuenta_al_cargar IS
   'Clientes nuevos (#1690, decisión del dueño del 28/11): el pago nació con a_cuenta (la plata que el cliente dejó desde su ficha). Lo pone trg_pagos_zzzz_a_cuenta_al_cargar; un UPDATE no lo cambia.';
 
--- Los pagos de antes: su alta en la auditoría dice si nacieron a cuenta. Sin
--- triggers: es una marca que nadie lee todavía, no un cambio del pago.
+-- Los pagos de antes: su alta en la auditoría dice si nacieron a cuenta.
+CREATE FUNCTION public._pago_nacio_a_cuenta(p_alta jsonb)
+RETURNS boolean
+LANGUAGE sql
+IMMUTABLE
+SET search_path = public, pg_temp
+AS $function$
+  -- Con la clave a_cuenta (las altas desde que existe la columna), lo que diga.
+  -- Sin la clave, el alta es de antes y la plata de la ficha nació como el
+  -- excedente de registrar_pago_cliente_fifo_impl: suelta, sin nota de crédito y
+  -- con la nota «[saldo a favor]» (decisión del dueño del 28/11). El crédito de
+  -- una NC, nunca.
+  SELECT CASE
+           WHEN p_alta ? 'a_cuenta' THEN COALESCE((p_alta->>'a_cuenta')::boolean, false)
+           ELSE p_alta->>'pedido_id' IS NULL
+                AND p_alta->>'nota_credito_id' IS NULL
+                AND p_alta->>'notas' IS NOT DISTINCT FROM '[saldo a favor]'
+         END;
+$function$;
+REVOKE EXECUTE ON FUNCTION public._pago_nacio_a_cuenta(jsonb) FROM PUBLIC, anon, authenticated;
+
+-- Sin triggers: es una marca que nadie lee todavía, no un cambio del pago.
 SET LOCAL session_replication_role = replica;
 UPDATE public.pagos g
    SET a_cuenta_al_cargar = true
   FROM public.audit_logs a
  WHERE a.tabla = 'pagos' AND a.accion = 'INSERT' AND a.registro_id = g.id::text
-   AND COALESCE((a.new_data->>'a_cuenta')::boolean, false);
+   AND public._pago_nacio_a_cuenta(a.new_data);
 SET LOCAL session_replication_role = origin;
 
 CREATE FUNCTION public.pagos_a_cuenta_al_cargar()
@@ -783,7 +811,8 @@ BEGIN
     ('public.actualizar_comision_pct_simulacion(numeric)', '23512b0ed973914e4914e7d53c8573b6'),
     ('public._comision_pct_simulacion(bigint[])', '25e49e4876fbf757d6ace1edf7f2c1a8'),
     ('public._origen_precio_de_lineas(bigint)', 'ed1fbb78df7281a21d4785ce458968ab'),
-    ('public.pagos_a_cuenta_al_cargar()', 'ffb0f567fe751754d178680568e11140')
+    ('public.pagos_a_cuenta_al_cargar()', 'ffb0f567fe751754d178680568e11140'),
+    ('public._pago_nacio_a_cuenta(jsonb)', 'e25e3d0c31db8c9c2cf4f5f15eb572b2')
   ) AS t(f, h) LOOP
     SELECT md5(prosrc) INTO v FROM pg_proc WHERE oid = r.f::regprocedure;
     IF v IS DISTINCT FROM r.h THEN
@@ -800,7 +829,8 @@ BEGIN
     ('public.actualizar_comision_pct_simulacion(numeric)', true),
     ('public._comision_pct_simulacion(bigint[])', false),
     ('public._origen_precio_de_lineas(bigint)', false),
-    ('public.pagos_a_cuenta_al_cargar()', false)
+    ('public.pagos_a_cuenta_al_cargar()', false),
+    ('public._pago_nacio_a_cuenta(jsonb)', false)
   ) AS t(f, rpc) LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_proc p, unnest(p.proconfig) c
                     WHERE p.oid = r.f::regprocedure AND c LIKE 'search_path=%pg_temp') THEN
