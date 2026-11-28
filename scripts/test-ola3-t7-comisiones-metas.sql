@@ -50,6 +50,10 @@
 --     una regla con su nombre al 5 %, $ 5.000; el encargado (no es admin) $ 2.000.
 --     calcular_comisiones da lo mismo. Con el % del resto en 1 y sin la regla: el admin sin casilla
 --     $ 0 y el encargado $ 1.000.
+-- 11 · Clientes nuevos (decisión del dueño del 28/11): el cliente es nuevo en la fecha de su primer
+--     pedido de más de $ 0 o de su primer pago a cuenta. Nora, el mes pasado, entrega $ 0 a K1 (sin
+--     pago), a K2 (que paga $ 5.000 a cuenta este mes) y a K3 (que este mes compra $ 20.000): el mes
+--     pasado 0 nuevos; este mes 2 (K2 por el pago a cuenta, del vendedor de su primer pedido, y K3).
 -- R1 · Un preventista no cobra una boleta con adelanto de sueldo (registrar_pagos_pedido sólo acepta
 --     formas dinerarias).
 -- R2 · auditoria_integridad: ningún critical/high nuevo.
@@ -118,6 +122,12 @@ DECLARE
   v_q5     bigint;
   v_qe     bigint;
   v_rg     bigint;
+  v_nora   uuid;
+  v_k1     bigint;
+  v_k2     bigint;
+  v_k3     bigint;
+  v_mn1    bigint;
+  v_mn2    bigint;
   v_m_a2   bigint;
   v_r1     bigint;
   v_r2     bigint;
@@ -715,6 +725,34 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN v_fallas := v_fallas || format('10 · error: %s', SQLERRM);
   END;
 
+  -- ======================== 11 · clientes nuevos: pedido de $ 0 y pago a cuenta ===
+  BEGIN
+    PERFORM pg_temp.claims(v_ua, v_s1);
+    v_nora := pg_temp.u('preventista', v_s1);
+    INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id) VALUES
+      ('ZZ t7 K1', 'ZZ t7 K1', 'Ensayo t7 k1', v_s1) RETURNING id INTO v_k1;
+    INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id) VALUES
+      ('ZZ t7 K2', 'ZZ t7 K2', 'Ensayo t7 k2', v_s1) RETURNING id INTO v_k2;
+    INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id) VALUES
+      ('ZZ t7 K3', 'ZZ t7 K3', 'Ensayo t7 k3', v_s1) RETURNING id INTO v_k3;
+    INSERT INTO metas_preventista (sucursal_id, preventista_id, periodo, periodo_fin, tipo_meta, valor_objetivo, usuario_id)
+    VALUES (v_s1, v_nora, (v_mes - interval '1 month')::date, v_mes - 1, 'clientes_nuevos', 10, v_ua) RETURNING id INTO v_mn1;
+    INSERT INTO metas_preventista (sucursal_id, preventista_id, periodo, periodo_fin, tipo_meta, valor_objetivo, usuario_id)
+    VALUES (v_s1, v_nora, v_mes, (v_mes + interval '1 month - 1 day')::date, 'clientes_nuevos', 10, v_ua) RETURNING id INTO v_mn2;
+    PERFORM pg_temp.pedido(v_nora, v_k1, v_mes - 5, 0);
+    PERFORM pg_temp.pedido(v_nora, v_k2, v_mes - 5, 0);
+    PERFORM pg_temp.pedido(v_nora, v_k3, v_mes - 5, 0);
+    PERFORM pg_temp.pedido(v_nora, v_k3, v_hoy, 20000);
+    PERFORM pg_temp.claims(v_ua, v_s1);
+    INSERT INTO pagos (cliente_id, pedido_id, monto, forma_pago, fecha, usuario_id, sucursal_id, a_cuenta)
+    VALUES (v_k2, NULL, 5000, 'efectivo', v_hoy, v_ua, v_s1, true);
+    v_m := (SELECT logrado FROM public._metas_logrado(ARRAY[v_mn1]));
+    v_fallas := v_fallas || pg_temp.chk(v_m = 0, format('11 el mes pasado Nora tiene %s clientes nuevos y no 0 (sólo pedidos de $ 0)', v_m));
+    v_m := (SELECT logrado FROM public._metas_logrado(ARRAY[v_mn2]));
+    v_fallas := v_fallas || pg_temp.chk(v_m = 2, format('11 este mes Nora tiene %s clientes nuevos y no 2 (el pago a cuenta y la compra)', v_m));
+  EXCEPTION WHEN OTHERS THEN v_fallas := v_fallas || format('11 · error: %s', SQLERRM);
+  END;
+
   -- ========================= R1 · un preventista no cobra con adelanto ===
   BEGIN
     PERFORM pg_temp.claims(v_ua, v_s1);
@@ -742,7 +780,7 @@ BEGIN
   END;
 
   IF cardinality(v_fallas) = 0 THEN
-    RAISE EXCEPTION 'ENSAYO OK · t7 comisiones y metas: 1 a 10, con 1b, 1c, 2b, R1 y R2';
+    RAISE EXCEPTION 'ENSAYO OK · t7 comisiones y metas: 1 a 11, con 1b, 1c, 2b, R1 y R2';
   END IF;
   RAISE EXCEPTION 'ENSAYO FALLÓ · %', array_to_string(v_fallas, ' | ');
 END

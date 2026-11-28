@@ -1,14 +1,15 @@
 -- =========================================================================
--- NNN · COMISIONES Y METAS (ola 3, tarjeta T7 de #1677; #1690, #1551, #1554
---       y #1522)
+-- NNN · COMISIONES Y METAS, PARTE 1 DE 2: EL ROL AL VENDER Y LAS REGLAS
+--       (ola 3, tarjeta T7 de #1677; #1690, #1551, #1554 y #1522)
 --
--- Ensayo: scripts/test-ola3-t7-comisiones-metas.sql (falla sin esta migración,
--- ENSAYO OK con ella; cada freno con su mutante).
--- Se aplica en LF. DDL de tabla: una tabla nueva, un trigger en perfiles y en
--- comision_reglas, un índice en comision_reglas, una columna en
--- politicas_comerciales y la policy de metas propias. Sus LOCK van al
--- principio, NOWAIT (perfiles en SHARE ROW EXCLUSIVE: el CREATE TRIGGER no
--- frena las lecturas).
+-- Ensayo: scripts/test-ola3-t7-comisiones-metas.sql, con las dos partes (falla
+-- sin ellas, ENSAYO OK con ellas; cada freno con su mutante). Va antes que la
+-- parte 2, que la pide en sus premisas. Cada parte deja la base consistente.
+-- Se aplica en LF. DDL de tabla: una tabla nueva (perfil_rol_cambios), una
+-- columna de pedidos (vendido_at), un trigger en perfiles, pedidos y
+-- comision_reglas, y un índice en comision_reglas. Sus LOCK van al principio,
+-- NOWAIT (perfiles en SHARE ROW EXCLUSIVE: el CREATE TRIGGER no frena las
+-- lecturas).
 --
 -- 1 · COM-2 (D3, decisión del dueño del 26/11): lo no liquidado se calcula con
 --     el rol que tenía el vendedor AL VENDER, no con el de hoy. Ejemplo: Juan,
@@ -61,40 +62,11 @@
 --     que también frena a dos altas a la vez.
 --     La pantalla de liquidar muestra los % con que se calculó y quién los cargó:
 --     _liquidacion_json suma comisiones.porcentajes.
--- 3 · D11 (reportes-R5, decisión del dueño del 26/11): el % de la simulación de
---     comisiones del gerencial pasa a politicas_comerciales
---     (comision_pct_simulacion, 2 de semilla, de 0 a 100). Es reservado (como
---     los otros % de comisión): lo da politica_comercial_reservada() a admin y
---     encargado, y lo cambia sólo el admin (actualizar_comision_pct_simulacion).
---     reporte_gerencial lo devuelve en kpis.comision_pct_default
---     (_comision_pct_simulacion).
--- 4 · SEG-03 / VTA-09 (decisión del dueño del 27/11): el origen del precio de
---     cada línea lo calcula siempre el server. registrar_origen_precio_items
---     ignora lo que manda el teléfono (p_origenes queda en la firma por los
---     bundles viejos) y etiqueta con _origen_precio_de_lineas: escala del
---     pedido (mayorista), descuento del cliente o de su categoría, lista o
---     manual. La escala de una línea mayorista también la pone el server.
--- 5 · Com-B7 (decisiones del dueño del 27/11 y del 28/11): un pedido que es
---     consumo de un empleado, con cualquier pago con adelanto de sueldo (total o
---     parcial), queda afuera ENTERO de todas las metas: monto, unidades,
---     cobertura y clientes nuevos, sin proporciones (_metas_logrado). Ejemplo:
---     3 u. por $ 3.000 con $ 1.500 de adelanto: 0 u. y $ 0. La comisión sigue
---     sin comisionar sólo la parte pagada con adelanto (_comision_lineas).
--- 6 · Com-B8 (decisión del dueño del 27/11): un pedido entregado de $ 0 (sólo
---     regalo o sólo canje) no cuenta como cliente atendido para la meta de
---     cobertura.
--- 7 · REP-7: calcular_comisiones sin sucursales usa _sucursales_red() (las
---     activas asignadas), no todas las asignadas.
--- 8 · Com-B6 (1562-b5): avance_metas_preventista y la policy de metas propias
---     piden que quien llama esté activo y actúe como preventista
---     (es_preventista(), que da false a un desactivado) o sea admin.
 --
 -- Lo que NO hace: no toca las funciones de rendiciones ni de cobros (T5), ni
 -- liquidar_empleado, previsualizar_liquidacion o _liquidacion_lineas (T6).
--- La venta con adelanto de un preventista: hoy no la puede cargar directo (el
--- alta y el cobro de boleta sólo aceptan formas dinerarias; el FIFO de la ficha
--- es de admin y encargado), y lo que queda (el saldo a favor que nació de un
--- adelanto lo absorbe una boleta nueva) va aparte: toca cobros.
+-- La simulación del gerencial, el origen del precio, las metas, REP-7 y
+-- Com-B6 van en la parte 2.
 -- =========================================================================
 
 BEGIN;
@@ -102,8 +74,6 @@ BEGIN;
 SET LOCAL lock_timeout = '5s';
 
 LOCK TABLE public.comision_reglas IN ACCESS EXCLUSIVE MODE NOWAIT;
-LOCK TABLE public.politicas_comerciales IN ACCESS EXCLUSIVE MODE NOWAIT;
-LOCK TABLE public.metas_preventista IN ACCESS EXCLUSIVE MODE NOWAIT;
 LOCK TABLE public.perfiles IN SHARE ROW EXCLUSIVE MODE NOWAIT;
 -- La columna vendido_at y su trigger.
 LOCK TABLE public.pedidos IN ACCESS EXCLUSIVE MODE NOWAIT;
@@ -128,17 +98,10 @@ BEGIN
     ('public._comision_lineas(bigint[])', '8d25423b8f9e83f8a37dc4ea1597ca1a'),
     ('public.guardar_comision_regla(bigint,bigint,uuid,text,numeric,date,date,bigint,uuid)', 'bc9025a19710c37e7055fcab728225fd'),
     ('public.desactivar_comision_regla(bigint)', '7279ab162456cbf74d95b5d66996cca3'),
-    ('public.registrar_origen_precio_items(bigint,jsonb,uuid)', '9af0909f1c443bd99b6ecb18a31399d8'),
-    ('public.calcular_comisiones(date,date,bigint[])', '0fa0f2d20cb2c11e7148dab78759b8b0'),
-    ('public.avance_metas_preventista(uuid,date)', '5d64af98e70b244b8735a95e55a02702'),
-    ('public._metas_logrado(bigint[])', '927a1b715a4a28eb08a8b9669c38c9db'),
-    ('public.politica_comercial_reservada()', '2fdac527fd48c3e1c33fb1419bb6a9c9'),
-    ('public.reporte_gerencial(bigint,date,date,boolean,boolean)', 'fca2960bba46ae5a515a08fafa3da9fa'),
     ('public._liquidacion_json(public.empleados,date,date,numeric)', '91f898e4be9e37699c73dc61b26b2fb7'),
     -- Las que se llaman sin tocarse: su regla es la que se copia o se usa.
     ('public._actua_como_preventista(uuid,bigint)', 'ef86cf93bcd7a2e03a05e35895b2bdf1'),
     ('public._liquidacion_lineas(public.empleados,date)', '3725914b726b3d4bcdb728c0d1cde912'),
-    ('public._sucursales_red()', '4a78724955d5f6d24b995cf53581b5f3'),
     -- Fija app.cambio_cliente_desde antes de recrear el pedido: el trigger de vendido_at lo lee.
     ('public.cambiar_cliente_pedido(bigint,bigint,uuid,jsonb,numeric,numeric,numeric,text,text)', '7d313f0793a7809db1d07598c5ce1d47')
   ) AS t(f, h) LOOP
@@ -158,10 +121,6 @@ BEGIN
                 AND attname = 'vendido_at' AND NOT attisdropped) THEN
     RAISE EXCEPTION 'mig NNN · ya está aplicada (existe pedidos.vendido_at)';
   END IF;
-  IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.politicas_comerciales'::regclass
-                AND attname = 'comision_pct_simulacion' AND NOT attisdropped) THEN
-    RAISE EXCEPTION 'mig NNN · ya está aplicada (existe politicas_comerciales.comision_pct_simulacion)';
-  END IF;
   -- El índice único de las reglas activas: hoy no hay dos iguales (en prod no hay reglas).
   IF EXISTS (SELECT 1 FROM public.comision_reglas
               WHERE activo
@@ -174,12 +133,6 @@ BEGIN
    WHERE conrelid = 'public.perfil_roles'::regclass AND conname = 'perfil_roles_rol_check';
   IF v IS DISTINCT FROM 'CHECK ((rol = ''transportista''::text))' THEN
     RAISE EXCEPTION 'mig NNN · perfil_roles admite otros roles extra (%): el historial de rol tiene que cubrirlos', v;
-  END IF;
-  -- La policy de metas propias es la de siempre.
-  SELECT pg_get_expr(polqual, polrelid) INTO v FROM pg_policy
-   WHERE polrelid = 'public.metas_preventista'::regclass AND polname = 'metas_preventista_propio_select';
-  IF v IS DISTINCT FROM '(preventista_id = auth.uid())' THEN
-    RAISE EXCEPTION 'mig NNN · metas_preventista_propio_select cambió (%): rehacer sobre lo vigente', v;
   END IF;
 END
 $premisas$;
@@ -820,466 +773,6 @@ $n$, 1, '_liquidacion_json: los porcentajes');
 END
 $liquidacion_json$;
 
--- =========================================================================
--- 3 · D11: el % de la simulación del gerencial, en la política comercial
--- =========================================================================
--- Constante: no reescribe la tabla. El techo deja afuera el NaN.
-ALTER TABLE public.politicas_comerciales
-  ADD COLUMN comision_pct_simulacion numeric(5,2) NOT NULL DEFAULT 2,
-  ADD CONSTRAINT politicas_comision_pct_simulacion_rango
-    CHECK (comision_pct_simulacion >= 0 AND comision_pct_simulacion <= 100);
-COMMENT ON COLUMN public.politicas_comerciales.comision_pct_simulacion IS
-  'D11 (reportes-R5): el % plano con que el gerencial simula la comisión. Reservado: lo da politica_comercial_reservada().';
--- Reservada: authenticated lee la tabla columna por columna y esta no se le concede.
-
-DROP FUNCTION public.politica_comercial_reservada();
-CREATE FUNCTION public.politica_comercial_reservada()
- RETURNS TABLE(comision_pct_preventista numeric, comision_pct_otros numeric, combo_margen_minimo_pct numeric, combo_descuento_maximo_pct numeric, ventana_precio_anterior_horas integer, comision_pct_simulacion numeric)
- LANGUAGE sql
- STABLE SECURITY DEFINER
- SET search_path TO 'public', 'pg_temp'
-AS $function$
-  SELECT pc.comision_pct_preventista, pc.comision_pct_otros, pc.combo_margen_minimo_pct,
-         pc.combo_descuento_maximo_pct, pc.ventana_precio_anterior_horas,
-         -- D11 (reportes-R5): el % de la simulación del gerencial.
-         pc.comision_pct_simulacion
-    FROM public.politicas_comerciales pc
-   WHERE pc.sucursal_id = public.current_sucursal_id()
-     AND public.es_encargado_o_admin();
-$function$;
-REVOKE EXECUTE ON FUNCTION public.politica_comercial_reservada() FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.politica_comercial_reservada() TO authenticated, service_role;
-
-CREATE FUNCTION public.actualizar_comision_pct_simulacion(p_pct numeric)
-RETURNS numeric
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public, pg_temp
-AS $function$
-DECLARE
-  v_sucursal bigint := public.current_sucursal_id();
-BEGIN
-  IF v_sucursal IS NULL THEN
-    RAISE EXCEPTION 'No se pudo determinar la sucursal activa';
-  END IF;
-  -- D11: como los otros % de comisión, lo cambia sólo el admin.
-  IF NOT public.es_admin() THEN
-    RAISE EXCEPTION 'Sólo un admin puede cambiar el porcentaje de la simulación de comisiones'
-      USING ERRCODE = '42501';
-  END IF;
-  -- El techo también deja afuera el NaN.
-  IF p_pct IS NULL OR NOT (p_pct >= 0 AND p_pct <= 100) THEN
-    RAISE EXCEPTION 'El porcentaje de la simulación va de 0 a 100' USING ERRCODE = '22023';
-  END IF;
-  INSERT INTO public.politicas_comerciales (sucursal_id, comision_pct_simulacion, actualizado_por, actualizado_en)
-  VALUES (v_sucursal, round(p_pct, 2), auth.uid(), now())
-  ON CONFLICT (sucursal_id) DO UPDATE
-    SET comision_pct_simulacion = EXCLUDED.comision_pct_simulacion,
-        actualizado_por         = EXCLUDED.actualizado_por,
-        actualizado_en          = EXCLUDED.actualizado_en;
-  RETURN round(p_pct, 2);
-END
-$function$;
-REVOKE EXECUTE ON FUNCTION public.actualizar_comision_pct_simulacion(numeric) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.actualizar_comision_pct_simulacion(numeric) TO authenticated, service_role;
-
--- El % de la simulación de un conjunto de sucursales: el que tienen todas; si
--- difieren (la Red), el de la sucursal activa; sin fila, 2.
-CREATE FUNCTION public._comision_pct_simulacion(p_sucursales bigint[])
-RETURNS numeric
-LANGUAGE sql
-STABLE
-SET search_path = public, pg_temp
-AS $function$
-  WITH v AS (
-    SELECT s.id, COALESCE(pc.comision_pct_simulacion, 2) AS pct
-      FROM unnest(p_sucursales) AS s(id)
-      LEFT JOIN public.politicas_comerciales pc ON pc.sucursal_id = s.id
-  )
-  SELECT CASE
-           WHEN (SELECT count(DISTINCT v.pct) FROM v) = 1 THEN (SELECT min(v.pct) FROM v)
-           ELSE COALESCE((SELECT v.pct FROM v WHERE v.id = public.current_sucursal_id()), 2)
-         END;
-$function$;
-REVOKE EXECUTE ON FUNCTION public._comision_pct_simulacion(bigint[]) FROM PUBLIC, anon, authenticated;
-
-DO $gerencial$
-DECLARE
-  v_def text := pg_get_functiondef('public.reporte_gerencial(bigint,date,date,boolean,boolean)'::regprocedure);
-BEGIN
-  v_def := pg_temp.parche(v_def,
-    $a$'comision_pct_default', 2,$a$,
-    $n$'comision_pct_default', public._comision_pct_simulacion(v_sucursales),$n$,
-    1, 'reporte_gerencial: el % de la simulación');
-  EXECUTE v_def;
-END
-$gerencial$;
-
--- =========================================================================
--- 4 · SEG-03 / VTA-09: el origen del precio lo calcula el server
--- =========================================================================
--- Para cada línea de un pedido, el origen que explica su precio con lo que el
--- server sabe: la lista al crearla (precio_lista_al_crear), las escalas activas
--- del pedido (las mismas reglas que precio_piso_linea: el total del grupo y
--- los productos distintos que llegan a su mínimo) y el descuento del cliente
--- (el de su categoría, o el general). NULL: la línea no se toca (combo o regalo).
-CREATE FUNCTION public._origen_precio_de_lineas(p_pedido_id bigint)
-RETURNS TABLE(item_id bigint, origen text, escala_id bigint)
-LANGUAGE sql
-STABLE
-SET search_path = public, pg_temp
-AS $function$
-  WITH ped AS (
-    SELECT p.id, p.sucursal_id, p.cliente_id FROM pedidos p WHERE p.id = p_pedido_id
-  ),
-  lin AS (
-    SELECT pi.id, pi.producto_id, pi.cantidad, pi.precio_unitario, pi.precio_lista_al_crear AS lista,
-           pi.combo_id, COALESCE(pi.es_bonificacion, false) AS regalo, prod.categoria
-      FROM pedido_items pi
-      JOIN ped ON ped.id = pi.pedido_id
-      LEFT JOIN productos prod ON prod.id = pi.producto_id
-  ),
-  -- #1191: las unidades de un combo excluyente no cuentan para ninguna escala.
-  excl AS (
-    SELECT c.id
-      FROM combos c JOIN ped ON c.sucursal_id = ped.sucursal_id
-     WHERE c.id IN (SELECT lin.combo_id FROM lin WHERE lin.combo_id IS NOT NULL)
-       AND NOT COALESCE((SELECT f.combina_escalas FROM pedido_combos f
-                          WHERE f.pedido_id = ped.id AND f.combo_id = c.id AND f.sucursal_id = ped.sucursal_id),
-                        c.combina_escalas)
-  ),
-  ventas AS (
-    SELECT lin.producto_id, SUM(lin.cantidad) AS cantidad
-      FROM lin
-     WHERE NOT lin.regalo AND lin.producto_id IS NOT NULL
-       AND (lin.combo_id IS NULL OR lin.combo_id NOT IN (SELECT excl.id FROM excl))
-     GROUP BY lin.producto_id
-  ),
-  esc AS (
-    SELECT lin.id AS item_id, es.id AS escala_id,
-           CASE WHEN COALESCE(mo.precio_unitario_override, 0) > 0 THEN mo.precio_unitario_override
-                ELSE es.precio_unitario END AS precio
-      FROM lin
-      CROSS JOIN ped
-      JOIN grupo_precio_productos gp ON gp.producto_id = lin.producto_id AND gp.sucursal_id = ped.sucursal_id
-      JOIN grupos_precio g ON g.id = gp.grupo_precio_id AND g.sucursal_id = ped.sucursal_id AND COALESCE(g.activo, true)
-      JOIN grupo_precio_escalas es ON es.grupo_precio_id = g.id AND COALESCE(es.activo, true)
-      LEFT JOIN LATERAL (
-        SELECT m.precio_unitario_override FROM grupo_precio_escala_minimos m
-         WHERE m.escala_id = es.id AND m.producto_id = lin.producto_id
-         ORDER BY m.id LIMIT 1) mo ON true
-     WHERE lin.combo_id IS NULL AND NOT lin.regalo
-       -- regla 1: el total del grupo llega al mínimo de la escala.
-       AND (SELECT COALESCE(SUM(v.cantidad), 0) FROM ventas v
-             WHERE v.producto_id IN (SELECT g2.producto_id FROM grupo_precio_productos g2
-                                      WHERE g2.grupo_precio_id = g.id AND g2.sucursal_id = ped.sucursal_id))
-           >= COALESCE(es.cantidad_minima, 0)
-       -- regla 3: los productos distintos que llegan a su mínimo por producto.
-       AND (SELECT count(*) FROM ventas v
-             WHERE v.producto_id IN (SELECT g2.producto_id FROM grupo_precio_productos g2
-                                      WHERE g2.grupo_precio_id = g.id AND g2.sucursal_id = ped.sucursal_id)
-               AND v.cantidad > 0
-               AND v.cantidad >= COALESCE((SELECT m.cantidad_minima_por_item FROM grupo_precio_escala_minimos m
-                                            WHERE m.escala_id = es.id AND m.producto_id = v.producto_id
-                                            ORDER BY m.id LIMIT 1), 0))
-           >= GREATEST(1, COALESCE(es.min_productos_distintos, 1))
-  ),
-  mejor AS (
-    SELECT DISTINCT ON (esc.item_id) esc.item_id, esc.escala_id, esc.precio
-      FROM esc WHERE esc.precio > 0
-     ORDER BY esc.item_id, esc.precio, esc.escala_id
-  ),
-  dto AS (
-    SELECT lin.id AS item_id, cat.pct AS pct_cat, COALESCE(cl.descuento_porcentaje, 0) AS pct_gral
-      FROM lin
-      CROSS JOIN ped
-      LEFT JOIN clientes cl ON cl.id = ped.cliente_id AND cl.sucursal_id = ped.sucursal_id
-      LEFT JOIN LATERAL (
-        SELECT COALESCE(d.descuento_porcentaje, 0) AS pct FROM cliente_descuentos_categoria d
-         WHERE d.cliente_id = ped.cliente_id
-           AND NULLIF(lin.categoria, '') IS NOT NULL
-           AND upper(trim(COALESCE(d.categoria, ''))) = upper(trim(lin.categoria))
-         ORDER BY d.id LIMIT 1) cat ON true
-  ),
-  calc AS (
-    SELECT lin.*, mj.escala_id AS mj_escala, mj.precio AS mj_precio,
-           COALESCE(dto.pct_cat, dto.pct_gral) AS pct, dto.pct_cat IS NOT NULL AS de_categoria
-      FROM lin
-      LEFT JOIN mejor mj ON mj.item_id = lin.id
-      LEFT JOIN dto ON dto.item_id = lin.id
-  ),
-  et AS (
-    SELECT c.id,
-           CASE
-             WHEN c.combo_id IS NOT NULL OR c.regalo THEN NULL
-             WHEN c.lista IS NULL OR c.lista <= 0 THEN 'desconocido'
-             WHEN c.mj_precio < c.lista
-                  AND (c.precio_unitario = c.mj_precio
-                       OR (c.pct > 0 AND c.precio_unitario = round(c.mj_precio * (1 - c.pct / 100), 2)))
-               THEN 'mayorista'
-             WHEN c.pct > 0 AND c.precio_unitario = round(c.lista * (1 - c.pct / 100), 2)
-               THEN CASE WHEN c.de_categoria THEN 'desc_categoria' ELSE 'desc_cliente' END
-             WHEN c.precio_unitario = c.lista THEN 'lista'
-             ELSE 'manual'
-           END AS origen,
-           c.mj_escala
-      FROM calc c
-  )
-  SELECT et.id, et.origen, CASE WHEN et.origen = 'mayorista' THEN et.mj_escala END
-    FROM et;
-$function$;
-REVOKE EXECUTE ON FUNCTION public._origen_precio_de_lineas(bigint) FROM PUBLIC, anon, authenticated;
-
-CREATE OR REPLACE FUNCTION public.registrar_origen_precio_items(p_pedido_id bigint, p_origenes jsonb, p_perfil_id uuid DEFAULT NULL::uuid)
- RETURNS jsonb
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO 'public', 'pg_temp'
-AS $function$
-DECLARE
-  v_uid          uuid := auth.uid();
-  v_caller       uuid;
-  v_dueno        uuid;
-  v_sucursal     bigint;
-  v_actualizados integer := 0;
-BEGIN
-  SELECT usuario_id, sucursal_id INTO v_dueno, v_sucursal
-  FROM pedidos WHERE id = p_pedido_id;
-
-  IF v_dueno IS NULL AND v_sucursal IS NULL THEN
-    RAISE EXCEPTION 'Pedido % inexistente', p_pedido_id USING ERRCODE = 'no_data_found';
-  END IF;
-
-  -- #1329: con sesion manda la sesion. p_perfil_id es del server (el bot), y el
-  -- pedido tiene que ser de la sucursal activa.
-  IF v_uid IS NOT NULL AND (p_perfil_id <> auth.uid()
-                            OR v_sucursal IS DISTINCT FROM current_sucursal_id()) THEN
-    RAISE EXCEPTION 'Sin permiso para registrar el origen del precio de este pedido'
-      USING ERRCODE = '42501';
-  END IF;
-
-  v_caller := COALESCE(v_uid, p_perfil_id);
-
-  IF NOT (es_encargado_o_admin() OR (v_caller IS NOT NULL AND v_caller = v_dueno)) THEN
-    RAISE EXCEPTION 'Sin permiso para registrar el origen del precio de este pedido'
-      USING ERRCODE = '42501';
-  END IF;
-
-  -- SEG-03 / VTA-09 (decisión del dueño del 27/11): el origen de cada línea lo
-  -- calcula el server (_origen_precio_de_lineas); lo que manda el teléfono
-  -- (p_origenes) se ignora, y queda en la firma por los bundles viejos. Sólo
-  -- las líneas que el alta dejó sin determinar (las de lista, regalo y combo ya
-  -- las etiquetó completar_origen_precio_item). La escala de una línea
-  -- mayorista también la pone el server.
-  UPDATE pedido_items pi
-     SET origen_precio          = o.origen,
-         grupo_precio_escala_id = CASE WHEN o.origen = 'mayorista' THEN o.escala_id
-                                       ELSE pi.grupo_precio_escala_id END
-    FROM public._origen_precio_de_lineas(p_pedido_id) o
-   WHERE pi.id = o.item_id
-     AND pi.pedido_id = p_pedido_id
-     AND (pi.origen_precio IS NULL OR pi.origen_precio = 'desconocido')
-     AND o.origen IS NOT NULL
-     AND o.origen IS DISTINCT FROM pi.origen_precio;
-  GET DIAGNOSTICS v_actualizados = ROW_COUNT;
-
-  RETURN jsonb_build_object('success', true, 'actualizados', v_actualizados);
-END;
-$function$;
-
--- =========================================================================
--- 5, 6 · Com-B7 y Com-B8: las metas
--- =========================================================================
-CREATE OR REPLACE FUNCTION public._metas_logrado(p_meta_ids bigint[])
- RETURNS TABLE(meta_id bigint, logrado numeric)
- LANGUAGE sql
- STABLE
- SET search_path TO 'public', 'pg_temp'
-AS $function$
-  WITH m AS MATERIALIZED (
-    SELECT * FROM metas_preventista WHERE id = ANY(p_meta_ids)
-  ),
-  rango AS (
-    SELECT m.preventista_id, m.sucursal_id, min(m.periodo) AS desde, max(m.periodo_fin) AS hasta
-      FROM m
-     GROUP BY m.preventista_id, m.sucursal_id
-  ),
-  -- Com-B7 (decisión del dueño del 28/11): el consumo de un empleado no cuenta
-  -- para ninguna meta. Un pedido con cualquier pago con adelanto de sueldo queda
-  -- afuera entero: sus renglones, sus notas, la cobertura y los clientes nuevos.
-  con_adelanto AS MATERIALIZED (
-    SELECT DISTINCT g.pedido_id FROM pagos g
-     WHERE g.forma_pago = 'adelanto_sueldo' AND g.pedido_id IS NOT NULL
-  ),
-  ped AS MATERIALIZED (
-    SELECT p.id, p.cliente_id, p.usuario_id, p.sucursal_id, p.fecha, p.total
-      FROM rango r
-      JOIN pedidos p ON p.usuario_id = r.preventista_id AND p.sucursal_id = r.sucursal_id
-                    AND p.fecha BETWEEN r.desde AND r.hasta
-     WHERE p.estado = 'entregado'
-       AND p.canal <> 'cambio'
-       -- 3XB: el vale blanco no cuenta para ninguna meta.
-       AND p.tipo_factura IS DISTINCT FROM 'VB'
-       AND p.id NOT IN (SELECT con_adelanto.pedido_id FROM con_adelanto)
-  ),
-  -- Los renglones de cada boleta por su índice, boleta por boleta (LATERAL con
-  -- OFFSET 0): sin estadísticas, el planner estimaba `ped` en una fila y
-  -- recorría todos los renglones contra todas las boletas (N2 de la revisión de
-  -- la v4: crear una nota tardaba de 8 a 27 s con 8.000 boletas).
-  it AS MATERIALIZED (
-    SELECT ped.id AS pedido_id, ped.usuario_id, ped.sucursal_id, ped.fecha, pi.cantidad, pi.subtotal,
-           pi.producto_id, prod.categoria_id, prod.marca_id
-      FROM ped
-      CROSS JOIN LATERAL (
-        SELECT x.cantidad, x.subtotal, x.producto_id
-          FROM pedido_items x
-         WHERE x.pedido_id = ped.id AND x.es_bonificacion IS NOT TRUE
-        OFFSET 0
-      ) pi
-      -- #1262: LEFT. La línea de un producto borrado suma a las metas globales.
-      LEFT JOIN productos prod ON prod.id = pi.producto_id
-  ),
-  -- La boleta de la nota se busca por id, nota por nota, y se le piden las
-  -- condiciones de ped con el período de la meta: el LIMIT hace que el planner
-  -- no la cruce antes con las metas ni la busque por otro índice. Sin
-  -- estadísticas, cruzar las boletas del vendedor con las metas antes de las
-  -- notas multiplicaba las filas (31 s con 500 notas).
-  ncm AS MATERIALIZED (
-    SELECT nm.meta_id, n.pedido_id, CASE WHEN mot.descuenta_unidades THEN -i.cantidad ELSE 0 END AS cantidad,
-           -i.subtotal AS subtotal, i.producto_id, prod.categoria_id, prod.marca_id
-      FROM nota_credito_venta_metas nm
-      JOIN m ON m.id = nm.meta_id
-      JOIN notas_credito_venta n ON n.id = nm.nota_credito_id
-      CROSS JOIN LATERAL (
-        SELECT p.usuario_id, p.sucursal_id, p.fecha, p.estado, p.canal, p.tipo_factura
-          FROM pedidos p WHERE p.id = n.pedido_id LIMIT 1
-      ) bol
-      JOIN nota_credito_venta_items i ON i.nota_credito_id = n.id
-      JOIN public.nc_venta_motivos() mot ON mot.motivo = n.motivo
-      LEFT JOIN productos prod ON prod.id = i.producto_id
-     WHERE bol.usuario_id = m.preventista_id AND bol.sucursal_id = m.sucursal_id
-       AND bol.fecha BETWEEN m.periodo AND m.periodo_fin
-       AND bol.estado = 'entregado' AND bol.canal <> 'cambio'
-       AND bol.tipo_factura IS DISTINCT FROM 'VB'
-       AND n.pedido_id NOT IN (SELECT con_adelanto.pedido_id FROM con_adelanto)
-  ),
-  filas AS (
-    SELECT m.id AS meta_id, it.cantidad, it.subtotal
-      FROM m
-      JOIN it ON it.usuario_id = m.preventista_id AND it.sucursal_id = m.sucursal_id
-             AND it.fecha BETWEEN m.periodo AND m.periodo_fin
-     WHERE m.tipo_meta IN ('facturacion', 'unidades')
-       AND (m.marca_id     IS NULL OR it.marca_id     = m.marca_id)
-       AND (m.categoria_id IS NULL OR it.categoria_id = m.categoria_id)
-       AND (m.producto_ids IS NULL OR it.producto_id  = ANY(m.producto_ids))
-    UNION ALL
-    SELECT m.id, ncm.cantidad, ncm.subtotal
-      FROM m
-      JOIN ncm ON ncm.meta_id = m.id
-     WHERE m.tipo_meta IN ('facturacion', 'unidades')
-       AND (m.marca_id     IS NULL OR ncm.marca_id     = m.marca_id)
-       AND (m.categoria_id IS NULL OR ncm.categoria_id = m.categoria_id)
-       AND (m.producto_ids IS NULL OR ncm.producto_id  = ANY(m.producto_ids))
-  ),
-  suma AS (
-    SELECT filas.meta_id, SUM(filas.cantidad) AS cantidad, SUM(filas.subtotal) AS monto
-      FROM filas GROUP BY filas.meta_id
-  ),
-  cob AS (
-    SELECT m.id AS meta_id, COUNT(DISTINCT ped.cliente_id) AS n
-      FROM m
-      JOIN ped ON ped.usuario_id = m.preventista_id AND ped.sucursal_id = m.sucursal_id
-              AND ped.fecha BETWEEN m.periodo AND m.periodo_fin
-     WHERE m.tipo_meta = 'cobertura'
-       -- Com-B8 (decisión del dueño del 27/11): cuenta el cliente con una venta
-       -- de verdad. Un pedido de $ 0 (sólo regalo o sólo canje) no lo hace
-       -- atendido (el envío solo no existe: sin productos el pedido no lleva
-       -- envío, VENTA-A). El del adelanto ya quedó afuera en ped (Com-B7).
-       AND ped.total > 0
-     GROUP BY m.id
-  ),
-  primer AS (
-    SELECT DISTINCT ON (p.cliente_id, p.sucursal_id) p.cliente_id, p.sucursal_id, p.usuario_id, p.fecha
-      FROM pedidos p
-     WHERE p.estado = 'entregado' AND p.canal <> 'cambio'
-       AND p.tipo_factura IS DISTINCT FROM 'VB'  -- 3XB: un vale no hace cliente nuevo
-       -- Com-B7: el consumo de un empleado no hace cliente nuevo.
-       AND p.id NOT IN (SELECT con_adelanto.pedido_id FROM con_adelanto)
-       AND p.sucursal_id IN (SELECT m.sucursal_id FROM m WHERE m.tipo_meta = 'clientes_nuevos')
-     ORDER BY p.cliente_id, p.sucursal_id, p.fecha, p.id
-  ),
-  nuevos AS (
-    SELECT m.id AS meta_id, COUNT(*) AS n
-      FROM m
-      JOIN primer pp ON pp.sucursal_id = m.sucursal_id AND pp.usuario_id = m.preventista_id
-                    AND pp.fecha BETWEEN m.periodo AND m.periodo_fin
-     WHERE m.tipo_meta = 'clientes_nuevos'
-     GROUP BY m.id
-  )
-  SELECT m.id,
-         (CASE m.tipo_meta
-            WHEN 'facturacion'     THEN COALESCE(s.monto, 0)
-            WHEN 'unidades'        THEN COALESCE(s.cantidad, 0)
-            WHEN 'cobertura'       THEN COALESCE(c.n, 0)
-            WHEN 'clientes_nuevos' THEN COALESCE(nu.n, 0)
-          END)::numeric
-    FROM m
-    LEFT JOIN suma s    ON s.meta_id = m.id
-    LEFT JOIN cob c     ON c.meta_id = m.id
-    LEFT JOIN nuevos nu ON nu.meta_id = m.id;
-$function$;
-
--- =========================================================================
--- 7 · REP-7: calcular_comisiones sin sucursales, la Red
--- =========================================================================
-DO $calcular$
-DECLARE
-  v_def text := pg_get_functiondef('public.calcular_comisiones(date,date,bigint[])'::regprocedure);
-BEGIN
-  v_def := pg_temp.parche(v_def,
-$a$    v_sucursales := p_sucursal_ids;
-  END IF;
-$a$,
-$n$    v_sucursales := p_sucursal_ids;
-  ELSE
-    -- REP-7 (#1522): sin sucursales, la Red: las activas asignadas
-    -- (_sucursales_red), como los reportes. Las asignadas siguen siendo el
-    -- límite de lo que se puede pedir.
-    v_sucursales := COALESCE(public._sucursales_red(), '{}'::bigint[]);
-  END IF;
-$n$, 1, 'calcular_comisiones: la Red');
-  EXECUTE v_def;
-END
-$calcular$;
-
--- =========================================================================
--- 8 · Com-B6 (1562-b5): las metas propias piden un rol activo
--- =========================================================================
-DO $avance$
-DECLARE
-  v_def text := pg_get_functiondef('public.avance_metas_preventista(uuid,date)'::regprocedure);
-BEGIN
-  v_def := pg_temp.parche(v_def,
-$a$  IF auth.uid() IS NOT NULL AND v_target <> auth.uid() AND NOT es_admin() THEN
-$a$,
-$n$  -- Com-B6 (1562-b5): quien llama actúa como preventista o es admin, y está
-  -- activo (un desactivado no tiene ningún rol, #1474: los dos helpers dan false).
-  IF auth.uid() IS NOT NULL AND NOT (public.es_preventista() OR public.es_admin()) THEN
-    RAISE EXCEPTION 'Acceso denegado' USING ERRCODE = '42501';
-  END IF;
-
-  IF auth.uid() IS NOT NULL AND v_target <> auth.uid() AND NOT es_admin() THEN
-$n$, 1, 'avance_metas_preventista: el rol de quien llama');
-  EXECUTE v_def;
-END
-$avance$;
-
-DROP POLICY metas_preventista_propio_select ON public.metas_preventista;
--- Com-B6 (1562-b5): sus metas las ve quien actúa como preventista y está activo.
-CREATE POLICY metas_preventista_propio_select ON public.metas_preventista
-  FOR SELECT TO authenticated
-  USING (preventista_id = (SELECT auth.uid()) AND (SELECT public.es_preventista()));
-
 -- ---------------------------------------------------------------------------
 -- Poscondiciones
 -- ---------------------------------------------------------------------------
@@ -1292,19 +785,10 @@ BEGIN
     ('public._comision_lineas(bigint[])', '07c9dedfe0e2685df33dfc23046ea0e8'),
     ('public.guardar_comision_regla(bigint,bigint,uuid,text,numeric,date,date,bigint,uuid)', 'f7feabef61bac55296da4ba8624407b6'),
     ('public.desactivar_comision_regla(bigint)', '098efc23c0d9277f15d75e7cd731ad3c'),
-    ('public.registrar_origen_precio_items(bigint,jsonb,uuid)', 'b3f3f55a1ba883f8db7efd7179ab76fd'),
-    ('public.calcular_comisiones(date,date,bigint[])', 'f38d4a50d825aed08e982c20069af5b2'),
-    ('public.avance_metas_preventista(uuid,date)', '052db709ffdeb14d3b8c3b36d5277ec7'),
-    ('public._metas_logrado(bigint[])', '105852066651881554393f9d30b03f5a'),
-    ('public.politica_comercial_reservada()', '01091e1286a85ff0cb8e7b2500023a24'),
-    ('public.reporte_gerencial(bigint,date,date,boolean,boolean)', '4eb740b658a3703a670beefc4f3c3d7f'),
     ('public._liquidacion_json(public.empleados,date,date,numeric)', 'f172838f655762a269cae6e34a1c8056'),
     ('public._rol_al_momento(uuid,timestamptz)', '6d88a66fbc6248ee0044f1435ec6d50b'),
     ('public._actua_como_preventista_al(uuid,bigint,timestamptz)', 'b732b8a4a9e7d7410816592f6f3598de'),
     ('public.perfiles_anota_cambio_de_rol()', 'c79627f67259228cfbac0856fe6906b5'),
-    ('public.actualizar_comision_pct_simulacion(numeric)', '23512b0ed973914e4914e7d53c8573b6'),
-    ('public._comision_pct_simulacion(bigint[])', '25e49e4876fbf757d6ace1edf7f2c1a8'),
-    ('public._origen_precio_de_lineas(bigint)', 'ed1fbb78df7281a21d4785ce458968ab'),
     ('public.audit_comision_reglas()', 'a3ce2ae7bdaa85d10047af2fc8eaa34b'),
     ('public.pedidos_vendido_at()', '65b1ef637c9062c7ea640f1443075859')
   ) AS t(f, h) LOOP
@@ -1318,16 +802,9 @@ BEGIN
   FOR r IN SELECT * FROM (VALUES
     ('public.guardar_comision_regla(bigint,bigint,uuid,text,numeric,date,date,bigint,uuid)', true),
     ('public.desactivar_comision_regla(bigint)', true),
-    ('public.registrar_origen_precio_items(bigint,jsonb,uuid)', true),
-    ('public.calcular_comisiones(date,date,bigint[])', true),
-    ('public.avance_metas_preventista(uuid,date)', true),
-    ('public.politica_comercial_reservada()', true),
-    ('public.actualizar_comision_pct_simulacion(numeric)', true),
     ('public._rol_al_momento(uuid,timestamptz)', false),
     ('public._actua_como_preventista_al(uuid,bigint,timestamptz)', false),
     ('public.perfiles_anota_cambio_de_rol()', false),
-    ('public._comision_pct_simulacion(bigint[])', false),
-    ('public._origen_precio_de_lineas(bigint)', false),
     ('public.audit_comision_reglas()', false),
     ('public.pedidos_vendido_at()', false)
   ) AS t(f, rpc) LOOP
@@ -1344,10 +821,6 @@ BEGIN
      OR has_table_privilege('anon', 'public.perfil_rol_cambios', 'SELECT') THEN
     RAISE EXCEPTION 'mig NNN · perfil_rol_cambios quedó legible por REST';
   END IF;
-  IF has_column_privilege('authenticated', 'public.politicas_comerciales', 'comision_pct_simulacion', 'SELECT')
-     OR has_column_privilege('anon', 'public.politicas_comerciales', 'comision_pct_simulacion', 'SELECT') THEN
-    RAISE EXCEPTION 'mig NNN · comision_pct_simulacion quedó legible por REST (es reservada)';
-  END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.comision_reglas'::regclass
                   AND tgname = 'audit_comision_reglas' AND NOT tgisinternal) THEN
     RAISE EXCEPTION 'mig NNN · comision_reglas sin auditoría';
@@ -1361,9 +834,6 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.perfiles'::regclass
                   AND tgname = 'trg_perfiles_anota_cambio_de_rol' AND NOT tgisinternal) THEN
     RAISE EXCEPTION 'mig NNN · perfiles sin el historial de rol';
-  END IF;
-  IF EXISTS (SELECT 1 FROM public.politicas_comerciales WHERE comision_pct_simulacion IS DISTINCT FROM 2) THEN
-    RAISE EXCEPTION 'mig NNN · la semilla del %% de la simulación no es 2';
   END IF;
 END
 $pos$;
