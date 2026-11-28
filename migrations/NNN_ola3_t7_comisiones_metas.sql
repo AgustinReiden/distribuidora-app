@@ -39,6 +39,16 @@
 --     Los roles extra de perfil_roles no tienen historial: hoy sólo pueden ser
 --     'transportista' (su CHECK), que no comisiona como preventista; se miran
 --     como están.
+-- 1b · Los admin no comisionan por una regla general ni por el % «del resto»
+--     (decisión del dueño del 28/11): sólo si su arreglo de Personal vigente el
+--     día de la venta (empleado_arreglos.comisiona, la casilla «comisiona» de su
+--     ficha) lo activa; sin ficha, no. Una regla con su nombre le aplica igual.
+--     Es el rol al vender (el de COM-2). Medido en prod el 28/11: 7 admins
+--     activos, 3 con ficha, ninguno con la casilla, y ninguna regla con nombre de
+--     un admin: nadie cobraba por esto, y nadie queda apagado por la migración.
+--     Ejemplo: regla «Todos: 2 %», un admin vende $ 100.000: $ 0 sin la casilla,
+--     $ 2.000 con ella. La usa _comision_lineas, así /comisiones
+--     (calcular_comisiones) y la liquidación dan lo mismo.
 -- 2 · COM-1 (D2, decisión del dueño del 26/11) con Com-B2 y Fr-B8: nadie se fija
 --     su propio porcentaje de comisión, tampoco un admin. guardar_comision_regla
 --     y desactivar_comision_regla rechazan una regla del propio admin (cargarla,
@@ -345,12 +355,86 @@ $n$    SELECT p.id, p.usuario_id, p.fecha, p.sucursal_id,
                 THEN public._actua_como_preventista_al(p.usuario_id, p.sucursal_id,
                                                        COALESCE(p.vendido_at, p.created_at))
            END AS es_preventista_al,
+           -- y el rol mismo, para saber si vendió como admin (decisión del 28/11).
+           CASE WHEN p.usuario_id IN (SELECT cambiaron.usuario_id FROM cambiaron)
+                THEN public._rol_al_momento(p.usuario_id, COALESCE(p.vendido_at, p.created_at))
+           END AS rol_al,
 $n$, 1, '_comision_lineas: el rol al vender en ped');
+  v_def := pg_temp.parche(v_def,
+$a$           _actua_como_preventista(u.usuario_id, u.sucursal_id) AS es_preventista
+    FROM (SELECT DISTINCT ped.usuario_id, ped.sucursal_id FROM ped) u
+$a$,
+$n$           _actua_como_preventista(u.usuario_id, u.sucursal_id) AS es_preventista,
+           (SELECT pf.rol FROM public.perfiles pf WHERE pf.id = u.usuario_id) AS rol_hoy
+    FROM (SELECT DISTINCT ped.usuario_id, ped.sucursal_id FROM ped) u
+$n$, 1, '_comision_lineas: el rol de hoy en vend');
   v_def := pg_temp.parche(v_def,
 $a$           CASE WHEN vend.es_preventista THEN pm.pct_preventista ELSE pm.pct_otros END AS pct_default
 $a$,
-$n$           CASE WHEN COALESCE(ped.es_preventista_al, vend.es_preventista) THEN pm.pct_preventista ELSE pm.pct_otros END AS pct_default
+$n$           CASE WHEN COALESCE(ped.es_preventista_al, vend.es_preventista) THEN pm.pct_preventista ELSE pm.pct_otros END AS pct_default,
+           COALESCE(adm.sin_general, false) AS sin_general
 $n$, 1, '_comision_lineas: pct_default');
+  v_def := pg_temp.parche(v_def,
+$a$  lin AS (
+$a$,
+$n$  -- Decisión del dueño del 28/11: un admin (al vender) sin la casilla
+  -- «comisiona» en su arreglo de Personal vigente el día de la venta no
+  -- comisiona por una regla general ni por el % del resto. Sin ficha, no. Una
+  -- vez por admin y día, sólo para los admin.
+  adm AS (
+    SELECT d.usuario_id, d.fecha,
+           NOT COALESCE((SELECT a.comisiona
+                           FROM public.empleados e
+                           JOIN public.empleado_arreglos a ON a.empleado_id = e.id
+                          WHERE e.usuario_id = d.usuario_id AND a.vigente_desde <= d.fecha
+                          ORDER BY a.vigente_desde DESC
+                          LIMIT 1), false) AS sin_general
+      FROM (SELECT DISTINCT ped.usuario_id, ped.fecha
+              FROM ped
+              JOIN vend ON vend.usuario_id = ped.usuario_id AND vend.sucursal_id = ped.sucursal_id
+             WHERE COALESCE(ped.rol_al, vend.rol_hoy) = 'admin') d
+  ),
+  lin AS (
+$n$, 1, '_comision_lineas: los admin');
+  v_def := pg_temp.parche(v_def,
+$a$    JOIN pct_mes pm ON pm.sucursal_id = ped.sucursal_id
+$a$,
+$n$    LEFT JOIN adm ON adm.usuario_id = ped.usuario_id AND adm.fecha = ped.fecha
+    JOIN pct_mes pm ON pm.sucursal_id = ped.sucursal_id
+$n$, 1, '_comision_lineas: el join a los admin');
+  v_def := pg_temp.parche(v_def,
+$a$           l.categoria_id, l.pct_default
+      FROM lin l
+$a$,
+$n$           l.categoria_id, l.pct_default, l.sin_general
+      FROM lin l
+$n$, 1, '_comision_lineas: sin_general en lin_nc');
+  v_def := pg_temp.parche(v_def,
+$a$           NULL::uuid, NULL::numeric
+      FROM nc
+$a$,
+$n$           NULL::uuid, NULL::numeric, NULL::boolean
+      FROM nc
+$n$, 1, '_comision_lineas: sin_general en las notas');
+  v_def := pg_temp.parche(v_def,
+$a$           w.producto_id, w.combo_id, w.origen_precio, w.categoria_id, w.pct_default
+      FROM w
+$a$,
+$n$           w.producto_id, w.combo_id, w.origen_precio, w.categoria_id, w.pct_default, w.sin_general
+      FROM w
+$n$, 1, '_comision_lineas: sin_general en it');
+  v_def := pg_temp.parche(v_def,
+$a$         COALESCE(rg.porcentaje, it.pct_default) AS pct,
+$a$,
+$n$         COALESCE(rg.porcentaje, CASE WHEN it.sin_general THEN 0 ELSE it.pct_default END) AS pct,
+$n$, 1, '_comision_lineas: el admin sin casilla, 0');
+  v_def := pg_temp.parche(v_def,
+$a$      WHERE (r.baja_desde IS NULL OR it.fecha < r.baja_desde)
+$a$,
+$n$      WHERE (r.baja_desde IS NULL OR it.fecha < r.baja_desde)
+        -- Decisión del 28/11: al admin sin la casilla sólo le aplica una regla con su nombre.
+        AND (r.preventista_id IS NOT NULL OR NOT it.sin_general)
+$n$, 1, '_comision_lineas: el admin sin casilla, sólo su regla');
   EXECUTE v_def;
 END
 $comision_lineas$;
@@ -1205,7 +1289,7 @@ DECLARE
   v text;
 BEGIN
   FOR r IN SELECT * FROM (VALUES
-    ('public._comision_lineas(bigint[])', 'cc9f2b9a95bb7e2261af1c31fa244d68'),
+    ('public._comision_lineas(bigint[])', '07c9dedfe0e2685df33dfc23046ea0e8'),
     ('public.guardar_comision_regla(bigint,bigint,uuid,text,numeric,date,date,bigint,uuid)', 'f7feabef61bac55296da4ba8624407b6'),
     ('public.desactivar_comision_regla(bigint)', '098efc23c0d9277f15d75e7cd731ad3c'),
     ('public.registrar_origen_precio_items(bigint,jsonb,uuid)', 'b3f3f55a1ba883f8db7efd7179ab76fd'),

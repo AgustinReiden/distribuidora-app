@@ -44,6 +44,12 @@
 -- 8 · REP-7 calcular_comisiones sin sucursales deja afuera una sucursal inactiva del admin.
 -- 9 · Com-B6 un preventista desactivado no ve sus metas (avance 42501, la policy 0 filas), un
 --     chofer tampoco; el preventista activo sí (regresión).
+-- 10 · Los admin sólo comisionan por una regla general si su arreglo de Personal dice «comisiona»
+--     (decisión del dueño del 28/11). Regla «Todos: 2 %» desde hoy; cada uno vende $ 100.000 hoy:
+--     admin sin ficha $ 0; admin con la casilla $ 2.000; admin con ficha sin la casilla $ 0, y con
+--     una regla con su nombre al 5 %, $ 5.000; el encargado (no es admin) $ 2.000.
+--     calcular_comisiones da lo mismo. Con el % del resto en 1 y sin la regla: el admin sin casilla
+--     $ 0 y el encargado $ 1.000.
 -- R1 · Un preventista no cobra una boleta con adelanto de sueldo (registrar_pagos_pedido sólo acepta
 --     formas dinerarias).
 -- R2 · auditoria_integridad: ningún critical/high nuevo.
@@ -104,6 +110,14 @@ DECLARE
   v_u      bigint;
   v_pa5    bigint;
   v_ncv    bigint;
+  v_ad3    uuid;
+  v_ad4    uuid;
+  v_ad5    uuid;
+  v_q3     bigint;
+  v_q4     bigint;
+  v_q5     bigint;
+  v_qe     bigint;
+  v_rg     bigint;
   v_m_a2   bigint;
   v_r1     bigint;
   v_r2     bigint;
@@ -656,6 +670,51 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN v_fallas := v_fallas || format('9 · error: %s', SQLERRM);
   END;
 
+  -- ================ 10 · el admin comisiona por una regla general sólo con la casilla ===
+  BEGIN
+    PERFORM pg_temp.claims(v_ua, v_s1);
+    v_ad3 := pg_temp.u('admin', v_s1);
+    v_ad4 := pg_temp.u('admin', v_s1);
+    v_ad5 := pg_temp.u('admin', v_s1);
+    PERFORM pg_temp.alta(jsonb_build_object('usuario_id', v_ad4));
+    PERFORM pg_temp.alta(jsonb_build_object('usuario_id', v_ad5, 'arreglo',
+              jsonb_build_object('vigente_desde', v_hoy - 40, 'sueldo', 100000, 'frecuencia', 'mensual', 'comisiona', false)));
+    v_rg := pg_temp.como(format('SELECT public.guardar_comision_regla(p_id => NULL, p_sucursal_id => %s, p_preventista_id => NULL, p_origen_precio => NULL, p_porcentaje => 2)', v_s1))::bigint;
+    v_q3 := pg_temp.pedido(v_ad3, v_c1, v_hoy, 100000);
+    v_q4 := pg_temp.pedido(v_ad4, v_c1, v_hoy, 100000);
+    v_q5 := pg_temp.pedido(v_ad5, v_c1, v_hoy, 100000);
+    v_qe := pg_temp.pedido(v_enc, v_c1, v_hoy, 100000);
+    v_fallas := v_fallas || pg_temp.chk(pg_temp.comision(ARRAY[v_q3]) = 0,
+                  format('10 admin sin ficha: la regla general le da %s y no 0', pg_temp.comision(ARRAY[v_q3])));
+    v_fallas := v_fallas || pg_temp.chk(pg_temp.comision(ARRAY[v_q4]) = 2000,
+                  format('10 admin con la casilla: la regla general le da %s y no 2.000', pg_temp.comision(ARRAY[v_q4])));
+    v_fallas := v_fallas || pg_temp.chk(pg_temp.comision(ARRAY[v_q5]) = 0,
+                  format('10 admin con ficha sin la casilla: la regla general le da %s y no 0', pg_temp.comision(ARRAY[v_q5])));
+    v_fallas := v_fallas || pg_temp.chk(pg_temp.comision(ARRAY[v_qe]) = 2000,
+                  format('10 el encargado (no es admin): la regla general le da %s y no 2.000', pg_temp.comision(ARRAY[v_qe])));
+    -- /comisiones da lo mismo.
+    v_j := pg_temp.como(format('SELECT public.calcular_comisiones(p_desde => %L::date, p_hasta => %L::date, p_sucursal_ids => ARRAY[%s]::bigint[])',
+                               v_hoy, v_hoy, v_s1))::jsonb;
+    v_fallas := v_fallas || pg_temp.chk(
+                  COALESCE((SELECT (x->>'comision')::numeric FROM jsonb_array_elements(v_j->'preventistas') x WHERE x->>'id' = v_ad3::text), 0) = 0
+                  AND (SELECT (x->>'comision')::numeric FROM jsonb_array_elements(v_j->'preventistas') x WHERE x->>'id' = v_ad4::text) = 2000,
+                  format('10 calcular_comisiones no da lo mismo: %s', v_j->'preventistas'));
+    -- Una regla con su nombre (cargada por otro admin) le aplica sin la casilla.
+    PERFORM pg_temp.como(pg_temp.regla(NULL, v_ad5, 5));
+    v_fallas := v_fallas || pg_temp.chk(pg_temp.comision(ARRAY[v_q5]) = 5000,
+                  format('10 admin sin la casilla con una regla con su nombre: %s y no 5.000', pg_temp.comision(ARRAY[v_q5])));
+    -- El % del resto en 1, sin la regla general: el admin sin casilla 0, el encargado 1.000.
+    PERFORM pg_temp.como(format('SELECT public.desactivar_comision_regla(p_id => %s)', v_rg));
+    DELETE FROM comision_reglas WHERE id = v_rg;
+    UPDATE comision_pct_vigencias SET pct_otros = 1 WHERE sucursal_id = v_s1;
+    v_fallas := v_fallas || pg_temp.chk(pg_temp.comision(ARRAY[v_q3]) = 0 AND pg_temp.comision(ARRAY[v_qe]) = 1000,
+                  format('10 el %% del resto: admin sin ficha %s (y no 0), encargado %s (y no 1.000)',
+                         pg_temp.comision(ARRAY[v_q3]), pg_temp.comision(ARRAY[v_qe])));
+    UPDATE comision_pct_vigencias SET pct_otros = 0 WHERE sucursal_id = v_s1;
+    DELETE FROM comision_reglas WHERE preventista_id = v_ad5;
+  EXCEPTION WHEN OTHERS THEN v_fallas := v_fallas || format('10 · error: %s', SQLERRM);
+  END;
+
   -- ========================= R1 · un preventista no cobra con adelanto ===
   BEGIN
     PERFORM pg_temp.claims(v_ua, v_s1);
@@ -683,7 +742,7 @@ BEGIN
   END;
 
   IF cardinality(v_fallas) = 0 THEN
-    RAISE EXCEPTION 'ENSAYO OK · t7 comisiones y metas: 1 a 9, con 1b, 1c, 2b, R1 y R2';
+    RAISE EXCEPTION 'ENSAYO OK · t7 comisiones y metas: 1 a 10, con 1b, 1c, 2b, R1 y R2';
   END IF;
   RAISE EXCEPTION 'ENSAYO FALLÓ · %', array_to_string(v_fallas, ' | ');
 END
