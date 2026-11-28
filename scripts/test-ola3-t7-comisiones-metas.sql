@@ -50,6 +50,8 @@
 --     una regla con su nombre al 5 %, $ 5.000; el encargado (no es admin) $ 2.000.
 --     calcular_comisiones da lo mismo. Con el % del resto en 1 y sin la regla: el admin sin casilla
 --     $ 0 y el encargado $ 1.000.
+--     10b · el mismo día vende como admin (sin casilla) y, después de pasar a preventista, como
+--     preventista: lo de preventista comisiona su 3 % ($ 3.000) junto o separado de lo de admin.
 -- 11 · Clientes nuevos (decisión del dueño del 28/11): el cliente es nuevo en la fecha de su primer
 --     pedido de más de $ 0 o de su primer pago a cuenta. Nora, el mes pasado, entrega $ 0 a K1 (sin
 --     pago), a K2 (que paga $ 5.000 a cuenta este mes) y a K3 (que este mes compra $ 20.000): el mes
@@ -128,6 +130,9 @@ DECLARE
   v_q5     bigint;
   v_qe     bigint;
   v_rg     bigint;
+  v_ad6    uuid;
+  v_qa     bigint;
+  v_qb     bigint;
   v_nora   uuid;
   v_k1     bigint;
   v_k2     bigint;
@@ -735,6 +740,16 @@ BEGIN
                          pg_temp.comision(ARRAY[v_q3]), pg_temp.comision(ARRAY[v_qe])));
     UPDATE comision_pct_vigencias SET pct_otros = 0 WHERE sucursal_id = v_s1;
     DELETE FROM comision_reglas WHERE preventista_id = v_ad5;
+    -- 10b · el mismo día, como admin y como preventista.
+    v_ad6 := pg_temp.u('admin', v_s1);
+    v_qa := pg_temp.pedido(v_ad6, v_c1, v_hoy, 100000);
+    UPDATE pedidos SET created_at = now() - interval '1 hour' WHERE id = v_qa;
+    PERFORM pg_temp.claims(v_ua, v_s1);
+    UPDATE perfiles SET rol = 'preventista' WHERE id = v_ad6;
+    v_qb := pg_temp.pedido(v_ad6, v_c1, v_hoy, 100000);
+    v_fallas := v_fallas || pg_temp.chk(pg_temp.comision(ARRAY[v_qb]) = 3000 AND pg_temp.comision(ARRAY[v_qa, v_qb]) = 3000,
+                  format('10b lo vendido como preventista el día que fue admin: solo %s, junto %s (y no 3.000)',
+                         pg_temp.comision(ARRAY[v_qb]), pg_temp.comision(ARRAY[v_qa, v_qb])));
   EXCEPTION WHEN OTHERS THEN v_fallas := v_fallas || format('10 · error: %s', SQLERRM);
   END;
 
@@ -801,14 +816,19 @@ BEGIN
     UPDATE politicas_comerciales SET comision_pct_simulacion = 2 WHERE sucursal_id = v_s1;
     INSERT INTO politicas_comerciales (sucursal_id, comision_pct_simulacion) VALUES (v_s2, 3)
     ON CONFLICT (sucursal_id) DO UPDATE SET comision_pct_simulacion = 3;
+    -- Lo que ya hubiera ese día en la base (otra semilla trae boletas en fechas fijas) se
+    -- descuenta: se compara contra el reporte de antes de cargar las dos boletas.
+    v_t1 := pg_temp.como(format('SELECT public.reporte_gerencial(p_sucursal_id => NULL, p_desde => %L::date, p_hasta => %L::date)::text',
+                                v_d12, v_d12));
     PERFORM pg_temp.pedido(v_v12, v_c1, v_d12, 100000);
     PERFORM pg_temp.pedido(v_pr2, v_cs2, v_d12, 100000, v_s2, v_ps2);
     v_j := pg_temp.como(format('SELECT public.reporte_gerencial(p_sucursal_id => NULL, p_desde => %L::date, p_hasta => %L::date)',
                                v_d12, v_d12))::jsonb;
-    v_fallas := v_fallas || pg_temp.chk((v_j#>>'{kpis,comision_simulacion,venta}')::numeric = 5000
-                                        AND (v_j#>>'{kpis,comision_simulacion,base}')::numeric = 5000
-                                        AND (v_j#>>'{kpis,comision_simulacion,por_sucursal}')::boolean,
-                  format('12 la Red simula %s y no 5.000 (2 %% + 3 %%)', v_j#>'{kpis,comision_simulacion}'));
+    v_m := (v_j#>>'{kpis,comision_simulacion,venta}')::numeric - (v_t1::jsonb#>>'{kpis,comision_simulacion,venta}')::numeric;
+    v_fallas := v_fallas || pg_temp.chk(v_m = 5000
+                  AND (v_j#>>'{kpis,comision_simulacion,base}')::numeric - (v_t1::jsonb#>>'{kpis,comision_simulacion,base}')::numeric = 5000
+                  AND (v_j#>>'{kpis,comision_simulacion,por_sucursal}')::boolean,
+                  format('12 la Red simula %s más y no 5.000 (2 %% + 3 %%): %s', v_m, v_j#>'{kpis,comision_simulacion}'));
     v_fallas := v_fallas || pg_temp.chk(
                   (SELECT (x->>'comision_simulada_venta')::numeric FROM jsonb_array_elements(v_j->'vendedores') x WHERE x->>'id' = v_v12::text) = 2000
                   AND (SELECT (x->>'comision_simulada_base')::numeric FROM jsonb_array_elements(v_j->'vendedores') x WHERE x->>'id' = v_v12::text) = 2000
@@ -817,7 +837,10 @@ BEGIN
                   format('12 por vendedor no da 2.000 y 3.000: %s', v_j->'vendedores'));
     v_j := pg_temp.como(format('SELECT public.reporte_gerencial(p_sucursal_id => %s, p_desde => %L::date, p_hasta => %L::date)',
                                v_s2, v_d12, v_d12))::jsonb;
-    v_fallas := v_fallas || pg_temp.chk((v_j#>>'{kpis,comision_simulacion,venta}')::numeric = 3000
+    -- Con la sucursal 2 elegida todo va a su 3 %, también lo que ya hubiera.
+    v_fallas := v_fallas || pg_temp.chk((v_j#>>'{kpis,comision_simulacion,venta}')::numeric
+                                          = round((v_j#>>'{kpis,venta}')::numeric * 3 / 100, 2)
+                                        AND (v_j#>>'{kpis,venta}')::numeric >= 100000
                                         AND NOT (v_j#>>'{kpis,comision_simulacion,por_sucursal}')::boolean
                                         AND (v_j#>>'{kpis,comision_pct_default}')::numeric = 3,
                   format('12 con la sucursal 2 elegida no simula 3.000 al 3 %%: %s', v_j->'kpis'));

@@ -80,7 +80,7 @@ BEGIN
      OR NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.pedidos'::regclass
                      AND attname = 'vendido_at' AND NOT attisdropped)
      OR (SELECT md5(prosrc) FROM pg_proc WHERE oid = 'public._comision_lineas(bigint[])'::regprocedure)
-        IS DISTINCT FROM '07c9dedfe0e2685df33dfc23046ea0e8' THEN
+        IS DISTINCT FROM '4563ea3111bbc6ee675bf77fdad882a9' THEN
     RAISE EXCEPTION 'mig NNN parte 2 · falta la parte 1 (o cambió): aplicarla antes';
   END IF;
   FOR r IN SELECT * FROM (VALUES

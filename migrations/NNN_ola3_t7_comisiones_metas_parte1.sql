@@ -352,7 +352,10 @@ $n$, 1, '_comision_lineas: los admin');
   v_def := pg_temp.parche(v_def,
 $a$    JOIN pct_mes pm ON pm.sucursal_id = ped.sucursal_id
 $a$,
-$n$    LEFT JOIN adm ON adm.usuario_id = ped.usuario_id AND adm.fecha = ped.fecha
+$n$    -- Sólo el pedido que se vendió como admin (el mismo día pudo vender también
+    -- con otro rol).
+    LEFT JOIN adm ON adm.usuario_id = ped.usuario_id AND adm.fecha = ped.fecha
+                 AND COALESCE(ped.rol_al, vend.rol_hoy) = 'admin'
     JOIN pct_mes pm ON pm.sucursal_id = ped.sucursal_id
 $n$, 1, '_comision_lineas: el join a los admin');
   v_def := pg_temp.parche(v_def,
@@ -782,7 +785,7 @@ DECLARE
   v text;
 BEGIN
   FOR r IN SELECT * FROM (VALUES
-    ('public._comision_lineas(bigint[])', '07c9dedfe0e2685df33dfc23046ea0e8'),
+    ('public._comision_lineas(bigint[])', '4563ea3111bbc6ee675bf77fdad882a9'),
     ('public.guardar_comision_regla(bigint,bigint,uuid,text,numeric,date,date,bigint,uuid)', 'f7feabef61bac55296da4ba8624407b6'),
     ('public.desactivar_comision_regla(bigint)', '098efc23c0d9277f15d75e7cd731ad3c'),
     ('public._liquidacion_json(public.empleados,date,date,numeric)', 'f172838f655762a269cae6e34a1c8056'),
