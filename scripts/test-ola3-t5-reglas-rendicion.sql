@@ -72,7 +72,19 @@
 --   IM · El crédito aplicado no cambia de caja: Q cobró $ 500 a cuenta hoy; AD imputa $ 300 a una
 --        boleta: el pedazo sigue siendo de Q (la caja de Q sigue en 500).
 --   AN · Un cobro de una rendición cerrada no se anula (el server, no sólo el botón): el de Q de
---        ayer, con la de Q de ayer confirmada, 42501.
+--        ayer, con la de Q de ayer confirmada, 42501; y el de anteayer, que no tiene control propio
+--        pero la caja de Q está cerrada hasta ayer, tampoco.
+--   SC · Anular una salvedad con la caja de ese día cerrada (decisión del dueño 28/11): J2 entregó y
+--        cobró ayer dos boletas ($ 10.000 y $ 5.000); las salvedades las bajaron a $ 8.000 y $ 4.000 y
+--        J2 rindió y cerró ayer. E no la anula (sólo un admin). AD sin elegir: se rechaza y pide
+--        elegir. AD con «cobrador»: $ 2.000 vuelven a J2 en su rendición de hoy y la boleta queda
+--        saldada. AD con «cliente»: la boleta vuelve a $ 5.000 y debe $ 1.000; J2 no tiene nada nuevo.
+--   DA · Un cobro de una rendición en disconformidad no se anula (está cerrada, decisión del dueño
+--        28/11): el de D, 42501.
+--   RS · Toda diferencia se resuelve (decisión del dueño 28/11): R rindió con $ 1.000 de menos y E la
+--        marcó en disconformidad. AD no la confirma sin resolverla (42501). Resolverla sin imputar a
+--        nadie y con la nota en blanco se rechaza; con «el chofer trae la plata el lunes», queda
+--        resuelta y dice quién la cerró (AD).
 --   AUD· FALT-*, REND-* y PAGO-* de auditoria_integridad() como estaban antes del ensayo.
 
 DO $ensayo$
@@ -93,6 +105,12 @@ DECLARE
   v_k2     uuid := gen_random_uuid();
   v_z      uuid := gen_random_uuid();
   v_jj     uuid := gen_random_uuid();
+  v_j2     uuid := gen_random_uuid();
+  v_rr     uuid := gen_random_uuid();
+  v_pa     bigint;
+  v_pb     bigint;
+  v_sa     bigint;
+  v_sb     bigint;
   v_prod   bigint;
   v_salv   bigint;
   v_num    numeric;
@@ -142,6 +160,7 @@ BEGIN
                  (v_n, 'transportista', 1, 'N'), (v_in, 'transportista', 1, 'IN'),
                  (v_k2, 'transportista', 1, 'K2'), (v_q, 'transportista', 1, 'Q'),
                  (v_z, 'transportista', 1, 'Z'), (v_ad2, 'admin', 1, 'AD2'), (v_jj, 'transportista', 1, 'J'),
+                 (v_j2, 'transportista', 1, 'J2'), (v_rr, 'transportista', 1, 'R'),
                  (v_x2, 'transportista', 2, 'X2'), (v_e, 'encargado', 1, 'E'),
                  (v_e2, 'encargado', 1, 'E2'), (v_ad, 'admin', 1, 'AD')) AS u(id, rol, suc, que);
   -- El sync con auth.users (el ban) pide una columna que la base local no tiene: se apaga para esto.
@@ -169,8 +188,8 @@ BEGIN
   -- p[5], p[6]: del cliente 2, de A (el FIFO y el masivo de E); p[7]: de H; p[8]: de M; p[9]: de K;
   -- p[10]: de L; p[11]: de A (la oficina de AD); p[12]: de B (la entrega masiva de E); p[13]: de B (el
   -- cobro que AD anula); p[14]: de K2; p[15]: de Z ($ 50.000); p[16]: de A, que cobra AD2 en la oficina;
-  -- p[17]: del cliente 2, de A (la imputación de IM).
-  FOR v_i IN 1..17 LOOP
+  -- p[17]: del cliente 2, de A (la imputación de IM); p[18]: de R ($ 1.000).
+  FOR v_i IN 1..18 LOOP
     INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por,
                          sucursal_id, transportista_id)
     VALUES (CASE WHEN v_i IN (5, 6, 17) THEN v_cli2 ELSE v_cli END, v_hoy, 'asignado',
@@ -178,7 +197,7 @@ BEGIN
                      WHEN 6 THEN 1000 WHEN 7 THEN 8000 WHEN 8 THEN 1000 WHEN 11 THEN 5000 WHEN 12 THEN 700 WHEN 13 THEN 100 WHEN 15 THEN 50000 WHEN 16 THEN 6000 ELSE 1000 END,
             0, 'pendiente', 'app', v_e, v_e, 1,
             CASE WHEN v_i IN (1, 2, 5, 6, 11, 16, 17) THEN v_a WHEN v_i IN (3, 12, 13) THEN v_b WHEN v_i = 4 THEN v_d
-                 WHEN v_i = 7 THEN v_h WHEN v_i = 8 THEN v_m WHEN v_i = 9 THEN v_k WHEN v_i = 14 THEN v_k2 WHEN v_i = 15 THEN v_z ELSE v_l END)
+                 WHEN v_i = 7 THEN v_h WHEN v_i = 8 THEN v_m WHEN v_i = 9 THEN v_k WHEN v_i = 14 THEN v_k2 WHEN v_i = 15 THEN v_z WHEN v_i = 18 THEN v_rr ELSE v_l END)
     RETURNING id INTO v_id;
     v_p := v_p || v_id;
   END LOOP;
@@ -258,6 +277,46 @@ BEGIN
        AND (e->>'violaciones')::bigint <> 0;
   $f$;
   v_aud0 := pg_temp.aud();
+
+  -- --------------------------------------------------- SC · el armado (ayer) ---
+  -- Antes de que nadie cierre: con la caja de ayer abierta entran las entregas, los cobros y las
+  -- salvedades de ayer.
+  BEGIN
+    INSERT INTO productos (nombre, precio, stock, costo_promedio, sucursal_id)
+    VALUES (v_tag || ' prod SC', 1000, 100, 600, 1) RETURNING id INTO v_prod;
+    PERFORM pg_temp.como(v_ad, 1);
+    EXECUTE 'RESET ROLE';
+    PERFORM set_config('app.omitir_minimo_pedido', '1', true);
+    v_j := public.crear_pedido_completo(v_cli, 10000, v_ad,
+             jsonb_build_array(jsonb_build_object('producto_id', v_prod, 'cantidad', 10, 'precio_unitario', 1000)), 'ensayo T5 SC a');
+    v_pa := (v_j->>'pedido_id')::bigint;
+    v_j := public.crear_pedido_completo(v_cli, 5000, v_ad,
+             jsonb_build_array(jsonb_build_object('producto_id', v_prod, 'cantidad', 5, 'precio_unitario', 1000)), 'ensayo T5 SC b');
+    v_pb := (v_j->>'pedido_id')::bigint;
+    PERFORM set_config('app.omitir_minimo_pedido', '', true);
+    PERFORM pg_temp.como(NULL, NULL);
+    UPDATE pedidos SET estado = 'entregado', transportista_id = v_j2, fecha_entrega = now() - interval '1 day'
+     WHERE id IN (v_pa, v_pb);
+    v_txt := pg_temp.r(v_ad, format('SELECT public.registrar_pagos_pedido(%s, %L::jsonb, public._tablero_hoy() - 1, NULL, NULL, NULL, %L::uuid)::text',
+               v_pa, jsonb_build_array(jsonb_build_object('monto', 10000, 'forma_pago', 'efectivo')), v_j2));
+    v_txt := v_txt || pg_temp.r(v_ad, format('SELECT public.registrar_pagos_pedido(%s, %L::jsonb, public._tablero_hoy() - 1, NULL, NULL, NULL, %L::uuid)::text',
+               v_pb, jsonb_build_array(jsonb_build_object('monto', 5000, 'forma_pago', 'efectivo')), v_j2));
+    v_h1 := pg_temp.r(v_ad, format('SELECT public.registrar_salvedad(%s, %s, 2, ''cliente_rechaza'', ''ensayo T5'', NULL, true, NULL)::text',
+               v_pa, (SELECT min(pi.id) FROM pedido_items pi WHERE pi.pedido_id = v_pa)));
+    v_sa := (NULLIF(substr(v_h1, 6), '')::jsonb->>'salvedad_id')::bigint;
+    v_h2 := pg_temp.r(v_ad, format('SELECT public.registrar_salvedad(%s, %s, 1, ''cliente_rechaza'', ''ensayo T5'', NULL, true, NULL)::text',
+               v_pb, (SELECT min(pi.id) FROM pedido_items pi WHERE pi.pedido_id = v_pb)));
+    v_sb := (NULLIF(substr(v_h2, 6), '')::jsonb->>'salvedad_id')::bigint;
+    IF v_sa IS NULL OR v_sb IS NULL
+       OR (SELECT sum(monto) FROM pagos WHERE pedido_id = v_pa) <> 8000
+       OR (SELECT sum(monto) FROM pagos WHERE pedido_id = v_pb) <> 4000 THEN
+      v_fallas := v_fallas || format('SC · el armado (%s / %s / %s)', left(v_txt, 120), left(v_h1, 120), left(v_h2, 120));
+    END IF;
+    v_txt := pg_temp.r(v_ad, format('SELECT public.confirmar_rendicion(public._tablero_hoy() - 1, %L::uuid, ''confirmada'', ''{}''::jsonb, ''T5'')::text', v_j2));
+    IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('SC · no se confirmó la de J2 de ayer: ' || v_txt); END IF;
+  EXCEPTION WHEN OTHERS THEN
+    v_fallas := v_fallas || ('SC · error en el armado: ' || SQLERRM);
+  END;
 
   -- ------------------------------------------------------------------- D6 ---
   v_txt := pg_temp.r(v_a, pg_temp.cobro(v_p[1], 10000, 'efectivo'));
@@ -554,6 +613,11 @@ BEGIN
   BEGIN
     INSERT INTO pagos (cliente_id, pedido_id, monto, forma_pago, fecha, usuario_id, sucursal_id, cobrado_por)
     VALUES (v_cli, NULL, 100, 'efectivo', v_hoy - 1, v_q, 1, v_q);
+    -- Uno de anteayer, un día sin control propio de Q (AN: lo traba la caja de Q cerrada hasta ayer).
+    INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id)
+    VALUES (v_tag || ' d', v_tag || ' d', 'Calle T5 4', 1) RETURNING id INTO v_id;
+    INSERT INTO pagos (cliente_id, pedido_id, monto, forma_pago, fecha, usuario_id, sucursal_id, cobrado_por)
+    VALUES (v_id, NULL, 70, 'efectivo', v_hoy - 2, v_q, 1, v_q);
     v_txt := pg_temp.r(v_ad, format('SELECT public.confirmar_rendicion(public._tablero_hoy() - 1, %L::uuid, ''confirmada'', ''{}''::jsonb, ''T5'')::text', v_q));
     IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('CQ · no se confirmó la de Q de ayer: ' || v_txt); END IF;
     INSERT INTO pagos (cliente_id, pedido_id, monto, forma_pago, fecha, usuario_id, sucursal_id, cobrado_por)
@@ -742,6 +806,65 @@ BEGIN
   -- ------------------------------------------------------------------- AN ---
   v_txt := pg_temp.r(v_ad, format('WITH b AS (DELETE FROM public.pagos WHERE cobrado_por = %L::uuid AND fecha = public._tablero_hoy() - 1 RETURNING 1) SELECT count(*)::text FROM b', v_q));
   IF v_txt !~ '^42501 ' THEN v_fallas := v_fallas || ('AN · se anuló un cobro de una rendición confirmada: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_ad, format('WITH b AS (DELETE FROM public.pagos WHERE cobrado_por = %L::uuid AND fecha = public._tablero_hoy() - 2 RETURNING 1) SELECT count(*)::text FROM b', v_q));
+  IF v_txt !~ '^42501 .*cerrada hasta' THEN v_fallas := v_fallas || ('AN · se anuló un cobro de un día con la caja de quien cobró cerrada: ' || v_txt); END IF;
+
+  -- ------------------------------------------------------------------- SC ---
+  v_txt := pg_temp.r(v_e, format('SELECT public.anular_salvedad(%s, ''ensayo T5'', ''cobrador'')::text', v_sa));
+  IF v_txt LIKE 'PASA%' AND COALESCE((NULLIF(substr(v_txt, 6), '')::jsonb->>'success')::boolean, false) THEN
+    v_fallas := v_fallas || ('SC · un encargado anuló la salvedad: ' || v_txt);
+  END IF;
+  v_txt := pg_temp.r(v_ad, format('SELECT public.anular_salvedad(%s, ''ensayo T5'')::text', v_sa));
+  v_j := NULLIF(substr(v_txt, 6), '')::jsonb;
+  IF v_txt NOT LIKE 'PASA%' OR COALESCE((v_j->>'success')::boolean, true) OR v_j->>'codigo' IS DISTINCT FROM 'caja_cerrada'
+     OR NOT COALESCE((v_j->>'puede_elegir')::boolean, false) THEN
+    v_fallas := v_fallas || ('SC · sin elegir no pidió elegir: ' || v_txt);
+  END IF;
+  v_num := pg_temp.caja(v_ad, v_hoy);
+  v_txt := pg_temp.r(v_ad, format('SELECT public.anular_salvedad(%s, ''ensayo T5'', ''cobrador'')::text', v_sa));
+  IF v_txt NOT LIKE 'PASA%' OR NOT COALESCE((NULLIF(substr(v_txt, 6), '')::jsonb->>'success')::boolean, false)
+     OR NOT EXISTS (SELECT 1 FROM pagos WHERE pedido_id = v_pa AND monto = 2000 AND cobrado_por = v_j2 AND fecha = v_hoy)
+     OR (SELECT total - monto_pagado FROM pedidos WHERE id = v_pa) <> 0
+     OR pg_temp.caja(v_j2, v_hoy) <> 2000 OR pg_temp.caja(v_j2, v_hoy - 1) <> 12000
+     OR pg_temp.caja(v_ad, v_hoy) <> v_num THEN
+    v_fallas := v_fallas || format('SC · «cobrador»: %s (J2 hoy %s, ayer %s; debe %s; AD %s, antes %s)', left(v_txt, 200),
+                                   pg_temp.caja(v_j2, v_hoy), pg_temp.caja(v_j2, v_hoy - 1),
+                                   (SELECT total - monto_pagado FROM pedidos WHERE id = v_pa), pg_temp.caja(v_ad, v_hoy), v_num);
+  END IF;
+  v_txt := pg_temp.r(v_ad, format('SELECT public.anular_salvedad(%s, ''ensayo T5'', ''cliente'')::text', v_sb));
+  IF v_txt NOT LIKE 'PASA%' OR NOT COALESCE((NULLIF(substr(v_txt, 6), '')::jsonb->>'success')::boolean, false)
+     OR (SELECT total FROM pedidos WHERE id = v_pb) <> 5000
+     OR (SELECT total - monto_pagado FROM pedidos WHERE id = v_pb) <> 1000
+     OR (SELECT count(*) FROM pagos WHERE pedido_id = v_pb) <> 1
+     OR pg_temp.caja(v_j2, v_hoy) <> 2000 THEN
+    v_fallas := v_fallas || format('SC · «cliente»: %s (total %s, debe %s, cobros %s, J2 hoy %s)', left(v_txt, 200),
+                                   (SELECT total FROM pedidos WHERE id = v_pb), (SELECT total - monto_pagado FROM pedidos WHERE id = v_pb),
+                                   (SELECT count(*) FROM pagos WHERE pedido_id = v_pb), pg_temp.caja(v_j2, v_hoy));
+  END IF;
+
+  -- ------------------------------------------------------------------- DA ---
+  v_txt := pg_temp.r(v_ad, format('WITH b AS (DELETE FROM public.pagos WHERE pedido_id = %s RETURNING 1) SELECT count(*)::text FROM b', v_p[4]));
+  IF v_txt !~ '^42501 .*cerrada' THEN v_fallas := v_fallas || ('DA · se anuló un cobro de una disconformidad: ' || v_txt); END IF;
+
+  -- ------------------------------------------------------------------- RS ---
+  v_txt := pg_temp.r(v_rr, pg_temp.cobro(v_p[18], 1000, 'efectivo'));
+  IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('RS · R no cobró: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_e, format('SELECT public.confirmar_rendicion(public._tablero_hoy(), %L::uuid, ''disconformidad'', ''{}''::jsonb, ''rindió 1000 de menos'')::text', v_rr));
+  IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('RS · disconformidad de R: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_ad, pg_temp.confirmar(v_rr, 'confirmada', '{}'));
+  IF v_txt !~ '^42501 .*se cierra resolviéndola' THEN v_fallas := v_fallas || ('RS · se confirmó una disconformidad sin resolverla: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_ad, format('SELECT public.resolver_rendicion(public._tablero_hoy(), %L::uuid, ''   '', %L::jsonb)::text', v_rr,
+             jsonb_build_object('lineas', '[]'::jsonb, 'vistos', '[]'::jsonb, 'pagos_personal_visto', 0)));
+  IF v_txt LIKE 'PASA%' THEN v_fallas := v_fallas || ('RS · se resolvió sin imputar y sin nota: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_ad, format('SELECT public.resolver_rendicion(public._tablero_hoy(), %L::uuid, ''el chofer trae la plata el lunes'', %L::jsonb)::text', v_rr,
+             jsonb_build_object('lineas', '[]'::jsonb, 'vistos', '[]'::jsonb, 'pagos_personal_visto', 0)));
+  IF v_txt NOT LIKE 'PASA%'
+     OR NOT EXISTS (SELECT 1 FROM rendiciones_control WHERE transportista_id = v_rr AND fecha = v_hoy AND estado = 'resuelta'
+                     AND resuelta_por = v_ad AND observaciones LIKE '%el chofer trae la plata el lunes%') THEN
+    v_fallas := v_fallas || ('RS · con la nota no quedó resuelta, con quién la cerró: ' || v_txt);
+  END IF;
+  v_txt := pg_temp.r(v_ad, format('SELECT resuelta_por_nombre FROM public.obtener_resumen_rendiciones(public._tablero_hoy(), public._tablero_hoy(), %L::uuid)', v_rr));
+  IF v_txt IS DISTINCT FROM 'PASA ' || v_tag || ' AD' THEN v_fallas := v_fallas || ('RS · el resumen no dice quién la cerró: ' || v_txt); END IF;
 
   v_txt := pg_temp.aud();
   IF v_txt IS DISTINCT FROM v_aud0 THEN
@@ -752,7 +875,7 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = 'ENSAYO FALLÓ · ' || array_to_string(v_fallas, ' | ');
   END IF;
   RAISE EXCEPTION USING ERRCODE = 'ZZ0OK',
-    MESSAGE = format('ENSAYO OK · D6 B1 D8 B2 P2 B6 B3 B7 M1 GC S2 DS G7 G9 CQ D7 CL RL EC AA SV IM AN AUD (hoy %s)', v_hoy);
+    MESSAGE = format('ENSAYO OK · D6 B1 D8 B2 P2 B6 B3 B7 M1 GC S2 DS G7 G9 CQ D7 CL RL EC AA SV IM AN SC DA RS AUD (hoy %s)', v_hoy);
  END;
 END
 $ensayo$;

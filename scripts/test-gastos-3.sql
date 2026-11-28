@@ -740,6 +740,10 @@ BEGIN
     PERFORM pg_temp.como(v_adm, v_a, format(
               'SELECT public.deshacer_resolucion_rendicion(p_fecha => %L::date, p_transportista_id => %L::uuid, p_motivo => %L)',
               v_d, v_t, 'ensayo gastos 3'));
+    -- T5 (decisión del dueño 28/11): una disconformidad no pasa a confirmada desde el cierre; se
+    -- desmarca y se confirma de nuevo.
+    PERFORM pg_temp.como(v_adm, v_a, format(
+              'SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid)', v_d, v_t));
     PERFORM pg_temp.como(v_adm, v_a, pg_temp.cr(v_d, v_t, 'confirmada',
               jsonb_build_object('vistos', pg_temp.vistos(v_adm, v_a, v_d, v_t))));
     UPDATE rendiciones_control SET controlada_at = now() - interval '2 hours'

@@ -38,7 +38,7 @@ import { MOTIVOS_SALVEDAD_LABELS, ESTADOS_RESOLUCION_LABELS } from '../../lib/sc
 import ModalResolverSalvedad from '../modals/ModalResolverSalvedad'
 import ModalAnularSalvedad from '../modals/ModalAnularSalvedad'
 import ModalCerrarSalvedadesEnLote from '../modals/ModalCerrarSalvedadesEnLote'
-import type { SalvedadItemDBExtended, MotivoSalvedad, EstadoResolucionSalvedad } from '../../types'
+import type { SalvedadItemDBExtended, MotivoSalvedad, EstadoResolucionSalvedad, DestinoCobroSalvedad } from '../../types'
 import type { CargoRotura } from '../../types/personal'
 
 interface SalvedadCardProps {
@@ -394,9 +394,9 @@ export default function VistaSalvedades(): React.ReactElement {
 
   // Si la RPC rechaza --regalo de promo, merma no encontrada-- el error sube
   // al modal, que lo muestra y no se cierra.
-  const handleAnular = async (salvedadId: string, notas: string) => {
+  const handleAnular = async (salvedadId: string, notas: string, destinoCobro?: DestinoCobroSalvedad) => {
     // COB-A: el modal necesita la respuesta para avisar lo que no se pudo reponer del cobro.
-    return await anularMutation.mutateAsync({ salvedadId, notas })
+    return await anularMutation.mutateAsync({ salvedadId, notas, ...(destinoCobro ? { destinoCobro } : {}) })
   }
 
   return (
@@ -590,7 +590,7 @@ export default function VistaSalvedades(): React.ReactElement {
       {salvedadAnular && (
         <ModalAnularSalvedad
           salvedad={salvedadAnular}
-          onAnular={(notas) => handleAnular(salvedadAnular.id, notas)}
+          onAnular={(notas, destino) => handleAnular(salvedadAnular.id, notas, destino)}
           onClose={() => setSalvedadAnular(null)}
         />
       )}

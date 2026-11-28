@@ -28,7 +28,7 @@ import { z } from 'zod'
 import { Button } from '../ui/Button'
 import { MOTIVOS_SALVEDAD_LABELS } from '../../lib/schemas'
 import { formatPrecio } from '../../utils/formatters'
-import type { SalvedadItemDBExtended } from '../../types'
+import type { DestinoCobroSalvedad, SalvedadItemDBExtended } from '../../types'
 
 /** Las notas son obligatorias: mueve stock y plata, tiene que quedar el por que. */
 // eslint-disable-next-line react-refresh/only-export-components
@@ -48,7 +48,7 @@ export interface ModalAnularSalvedadProps {
    * Anula. Si el server avisa que parte del cobro recortado no se pudo reponer
    * (`cobroSinReponer`, COB-A #1595), el modal lo muestra y no se cierra solo.
    */
-  onAnular: (notas: string) => Promise<{ cobroSinReponer?: number } | void>;
+  onAnular: (notas: string, destinoCobro?: DestinoCobroSalvedad) => Promise<{ cobroSinReponer?: number } | void>;
   onClose: () => void;
 }
 
@@ -62,6 +62,10 @@ export default function ModalAnularSalvedad({
   const [error, setError] = useState<string>('')
   // COB-A: la salvedad ya se anuló, pero parte del cobro que había recortado no volvió a la boleta.
   const [cobroSinReponer, setCobroSinReponer] = useState<number>(0)
+  // T5 (decisión del dueño 28/11): la caja de ese día está cerrada; el admin elige a dónde va la
+  // diferencia que recortó la salvedad. Se pide cuando el server lo avisa.
+  const [pideDestino, setPideDestino] = useState<boolean>(false)
+  const [destino, setDestino] = useState<DestinoCobroSalvedad | null>(null)
 
   // El faltante sobre un regalo no movio stock, asi que no dejo merma (#847).
   const dejoMerma = (MOTIVOS_CON_MERMA as readonly string[]).includes(salvedad.motivo)
@@ -77,9 +81,14 @@ export default function ModalAnularSalvedad({
       return
     }
 
+    if (pideDestino && !destino) {
+      setError('Elegí a dónde va la diferencia: a la caja de quien cobró o como deuda del cliente')
+      return
+    }
+
     setGuardando(true)
     try {
-      const resultado = await onAnular(parsed.data.notas)
+      const resultado = await onAnular(parsed.data.notas, pideDestino && destino ? destino : undefined)
       const sinReponer = resultado?.cobroSinReponer ?? 0
       if (sinReponer > 0) {
         // Ya está anulada: no se cierra hasta que se vea el aviso, y no se vuelve a anular.
@@ -88,6 +97,7 @@ export default function ModalAnularSalvedad({
       }
       onClose()
     } catch (err) {
+      if (err instanceof Error && (err as { pideDestino?: boolean }).pideDestino) setPideDestino(true)
       setError(err instanceof Error ? err.message : 'No se pudo anular la salvedad')
     } finally {
       setGuardando(false)
@@ -187,6 +197,22 @@ export default function ModalAnularSalvedad({
               required
             />
           </div>
+
+          {pideDestino && (
+            <fieldset className="p-3 border border-amber-300 dark:border-amber-700 rounded-lg space-y-2 text-sm">
+              <legend className="px-1 font-medium text-gray-800 dark:text-white">
+                La caja de ese día está cerrada: ¿a dónde va la diferencia?
+              </legend>
+              <label className="flex items-start gap-2">
+                <input type="radio" name="destino-cobro" checked={destino === 'cobrador'} onChange={() => setDestino('cobrador')} />
+                <span>A la caja de quien cobró: vuelve como un cobro de hoy en su rendición de hoy, y la tiene que entregar.</span>
+              </label>
+              <label className="flex items-start gap-2">
+                <input type="radio" name="destino-cobro" checked={destino === 'cliente'} onChange={() => setDestino('cliente')} />
+                <span>Al cliente: no se repone el cobro y la boleta queda debiendo la diferencia.</span>
+              </label>
+            </fieldset>
+          )}
 
           {error && (
             <div className="p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg">

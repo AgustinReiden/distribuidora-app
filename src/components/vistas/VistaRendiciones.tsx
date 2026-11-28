@@ -41,7 +41,7 @@ import { useAuthData } from '../../contexts/AuthDataContext'
 import { useSucursal } from '../../contexts/SucursalContext'
 import { FORMAS_PAGO, formaPagoLabel } from '../../constants/formasPago'
 import type { ResumenRendicionDiaria, PerfilDB, EstadoRendicion, CambiosGastosRendicion, ClienteDB, ResolucionRendicion } from '../../types'
-import { cobrosVistosDe, efectivoAEntregar } from '../../utils/rendicionGastos'
+import { cobrosVistosDe, efectivoAEntregar, quienCerro } from '../../utils/rendicionGastos'
 import { gastosDeResolucion, textoFaltante } from '../../utils/faltantesRendicion'
 import { lazyWithReload } from '../../utils/lazyWithReload'
 import { faltantesParaMostrar, pendienteDelFaltante, puedeCorregirCobro, quienesCobranDe } from '../../utils/quienCobro'
@@ -566,6 +566,12 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
                   )}
                 </div>
               </>
+            )}
+            {/* T5 (decisión del dueño 28/11): toda rendición cerrada dice quién la cerró. */}
+            {quienCerro(resumen) && (
+              <span className="text-xs px-2 py-0.5 rounded-full bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200">
+                Cerró: {quienCerro(resumen)}
+              </span>
             )}
             {resumen.estado === 'pendiente' && (
               <>

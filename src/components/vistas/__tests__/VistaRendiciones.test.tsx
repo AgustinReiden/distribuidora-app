@@ -413,6 +413,19 @@ describe('VistaRendiciones — filtros', () => {
   })
 })
 
+// T5 (decisión del dueño 28/11): toda rendición cerrada dice quién la cerró; una pendiente, no.
+describe('VistaRendiciones — quién la cerró', () => {
+  it('la confirmada, la disconforme y la resuelta llevan «Cerró: …»; la pendiente no', async () => {
+    await renderVista()
+    await screen.findAllByText('Pedro Chofer', { selector: 'span' })
+
+    expect(within(tarjeta('Pedro Chofer', '2026-10-04')).getByText('Cerró: Ana Admin')).toBeInTheDocument()
+    expect(within(tarjeta('Tito Transportista', '2026-10-03')).getByText('Cerró: Ana Admin')).toBeInTheDocument()
+    expect(within(tarjeta('Pedro Chofer', '2026-10-02')).getByText('Cerró: Ana Admin')).toBeInTheDocument()
+    expect(within(tarjeta('Tito Transportista', '2026-10-05')).queryByText(/^Cerró:/)).toBeNull()
+  })
+})
+
 describe('VistaRendiciones — acciones por estado', () => {
   it('pendiente: "Cerrar rendición"; confirmada: "Editar cierre"; disconformidad: "Resolver"; resuelta: ninguno (#1547)', async () => {
     await renderVista()

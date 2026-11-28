@@ -138,6 +138,21 @@ export function cobrosVistosDe(r: {
   }
 }
 
+/**
+ * T5 (decisión del dueño 28/11): quién cerró una rendición, para la etiqueta «Cerró: …». La resuelta,
+ * quien la resolvió; la confirmada y la que está en disconformidad (también cerrada), quien la
+ * controló. Sin el dato, «sin dato» (no se inventa). Una pendiente no tiene: null.
+ */
+export function quienCerro(r: {
+  estado: string
+  controlada_por_nombre: string | null
+  resuelta_por_nombre: string | null
+}): string | null {
+  if (r.estado === 'resuelta') return r.resuelta_por_nombre || 'sin dato'
+  if (r.estado === 'confirmada' || r.estado === 'disconformidad') return r.controlada_por_nombre || 'sin dato'
+  return null
+}
+
 /** El nombre del transportista de una rendición; "otro usuario" si ya no está en la lista. */
 export function nombreDeTransportista(
   id: string | null,

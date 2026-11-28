@@ -110,3 +110,32 @@ describe('ModalAnularSalvedad — el cobro que se repone (COB-A, mig 497)', () =
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
   })
 })
+
+// T5 (decisión del dueño 28/11): con la boleta entregada en un día con la caja cerrada, el admin elige a
+// dónde va la diferencia que recortó la salvedad, y el modal lo pide cuando el server lo avisa.
+describe('ModalAnularSalvedad — la caja de ese día está cerrada', () => {
+  it('pide elegir y vuelve a anular con lo elegido', async () => {
+    const pideDestino = Object.assign(new Error('La caja de ese día está cerrada.'), { pideDestino: true })
+    const onAnular = vi.fn()
+      .mockRejectedValueOnce(pideDestino)
+      .mockResolvedValueOnce({ cobroSinReponer: 0 })
+    const onClose = vi.fn()
+    render(<ModalAnularSalvedad salvedad={salvedad({ motivo: 'cliente_rechaza' })} onAnular={onAnular} onClose={onClose} />)
+    fireEvent.change(screen.getByPlaceholderText(/se cargó por error/i), { target: { value: 'cargada de más' } })
+    fireEvent.click(screen.getByRole('button', { name: /^anular salvedad$/i }))
+    await waitFor(() => expect(onAnular).toHaveBeenCalledTimes(1))
+    expect(onAnular).toHaveBeenNthCalledWith(1, 'cargada de más', undefined)
+
+    expect(await screen.findByText(/¿a dónde va la diferencia\?/)).toBeInTheDocument()
+    // Sin elegir no vuelve a llamar.
+    fireEvent.click(screen.getByRole('button', { name: /^anular salvedad$/i }))
+    expect(await screen.findByText(/Elegí a dónde va la diferencia/)).toBeInTheDocument()
+    expect(onAnular).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('radio', { name: /a la caja de quien cobró/i }))
+    fireEvent.click(screen.getByRole('button', { name: /^anular salvedad$/i }))
+    await waitFor(() => expect(onAnular).toHaveBeenCalledTimes(2))
+    expect(onAnular).toHaveBeenNthCalledWith(2, 'cargada de más', 'cobrador')
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+  })
+})

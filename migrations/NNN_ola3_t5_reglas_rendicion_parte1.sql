@@ -18,11 +18,17 @@
 --      trg_pagos_zzz_guard_fecha_cerrada para correr después de trg_pagos_zz_cobrado_por, que es
 --      el que fija de quién es el cobro. Con el mismo criterio (#1329, son espejo del guard):
 --      cambiarle la forma a un cobro (actualizar_forma_pago_pago), anularlo
---      (pagos_guard_anulacion_caja_cerrada) y pasárselo a otro (corregir_cobro_rendicion, T4: no a
+--      (pagos_guard_anulacion_caja_cerrada; tampoco el de una rendición en disconformidad, que está
+--      cerrada: decisión del dueño 28/11) y pasárselo a otro (corregir_cobro_rendicion, T4: no a
 --      quien tiene la caja cerrada hasta su fecha).
 --      Anular una salvedad repone el cobro recortado en la caja de quien lo cobró (decisión del
 --      dueño 28/11): si el día de esa caja está cerrado, va a su rendición de hoy; la caja que mira
---      es la de ese cobrador, no la de la sucursal.
+--      es la de ese cobrador, no la de la sucursal. Y si la boleta se entregó en un día con la caja
+--      cerrada (#1327, antes se rechazaba siempre), el admin la puede anular igual eligiendo a dónde
+--      va la diferencia que recortó la salvedad (anular_salvedad recibe p_destino_cobro):
+--      'cobrador' (vuelve como un cobro nuevo de hoy, en la rendición de hoy de quien cobró, que la
+--      tiene que entregar) o 'cliente' (no se repone: la boleta vuelve a su total y el cliente la
+--      debe). Sin elegir, se rechaza con el motivo. La rendición cerrada (su foto) no cambia.
 --      Lo que sigue mirando la caja de la sucursal entera (más estricto, no se tocó): imputar un
 --      crédito (el crédito aplicado no cambia de caja: el pedazo hereda la de su padre, T4), el
 --      cambio de comprobante, la cancelación de un vale blanco y el pedido entregado en un día
@@ -56,8 +62,8 @@
 --
 -- Revertir (después de la parte 2): cada función a su cuerpo de la 559 (está en el ledger),
 -- recrear marcar_rendicion_controlada (mig 547/1547) y las firmas viejas
--- (ultima_fecha_caja_cerrada(bigint), rendicion_dia_cerrada(date,bigint)) y el trigger con su
--- nombre de antes.
+-- (ultima_fecha_caja_cerrada(bigint), rendicion_dia_cerrada(date,bigint), anular_salvedad(bigint,text))
+-- y el trigger con su nombre de antes.
 -- =========================================================================
 
 BEGIN;
@@ -113,7 +119,8 @@ BEGIN
 
   FOR r IN SELECT * FROM (VALUES
     ('public.ultima_fecha_caja_cerrada(bigint,uuid)'),
-    ('public.rendicion_dia_cerrada(date,bigint,uuid)')
+    ('public.rendicion_dia_cerrada(date,bigint,uuid)'),
+    ('public.anular_salvedad(bigint,text,text)')
   ) AS t(f) LOOP
     IF to_regprocedure(r.f) IS NOT NULL THEN
       RAISE EXCEPTION 'mig NNN · % ya existe', r.f;
@@ -387,12 +394,72 @@ BEGIN
     '  v_limite := public.ultima_fecha_caja_cerrada(OLD.sucursal_id);',
     '  -- D6 (T5): la caja de quien cobró, como guard_pago_fecha_cerrada (sin dueño, la de la sucursal).
   v_limite := public.ultima_fecha_caja_cerrada(OLD.sucursal_id, OLD.cobrado_por);', 1);
+  -- T5 (decisión del dueño 28/11): una rendición en disconformidad está cerrada: su cobro no se
+  -- anula, como el de una confirmada (la diferencia la imputa el admin al resolverla).
+  v_def := pg_temp.t5_parche(v_def,
+    '  END IF;
+
+  RETURN OLD;
+END;',
+    '  END IF;
+
+  -- T5 (decisión del dueño 28/11): tampoco el de una rendición en disconformidad (está cerrada).
+  IF OLD.cobrado_por IS NOT NULL
+     AND public.control_rendicion_cerrado(OLD.cobrado_por, OLD.sucursal_id, OLD.fecha) THEN
+    RAISE EXCEPTION ''La rendición del % de quien cobró está cerrada (confirmada o en disconformidad): no se puede anular un pago de ese día. Reabrí la rendición para hacer cambios.'',
+      to_char(OLD.fecha, ''DD/MM/YYYY'') USING ERRCODE = ''42501'';
+  END IF;
+
+  RETURN OLD;
+END;', 1);
   EXECUTE v_def;
 
   -- D6 (decisión del dueño 28/11): anular una salvedad repone el cobro recortado en la caja de quien
   -- lo cobró (ya lo hacía la T4); la caja cerrada que mira es la de ese cobrador, no la de la sucursal.
   -- Si su día está cerrado, el cobro vuelve con la fecha de hoy, en su rendición de hoy.
   v_def := pg_get_functiondef('public.anular_salvedad(bigint,text)'::regprocedure);
+  -- La firma suma p_destino_cobro (con default: un PWA de antes la llama igual). Se saca la vieja.
+  v_def := pg_temp.t5_parche(v_def,
+    'CREATE OR REPLACE FUNCTION public.anular_salvedad(p_salvedad_id bigint, p_notas text DEFAULT NULL::text)',
+    'CREATE FUNCTION public.anular_salvedad(p_salvedad_id bigint, p_notas text DEFAULT NULL::text,
+                                         p_destino_cobro text DEFAULT NULL::text)', 1);
+  -- #1327 con la decisión del dueño del 28/11: el admin elige, o se rechaza como antes.
+  v_def := pg_temp.t5_parche(v_def,
+    '  v_caja_cerrada := public._pedido_en_caja_cerrada(v_salvedad.pedido_id, v_sucursal);
+  IF v_caja_cerrada IS NOT NULL THEN
+    RETURN jsonb_build_object(''success'', false, ''error'', v_caja_cerrada, ''codigo'', ''caja_cerrada'');
+  END IF;',
+    '  -- T5 (decisión del dueño 28/11): con la caja de ese día cerrada, el admin (sólo él anula) la
+  --     anula igual eligiendo a dónde va la diferencia que recortó: ''cobrador'' (vuelve como un
+  --     cobro nuevo de hoy en la rendición de hoy de quien cobró) o ''cliente'' (no se repone y la
+  --     boleta queda debiendo). Sin elegir, se rechaza con el motivo, como antes. La foto no cambia.
+  IF p_destino_cobro IS NOT NULL AND p_destino_cobro NOT IN (''cobrador'', ''cliente'') THEN
+    RETURN jsonb_build_object(''success'', false, ''codigo'', ''destino_invalido'',
+      ''error'', ''A dónde va la diferencia: «cobrador» (a la caja de quien cobró) o «cliente» (queda como deuda)'');
+  END IF;
+  v_caja_cerrada := public._pedido_en_caja_cerrada(v_salvedad.pedido_id, v_sucursal);
+  IF v_caja_cerrada IS NOT NULL AND p_destino_cobro IS NULL THEN
+    RETURN jsonb_build_object(''success'', false, ''error'', v_caja_cerrada
+             || '' Como admin la podés anular igual: elegí si la diferencia que recortó vuelve a la caja de quien cobró (hoy) o queda como deuda del cliente.'',
+           ''codigo'', ''caja_cerrada'', ''puede_elegir'', true);
+  END IF;', 1);
+  v_def := pg_temp.t5_parche(v_def,
+    '      ELSE
+        v_accion := ''nada'';
+      END IF;
+',
+    '      ELSE
+        v_accion := ''nada'';
+      END IF;
+      -- T5: el admin eligió que la diferencia quede como deuda del cliente: no se repone.
+      IF v_caja_cerrada IS NOT NULL AND p_destino_cobro = ''cliente'' THEN
+        v_accion := ''nada'';
+      END IF;
+', 1);
+  v_def := pg_temp.t5_parche(v_def,
+    '                            ''cobro_sin_reponer'', v_sin_reponer);',
+    '                            ''cobro_sin_reponer'', v_sin_reponer,
+                            ''destino_cobro'', CASE WHEN v_caja_cerrada IS NOT NULL THEN p_destino_cobro END);', 1);
   v_def := pg_temp.t5_parche(v_def,
     '  v_limite_caja   DATE;',
     '  v_limite_caja   DATE;
@@ -413,7 +480,10 @@ BEGIN
       -- D6 (T5): la caja del que cobró el recortado (la misma que lleva el repuesto, abajo).
       v_limite_caja := public.ultima_fecha_caja_cerrada(v_sucursal,
                          COALESCE((r_rec.e->>''cobrado_por'')::uuid, v_tr_boleta, (r_rec.e->>''usuario_id'')::uuid));', 1);
+  DROP FUNCTION public.anular_salvedad(bigint, text);
   EXECUTE v_def;
+  REVOKE ALL ON FUNCTION public.anular_salvedad(bigint, text, text) FROM PUBLIC, anon;
+  GRANT EXECUTE ON FUNCTION public.anular_salvedad(bigint, text, text) TO authenticated, service_role;
 
   -- D8: el espejo de control_rendicion_cerrado (la carrera con un control que se cierra).
   v_def := pg_get_functiondef('public.anular_control_por_cambio_fecha_entrega()'::regprocedure);
@@ -615,7 +685,8 @@ BEGIN
     RAISE EXCEPTION 'mig NNN · marcar_rendicion_controlada sigue';
   END IF;
   IF to_regprocedure('public.ultima_fecha_caja_cerrada(bigint)') IS NOT NULL
-     OR to_regprocedure('public.rendicion_dia_cerrada(date,bigint)') IS NOT NULL THEN
+     OR to_regprocedure('public.rendicion_dia_cerrada(date,bigint)') IS NOT NULL
+     OR to_regprocedure('public.anular_salvedad(bigint,text)') IS NOT NULL THEN
     RAISE EXCEPTION 'mig NNN · quedó una firma vieja (PGRST203)';
   END IF;
 
@@ -635,7 +706,7 @@ BEGIN
               'public.actualizar_forma_pago_pago(bigint,text)'::regprocedure,
               'public.pagos_guard_anulacion_caja_cerrada()'::regprocedure,
               'public.corregir_cobro_rendicion(bigint,text,uuid,text)'::regprocedure,
-              'public.anular_salvedad(bigint,text)'::regprocedure,
+              'public.anular_salvedad(bigint,text,text)'::regprocedure,
               'public.consultar_control_rendicion(uuid,date)'::regprocedure,
               'public.jornadas_transportista(date,date,uuid)'::regprocedure,
               'public.jornada_transportista_detalle(date,uuid)'::regprocedure,
@@ -657,6 +728,7 @@ BEGIN
     ('public.control_rendicion_cerrado(uuid,bigint,date)', true),
     ('public.consultar_control_rendicion(uuid,date)', true),
     ('public.jornadas_transportista(date,date,uuid)', true),
+    ('public.anular_salvedad(bigint,text,text)', true),
     ('public.guard_pago_fecha_cerrada()', false)
   ) AS t(f, auth) LOOP
     IF has_function_privilege('authenticated', r.f::regprocedure, 'EXECUTE') IS DISTINCT FROM r.auth THEN

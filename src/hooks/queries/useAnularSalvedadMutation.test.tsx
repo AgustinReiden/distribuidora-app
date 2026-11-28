@@ -41,7 +41,7 @@ vi.mock('../supabase/base', () => ({
 // corrida sin `.env` no estan). Se mockea el cliente, no la clave.
 vi.mock('../../lib/supabase', () => ({ supabase: {} }))
 
-import { useAnularSalvedadMutation } from './useAnularSalvedadMutation'
+import { useAnularSalvedadMutation, AnularSalvedadPideDestino } from './useAnularSalvedadMutation'
 import { salvedadesKeys } from './useSalvedadesQuery'
 
 function makeWrapper(qc: QueryClient) {
@@ -114,6 +114,23 @@ describe('anular una salvedad — contrato con el servidor', () => {
     await expect(
       result.current.mutateAsync({ salvedadId: '42', notas: 'probando' }),
     ).rejects.toThrow('Esta salvedad es sobre un regalo de promocion.')
+  })
+
+  // T5 (decisión del dueño 28/11): con la caja de ese día cerrada, el server pide elegir a dónde va la
+  // diferencia; el hook lo avisa con su error y manda lo que el admin eligió.
+  it('con la caja cerrada sube un AnularSalvedadPideDestino, y manda el destino elegido', async () => {
+    rpcResult = {
+      data: { success: false, codigo: 'caja_cerrada', puede_elegir: true, error: 'La caja está cerrada. Elegí.' },
+      error: null,
+    }
+    const { result } = setup()
+    const fallo = await result.current.mutateAsync({ salvedadId: '42', notas: 'se cargó por error' }).catch(e => e)
+    expect(fallo).toBeInstanceOf(AnularSalvedadPideDestino)
+    expect(fallo.message).toBe('La caja está cerrada. Elegí.')
+
+    rpcResult = { data: { success: true }, error: null }
+    await result.current.mutateAsync({ salvedadId: '42', notas: 'se cargó por error', destinoCobro: 'cliente' })
+    expect(rpcCalls[1].args).toEqual({ p_salvedad_id: 42, p_notas: 'se cargó por error', p_destino_cobro: 'cliente' })
   })
 
   it('un error de transporte tambien rechaza', async () => {

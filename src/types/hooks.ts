@@ -1818,7 +1818,16 @@ export interface ResolverSalvedadInput {
 export interface AnularSalvedadInput {
   salvedadId: string;
   notas: string;
+  /**
+   * T5 (decisión del dueño 28/11): con la boleta entregada en un día con la caja cerrada, el admin
+   * elige a dónde va la diferencia que recortó la salvedad: `cobrador` (vuelve como un cobro de hoy en
+   * la rendición de hoy de quien cobró) o `cliente` (no se repone: la boleta queda debiendo). Sin la
+   * caja cerrada no hace falta.
+   */
+  destinoCobro?: DestinoCobroSalvedad;
 }
+
+export type DestinoCobroSalvedad = 'cobrador' | 'cliente'
 
 export interface EstadisticasSalvedades {
   total: number;

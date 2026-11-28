@@ -613,7 +613,7 @@ BEGIN
      '{postgres=X/postgres,service_role=X/postgres}'),
     ('public.desafectar_sobrepago_pedido(bigint)',
      '{postgres=X/postgres,service_role=X/postgres}'),
-    ('public.anular_salvedad(bigint,text)',
+    ('public.anular_salvedad(bigint,text,text)',
      '{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}')
   ) AS t(fn, acl) LOOP
     SELECT proacl::text AS a, prosecdef AS d INTO x FROM pg_proc WHERE oid = r.fn::regprocedure;

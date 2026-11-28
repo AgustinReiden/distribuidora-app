@@ -601,14 +601,14 @@ BEGIN
      OR has_table_privilege('anon', 'public.salvedad_linea_foto', 'SELECT,INSERT,UPDATE,DELETE') THEN
     v_fallas := v_fallas || 'V4 · salvedad_linea_foto no es sólo de server'::text;
   END IF;
-  IF NOT (SELECT prosecdef FROM pg_proc WHERE oid = 'public.anular_salvedad(bigint,text)'::regprocedure)
-     OR has_function_privilege('anon', 'public.anular_salvedad(bigint,text)', 'EXECUTE')
-     OR NOT has_function_privilege('authenticated', 'public.anular_salvedad(bigint,text)', 'EXECUTE') THEN
+  IF NOT (SELECT prosecdef FROM pg_proc WHERE oid = 'public.anular_salvedad(bigint,text,text)'::regprocedure)
+     OR has_function_privilege('anon', 'public.anular_salvedad(bigint,text,text)', 'EXECUTE')
+     OR NOT has_function_privilege('authenticated', 'public.anular_salvedad(bigint,text,text)', 'EXECUTE') THEN
     v_fallas := v_fallas || 'V4 · cambiaron el definer o los EXECUTE de anular_salvedad'::text;
   END IF;
 
   -- L1 · el producto antes que los pagos
-  SELECT prosrc INTO v_src FROM pg_proc WHERE oid = 'public.anular_salvedad(bigint,text)'::regprocedure;
+  SELECT prosrc INTO v_src FROM pg_proc WHERE oid = 'public.anular_salvedad(bigint,text,text)'::regprocedure;
   IF position('PERFORM 1 FROM productos' IN v_src) = 0
      OR position('PERFORM 1 FROM productos' IN v_src) > position('PERFORM 1 FROM pagos' IN v_src) THEN
     v_fallas := v_fallas || 'L1 · anular_salvedad bloquea los pagos antes que el producto'::text;

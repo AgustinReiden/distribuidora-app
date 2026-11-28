@@ -28,7 +28,9 @@
 --      Si lo que nombraba ya no está (el cierre se reabrió, la resolución se deshizo), la clave se
 --      libera y es un cierre o una resolución nuevos.
 --  5 · confirmar_rendicion: una rendición en disconformidad la vuelve a cerrar (o le corrige el
---      cierre) sólo un admin.
+--      cierre) sólo un admin, y nunca la pasa a «confirmada»: toda diferencia se resuelve
+--      (decisión del dueño 28/11), imputada a empleados o como saldo con la nota obligatoria de
+--      resolver_rendicion.
 --  6 · GTO-7 / D9 · _guardar_gasto y _anular_gasto: un gasto de la propia rendición (nuevo, que
 --      llega, que sale de ella o que se anula) se rechaza desde Gastos; el admin lo anota al
 --      cerrarla o resolverla. El encargado no toca los gastos de la rendición de un encargado.
@@ -301,6 +303,15 @@ BEGIN
                                  WHERE rc.fecha = p_fecha AND rc.transportista_id = p_transportista_id
                                    AND rc.sucursal_id = v_sucursal_id AND rc.estado = ''disconformidad'') THEN
     RAISE EXCEPTION ''Una rendición en disconformidad la corrige un admin'' USING ERRCODE = ''42501'';
+  END IF;
+  -- 2 ter · T5 (decisión del dueño 28/11): toda diferencia se resuelve. Una disconformidad no pasa a
+  --      «confirmada» desde el cierre, ni la del admin: se cierra resolviéndola (resolver_rendicion),
+  --      imputándola a uno o más empleados o dejándola como saldo con la nota de por qué.
+  IF p_estado = ''confirmada'' AND EXISTS (SELECT 1 FROM rendiciones_control rc
+                                           WHERE rc.fecha = p_fecha AND rc.transportista_id = p_transportista_id
+                                             AND rc.sucursal_id = v_sucursal_id AND rc.estado = ''disconformidad'') THEN
+    RAISE EXCEPTION ''Una rendición en disconformidad se cierra resolviéndola: imputá la diferencia a alguien o dejala como saldo con una nota de por qué''
+      USING ERRCODE = ''42501'';
   END IF;
 
   -- 2a · T5: la clave del cierre (altas_por_clave, como el alta de un gasto). La misma clave con
@@ -714,6 +725,8 @@ BEGIN
        !~ '_rendicion_cobros_vistos'
      OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.confirmar_rendicion(date,uuid,text,jsonb,text)'::regprocedure)
        !~ 'la corrige un admin'
+     OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.confirmar_rendicion(date,uuid,text,jsonb,text)'::regprocedure)
+       !~ 'se cierra resolviéndola'
      OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.obtener_faltantes_rendiciones(date,date,uuid)'::regprocedure)
        ~ '''creado_por_nombre'', pf\.nombre' THEN
     RAISE EXCEPTION 'mig NNN · un parche no quedó';

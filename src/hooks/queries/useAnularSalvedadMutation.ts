@@ -32,6 +32,14 @@ import type { AnularSalvedadInput } from '../../types'
 import { errorDeSupabase } from '../../utils/errorDeSupabase'
 import { invalidarCuposPromo } from './cuposPromoCache'
 
+/**
+ * T5 (decisión del dueño 28/11): la boleta se entregó en un día con la caja cerrada. El admin la puede
+ * anular igual eligiendo a dónde va la diferencia (`destinoCobro`); el modal lo pregunta.
+ */
+export class AnularSalvedadPideDestino extends Error {
+  readonly pideDestino = true
+}
+
 /** Lo que devuelve `anular_salvedad` cuando anula, ya como numeros. */
 export interface ResultadoAnularSalvedad {
   success: true
@@ -51,6 +59,7 @@ async function anularSalvedad(input: AnularSalvedadInput): Promise<ResultadoAnul
   const { data, error } = await supabase.rpc('anular_salvedad', {
     p_salvedad_id: parseInt(input.salvedadId, 10),
     p_notas: input.notas,
+    ...(input.destinoCobro ? { p_destino_cobro: input.destinoCobro } : {}),
   })
   if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar la anulación de la salvedad. Revisá si quedó hecho antes de reintentar.')
 
@@ -58,10 +67,14 @@ async function anularSalvedad(input: AnularSalvedadInput): Promise<ResultadoAnul
     success?: boolean
     error?: string
     codigo?: string
+    puede_elegir?: boolean
     cobro_repuesto?: unknown
     cobro_sin_reponer?: unknown
   }
   if (!raw.success) {
+    if (raw.codigo === 'caja_cerrada' && raw.puede_elegir) {
+      throw new AnularSalvedadPideDestino(raw.error || 'La caja de ese día está cerrada: elegí a dónde va la diferencia')
+    }
     throw new Error(raw.error || 'No se pudo anular la salvedad')
   }
   return {
