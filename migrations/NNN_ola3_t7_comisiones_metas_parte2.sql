@@ -14,7 +14,11 @@
 --     los otros % de comisión): lo da politica_comercial_reservada() a admin y
 --     encargado, y lo cambia sólo el admin (actualizar_comision_pct_simulacion).
 --     reporte_gerencial lo devuelve en kpis.comision_pct_default
---     (_comision_pct_simulacion).
+--     (_comision_pct_simulacion). En la Red (decisión del dueño del 28/11), la
+--     simulación usa el % de la sucursal de cada venta: kpis.comision_simulacion
+--     (base y venta) y, por vendedor, comision_simulada_base y _venta. Ejemplo:
+--     Tucumán 2 %, Taco Pozo 3 %: $ 100.000 de cada una simulan $ 2.000 y
+--     $ 3.000 ($ 5.000). Con una sucursal elegida, su %.
 -- 4 · SEG-03 / VTA-09 (decisión del dueño del 27/11): el origen del precio de
 --     cada línea lo calcula siempre el server. registrar_origen_precio_items
 --     ignora lo que manda el teléfono (p_origenes queda en la firma por los
@@ -214,6 +218,82 @@ BEGIN
     $a$'comision_pct_default', 2,$a$,
     $n$'comision_pct_default', public._comision_pct_simulacion(v_sucursales),$n$,
     1, 'reporte_gerencial: el % de la simulación');
+  -- Decisión del dueño del 28/11: en la Red, cada venta simula con el % de su
+  -- sucursal. La sucursal de cada venta en ped, en las notas (nca), en los
+  -- renglones (it, también los de las notas) y en la base de comisión (nc).
+  v_def := pg_temp.parche(v_def,
+    $a$    SELECT id, cliente_id, usuario_id, total, monto_pagado, fecha, forma_pago, estado_pago,
+$a$,
+    $n$    SELECT id, cliente_id, usuario_id, total, monto_pagado, fecha, forma_pago, estado_pago, sucursal_id,
+$n$, 1, 'reporte_gerencial: la sucursal en ped');
+  v_def := pg_temp.parche(v_def,
+    $a$  nca AS (SELECT nota_credito_id, fecha, cliente_id, tipo_factura,$a$,
+    $n$  nca AS (SELECT nota_credito_id, fecha, cliente_id, tipo_factura, sucursal_id,$n$,
+    1, 'reporte_gerencial: la sucursal en nca');
+  v_def := pg_temp.parche(v_def,
+    $a$            FROM ncl GROUP BY nota_credito_id, fecha, cliente_id, tipo_factura),$a$,
+    $n$            FROM ncl GROUP BY nota_credito_id, fecha, cliente_id, tipo_factura, sucursal_id),$n$,
+    1, 'reporte_gerencial: la sucursal en el GROUP BY de nca');
+  v_def := pg_temp.parche(v_def,
+    $a$           ELSE 0 END AS costo_bonif
+    FROM ped p
+$a$,
+    $n$           ELSE 0 END AS costo_bonif,
+           p.sucursal_id AS suc_venta
+    FROM ped p
+$n$, 1, 'reporte_gerencial: la sucursal en it');
+  v_def := pg_temp.parche(v_def,
+    $a$           NULL, false, 1, 0, 0
+      FROM ncl n
+$a$,
+    $n$           NULL, false, 1, 0, 0, n.sucursal_id
+      FROM ncl n
+$n$, 1, 'reporte_gerencial: la sucursal en las notas de it');
+  v_def := pg_temp.parche(v_def,
+    $a$    SELECT pe.usuario_id,
+           -- B16 v3 (#1545)$a$,
+    $n$    SELECT pe.usuario_id, pe.sucursal_id,
+           -- B16 v3 (#1545)$n$,
+    1, 'reporte_gerencial: la sucursal en nc');
+  v_def := pg_temp.parche(v_def,
+    $a$  k_nc AS (SELECT COALESCE(SUM(total),0) AS base_comision FROM nc),$a$,
+    $n$  -- El % de la simulación de cada sucursal del reporte.
+  pct_sim AS (SELECT s.id, COALESCE(pc.comision_pct_simulacion, 2) AS pct
+      FROM unnest(v_sucursales) AS s(id)
+      LEFT JOIN politicas_comerciales pc ON pc.sucursal_id = s.id),
+  k_nc AS (SELECT COALESCE(SUM(nc.total),0) AS base_comision,
+      COALESCE(SUM(nc.total * ps.pct / 100),0) AS comision_simulada_base
+      FROM nc LEFT JOIN pct_sim ps ON ps.id = nc.sucursal_id),
+  k_sim AS (SELECT
+      (SELECT COALESCE(SUM(p.venta_prod * ps.pct / 100),0) FROM ped p JOIN pct_sim ps ON ps.id = p.sucursal_id)
+      - (SELECT COALESCE(SUM(a.total * ps.pct / 100),0) FROM nca a JOIN pct_sim ps ON ps.id = a.sucursal_id)
+      AS comision_simulada_venta),$n$,
+    1, 'reporte_gerencial: la simulación por sucursal');
+  v_def := pg_temp.parche(v_def,
+    $a$  v_ent AS (SELECT usuario_id, COUNT(DISTINCT pedido_id) AS pedidos, SUM(subtotal) AS venta,$a$,
+    $n$  v_ent AS (SELECT usuario_id, COUNT(DISTINCT pedido_id) AS pedidos, SUM(subtotal) AS venta,
+      SUM(subtotal * (SELECT ps.pct FROM pct_sim ps WHERE ps.id = it.suc_venta) / 100) AS sim_venta,$n$,
+    1, 'reporte_gerencial: la simulación de la venta por vendedor');
+  v_def := pg_temp.parche(v_def,
+    $a$  v_nc AS (SELECT usuario_id, SUM(total) AS base_nc FROM nc GROUP BY usuario_id),$a$,
+    $n$  v_nc AS (SELECT nc.usuario_id, SUM(nc.total) AS base_nc, SUM(nc.total * ps.pct / 100) AS sim_nc
+      FROM nc LEFT JOIN pct_sim ps ON ps.id = nc.sucursal_id GROUP BY nc.usuario_id),$n$,
+    1, 'reporte_gerencial: la simulación de la base por vendedor');
+  v_def := pg_temp.parche(v_def,
+    $a$      CASE WHEN pf.id IS NULL THEN 0 ELSE COALESCE(n.base_nc, 0) END AS base_nc
+$a$,
+    $n$      CASE WHEN pf.id IS NULL THEN 0 ELSE COALESCE(n.base_nc, 0) END AS base_nc,
+      ROUND(COALESCE(e.sim_venta, 0), 2) AS comision_simulada_venta,
+      CASE WHEN pf.id IS NULL THEN 0 ELSE ROUND(COALESCE(n.sim_nc, 0), 2) END AS comision_simulada_base
+$n$, 1, 'reporte_gerencial: la simulación en vendedores');
+  v_def := pg_temp.parche(v_def,
+    $a$'comision_pct_default', public._comision_pct_simulacion(v_sucursales),$a$,
+    $n$'comision_pct_default', public._comision_pct_simulacion(v_sucursales),
+        'comision_simulacion', jsonb_build_object(
+          'por_sucursal', (SELECT count(DISTINCT pct) > 1 FROM pct_sim),
+          'base', round(kc.comision_simulada_base, 2),
+          'venta', (SELECT round(k_sim.comision_simulada_venta, 2) FROM k_sim)),$n$,
+    1, 'reporte_gerencial: la simulación en kpis');
   EXECUTE v_def;
 END
 $gerencial$;
@@ -638,7 +718,7 @@ BEGIN
     ('public.avance_metas_preventista(uuid,date)', '052db709ffdeb14d3b8c3b36d5277ec7'),
     ('public._metas_logrado(bigint[])', 'f9f8f8c9f0b2227480b62d9a41828c43'),
     ('public.politica_comercial_reservada()', '01091e1286a85ff0cb8e7b2500023a24'),
-    ('public.reporte_gerencial(bigint,date,date,boolean,boolean)', '4eb740b658a3703a670beefc4f3c3d7f'),
+    ('public.reporte_gerencial(bigint,date,date,boolean,boolean)', 'aac324ec4cfe8a6274c3f1c3f95c82e9'),
     ('public.actualizar_comision_pct_simulacion(numeric)', '23512b0ed973914e4914e7d53c8573b6'),
     ('public._comision_pct_simulacion(bigint[])', '25e49e4876fbf757d6ace1edf7f2c1a8'),
     ('public._origen_precio_de_lineas(bigint)', 'ed1fbb78df7281a21d4785ce458968ab')

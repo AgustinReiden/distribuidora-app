@@ -57,6 +57,9 @@
 --     11b · un pago a cuenta de un cliente sin ningún pedido es del preventista asignado (hoy): K4,
 --     asignado a Nora, suma (este mes 3); K5 (libre) y K6 (reservado para el admin), de nadie. K2 está
 --     asignado a Olga, pero su primer pedido es de Nora: es de Nora, y Olga queda en 0.
+-- 12 · D11 en la Red (decisión del dueño del 28/11): la simulación usa el % de la sucursal de cada
+--     venta. Sucursal 1 al 2 %, sucursal 2 al 3 %, parado en la 1, en la Red: $ 100.000 de cada una
+--     simulan $ 2.000 y $ 3.000 ($ 5.000). Con la sucursal 2 elegida, $ 3.000.
 -- R1 · Un preventista no cobra una boleta con adelanto de sueldo (registrar_pagos_pedido sólo acepta
 --     formas dinerarias).
 -- R2 · auditoria_integridad: ningún critical/high nuevo.
@@ -136,6 +139,8 @@ DECLARE
   v_k5     bigint;
   v_k6     bigint;
   v_mo     bigint;
+  v_v12    uuid;
+  v_d12    date := public._tablero_hoy() - 45;
   v_m_a2   bigint;
   v_r1     bigint;
   v_r2     bigint;
@@ -789,6 +794,36 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN v_fallas := v_fallas || format('11 · error: %s', SQLERRM);
   END;
 
+  -- ==================== 12 · la simulación del gerencial en la Red, por sucursal ===
+  BEGIN
+    PERFORM pg_temp.claims(v_ua, v_s1);
+    v_v12 := pg_temp.u('preventista', v_s1);
+    UPDATE politicas_comerciales SET comision_pct_simulacion = 2 WHERE sucursal_id = v_s1;
+    INSERT INTO politicas_comerciales (sucursal_id, comision_pct_simulacion) VALUES (v_s2, 3)
+    ON CONFLICT (sucursal_id) DO UPDATE SET comision_pct_simulacion = 3;
+    PERFORM pg_temp.pedido(v_v12, v_c1, v_d12, 100000);
+    PERFORM pg_temp.pedido(v_pr2, v_cs2, v_d12, 100000, v_s2, v_ps2);
+    v_j := pg_temp.como(format('SELECT public.reporte_gerencial(p_sucursal_id => NULL, p_desde => %L::date, p_hasta => %L::date)',
+                               v_d12, v_d12))::jsonb;
+    v_fallas := v_fallas || pg_temp.chk((v_j#>>'{kpis,comision_simulacion,venta}')::numeric = 5000
+                                        AND (v_j#>>'{kpis,comision_simulacion,base}')::numeric = 5000
+                                        AND (v_j#>>'{kpis,comision_simulacion,por_sucursal}')::boolean,
+                  format('12 la Red simula %s y no 5.000 (2 %% + 3 %%)', v_j#>'{kpis,comision_simulacion}'));
+    v_fallas := v_fallas || pg_temp.chk(
+                  (SELECT (x->>'comision_simulada_venta')::numeric FROM jsonb_array_elements(v_j->'vendedores') x WHERE x->>'id' = v_v12::text) = 2000
+                  AND (SELECT (x->>'comision_simulada_base')::numeric FROM jsonb_array_elements(v_j->'vendedores') x WHERE x->>'id' = v_v12::text) = 2000
+                  AND (SELECT (x->>'comision_simulada_venta')::numeric FROM jsonb_array_elements(v_j->'vendedores') x WHERE x->>'id' = v_pr2::text) = 3000
+                  AND (SELECT (x->>'comision_simulada_base')::numeric FROM jsonb_array_elements(v_j->'vendedores') x WHERE x->>'id' = v_pr2::text) = 3000,
+                  format('12 por vendedor no da 2.000 y 3.000: %s', v_j->'vendedores'));
+    v_j := pg_temp.como(format('SELECT public.reporte_gerencial(p_sucursal_id => %s, p_desde => %L::date, p_hasta => %L::date)',
+                               v_s2, v_d12, v_d12))::jsonb;
+    v_fallas := v_fallas || pg_temp.chk((v_j#>>'{kpis,comision_simulacion,venta}')::numeric = 3000
+                                        AND NOT (v_j#>>'{kpis,comision_simulacion,por_sucursal}')::boolean
+                                        AND (v_j#>>'{kpis,comision_pct_default}')::numeric = 3,
+                  format('12 con la sucursal 2 elegida no simula 3.000 al 3 %%: %s', v_j->'kpis'));
+  EXCEPTION WHEN OTHERS THEN v_fallas := v_fallas || format('12 · error: %s', SQLERRM);
+  END;
+
   -- ========================= R1 · un preventista no cobra con adelanto ===
   BEGIN
     PERFORM pg_temp.claims(v_ua, v_s1);
@@ -816,7 +851,7 @@ BEGIN
   END;
 
   IF cardinality(v_fallas) = 0 THEN
-    RAISE EXCEPTION 'ENSAYO OK · t7 comisiones y metas: 1 a 11, con 1b, 1c, 2b, R1 y R2';
+    RAISE EXCEPTION 'ENSAYO OK · t7 comisiones y metas: 1 a 12, con 1b, 1c, 2b, R1 y R2';
   END IF;
   RAISE EXCEPTION 'ENSAYO FALLÓ · %', array_to_string(v_fallas, ' | ');
 END
