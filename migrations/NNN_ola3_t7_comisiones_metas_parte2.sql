@@ -38,6 +38,15 @@
 --     pago a cuenta: un pedido de $ 0 el 05/11 y un pago a cuenta el 10/12 lo
 --     hacen nuevo en diciembre, del vendedor de su primer pedido; sin ningún
 --     pedido, del preventista asignado hoy (libre o reservado: de nadie).
+--     Pago a cuenta es la plata que el cliente dejó desde su ficha: el pago que
+--     NACE con a_cuenta (registrar_pago_cliente_fifo_impl y el combinado; la
+--     reposición de una salvedad copia la marca), no el crédito que después se
+--     marca a_cuenta al aplicarlo entero (el cobro de una boleta cancelada, el de
+--     una NC), que conserva su fecha y mudaba al cliente nuevo de mes. Lo guarda
+--     pagos.a_cuenta_al_cargar, que pone un trigger al insertar y que un UPDATE
+--     no cambia; los pagos de antes salen de su alta en audit_logs (en prod, el
+--     28/11, los 8.825 pagos la tienen: 97 nacieron a cuenta y 5 se marcaron
+--     después). No se toca ninguna función de cobros.
 -- 7 · REP-7: calcular_comisiones sin sucursales usa _sucursales_red() (las
 --     activas asignadas), no todas las asignadas.
 -- 8 · Com-B6 (1562-b5): avance_metas_preventista y la policy de metas propias
@@ -58,6 +67,8 @@ SET LOCAL lock_timeout = '5s';
 
 LOCK TABLE public.politicas_comerciales IN ACCESS EXCLUSIVE MODE NOWAIT;
 LOCK TABLE public.metas_preventista IN ACCESS EXCLUSIVE MODE NOWAIT;
+-- La columna a_cuenta_al_cargar y su trigger.
+LOCK TABLE public.pagos IN ACCESS EXCLUSIVE MODE NOWAIT;
 
 DO $lf$
 BEGIN
@@ -101,6 +112,17 @@ BEGIN
       RAISE EXCEPTION 'mig NNN · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
     END IF;
   END LOOP;
+  IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.pagos'::regclass
+                AND attname = 'a_cuenta_al_cargar' AND NOT attisdropped) THEN
+    RAISE EXCEPTION 'mig NNN · ya está aplicada (existe pagos.a_cuenta_al_cargar)';
+  END IF;
+  -- El relleno sale del alta de cada pago en la auditoría: si a un pago a cuenta le falta, no se inventa.
+  IF EXISTS (SELECT 1 FROM public.pagos g
+              WHERE g.a_cuenta
+                AND NOT EXISTS (SELECT 1 FROM public.audit_logs a
+                                 WHERE a.tabla = 'pagos' AND a.accion = 'INSERT' AND a.registro_id = g.id::text)) THEN
+    RAISE EXCEPTION 'mig NNN · hay pagos a cuenta sin su alta en audit_logs: no se puede saber si nacieron a cuenta';
+  END IF;
   IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.politicas_comerciales'::regclass
                 AND attname = 'comision_pct_simulacion' AND NOT attisdropped) THEN
     RAISE EXCEPTION 'mig NNN · ya está aplicada (existe politicas_comerciales.comision_pct_simulacion)';
@@ -473,6 +495,45 @@ $function$;
 -- =========================================================================
 -- 5, 6 · Com-B7 y Com-B8: las metas
 -- =========================================================================
+-- El pago a cuenta de la ficha: el que nace con a_cuenta (decisión del dueño del
+-- 28/11). Un crédito que se marca a_cuenta después, al aplicarlo entero (el cobro
+-- de una boleta cancelada, el de una NC), no lo es.
+ALTER TABLE public.pagos ADD COLUMN a_cuenta_al_cargar boolean NOT NULL DEFAULT false;
+COMMENT ON COLUMN public.pagos.a_cuenta_al_cargar IS
+  'Clientes nuevos (#1690, decisión del dueño del 28/11): el pago nació con a_cuenta (la plata que el cliente dejó desde su ficha). Lo pone trg_pagos_zzzz_a_cuenta_al_cargar; un UPDATE no lo cambia.';
+
+-- Los pagos de antes: su alta en la auditoría dice si nacieron a cuenta. Sin
+-- triggers: es una marca que nadie lee todavía, no un cambio del pago.
+SET LOCAL session_replication_role = replica;
+UPDATE public.pagos g
+   SET a_cuenta_al_cargar = true
+  FROM public.audit_logs a
+ WHERE a.tabla = 'pagos' AND a.accion = 'INSERT' AND a.registro_id = g.id::text
+   AND COALESCE((a.new_data->>'a_cuenta')::boolean, false);
+SET LOCAL session_replication_role = origin;
+
+CREATE FUNCTION public.pagos_a_cuenta_al_cargar()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $function$
+BEGIN
+  IF TG_OP = 'UPDATE' THEN
+    -- Es un dato del alta: no se cambia después.
+    NEW.a_cuenta_al_cargar := OLD.a_cuenta_al_cargar;
+  ELSE
+    NEW.a_cuenta_al_cargar := COALESCE(NEW.a_cuenta, false);
+  END IF;
+  RETURN NEW;
+END
+$function$;
+REVOKE EXECUTE ON FUNCTION public.pagos_a_cuenta_al_cargar() FROM PUBLIC, anon, authenticated;
+
+-- El último de los BEFORE (van por nombre): toma a_cuenta como queda al insertar.
+CREATE TRIGGER trg_pagos_zzzz_a_cuenta_al_cargar
+  BEFORE INSERT OR UPDATE OF a_cuenta_al_cargar ON public.pagos
+  FOR EACH ROW EXECUTE FUNCTION public.pagos_a_cuenta_al_cargar();
+
 CREATE OR REPLACE FUNCTION public._metas_logrado(p_meta_ids bigint[])
  RETURNS TABLE(meta_id bigint, logrado numeric)
  LANGUAGE sql
@@ -622,7 +683,7 @@ AS $function$
          WHERE cp.cliente_id = g.cliente_id
          ORDER BY cp.creado_en, cp.preventista_id
          LIMIT 1) asig ON pp.cliente_id IS NULL
-     WHERE g.a_cuenta AND g.pago_origen_id IS NULL
+     WHERE g.a_cuenta_al_cargar AND g.pago_origen_id IS NULL AND g.nota_credito_id IS NULL
        AND g.forma_pago IS DISTINCT FROM 'adelanto_sueldo'
        AND g.sucursal_id IN (SELECT m.sucursal_id FROM m WHERE m.tipo_meta = 'clientes_nuevos')
        AND COALESCE(pp.usuario_id, asig.preventista_id) IS NOT NULL
@@ -716,12 +777,13 @@ BEGIN
     ('public.registrar_origen_precio_items(bigint,jsonb,uuid)', 'b3f3f55a1ba883f8db7efd7179ab76fd'),
     ('public.calcular_comisiones(date,date,bigint[])', 'f38d4a50d825aed08e982c20069af5b2'),
     ('public.avance_metas_preventista(uuid,date)', '052db709ffdeb14d3b8c3b36d5277ec7'),
-    ('public._metas_logrado(bigint[])', 'f9f8f8c9f0b2227480b62d9a41828c43'),
+    ('public._metas_logrado(bigint[])', '239c35dc5835c770c6143313139f974b'),
     ('public.politica_comercial_reservada()', '01091e1286a85ff0cb8e7b2500023a24'),
     ('public.reporte_gerencial(bigint,date,date,boolean,boolean)', 'aac324ec4cfe8a6274c3f1c3f95c82e9'),
     ('public.actualizar_comision_pct_simulacion(numeric)', '23512b0ed973914e4914e7d53c8573b6'),
     ('public._comision_pct_simulacion(bigint[])', '25e49e4876fbf757d6ace1edf7f2c1a8'),
-    ('public._origen_precio_de_lineas(bigint)', 'ed1fbb78df7281a21d4785ce458968ab')
+    ('public._origen_precio_de_lineas(bigint)', 'ed1fbb78df7281a21d4785ce458968ab'),
+    ('public.pagos_a_cuenta_al_cargar()', 'ffb0f567fe751754d178680568e11140')
   ) AS t(f, h) LOOP
     SELECT md5(prosrc) INTO v FROM pg_proc WHERE oid = r.f::regprocedure;
     IF v IS DISTINCT FROM r.h THEN
@@ -737,7 +799,8 @@ BEGIN
     ('public.politica_comercial_reservada()', true),
     ('public.actualizar_comision_pct_simulacion(numeric)', true),
     ('public._comision_pct_simulacion(bigint[])', false),
-    ('public._origen_precio_de_lineas(bigint)', false)
+    ('public._origen_precio_de_lineas(bigint)', false),
+    ('public.pagos_a_cuenta_al_cargar()', false)
   ) AS t(f, rpc) LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_proc p, unnest(p.proconfig) c
                     WHERE p.oid = r.f::regprocedure AND c LIKE 'search_path=%pg_temp') THEN
@@ -751,6 +814,12 @@ BEGIN
   IF has_column_privilege('authenticated', 'public.politicas_comerciales', 'comision_pct_simulacion', 'SELECT')
      OR has_column_privilege('anon', 'public.politicas_comerciales', 'comision_pct_simulacion', 'SELECT') THEN
     RAISE EXCEPTION 'mig NNN · comision_pct_simulacion quedó legible por REST (es reservada)';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.pagos'::regclass
+                  AND tgname = 'trg_pagos_zzzz_a_cuenta_al_cargar' AND NOT tgisinternal)
+     OR has_column_privilege('authenticated', 'public.pagos', 'a_cuenta_al_cargar', 'UPDATE')
+     OR has_column_privilege('authenticated', 'public.pagos', 'a_cuenta_al_cargar', 'INSERT') THEN
+    RAISE EXCEPTION 'mig NNN · pagos.a_cuenta_al_cargar sin su trigger o escribible por REST';
   END IF;
   IF EXISTS (SELECT 1 FROM public.politicas_comerciales WHERE comision_pct_simulacion IS DISTINCT FROM 2) THEN
     RAISE EXCEPTION 'mig NNN · la semilla del %% de la simulación no es 2';

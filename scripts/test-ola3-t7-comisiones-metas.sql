@@ -62,6 +62,14 @@
 -- 12 · D11 en la Red (decisión del dueño del 28/11): la simulación usa el % de la sucursal de cada
 --     venta. Sucursal 1 al 2 %, sucursal 2 al 3 %, parado en la 1, en la Red: $ 100.000 de cada una
 --     simulan $ 2.000 y $ 3.000 ($ 5.000). Con la sucursal 2 elegida, $ 3.000.
+-- 13 · Pago a cuenta es la plata que el cliente dejó desde la ficha (nace a_cuenta), no un crédito
+--     que se marca a cuenta al aplicarlo entero (H1 de la revisión). Metas de clientes nuevos de
+--     Vera, el mes pasado y este:
+--     13a · un cobro suelto de $ 1.000 del mes pasado (de una boleta cancelada) y una boleta de Vera
+--     de $ 1.000 este mes: 0/1 antes de absorberlo, y 0/1 después (la boleta lo absorbe entero).
+--     13b · el crédito de una NC del mes pasado, aplicado entero a una boleta de este mes: 0/1.
+--     13c · la reposición de una salvedad: el pago de la ficha del mes pasado (a una boleta de este
+--     mes) lo borró el recorte y la anulación lo repone con sus marcas; sigue nuevo el mes pasado.
 -- R1 · Un preventista no cobra una boleta con adelanto de sueldo (registrar_pagos_pedido sólo acepta
 --     formas dinerarias).
 -- R2 · auditoria_integridad: ningún critical/high nuevo.
@@ -145,6 +153,15 @@ DECLARE
   v_k6     bigint;
   v_mo     bigint;
   v_v12    uuid;
+  v_vera   uuid;
+  v_ka     bigint;
+  v_kb     bigint;
+  v_kc     bigint;
+  v_mv1    bigint;
+  v_mv2    bigint;
+  v_pg     bigint;
+  v_bo     bigint;
+  v_t13    text;
   v_d12    date := public._tablero_hoy() - 45;
   v_m_a2   bigint;
   v_r1     bigint;
@@ -847,6 +864,71 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN v_fallas := v_fallas || format('12 · error: %s', SQLERRM);
   END;
 
+  -- ======================= 13 · pago a cuenta = el que nace a cuenta (H1 de la revisión) ===
+  BEGIN
+    PERFORM pg_temp.claims(v_ua, v_s1);
+    v_vera := pg_temp.u('preventista', v_s1);
+    INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id) VALUES
+      ('ZZ t7 KA', 'ZZ t7 KA', 'Ensayo t7 ka', v_s1) RETURNING id INTO v_ka;
+    INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id) VALUES
+      ('ZZ t7 KB', 'ZZ t7 KB', 'Ensayo t7 kb', v_s1) RETURNING id INTO v_kb;
+    INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id) VALUES
+      ('ZZ t7 KC', 'ZZ t7 KC', 'Ensayo t7 kc', v_s1) RETURNING id INTO v_kc;
+    INSERT INTO metas_preventista (sucursal_id, preventista_id, periodo, periodo_fin, tipo_meta, valor_objetivo, usuario_id)
+    VALUES (v_s1, v_vera, (v_mes - interval '1 month')::date, v_mes - 1, 'clientes_nuevos', 10, v_ua) RETURNING id INTO v_mv1;
+    INSERT INTO metas_preventista (sucursal_id, preventista_id, periodo, periodo_fin, tipo_meta, valor_objetivo, usuario_id)
+    VALUES (v_s1, v_vera, v_mes, (v_mes + interval '1 month - 1 day')::date, 'clientes_nuevos', 10, v_ua) RETURNING id INTO v_mv2;
+
+    -- 13a · el cobro suelto del mes pasado (nace sin a_cuenta) y la boleta de este mes.
+    INSERT INTO pagos (cliente_id, pedido_id, monto, forma_pago, fecha, usuario_id, sucursal_id)
+    VALUES (v_ka, NULL, 1000, 'efectivo', v_mes - 5, v_ua, v_s1) RETURNING id INTO v_pg;
+    v_bo := pg_temp.pedido(v_vera, v_ka, v_hoy, 1000);
+    v_t13 := (SELECT logrado FROM public._metas_logrado(ARRAY[v_mv1])) || '/' || (SELECT logrado FROM public._metas_logrado(ARRAY[v_mv2]));
+    v_fallas := v_fallas || pg_temp.chk(v_t13 = '0/1', format('13a antes de absorber el cobro suelto: %s y no 0/1', v_t13));
+    -- La boleta lo absorbe entero (como _aplicar_credito_pagos): pasa a la boleta y queda a_cuenta.
+    PERFORM pg_temp.claims(v_ua, v_s1);
+    UPDATE pagos SET pedido_id = v_bo, a_cuenta = true WHERE id = v_pg;
+    v_t13 := (SELECT logrado FROM public._metas_logrado(ARRAY[v_mv1])) || '/' || (SELECT logrado FROM public._metas_logrado(ARRAY[v_mv2]));
+    v_fallas := v_fallas || pg_temp.chk(v_t13 = '0/1', format('13a después de absorber el cobro suelto: %s y no 0/1', v_t13));
+    v_fallas := v_fallas || pg_temp.chk(NOT (SELECT a_cuenta_al_cargar FROM pagos WHERE id = v_pg),
+                  '13a el UPDATE le cambió a_cuenta_al_cargar');
+
+    -- 13b · el crédito de una NC del mes pasado, aplicado entero a una boleta de este mes.
+    SET LOCAL session_replication_role = replica;
+    INSERT INTO notas_credito_venta (sucursal_id, cliente_id, pedido_id, fecha, motivo, total, neto, iva, usuario_id)
+    VALUES (v_s1, v_kb, v_bo, v_mes - 5, 'otro', 1000, 1000, 0, v_ua) RETURNING id INTO v_ncv;
+    INSERT INTO pagos (cliente_id, pedido_id, monto, forma_pago, fecha, usuario_id, sucursal_id, nota_credito_id)
+    VALUES (v_kb, NULL, 1000, 'nota_credito', v_mes - 5, v_ua, v_s1, v_ncv) RETURNING id INTO v_pg;
+    SET LOCAL session_replication_role = origin;
+    v_bo := pg_temp.pedido(v_vera, v_kb, v_hoy, 1000);
+    PERFORM pg_temp.claims(v_ua, v_s1);
+    SET LOCAL session_replication_role = replica;
+    UPDATE pagos SET pedido_id = v_bo, a_cuenta = true WHERE id = v_pg;
+    SET LOCAL session_replication_role = origin;
+    UPDATE pagos SET a_cuenta = true WHERE id = v_pg;
+    v_t13 := (SELECT logrado FROM public._metas_logrado(ARRAY[v_mv1])) || '/' || (SELECT logrado FROM public._metas_logrado(ARRAY[v_mv2]));
+    v_fallas := v_fallas || pg_temp.chk(v_t13 = '0/2', format('13b con el crédito de la NC aplicado: %s y no 0/2', v_t13));
+    -- Se deshace a mano lo armado sin triggers (no ensucia la auditoría de R2).
+    SET LOCAL session_replication_role = replica;
+    DELETE FROM pagos WHERE id = v_pg;
+    DELETE FROM notas_credito_venta WHERE id = v_ncv;
+    SET LOCAL session_replication_role = origin;
+
+    -- 13c · el pago de la ficha del mes pasado (imputado por el FIFO a una boleta de Vera de este
+    -- mes); el recorte de una salvedad lo borra y la anulación lo repone a la boleta con sus marcas
+    -- (a_cuenta, sin pago de origen), con su fecha. El cliente sigue nuevo el mes pasado.
+    v_bo := pg_temp.pedido(v_vera, v_kc, v_hoy, 500);
+    PERFORM pg_temp.claims(v_ua, v_s1);
+    INSERT INTO pagos (cliente_id, pedido_id, monto, forma_pago, fecha, usuario_id, sucursal_id, a_cuenta)
+    VALUES (v_kc, v_bo, 500, 'efectivo', v_mes - 5, v_ua, v_s1, true) RETURNING id INTO v_pg;
+    DELETE FROM pagos WHERE id = v_pg;
+    INSERT INTO pagos (cliente_id, pedido_id, monto, forma_pago, fecha, usuario_id, sucursal_id, a_cuenta, pago_origen_id, pago_padre_id)
+    VALUES (v_kc, v_bo, 500, 'efectivo', v_mes - 5, v_ua, v_s1, true, NULL, NULL);
+    v_t13 := (SELECT logrado FROM public._metas_logrado(ARRAY[v_mv1])) || '/' || (SELECT logrado FROM public._metas_logrado(ARRAY[v_mv2]));
+    v_fallas := v_fallas || pg_temp.chk(v_t13 = '1/2', format('13c con el pago de la ficha repuesto: %s y no 1/2', v_t13));
+  EXCEPTION WHEN OTHERS THEN v_fallas := v_fallas || format('13 · error: %s', SQLERRM);
+  END;
+
   -- ========================= R1 · un preventista no cobra con adelanto ===
   BEGIN
     PERFORM pg_temp.claims(v_ua, v_s1);
@@ -874,7 +956,7 @@ BEGIN
   END;
 
   IF cardinality(v_fallas) = 0 THEN
-    RAISE EXCEPTION 'ENSAYO OK · t7 comisiones y metas: 1 a 12, con 1b, 1c, 2b, R1 y R2';
+    RAISE EXCEPTION 'ENSAYO OK · t7 comisiones y metas: 1 a 13, con 1b, 1c, 2b, R1 y R2';
   END IF;
   RAISE EXCEPTION 'ENSAYO FALLÓ · %', array_to_string(v_fallas, ' | ');
 END
