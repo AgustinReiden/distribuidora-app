@@ -594,13 +594,23 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
               )
             ) : resumen.estado === 'disconformidad' ? (
               esAdmin ? (
-                <Button
-                  onClick={() => onResolver(resumen)}
-                  variant="primary"
-                  size="md"
-                >
-                  Resolver
-                </Button>
+                <>
+                  {/* T5 (decisión del dueño 28/11): el admin corrige los gastos sin reabrirla. */}
+                  <Button
+                    onClick={() => onCerrar(resumen)}
+                    variant="secondary"
+                    size="md"
+                  >
+                    Editar cierre
+                  </Button>
+                  <Button
+                    onClick={() => onResolver(resumen)}
+                    variant="primary"
+                    size="md"
+                  >
+                    Resolver
+                  </Button>
+                </>
               ) : (
                 <p className="text-xs text-gray-500 dark:text-gray-400">La resuelve un admin</p>
               )
@@ -1261,6 +1271,7 @@ export default function VistaRendiciones(): React.ReactElement {
             onConfirmar={handleCerrar}
             onClose={() => setCerrarResumen(null)}
             guardando={guardando}
+            corregirDisconformidad={cerrarResumen.estado === 'disconformidad'}
           />
         </Suspense>
       )}

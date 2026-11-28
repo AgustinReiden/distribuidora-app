@@ -51,7 +51,9 @@ export function gastosDeResolucion(faltantes: FaltanteDeRendicion[]): Set<number
 export function textoFaltante(f: FaltanteDeRendicion): string {
   const monto = formatPrecio(f.monto)
   let base: string
-  if (f.causal === 'empleado') base = `A cargo de ${f.empleado?.nombre ?? 'un empleado'} · ${monto}`
+  // SEG-2 (T5): al chofer, la línea de otra persona llega sin el empleado: el monto, sin el nombre.
+  if (f.causal === 'empleado' && !f.empleado) base = `Faltante ${monto} · a cargo de otra persona`
+  else if (f.causal === 'empleado') base = `A cargo de ${f.empleado?.nombre} · ${monto}`
   else if (f.causal === 'robo_perdida') base = `${ETIQUETA_CAUSAL.robo_perdida} · ${monto}`
   else base = `${ETIQUETA_CAUSAL.gasto_no_cargado}${f.rubro_nombre ? `: ${f.rubro_nombre}` : ''} · ${monto}`
   const observacion = f.observacion?.trim()

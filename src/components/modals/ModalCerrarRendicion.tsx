@@ -81,6 +81,11 @@ export interface ModalCerrarRendicionProps {
   ) => Promise<void>
   onClose: () => void
   guardando: boolean
+  /**
+   * T5 (decisión del dueño 28/11): «Editar cierre» de una rendición en disconformidad, sólo del admin.
+   * Corrige los gastos sin reabrirla: el resultado queda en disconformidad (se cierra al resolverla).
+   */
+  corregirDisconformidad?: boolean
 }
 
 /** Qué está abierto en el modal de gasto: uno nuevo, o el ítem que se edita. */
@@ -110,9 +115,10 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
   observacionesPrevias,
   onConfirmar,
   onClose,
-  guardando
+  guardando,
+  corregirDisconformidad = false
 }: ModalCerrarRendicionProps) {
-  const [estado, setEstado] = useState<'confirmada' | 'disconformidad'>('confirmada')
+  const [estado, setEstado] = useState<'confirmada' | 'disconformidad'>(corregirDisconformidad ? 'disconformidad' : 'confirmada')
   const [observaciones, setObservaciones] = useState<string>(observacionesPrevias || '')
   // Los gastos que mostró el modal al abrirse, con su `updated_at`: el server rechaza el cierre si
   // alguno se cargó, se quitó o se editó mientras tanto.
@@ -193,7 +199,7 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
   }
 
   return (
-    <ModalBase title="Cerrar rendición" onClose={onClose} maxWidth="max-w-2xl">
+    <ModalBase title={corregirDisconformidad ? 'Corregir el cierre' : 'Cerrar rendición'} onClose={onClose} maxWidth="max-w-2xl">
       <div className="p-4 space-y-4">
         {/* Contexto: fecha + transportista */}
         <div className="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-3">
@@ -263,7 +269,12 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
           )}
         </div>
 
-        {/* Estado final */}
+        {/* Estado final. Al corregir una disconformidad no se elige: sigue en disconformidad. */}
+        {corregirDisconformidad ? (
+          <p className="text-sm text-gray-600 dark:text-gray-400">
+            La rendición sigue en disconformidad: se corrigen sus gastos y se cierra al resolverla.
+          </p>
+        ) : (
         <div>
           <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
             Resultado de la rendición
@@ -308,6 +319,7 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
             </button>
           </div>
         </div>
+        )}
 
         {/* Observaciones */}
         <div>
@@ -446,7 +458,7 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
           disabled={guardando || (estado === 'disconformidad' && !observaciones.trim())}
           loading={guardando}
         >
-          {estado === 'confirmada' ? 'Confirmar rendición' : 'Marcar disconformidad'}
+          {corregirDisconformidad ? 'Guardar la corrección' : estado === 'confirmada' ? 'Confirmar rendición' : 'Marcar disconformidad'}
         </Button>
       </div>
     </ModalBase>

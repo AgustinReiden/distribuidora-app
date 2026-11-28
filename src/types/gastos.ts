@@ -205,6 +205,11 @@ export interface FaltanteDeRendicion {
   created_at: string
   /** Lo que el cliente ya pagó después contra esta línea (T4, #1710): descuenta el faltante. */
   recuperado?: number
+  /**
+   * SEG-2 (T5, decisión del dueño 28/11): de quién es la deuda, visto por quien pregunta. Al chofer, de
+   * la línea de otra persona el server no le manda ni el id ni el nombre (`empleado` en null): sólo esto.
+   */
+  a_cargo?: 'propio' | 'otro' | null
 }
 
 /** Una línea de lo que manda `resolver_rendicion` en `p_resolucion`. */
