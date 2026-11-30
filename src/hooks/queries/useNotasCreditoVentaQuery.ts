@@ -116,6 +116,8 @@ export interface CrearNotaCreditoVentaResult {
   credito_aplicado_pedido?: number
   credito_aplicado_otras?: number
   credito_disponible?: number
+  /** #1721: lo que la nota devolvió del adelanto de sueldo de la boleta (un server anterior no lo manda). */
+  adelanto_devuelto?: number
   idempotent_replay?: boolean
 }
 

@@ -149,6 +149,18 @@ describe('ModalNotaCreditoVenta', () => {
     expect(screen.queryByText('¿Imputar lo que quedó a favor ahora a un pedido?')).toBeNull()
   })
 
+  // #1721: la nota devuelve primero el adelanto de sueldo de la boleta a la cuenta del empleado.
+  it('dice cuánto del adelanto vuelve a la cuenta del empleado', async () => {
+    mutateAsync.mockResolvedValue({
+      nota_credito_id: 1, pago_id: 901, total: 16700,
+      credito_aplicado_pedido: 16700, credito_aplicado_otras: 0, credito_disponible: 0, adelanto_devuelto: 16700,
+    })
+    render(<ModalNotaCreditoVenta pedido={pedido} onClose={() => {}} />)
+    await emitir16700()
+
+    expect(await screen.findByText(/16\.700.* del adelanto vuelven a la cuenta del empleado/)).toBeInTheDocument()
+  })
+
   it('si todo se aplicó no hay saldo suelto: no ofrece imputar y sólo deja cerrar', async () => {
     mutateAsync.mockResolvedValue({
       nota_credito_id: 1, pago_id: 901, total: 16700,
