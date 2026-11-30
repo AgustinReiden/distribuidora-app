@@ -26,11 +26,13 @@
 --      'resolucion_rendicion'): un reintento con la misma clave y lo mismo devuelve el control
 --      del primer intento, en vez de rechazar con «los gastos cambiaron» (sus gastos ya estaban).
 --      Si lo que nombraba ya no está (el cierre se reabrió, la resolución se deshizo), la clave se
---      libera y es un cierre o una resolución nuevos.
+--      libera y es un cierre o una resolución nuevos. La del cierre se mira antes de las guardas
+--      de la disconformidad: el reintento del encargado que la marcó recibe el control que entró.
 --  5 · confirmar_rendicion: una rendición en disconformidad la vuelve a cerrar (o le corrige el
 --      cierre) sólo un admin, y nunca la pasa a «confirmada»: toda diferencia se resuelve
 --      (decisión del dueño 28/11), imputada a empleados o como saldo con la nota obligatoria de
---      resolver_rendicion.
+--      resolver_rendicion. «Editar cierre» (un cierre en el mismo estado) no cambia quién la
+--      cerró (controlada_por): «Cerró: <nombre>» sigue mostrando a quien la cerró.
 --  6 · GTO-7 / D9 · _guardar_gasto y _anular_gasto: un gasto de la propia rendición (nuevo, que
 --      llega, que sale de ella o que se anula) se rechaza desde Gastos; el admin lo anota al
 --      cerrarla o resolverla. El encargado no toca los gastos de la rendición de un encargado.
@@ -296,25 +298,8 @@ BEGIN
   -- 2b ·',
     '  PERFORM public._rendicion_bloquear(ARRAY[public._rendicion_clave(p_transportista_id, p_fecha, v_sucursal_id)]);
 
-  -- 2 bis · T5 («Editar cierre» de una disconformidad, decisión del dueño 28/11): una rendición en
-  --      disconformidad la vuelve a cerrar, o le corrige los gastos sin reabrirla, sólo un admin.
-  --      Antes de la clave: un encargado tampoco repite el cierre de otro.
-  IF NOT es_admin() AND EXISTS (SELECT 1 FROM rendiciones_control rc
-                                 WHERE rc.fecha = p_fecha AND rc.transportista_id = p_transportista_id
-                                   AND rc.sucursal_id = v_sucursal_id AND rc.estado = ''disconformidad'') THEN
-    RAISE EXCEPTION ''Una rendición en disconformidad la corrige un admin'' USING ERRCODE = ''42501'';
-  END IF;
-  -- 2 ter · T5 (decisión del dueño 28/11): toda diferencia se resuelve. Una disconformidad no pasa a
-  --      «confirmada» desde el cierre, ni la del admin: se cierra resolviéndola (resolver_rendicion),
-  --      imputándola a uno o más empleados o dejándola como saldo con la nota de por qué.
-  IF p_estado = ''confirmada'' AND EXISTS (SELECT 1 FROM rendiciones_control rc
-                                           WHERE rc.fecha = p_fecha AND rc.transportista_id = p_transportista_id
-                                             AND rc.sucursal_id = v_sucursal_id AND rc.estado = ''disconformidad'') THEN
-    RAISE EXCEPTION ''Una rendición en disconformidad se cierra resolviéndola: imputá la diferencia a alguien o dejala como saldo con una nota de por qué''
-      USING ERRCODE = ''42501'';
-  END IF;
-
-  -- 2a · T5: la clave del cierre (altas_por_clave, como el alta de un gasto). La misma clave con
+  -- 2a · T5: la clave del cierre (altas_por_clave, como el alta de un gasto), antes de las guardas
+  --      de la disconformidad (2 bis y 2 ter), que rechazarían el reintento. La misma clave con
   --      lo mismo es un reintento (la respuesta se perdió): devuelve el control del primer
   --      intento sin volver a guardar sus gastos. Si ese cierre ya no está (se reabrió), la clave
   --      se libera. Sin clave (un PWA de antes), como siempre: un reintento con gastos nuevos se
@@ -352,7 +337,35 @@ BEGIN
     END IF;
   END IF;
 
+  -- 2 bis · T5 («Editar cierre» de una disconformidad, decisión del dueño 28/11): una rendición en
+  --      disconformidad la vuelve a cerrar, o le corrige los gastos sin reabrirla, sólo un admin.
+  --      Después de la clave: el reintento de quien la marcó (su respuesta se perdió) recibe el
+  --      control que ya entró, no un 42501.
+  IF NOT es_admin() AND EXISTS (SELECT 1 FROM rendiciones_control rc
+                                 WHERE rc.fecha = p_fecha AND rc.transportista_id = p_transportista_id
+                                   AND rc.sucursal_id = v_sucursal_id AND rc.estado = ''disconformidad'') THEN
+    RAISE EXCEPTION ''Una rendición en disconformidad la corrige un admin'' USING ERRCODE = ''42501'';
+  END IF;
+  -- 2 ter · T5 (decisión del dueño 28/11): toda diferencia se resuelve. Una disconformidad no pasa a
+  --      «confirmada» desde el cierre, ni la del admin: se cierra resolviéndola (resolver_rendicion),
+  --      imputándola a uno o más empleados o dejándola como saldo con la nota de por qué.
+  IF p_estado = ''confirmada'' AND EXISTS (SELECT 1 FROM rendiciones_control rc
+                                           WHERE rc.fecha = p_fecha AND rc.transportista_id = p_transportista_id
+                                             AND rc.sucursal_id = v_sucursal_id AND rc.estado = ''disconformidad'') THEN
+    RAISE EXCEPTION ''Una rendición en disconformidad se cierra resolviéndola: imputá la diferencia a alguien o dejala como saldo con una nota de por qué''
+      USING ERRCODE = ''42501'';
+  END IF;
+
   -- 2b ·', 1);
+
+  -- T5 (la revisión): «Editar cierre» no cambia quién cerró la rendición («Cerró: <nombre>»): un
+  -- cierre en el mismo estado conserva controlada_por (quién lo editó queda en audit_logs).
+  -- controlada_at sí se mueve: GASTO-A mide contra él.
+  v_def := pg_temp.t5_parche(v_def,
+    '        controlada_por = auth.uid(),',
+    '        controlada_por = CASE WHEN rendiciones_control.estado = EXCLUDED.estado
+                              THEN COALESCE(rendiciones_control.controlada_por, auth.uid())
+                              ELSE auth.uid() END,', 1);
 
   -- Rend-B7: las huellas (texto o null; sin ellas, sólo la suma).
   v_def := pg_temp.t5_parche(v_def,
@@ -727,6 +740,8 @@ BEGIN
        !~ 'la corrige un admin'
      OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.confirmar_rendicion(date,uuid,text,jsonb,text)'::regprocedure)
        !~ 'se cierra resolviéndola'
+     OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.confirmar_rendicion(date,uuid,text,jsonb,text)'::regprocedure)
+       !~ 'COALESCE\(rendiciones_control\.controlada_por, auth\.uid\(\)\)'
      OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.obtener_faltantes_rendiciones(date,date,uuid)'::regprocedure)
        ~ '''creado_por_nombre'', pf\.nombre' THEN
     RAISE EXCEPTION 'mig NNN · un parche no quedó';

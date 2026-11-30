@@ -842,6 +842,7 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
                                                 formaActual={p.forma_pago}
                                                 esAdmin={esAdmin}
                                                 personas={personas}
+                                                soloForma={resumen.estado === 'disconformidad'}
                                                 onCancelar={() => setCorrigiendo(null)}
                                                 onHecho={() => {
                                                   setCorrigiendo(null)

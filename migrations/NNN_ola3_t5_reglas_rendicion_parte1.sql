@@ -23,8 +23,11 @@
 --      quien tiene la caja cerrada hasta su fecha).
 --      Anular una salvedad repone el cobro recortado en la caja de quien lo cobró (decisión del
 --      dueño 28/11): si el día de esa caja está cerrado, va a su rendición de hoy; la caja que mira
---      es la de ese cobrador, no la de la sucursal. Y si la boleta se entregó en un día con la caja
---      cerrada (#1327, antes se rechazaba siempre), el admin la puede anular igual eligiendo a dónde
+--      es la de ese cobrador (el dueño del pago vivo; el guardado en el recorte si el recorte lo
+--      borró), no la de la sucursal, y su disconformidad cuenta como cerrada (D8). Y si el día que
+--      se entregó la boleta la rendición de quien la cobró o del chofer que la entregó está cerrada
+--      (confirmada, resuelta o en disconformidad; #1327, antes se rechazaba siempre que la caja de
+--      la sucursal estaba cerrada ese día), el admin la puede anular igual eligiendo a dónde
 --      va la diferencia que recortó la salvedad (anular_salvedad recibe p_destino_cobro):
 --      'cobrador' (vuelve como un cobro nuevo de hoy, en la rendición de hoy de quien cobró, que la
 --      tiene que entregar) o 'cliente' (no se repone: la boleta vuelve a su total y el cliente la
@@ -32,12 +35,18 @@
 --      Lo que sigue mirando la caja de la sucursal entera (más estricto, no se tocó): imputar un
 --      crédito (el crédito aplicado no cambia de caja: el pedazo hereda la de su padre, T4), el
 --      cambio de comprobante, la cancelación de un vale blanco y el pedido entregado en un día
---      cerrado (_pedido_en_caja_cerrada).
+--      cerrado (_pedido_en_caja_cerrada, que anular_salvedad ya no usa).
 --  2 · m1 / D8 · control_rendicion_cerrado cuenta la disconformidad como cerrada, y
 --      anular_control_por_cambio_fecha_entrega (su espejo) también. Además ese trigger ya no borra
 --      una disconformidad por ningún camino: un cambio de entrega del server (la cancelación de un
 --      vale blanco o de una boleta entregada, el cambio de cliente) sobre un día en disconformidad
 --      se rechaza. La guarda de caja de esas funciones sólo mira confirmada y resuelta.
+--      La forma de pago de un cobro de una disconformidad sí se corrige (decisión del dueño 29/11),
+--      sin reabrirla, y sólo un admin (actualizar_forma_pago_pago y corregir_cobro_rendicion);
+--      quién cobró, no (corregir_cobro_rendicion lo rechaza).
+--      Y desmarcar_rendicion_controlada («Reabrir control») rechaza una disconformidad para todos,
+--      admin incluido (decisión del dueño 28/11: sale sólo resolviéndola); antes se reabría y se
+--      confirmaba sin resolver, y al borrar la fila se perdía disconformidad_at.
 --  3 · 1601-b2 · control_rendicion_cerrado, ultima_fecha_caja_cerrada y rendicion_dia_cerrada
 --      rechazan a un usuario desactivado (su token puede seguir vivo, #1474).
 --  4 · Rend-B1 · se elimina marcar_rendicion_controlada: ninguna pantalla la usaba, dejaba una
@@ -105,6 +114,7 @@ BEGIN
     ('public.pagos_guard_anulacion_caja_cerrada()',                                  '649493239bdded558fe4a55649c1c60c'),
     ('public.corregir_cobro_rendicion(bigint,text,uuid,text)',                       'e7e2c761592658de4d4c1988630bc8bb'),
     ('public.anular_salvedad(bigint,text)',                                          'a9c4a365f07c047397cb7ea532f23510'),
+    ('public.desmarcar_rendicion_controlada(date,uuid)',                             '2ef77e1fe3c0d8d59b330d6e8a038eee'),
     ('public.auditoria_definer_sin_rol()',                                           '0584667cb81b0a3569055a9d7c8297ec')
   ) AS t(f, h)
   LOOP
@@ -387,6 +397,26 @@ BEGIN
     '  -- #1329: el criterio de guard_pago_fecha_cerrada, que no cubre forma_pago. D6 (T5): la caja
   -- de quien cobró (sin dueño, la de la sucursal).
   v_limite := public.ultima_fecha_caja_cerrada(v_sucursal_id, v_pago.cobrado_por);', 1);
+  -- T5 (decisión del dueño 29/11): la forma de pago de un cobro de una rendición en disconformidad
+  -- se corrige (sin reabrirla: la diferencia se recalcula), y como toda corrección de una
+  -- disconformidad, la hace un admin. La rendición en la que está el cobro hoy (_rendicion_pagos:
+  -- uno que llegó después de la disconformidad ya está en el día siguiente).
+  v_def := pg_temp.t5_parche(v_def,
+    '  UPDATE pagos
+     SET forma_pago = p_forma_pago
+   WHERE id = p_pago_id;',
+    '  IF NOT es_admin() AND EXISTS (
+       SELECT 1
+         FROM public._rendicion_pagos(v_sucursal_id, v_pago.fecha, GREATEST(public._tablero_hoy(), v_pago.fecha)) x
+         JOIN rendiciones_control rc ON rc.transportista_id = x.t_id AND rc.fecha = x.f
+                                    AND rc.sucursal_id = v_sucursal_id AND rc.estado = ''disconformidad''
+        WHERE x.pago_id = p_pago_id) THEN
+    RAISE EXCEPTION ''Una rendición en disconformidad la corrige un admin'' USING ERRCODE = ''42501'';
+  END IF;
+
+  UPDATE pagos
+     SET forma_pago = p_forma_pago
+   WHERE id = p_pago_id;', 1);
   EXECUTE v_def;
 
   v_def := pg_get_functiondef('public.pagos_guard_anulacion_caja_cerrada()'::regprocedure);
@@ -437,7 +467,35 @@ END;', 1);
     RETURN jsonb_build_object(''success'', false, ''codigo'', ''destino_invalido'',
       ''error'', ''A dónde va la diferencia: «cobrador» (a la caja de quien cobró) o «cliente» (queda como deuda)'');
   END IF;
-  v_caja_cerrada := public._pedido_en_caja_cerrada(v_salvedad.pedido_id, v_sucursal);
+  -- La caja que decide es la de quien cobró ese día (D6), no la de toda la sucursal: el día que se
+  -- entregó la boleta, la del chofer que la entregó y la del dueño de cada cobro recortado (el del
+  -- pago vivo: corregir_cobro_rendicion lo pudo cambiar; si el recorte lo borró, el guardado). Una
+  -- disconformidad cuenta como cerrada (D8). Un cobro recortado de otro día con su caja cerrada no
+  -- pide elegir: vuelve hoy a la caja de quien lo cobró (decisión del dueño del 13/11, abajo).
+  v_caja_cerrada := NULL;
+  SELECT pd.transportista_id, (pd.fecha_entrega AT TIME ZONE ''America/Argentina/Buenos_Aires'')::date
+    INTO v_tr_boleta, v_dia_caja
+    FROM pedidos pd
+   WHERE pd.id = v_salvedad.pedido_id AND pd.sucursal_id = v_sucursal AND pd.estado = ''entregado'';
+  IF v_dia_caja IS NOT NULL THEN
+    FOR r_rec IN
+      SELECT DISTINCT c.u
+        FROM (SELECT v_tr_boleta AS u
+              UNION ALL
+              SELECT COALESCE(pg.cobrado_por, (e->>''cobrado_por'')::uuid, v_tr_boleta, (e->>''usuario_id'')::uuid)
+                FROM jsonb_array_elements(COALESCE(v_salvedad.cobro_recortado, ''[]''::jsonb)) e
+                LEFT JOIN pagos pg ON pg.id = (e->>''pago_id'')::bigint AND pg.pedido_id = v_salvedad.pedido_id
+                                  AND pg.sucursal_id = v_sucursal) c
+       WHERE c.u IS NOT NULL
+    LOOP
+      IF v_dia_caja <= COALESCE(public.ultima_fecha_caja_cerrada(v_sucursal, r_rec.u), ''-infinity''::date)
+         OR public.control_rendicion_cerrado(r_rec.u, v_sucursal, v_dia_caja) THEN
+        v_caja_cerrada := format(''La boleta se entregó el %s y la rendición de ese día de quien la cobró o la entregó está cerrada (confirmada, resuelta o en disconformidad).'',
+                                 to_char(v_dia_caja, ''DD/MM/YYYY''));
+        EXIT;
+      END IF;
+    END LOOP;
+  END IF;
   IF v_caja_cerrada IS NOT NULL AND p_destino_cobro IS NULL THEN
     RETURN jsonb_build_object(''success'', false, ''error'', v_caja_cerrada
              || '' Como admin la podés anular igual: elegí si la diferencia que recortó vuelve a la caja de quien cobró (hoy) o queda como deuda del cliente.'',
@@ -463,7 +521,9 @@ END;', 1);
   v_def := pg_temp.t5_parche(v_def,
     '  v_limite_caja   DATE;',
     '  v_limite_caja   DATE;
-  v_tr_boleta     UUID;  -- T5: el chofer de la boleta, para un recorte de antes de la T4 sin cobrador', 1);
+  v_tr_boleta     UUID;  -- T5: el chofer de la boleta, para un recorte de antes de la T4 sin cobrador
+  v_cobrador      UUID;  -- T5: el dueño de la caja de cada cobro recortado
+  v_dia_caja      DATE;  -- T5: el día que se entregó la boleta', 1);
   v_def := pg_temp.t5_parche(v_def,
     '    v_limite_caja := public.ultima_fecha_caja_cerrada(v_sucursal);
 
@@ -477,13 +537,72 @@ END;', 1);
       SELECT e, (e->>''pago_id'')::bigint AS pago_id
         FROM jsonb_array_elements(v_salvedad.cobro_recortado) e
     LOOP
-      -- D6 (T5): la caja del que cobró el recortado (la misma que lleva el repuesto, abajo).
-      v_limite_caja := public.ultima_fecha_caja_cerrada(v_sucursal,
-                         COALESCE((r_rec.e->>''cobrado_por'')::uuid, v_tr_boleta, (r_rec.e->>''usuario_id'')::uuid));', 1);
+      -- D6 (T5): la caja del dueño del cobro, la misma que lleva el repuesto (abajo): el del pago
+      -- vivo, o el guardado en el recorte si el recorte lo borró. D8: su disconformidad cuenta.
+      SELECT pg.cobrado_por INTO v_cobrador
+        FROM pagos pg
+       WHERE pg.id = r_rec.pago_id AND pg.pedido_id = v_salvedad.pedido_id AND pg.sucursal_id = v_sucursal;
+      v_cobrador := COALESCE(v_cobrador, (r_rec.e->>''cobrado_por'')::uuid, v_tr_boleta, (r_rec.e->>''usuario_id'')::uuid);
+      v_limite_caja := public.ultima_fecha_caja_cerrada(v_sucursal, v_cobrador);', 1);
+  v_def := pg_temp.t5_parche(v_def,
+    '         AND (v_limite_caja IS NULL OR v_fecha_rec > v_limite_caja) THEN
+        v_accion := ''sumar'';',
+    '         AND (v_limite_caja IS NULL OR v_fecha_rec > v_limite_caja)
+         AND NOT public.control_rendicion_cerrado(v_cobrador, v_sucursal, v_fecha_rec) THEN
+        v_accion := ''sumar'';', 1);
+  v_def := pg_temp.t5_parche(v_def,
+    '        IF v_limite_caja IS NOT NULL AND v_fecha_rec <= v_limite_caja THEN
+          v_fecha_rec := public._tablero_hoy();
+        END IF;',
+    '        IF (v_limite_caja IS NOT NULL AND v_fecha_rec <= v_limite_caja)
+           OR public.control_rendicion_cerrado(v_cobrador, v_sucursal, v_fecha_rec) THEN
+          v_fecha_rec := public._tablero_hoy();
+        END IF;', 1);
+  v_def := pg_temp.t5_parche(v_def,
+    '      IF v_accion <> ''nada'' AND v_limite_caja IS NOT NULL AND v_fecha_rec <= v_limite_caja THEN
+        RETURN jsonb_build_object(''success'', false, ''codigo'', ''caja_cerrada'', ''error'',
+          format(''Anular esta salvedad repone el cobro que recortó, y la caja está cerrada hasta el %s, hoy incluido: para anularla hay que reabrir las rendiciones hasta esa fecha.'',
+                 to_char(v_limite_caja, ''DD/MM/YYYY'')));
+      END IF;',
+    '      IF v_accion <> ''nada''
+         AND ((v_limite_caja IS NOT NULL AND v_fecha_rec <= v_limite_caja)
+              OR public.control_rendicion_cerrado(v_cobrador, v_sucursal, v_fecha_rec)) THEN
+        RETURN jsonb_build_object(''success'', false, ''codigo'', ''caja_cerrada'', ''error'',
+          format(''Anular esta salvedad repone el cobro que recortó, y la caja de quien cobró está cerrada el %s, hoy incluido: elegí que la diferencia quede como deuda del cliente, o reabrí esa rendición.'',
+                 to_char(v_fecha_rec, ''DD/MM/YYYY'')));
+      END IF;', 1);
+  v_def := pg_temp.t5_parche(v_def,
+    '      v_plan := v_plan || jsonb_build_array(r_rec.e || jsonb_build_object(''accion'', v_accion,
+                                                                          ''fecha_reposicion'', v_fecha_rec)',
+    '      v_plan := v_plan || jsonb_build_array(r_rec.e || jsonb_build_object(''accion'', v_accion,
+                                                                          ''fecha_reposicion'', v_fecha_rec,
+                                                                          ''cobrador'', v_cobrador)', 1);
+  v_def := pg_temp.t5_parche(v_def,
+    '             COALESCE((r_rec.e->>''cobrado_por'')::uuid, p.transportista_id, (r_rec.e->>''usuario_id'')::uuid)',
+    '             -- T5: la del dueño del pago vivo, si el recorte no lo borró (el plan, arriba).
+             COALESCE((r_rec.e->>''cobrador'')::uuid, (r_rec.e->>''cobrado_por'')::uuid, p.transportista_id,
+                      (r_rec.e->>''usuario_id'')::uuid)', 1);
   DROP FUNCTION public.anular_salvedad(bigint, text);
   EXECUTE v_def;
   REVOKE ALL ON FUNCTION public.anular_salvedad(bigint, text, text) FROM PUBLIC, anon;
   GRANT EXECUTE ON FUNCTION public.anular_salvedad(bigint, text, text) TO authenticated, service_role;
+
+  -- D8 (decisión del dueño 28/11): una disconformidad está cerrada y sale sólo resolviéndola. Antes
+  -- se reabría con «Reabrir control» y se confirmaba sin resolver; y al borrar la fila se perdía
+  -- disconformidad_at, con lo que los cobros que la T4 mandó al día siguiente volvían a ese día.
+  -- Desmarcar una confirmada sigue como antes.
+  v_def := pg_get_functiondef('public.desmarcar_rendicion_controlada(date,uuid)'::regprocedure);
+  v_def := pg_temp.t5_parche(v_def,
+    '  -- #1547 (REN-4, GTO-2 de #1522): reabrir una resuelta',
+    '  IF EXISTS (SELECT 1 FROM rendiciones_control rc
+              WHERE rc.fecha = p_fecha AND rc.transportista_id = p_transportista_id
+                AND rc.sucursal_id = v_sucursal_id AND rc.estado = ''disconformidad'') THEN
+    RAISE EXCEPTION ''Una rendición en disconformidad no se reabre: se cierra resolviéndola (imputá la diferencia a alguien o dejala como saldo con una nota de por qué)''
+      USING ERRCODE = ''42501'';
+  END IF;
+
+  -- #1547 (REN-4, GTO-2 de #1522): reabrir una resuelta', 1);
+  EXECUTE v_def;
 
   -- D8: el espejo de control_rendicion_cerrado (la carrera con un control que se cierra).
   v_def := pg_get_functiondef('public.anular_control_por_cambio_fecha_entrega()'::regprocedure);
@@ -530,6 +649,16 @@ END;', 1);
                    WHERE rc.transportista_id = v_nuevo AND rc.fecha = v_pg.fecha AND rc.sucursal_id = v_sucursal_id
                      AND rc.estado IN (''confirmada'', ''resuelta'', ''disconformidad''))
           OR v_pg.fecha <= public.ultima_fecha_caja_cerrada(v_sucursal_id, v_nuevo)) THEN', 1);
+  -- T5 (decisión del dueño 29/11): en una rendición en disconformidad el admin corrige sólo la forma
+  -- de pago (no la reabre: queda en disconformidad y la diferencia se recalcula). Quién cobró, no;
+  -- el monto, ninguna corrección lo toca; anular ya se rechaza (pagos_guard_anulacion_caja_cerrada).
+  v_def := pg_temp.t5_parche(v_def,
+    '  -- Un cobro que vive en el día siguiente a un día cerrado (#1328) no se pasa a otro',
+    '  IF v_estado = ''disconformidad'' AND v_nuevo IS DISTINCT FROM v_pg.cobrado_por THEN
+    RAISE EXCEPTION ''En una rendición en disconformidad sólo se corrige la forma de pago del cobro, no quién lo cobró''
+      USING ERRCODE = ''42501'';
+  END IF;
+  -- Un cobro que vive en el día siguiente a un día cerrado (#1328) no se pasa a otro', 1);
   EXECUTE v_def;
 END
 $rpcs_cobro$;
@@ -707,6 +836,7 @@ BEGIN
               'public.pagos_guard_anulacion_caja_cerrada()'::regprocedure,
               'public.corregir_cobro_rendicion(bigint,text,uuid,text)'::regprocedure,
               'public.anular_salvedad(bigint,text,text)'::regprocedure,
+              'public.desmarcar_rendicion_controlada(date,uuid)'::regprocedure,
               'public.consultar_control_rendicion(uuid,date)'::regprocedure,
               'public.jornadas_transportista(date,date,uuid)'::regprocedure,
               'public.jornada_transportista_detalle(date,uuid)'::regprocedure,
@@ -729,6 +859,7 @@ BEGIN
     ('public.consultar_control_rendicion(uuid,date)', true),
     ('public.jornadas_transportista(date,date,uuid)', true),
     ('public.anular_salvedad(bigint,text,text)', true),
+    ('public.desmarcar_rendicion_controlada(date,uuid)', true),
     ('public.guard_pago_fecha_cerrada()', false)
   ) AS t(f, auth) LOOP
     IF has_function_privilege('authenticated', r.f::regprocedure, 'EXECUTE') IS DISTINCT FROM r.auth THEN
@@ -750,7 +881,15 @@ BEGIN
   IF (SELECT prosrc FROM pg_proc WHERE oid = 'public.jornadas_transportista(date,date,uuid)'::regprocedure)
        ~ 'p_desde - 90'
      OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.anular_control_por_cambio_fecha_entrega()'::regprocedure)
-       !~ 'está en disconformidad' THEN
+       !~ 'está en disconformidad'
+     OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.desmarcar_rendicion_controlada(date,uuid)'::regprocedure)
+       !~ 'no se reabre: se cierra resolviéndola'
+     OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.corregir_cobro_rendicion(bigint,text,uuid,text)'::regprocedure)
+       !~ 'sólo se corrige la forma de pago del cobro'
+     OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.actualizar_forma_pago_pago(bigint,text)'::regprocedure)
+       !~ 'disconformidad la corrige un admin'
+     OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.anular_salvedad(bigint,text,text)'::regprocedure)
+       !~ 'control_rendicion_cerrado\(v_cobrador, v_sucursal, v_fecha_rec\)' THEN
     RAISE EXCEPTION 'mig NNN · un parche no quedó';
   END IF;
 

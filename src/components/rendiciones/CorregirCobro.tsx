@@ -16,12 +16,17 @@ export interface CorregirCobroProps {
   esAdmin: boolean
   /** Sólo para el admin: a quién le puede pasar el cobro. */
   personas?: PersonaQueCobra[]
+  /**
+   * T5 (decisión del dueño 29/11): en una rendición en disconformidad sólo se corrige la forma de
+   * pago, no quién cobró (el server lo rechaza).
+   */
+  soloForma?: boolean
   onHecho: () => void
   onCancelar: () => void
 }
 
 export default function CorregirCobro({
-  pagoId, formaActual, esAdmin, personas, onHecho, onCancelar,
+  pagoId, formaActual, esAdmin, personas, soloForma = false, onHecho, onCancelar,
 }: CorregirCobroProps): React.ReactElement {
   const [forma, setForma] = useState(formaActual)
   const [cobradoPor, setCobradoPor] = useState<string | null>(null)
@@ -30,7 +35,7 @@ export default function CorregirCobro({
   const [guardando, setGuardando] = useState(false)
 
   const cambiaForma = forma !== formaActual
-  const cambiaQuien = esAdmin && cobradoPor !== null
+  const cambiaQuien = esAdmin && !soloForma && cobradoPor !== null
   const puedeGuardar = (cambiaForma || cambiaQuien) && motivo.trim() !== '' && !guardando
 
   const guardar = async (): Promise<void> => {
@@ -67,7 +72,7 @@ export default function CorregirCobro({
           ))}
         </select>
       </div>
-      {esAdmin && personas && (
+      {esAdmin && !soloForma && personas && (
         <CampoQuienCobro
           id={`quien-cobro-${pagoId}`}
           personas={personas}

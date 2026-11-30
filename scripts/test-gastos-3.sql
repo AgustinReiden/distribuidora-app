@@ -62,8 +62,9 @@
 --   8b el chofer perdio la sucursal: "Editar cierre" cambia su gasto viejo, y
 --      uno nuevo falla con 'Ese transportista no es de la sucursal del gasto'
 --   9  reapertura: en disconformidad g1 ya no se edita desde Gastos (D8, T5: cuenta como
---      cerrada); resuelta, tampoco;
---      desmarcada, otra vez si, y sus gastos siguen restando
+--      cerrada) ni se desmarca (sale sólo resolviéndola); resuelta, tampoco; deshecha la
+--      resolución, sigue sin desmarcarse. Desmarcada la confirmada, otra vez si, y sus gastos
+--      siguen restando
 --   9b reapertura por un cambio de entrega (trg_pedidos_anular_control): con
 --      la rendicion cerrada g1 no se edita; movida la entrega a otro dia, si
 --   9c edicion entre la lectura y el cierre: el cierre con los vistos de antes
@@ -73,7 +74,7 @@
 --      los helpers, SEG-A limpio
 --   11 GASTO-A en 0 tras lo legitimo, y critical_high_en_rojo igual que al
 --      empezar. Con las marcas forzadas (controlada hace 2 h, resuelta hace 1 h,
---      g1 cambiado hace 90 min y lo demas hace 3 h): resuelta da 0, confirmada 1
+--      g1 cambiado hace 90 min y lo demas hace 3 h): confirmada da 1, resuelta 0
 --
 --   psql "$DATABASE_URL" -f scripts/test-gastos-3.sql
 
@@ -547,10 +548,12 @@ BEGIN
     v_vj := pg_temp.vistos(v_enc, v_a, v_d, v_t);
     PERFORM pg_temp.como(v_enc, v_a, pg_temp.cr(v_d, v_t, 'confirmada',
               jsonb_build_object('vistos', v_vj, 'guardar', '[]'::jsonb, 'quitar', '[]'::jsonb)));
+    -- T5 (la revisión): reconfirmar en el mismo estado es «Editar cierre», que no cambia quién la
+    -- cerró: sigue el admin (antes pasaba a ser el encargado).
     v_fallas := v_fallas || pg_temp.chk(pg_temp.estado_control(v_a, v_d, v_t) = 'confirmada'
                                         AND (SELECT controlada_por FROM rendiciones_control
-                                              WHERE sucursal_id = v_a AND fecha = v_d AND transportista_id = v_t) = v_enc,
-                  '8 el encargado no pudo reconfirmar sin tocar los gastos del admin');
+                                              WHERE sucursal_id = v_a AND fecha = v_d AND transportista_id = v_t) = v_adm,
+                  '8 el encargado no pudo reconfirmar sin tocar los gastos del admin, o cambió quién la cerró');
     v_fallas := v_fallas || pg_temp.falla('8 el encargado manda un gasto del admin', v_enc, v_a,
                   pg_temp.cr(v_d, v_t, 'confirmada',
                     jsonb_build_object('vistos', v_vj,
@@ -583,26 +586,41 @@ BEGIN
 
   -- ====================================================== 9 · reapertura ===
   BEGIN
-    PERFORM pg_temp.como(v_adm, v_a, pg_temp.cr(v_d, v_t, 'disconformidad',
-              jsonb_build_object('vistos', pg_temp.vistos(v_adm, v_a, v_d, v_t))));
-    -- T5 (D8, decisión del dueño 26/11): una disconformidad cuenta como cerrada.
-    v_fallas := v_fallas || pg_temp.falla('9 en disconformidad: editar g1 desde Gastos', v_adm, v_a,
-                  pg_temp.gg(v_base || jsonb_build_object('id', g1, 'monto_total', 9100)),
-                  'Este gasto es de una rendición cerrada: se cambia');
-    PERFORM pg_temp.como(v_adm, v_a, format(
-              'SELECT public.resolver_rendicion(p_fecha => %L::date, p_transportista_id => %L::uuid, p_observaciones => %L)',
-              v_d, v_t, 'ensayo gastos 3'));
-    v_fallas := v_fallas || pg_temp.falla('9 resuelta: editar g1 desde Gastos', v_adm, v_a,
-                  pg_temp.gg(v_base || jsonb_build_object('id', g1, 'monto_total', 9200)),
-                  'Este gasto es de una rendición cerrada: se cambia');
-    -- Desde la 446 (gastos 6) una rendición con la diferencia RESUELTA no se desmarca: hay que deshacer la resolución primero
-    -- (decisión del dueño: se deshace todo junto). Antes este paso desmarcaba directo.
-    v_fallas := v_fallas || pg_temp.falla('9 resuelta: desmarcar sin deshacer la resolución', v_adm, v_a,
-                  format('SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid)', v_d, v_t),
-                  'tiene una diferencia resuelta');
-    PERFORM pg_temp.como(v_adm, v_a, format(
-              'SELECT public.deshacer_resolucion_rendicion(p_fecha => %L::date, p_transportista_id => %L::uuid, p_motivo => %L)',
-              v_d, v_t, 'ensayo gastos 3'));
+    -- T5 (decisión del dueño 28/11): una disconformidad está cerrada y sale sólo resolviéndola, así
+    -- que lo de la disconformidad va en un subbloque que se deshace (P0097, como 8b), y la reapertura
+    -- se prueba desde la confirmada. Antes se desmarcaba la disconformidad.
+    BEGIN
+      PERFORM pg_temp.como(v_adm, v_a, pg_temp.cr(v_d, v_t, 'disconformidad',
+                jsonb_build_object('vistos', pg_temp.vistos(v_adm, v_a, v_d, v_t))));
+      -- T5 (D8, decisión del dueño 26/11): una disconformidad cuenta como cerrada.
+      v_fallas := v_fallas || pg_temp.falla('9 en disconformidad: editar g1 desde Gastos', v_adm, v_a,
+                    pg_temp.gg(v_base || jsonb_build_object('id', g1, 'monto_total', 9100)),
+                    'Este gasto es de una rendición cerrada: se cambia');
+      v_fallas := v_fallas || pg_temp.falla('9 en disconformidad: desmarcar', v_adm, v_a,
+                    format('SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid)', v_d, v_t),
+                    'no se reabre: se cierra resolviéndola');
+      PERFORM pg_temp.como(v_adm, v_a, format(
+                'SELECT public.resolver_rendicion(p_fecha => %L::date, p_transportista_id => %L::uuid, p_observaciones => %L)',
+                v_d, v_t, 'ensayo gastos 3'));
+      v_fallas := v_fallas || pg_temp.falla('9 resuelta: editar g1 desde Gastos', v_adm, v_a,
+                    pg_temp.gg(v_base || jsonb_build_object('id', g1, 'monto_total', 9200)),
+                    'Este gasto es de una rendición cerrada: se cambia');
+      -- Desde la 446 (gastos 6) una rendición con la diferencia RESUELTA no se desmarca: hay que deshacer la resolución primero
+      -- (decisión del dueño: se deshace todo junto).
+      v_fallas := v_fallas || pg_temp.falla('9 resuelta: desmarcar sin deshacer la resolución', v_adm, v_a,
+                    format('SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid)', v_d, v_t),
+                    'tiene una diferencia resuelta');
+      PERFORM pg_temp.como(v_adm, v_a, format(
+                'SELECT public.deshacer_resolucion_rendicion(p_fecha => %L::date, p_transportista_id => %L::uuid, p_motivo => %L)',
+                v_d, v_t, 'ensayo gastos 3'));
+      -- Deshecha la resolución vuelve a la disconformidad, que tampoco se desmarca.
+      v_fallas := v_fallas || pg_temp.falla('9 resolución deshecha: desmarcar', v_adm, v_a,
+                    format('SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid)', v_d, v_t),
+                    'no se reabre: se cierra resolviéndola');
+      RAISE EXCEPTION USING ERRCODE = 'P0097';
+    EXCEPTION
+      WHEN SQLSTATE 'P0097' THEN NULL;
+    END;
     PERFORM pg_temp.como(v_adm, v_a, format(
               'SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid)', v_d, v_t));
     PERFORM pg_temp.como(v_adm, v_a, pg_temp.gg(v_base || jsonb_build_object('id', g1, 'monto_total', 9300)));
@@ -720,6 +738,17 @@ BEGIN
     v_fallas := v_fallas || pg_temp.chk(v_ch_fin = v_ch_ini,
                   format('11 critical_high_en_rojo paso de %s a %s', v_ch_ini, v_ch_fin));
 
+    -- Confirmada con controlada hace 2 h: g1 (hace 90 min) es posterior -> 1. T5 (decisión del dueño
+    -- 28/11): va antes que la resuelta, porque una disconformidad ya no vuelve a confirmada (antes se
+    -- deshacía la resolución y se confirmaba de nuevo).
+    UPDATE rendiciones_control SET controlada_at = now() - interval '2 hours'
+     WHERE sucursal_id = v_a AND fecha = v_d AND transportista_id = v_t;
+    UPDATE gastos SET updated_at = now() - interval '3 hours'
+     WHERE origen_pago = 'rendicion' AND sucursal_id = v_a AND rendicion_transportista_id = v_t AND rendicion_fecha = v_d;
+    UPDATE gastos SET updated_at = now() - interval '90 minutes' WHERE id = g1;
+    v_n := pg_temp.gasto_a(v_adm, v_a);
+    v_fallas := v_fallas || pg_temp.chk(v_n = 1, format('11 GASTO-A da %s en una confirmada con g1 posterior al cierre (esperado 1)', v_n));
+
     -- Resuelta: controlada hace 2 h, resuelta hace 1 h, g1 cambiado hace 90 min
     -- (en la disconformidad) y lo demas de la rendicion hace 3 h -> 0.
     PERFORM pg_temp.como(v_adm, v_a, pg_temp.cr(v_d, v_t, 'disconformidad',
@@ -734,22 +763,6 @@ BEGIN
     UPDATE gastos SET updated_at = now() - interval '90 minutes' WHERE id = g1;
     v_n := pg_temp.gasto_a(v_adm, v_a);
     v_fallas := v_fallas || pg_temp.chk(v_n = 0, format('11 GASTO-A da %s en una resuelta con g1 anterior a resuelta_at (esperado 0)', v_n));
-
-    -- Confirmada con controlada hace 2 h: g1 (hace 90 min) es posterior -> 1. Desde la 446 una rendición con la diferencia
-    -- resuelta no cambia su cierre sin deshacer antes la resolución (se deshace todo junto): se la deshace primero.
-    PERFORM pg_temp.como(v_adm, v_a, format(
-              'SELECT public.deshacer_resolucion_rendicion(p_fecha => %L::date, p_transportista_id => %L::uuid, p_motivo => %L)',
-              v_d, v_t, 'ensayo gastos 3'));
-    -- T5 (decisión del dueño 28/11): una disconformidad no pasa a confirmada desde el cierre; se
-    -- desmarca y se confirma de nuevo.
-    PERFORM pg_temp.como(v_adm, v_a, format(
-              'SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid)', v_d, v_t));
-    PERFORM pg_temp.como(v_adm, v_a, pg_temp.cr(v_d, v_t, 'confirmada',
-              jsonb_build_object('vistos', pg_temp.vistos(v_adm, v_a, v_d, v_t))));
-    UPDATE rendiciones_control SET controlada_at = now() - interval '2 hours'
-     WHERE sucursal_id = v_a AND fecha = v_d AND transportista_id = v_t;
-    v_n := pg_temp.gasto_a(v_adm, v_a);
-    v_fallas := v_fallas || pg_temp.chk(v_n = 1, format('11 GASTO-A da %s en una confirmada con g1 posterior al cierre (esperado 1)', v_n));
   EXCEPTION WHEN OTHERS THEN v_fallas := v_fallas || format('11 · error: %s', SQLERRM);
   END;
 

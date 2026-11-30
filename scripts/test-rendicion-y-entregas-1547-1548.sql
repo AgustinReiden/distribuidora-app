@@ -368,14 +368,21 @@ BEGIN
       RAISE EXCEPTION 'R4c · deshacer la resolución: %', v_txt;
     END IF;
 
+    -- T5 (decisión del dueño 28/11): deshecha la resolución vuelve a la disconformidad, que está
+    -- cerrada y sale sólo resolviéndola: ni se reabre ni se confirma. B1 y R4d van sobre el día
+    -- pasado (R2P lo dejó sin control), no sobre esta.
+    v_txt := pg_temp.r(v_e, v_suc, format('SELECT public.desmarcar_rendicion_controlada(%L::date, %L::uuid)', v_hoy, v_a));
+    IF v_txt !~ 'no se reabre: se cierra resolviéndola' OR pg_temp.estado_rc(v_suc, v_a, v_hoy) <> 'disconformidad' THEN
+      v_fallas := v_fallas || ('R4c · se reabrió la disconformidad: ' || v_txt);
+    END IF;
     -- B1 · el cierre de un bundle viejo, sin cobros_visto
-    v_txt := pg_temp.r(v_e, v_suc, pg_temp.confirmar(v_hoy, v_a, 'confirmada', pg_temp.cierre(v_suc, v_a, v_hoy, 0, NULL)));
-    IF v_txt <> 'PASA' OR pg_temp.estado_rc(v_suc, v_a, v_hoy) <> 'confirmada' THEN
+    v_txt := pg_temp.r(v_e, v_suc, pg_temp.confirmar(v_d, v_a, 'confirmada', pg_temp.cierre(v_suc, v_a, v_d, 0, NULL)));
+    IF v_txt <> 'PASA' OR pg_temp.estado_rc(v_suc, v_a, v_d) <> 'confirmada' THEN
       v_fallas := v_fallas || ('B1 · confirmar con un bundle viejo: ' || v_txt);
     END IF;
     -- R4d · reabrir una confirmada no resuelta
-    v_txt := pg_temp.r(v_e, v_suc, format('SELECT public.desmarcar_rendicion_controlada(%L::date, %L::uuid)', v_hoy, v_a));
-    IF v_txt <> 'PASA' OR pg_temp.estado_rc(v_suc, v_a, v_hoy) <> '-' THEN
+    v_txt := pg_temp.r(v_e, v_suc, format('SELECT public.desmarcar_rendicion_controlada(%L::date, %L::uuid)', v_d, v_a));
+    IF v_txt <> 'PASA' OR pg_temp.estado_rc(v_suc, v_a, v_d) <> '-' THEN
       v_fallas := v_fallas || ('R4d · reabrir una confirmada no resuelta: ' || v_txt);
     END IF;
     RAISE EXCEPTION USING ERRCODE = 'ZZ001';

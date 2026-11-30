@@ -9,8 +9,8 @@
 --         no recibe ni el pago ni el pedazo, y el total del dia sigue siendo 170.
 --         Reabrirla (disconformidad) descarta la foto y muestra lo vivo; resolverla
 --         toma la foto nueva. Una resuelta no se desmarca (#1547): el admin deshace
---         la resolucion, se confirma de nuevo, y desmarcar esa confirmada borra la
---         foto por CASCADE.
+--         la resolucion y la resuelve de nuevo (T5: la disconformidad ni se confirma
+--         ni se desmarca). Desmarcar la confirmada borra la foto por CASCADE.
 --   K2  · lo entregado de un dia cerrado tampoco cambia si despues baja el total
 --         de la boleta entregada.
 --   K3  · el backfill: toda rendicion cerrada tiene foto (total_entregado_confirmado
@@ -246,6 +246,17 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     f := f || ('sin tabla de fotos: ' || SQLERRM);
   END;
+  -- Desmarcar una confirmada borra la foto por CASCADE. En un subbloque que se deshace (P0097): la
+  -- confirmada sigue para lo que viene (T5: una disconformidad ya no se desmarca, así que esto ya no
+  -- se puede probar al final, tras deshacer la resolución).
+  BEGIN
+    j := pg_temp.t_rpc(a, format('SELECT ''{}''::jsonb FROM (SELECT public.desmarcar_rendicion_controlada(%L::date, %L::uuid)) x', v_x, tr));
+    f := pg_temp.t_si(f, j ? 'exception' IS NOT TRUE
+                         AND NOT EXISTS (SELECT 1 FROM public.rendicion_pagos_confirmados WHERE rendicion_id = v_rc),
+                      format('desmarcar no borro la foto: %s', j));
+    RAISE EXCEPTION USING ERRCODE = 'P0097';
+  EXCEPTION WHEN SQLSTATE 'P0097' THEN NULL;
+  END;
 
   -- Se cancela la boleta: su pago queda a favor y se atribuye al admin que lo
   -- cargo. La reconciliacion de la cancelacion aplica ese credito (el mas viejo)
@@ -293,8 +304,8 @@ BEGIN
   f := pg_temp.t_si(f, (SELECT count(*) FROM public.rendicion_pagos_confirmados WHERE rendicion_id = v_rc) = 3,
                     format('resolver no tomo la foto nueva: %s', j));
   -- #1547 (REN-4): una resuelta no se desmarca. El admin deshace la resolucion (queda en
-  -- disconformidad, sin foto), se desmarca y se confirma de nuevo, que toma otra foto (T5, decisión
-  -- del dueño del 28/11: una disconformidad ya no pasa a confirmada desde el cierre).
+  -- disconformidad, sin foto) y la resuelve de nuevo, que toma otra foto. T5 (decisión del dueño del
+  -- 28/11): una disconformidad está cerrada y sale sólo resolviéndola: ni se confirma ni se desmarca.
   j := pg_temp.t_rpc(a, format('SELECT ''{}''::jsonb FROM (SELECT public.desmarcar_rendicion_controlada(%L::date, %L::uuid)) x', v_x, tr));
   f := pg_temp.t_si(f, j ? 'exception' AND (SELECT estado FROM public.rendiciones_control WHERE id = v_rc) = 'resuelta',
                     format('desmarcar una resuelta no se rechazo: %s', j));
@@ -303,15 +314,13 @@ BEGIN
   j := pg_temp.t_confirmar(a, v_x, tr, 'confirmada');
   f := pg_temp.t_si(f, j ? 'exception', format('una disconformidad paso a confirmada sin resolverla: %s', j));
   j := pg_temp.t_rpc(a, format('SELECT ''{}''::jsonb FROM (SELECT public.desmarcar_rendicion_controlada(%L::date, %L::uuid)) x', v_x, tr));
-  f := pg_temp.t_si(f, j ? 'exception' IS NOT TRUE, format('desmarcar la disconformidad fallo: %s', j));
-  j := pg_temp.t_confirmar(a, v_x, tr, 'confirmada');
-  SELECT id INTO v_rc FROM public.rendiciones_control WHERE fecha = v_x AND transportista_id = tr AND sucursal_id = s;
-  f := pg_temp.t_si(f, (SELECT count(*) FROM public.rendicion_pagos_confirmados WHERE rendicion_id = v_rc) = 3,
-                    format('confirmar de nuevo no tomo la foto: %s', j));
-  -- Desmarcar la borra por CASCADE.
-  j := pg_temp.t_rpc(a, format('SELECT ''{}''::jsonb FROM (SELECT public.desmarcar_rendicion_controlada(%L::date, %L::uuid)) x', v_x, tr));
-  f := pg_temp.t_si(f, NOT EXISTS (SELECT 1 FROM public.rendicion_pagos_confirmados WHERE rendicion_id = v_rc),
-                    'desmarcar no borro la foto');
+  f := pg_temp.t_si(f, j->>'exception' LIKE '%no se reabre: se cierra resolviéndola%'
+                       AND (SELECT estado FROM public.rendiciones_control WHERE id = v_rc) = 'disconformidad',
+                    format('desmarcar una disconformidad no se rechazo: %s', j));
+  j := pg_temp.t_rpc(a, format('SELECT to_jsonb(public.resolver_rendicion(%L::date, %L::uuid, ''ensayo 1248''))', v_x, tr));
+  f := pg_temp.t_si(f, (SELECT count(*) FROM public.rendicion_pagos_confirmados WHERE rendicion_id = v_rc) = 3
+                       AND (SELECT estado FROM public.rendiciones_control WHERE id = v_rc) = 'resuelta',
+                    format('resolver de nuevo no tomo la foto: %s', j));
   RETURN jsonb_build_object('fallas', to_jsonb(f), 'reporte', j::text);
 END
 $fn$;
