@@ -491,7 +491,7 @@ describe('usePagos', () => {
       })
       const { result } = renderHook(() => usePagos())
 
-      let r: { adelantoDevuelto: boolean } | undefined
+      let r: { yaEstabaSuelto: boolean; saldoAFavor: number; adelantoDevuelto?: boolean } | undefined
       await act(async () => {
         r = await result.current.desimputarPago('11', '5501')
       })

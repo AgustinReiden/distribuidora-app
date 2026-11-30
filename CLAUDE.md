@@ -388,7 +388,16 @@ suelta en `sucursales`.
   `nota_credito_id` se quita con `desimputar_pago` y vuelve suelto, sin reaplicarse solo (decisión
   del dueño); el `DELETE` REST lo rechaza `trg_pagos_guard_credito_aplicado`. Anular una NC
   desimputa lo que ya aplicó. En una boleta, el crédito de una NC se rotula "Nota de crédito
-  aplicada", nunca "Saldo a favor aplicado" (`saldoAFavor.ts`).
+  aplicada", nunca "Saldo a favor aplicado" (`saldoAFavor.ts`). Imputar a mano un saldo a favor a
+  una boleta elegida (`imputar_credito_a_pedido`) es sólo del admin (#1728, decisión del dueño); el
+  pago a cuenta con plata nueva (FIFO de la ficha) sigue siendo de admin y encargado.
+  **Un adelanto de sueldo va siempre contra una boleta y nunca queda a favor** (#1721, decisión del
+  dueño): se carga por `registrar_pagos_pedido` (admin y encargado, con el tope de lo que falta) y
+  el FIFO de la ficha lo rechaza. El camino que lo saca de su boleta (la baja de total, la
+  cancelación, el cambio de cliente con los dos destinos, el excedente y `desimputar_pago`) se lo
+  devuelve al empleado con `_adelanto_devolver_a_cuenta`: lo borra y la cuenta deja de deberlo;
+  revertir la cancelación no lo vuelve a poner. Un camino nuevo que suelte pagos de una boleta hace
+  lo mismo con sus adelantos; si no, lo frenan el CHECK `pagos_adelanto_con_boleta` y su trigger.
 - **La diferencia de un canje es informativa** (#1329). `_aplicar_cambio_producto` mueve el
   stock y guarda `cambios_productos.diferencia_monto`, pero no toca `saldo_cuenta`: sin boleta
   ni pago detrás rompe CC-A y no se puede cobrar. Si hay que cobrarla, se hace un pedido.
