@@ -5,8 +5,9 @@
 -- sobre la base de CI sin datos. Sin la migración falla (F1: el FIFO toma el adelanto); con ella,
 -- ENSAYO OK. Usa el día argentino (`_tablero_hoy()`), nunca CURRENT_DATE.
 --
--- Gente: AD admin, E encargado, T chofer, todos de la 1. CE es la ficha de cliente de un empleado
--- (EMP); CL y CL2 son clientes comunes. «Debe» es lo que EMP debe en su cuenta por los adelantos.
+-- Gente: AD y AD2 admins, E y E2 encargados (E2 desactivado), T chofer y P preventista, todos de la
+-- 1. CE es la ficha de cliente de un empleado (EMP); CF, la de AD2 (EMP2); CL y CL2 son clientes
+-- comunes. «Debe» es lo que EMP debe en su cuenta por los adelantos.
 --
 --   F1 · #1721: AD carga un adelanto de $ 300 a cuenta (FIFO de la ficha) a CE, que tiene una
 --        boleta abierta: se rechaza («no va a cuenta») y no entra ningún pago.
@@ -19,6 +20,10 @@
 --   B3 · Nunca por más de lo que falta: E carga $ 100 más a B1: se rechaza.
 --   B4 · Sólo admin y encargado: T, el chofer de B2, no carga un adelanto a B2 (forma inválida).
 --   B5 · Sólo la ficha de un empleado: AD no carga un adelanto a la boleta B4 de CL2.
+--   B6 · P, el preventista que vendió BP (de CE), no le carga un adelanto (forma inválida).
+--   B7 · E2, encargado desactivado con el token vivo, no carga un adelanto (y no entra nada).
+--   B8 · La misma clave con otra forma no es un reintento: AD cobra $ 100 en efectivo de BR con la
+--        clave K; otra vez K con $ 100 de adelanto se rechaza (22023) y BR sigue sin adelanto.
 --   C1 · La cancelación se lo devuelve al empleado (decisión del dueño 30/11, el ejemplo): EMP
 --        compra $ 1.000 (BC) con un adelanto de $ 1.000 y debe $ 1.000 más; AD cancela BC: el
 --        adelanto desaparece, EMP vuelve a deber lo de antes, CE no queda con saldo a favor (ninguna
@@ -36,6 +41,14 @@
 --   C5 · Quitarlo de la boleta (desimputar_pago) se lo devuelve: un adelanto de antes cargado por
 --        el FIFO (a_cuenta, $ 200 en B2) y el de $ 600 de B1, sin marcas. Las dos boletas vuelven a
 --        deberlo, EMP debe $ 800 menos y nada queda a favor.
+--   R1 · El reintento de quitar el de B2 (el pago ya no existe) contesta lo mismo, no «Pago no
+--        encontrado».
+--   C6 · Eliminar la boleta (eliminar_pedido_completo) se lo devuelve: BE ($ 1.000) con $ 1.000 de
+--        adelanto; AD la elimina: EMP debe $ 1.000 menos y nada queda a favor (la FK es SET NULL).
+--   P1 · Nadie se devuelve un adelanto de su propia ficha: AD le carga $ 300 de adelanto a BF (de
+--        CF); AD2 no lo quita de la boleta (42501) y EMP2 sigue debiéndolo; AD sí.
+--   K1 · Con la caja de quien lo cobró cerrada no se devuelve: AD cobró $ 200 de adelanto en BK y se
+--        le confirma la rendición de hoy; quitarlo se rechaza (42501) y sigue en BK.
 --   S3 · Detrás de todo: un UPDATE del server que suelta un adelanto se rechaza con el motivo.
 --   S4 · La baja de total no cambia: B1 (con $ 400 de E) baja a $ 100 y el adelanto se recorta a
 --        $ 100 (EMP debe $ 300 menos). Nada queda suelto.
@@ -49,9 +62,14 @@
 --   M3 · con el adelanto para todos en registrar_pagos_pedido_impl, B4 (T) pasa.
 --   M4 · sin el «sólo admin» de imputar_credito_a_pedido_impl, I1 de E pasa.
 --   MC1 · sin la devolución en la cancelación, cancelar una boleta con adelanto no lo devuelve.
+--   MC2 · la misma pieza, por la rama «cliente_original» del cambio de cliente: C2 no lo devuelve.
 --   MC3 · sin la devolución del cambio con «pedido_nuevo», el adelanto no se devuelve.
 --   MC4 · sin la rama del adelanto en el excedente, el excedente no se devuelve al empleado.
 --   MC5 · sin la rama del adelanto en desimputar_pago, quitarlo no lo devuelve.
+--   MR1 · sin mirar audit_logs, el reintento de R1 da «Pago no encontrado».
+--   MC6 · sin la devolución en eliminar_pedido_completo, eliminar BE no lo devuelve.
+--   MP1 · sin el freno de la propia ficha, AD2 se lo quita.
+--   MK1 · sin el UPDATE monto = monto, la caja cerrada no frena K1.
 --   M5 · sin el trigger, S3 lo frena el CHECK pagos_adelanto_con_boleta (otro mensaje).
 --   M6 · sin el trigger y sin el CHECK, S3 pasa y el adelanto queda suelto.
 
@@ -61,6 +79,17 @@ DECLARE
   v_tag    text := 'ADL ' || left(gen_random_uuid()::text, 8);
   v_ad     uuid := gen_random_uuid();
   v_e      uuid := gen_random_uuid();
+  v_e2     uuid := gen_random_uuid();
+  v_ad2    uuid := gen_random_uuid();
+  v_p      uuid := gen_random_uuid();
+  v_cf     bigint;
+  v_emp2   bigint;
+  v_bp     bigint;
+  v_br     bigint;
+  v_be     bigint;
+  v_bf     bigint;
+  v_bk     bigint;
+  v_clave  uuid := gen_random_uuid();
   v_t      uuid := gen_random_uuid();
   v_ce     bigint;
   v_cl     bigint;
@@ -74,6 +103,7 @@ DECLARE
   v_bx     bigint;
   v_by     bigint;
   v_bz     bigint;
+  v_bx2    bigint;
   v_nuevo  bigint;
   v_pv     bigint;
   v_cred   bigint;
@@ -90,7 +120,12 @@ BEGIN
          'adl-' || u.id || '@ensayo.invalid',
          jsonb_build_object('rol', u.rol, 'sucursal_id', 1),
          jsonb_build_object('nombre', v_tag || ' ' || u.que), now(), now()
-    FROM (VALUES (v_ad, 'admin', 'AD'), (v_e, 'encargado', 'E'), (v_t, 'transportista', 'T')) AS u(id, rol, que);
+    FROM (VALUES (v_ad, 'admin', 'AD'), (v_e, 'encargado', 'E'), (v_t, 'transportista', 'T'),
+                 (v_e2, 'encargado', 'E2'), (v_ad2, 'admin', 'AD2'), (v_p, 'preventista', 'P')) AS u(id, rol, que);
+  -- E2 desactivado (el sync con auth.users pide una columna que la base local no tiene).
+  ALTER TABLE public.perfiles DISABLE TRIGGER trg_perfiles_sync_acceso_auth;
+  UPDATE perfiles SET activo = false WHERE id = v_e2;
+  ALTER TABLE public.perfiles ENABLE TRIGGER trg_perfiles_sync_acceso_auth;
 
   INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id)
   VALUES (v_tag || ' CE', v_tag || ' CE', 'Calle ADL 1', 1) RETURNING id INTO v_ce;
@@ -100,6 +135,10 @@ BEGIN
   VALUES (v_tag || ' CL2', v_tag || ' CL2', 'Calle ADL 3', 1) RETURNING id INTO v_cl2;
   INSERT INTO empleados (sucursal_id, nombre, puesto, cliente_id, creado_por)
   VALUES (1, v_tag || ' EMP', 'otro', v_ce, v_ad) RETURNING id INTO v_emp;
+  INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id)
+  VALUES (v_tag || ' CF', v_tag || ' CF', 'Calle ADL 4', 1) RETURNING id INTO v_cf;
+  INSERT INTO empleados (sucursal_id, nombre, puesto, cliente_id, usuario_id, creado_por)
+  VALUES (1, v_tag || ' EMP2', 'otro', v_cf, v_ad2, v_ad) RETURNING id INTO v_emp2;
   INSERT INTO productos (nombre, precio, stock, costo_promedio, sucursal_id)
   VALUES (v_tag || ' prod', 100, 1000, 60, 1) RETURNING id INTO v_prod;
 
@@ -133,6 +172,21 @@ BEGIN
     IF p_uid IS NOT NULL THEN
       PERFORM pg_temp.como(p_uid, 1);
     END IF;
+    BEGIN
+      EXECUTE p_sql INTO v;
+      v := 'PASA ' || COALESCE(v, '');
+    EXCEPTION WHEN OTHERS THEN
+      v := SQLSTATE || ' ' || SQLERRM;
+    END;
+    PERFORM pg_temp.como(NULL, NULL);
+    RETURN v;
+  END $f$;
+  -- Como p_uid pero como el dueño (las RPC sin EXECUTE para authenticated, como eliminar_pedido_completo).
+  CREATE OR REPLACE FUNCTION pg_temp.r_srv(p_uid uuid, p_sql text) RETURNS text LANGUAGE plpgsql AS $f$
+  DECLARE v text;
+  BEGIN
+    PERFORM pg_temp.como(p_uid, 1);
+    EXECUTE 'RESET ROLE';
     BEGIN
       EXECUTE p_sql INTO v;
       v := 'PASA ' || COALESCE(v, '');
@@ -271,7 +325,7 @@ BEGIN
   -- M3 · el adelanto para todos en la boleta: el chofer lo carga.
   BEGIN
     PERFORM pg_temp.mutar('public.registrar_pagos_pedido_impl(bigint,jsonb,date,text,text,uuid)',
-                          'NOT public.es_encargado_o_admin())', 'false)', 2);
+                          'AND public.es_encargado_o_admin())', ')', 2);
     v_txt := pg_temp.r(v_t, pg_temp.cobro(v_b2, 100, 'adelanto_sueldo'));
     RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = v_txt;
   EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
@@ -284,6 +338,32 @@ BEGIN
   v_txt := pg_temp.r(v_ad, pg_temp.cobro(v_b4, 100, 'adelanto_sueldo'));
   IF v_txt !~ 'sólo para la ficha de cliente de un empleado' THEN
     v_fallas := v_fallas || ('B5 · un adelanto a un cliente que no es un empleado: ' || v_txt);
+  END IF;
+
+  -- B6 · el preventista que vendió la boleta.
+  INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por,
+                       sucursal_id, transportista_id)
+  VALUES (v_ce, v_hoy, 'asignado', 1000, 0, 'pendiente', 'app', v_p, v_p, 1, v_t) RETURNING id INTO v_bp;
+  v_txt := pg_temp.r(v_p, pg_temp.cobro(v_bp, 100, 'adelanto_sueldo'));
+  IF v_txt !~ '^22023 Forma de pago invalida: adelanto_sueldo' OR EXISTS (SELECT 1 FROM pagos WHERE pedido_id = v_bp) THEN
+    v_fallas := v_fallas || ('B6 · el preventista cargó un adelanto: ' || v_txt);
+  END IF;
+  -- B7 · el encargado desactivado.
+  v_txt := pg_temp.r(v_e2, pg_temp.cobro(v_bp, 100, 'adelanto_sueldo'));
+  IF v_txt LIKE 'PASA%' OR EXISTS (SELECT 1 FROM pagos WHERE pedido_id = v_bp) THEN
+    v_fallas := v_fallas || ('B7 · el encargado desactivado cargó un adelanto: ' || v_txt);
+  END IF;
+  -- B8 · la misma clave con otra forma.
+  INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por,
+                       sucursal_id, transportista_id)
+  VALUES (v_ce, v_hoy, 'asignado', 1000, 0, 'pendiente', 'app', v_ad, v_ad, 1, v_t) RETURNING id INTO v_br;
+  v_txt := pg_temp.r(v_ad, format('SELECT public.registrar_pagos_pedido(%s, %L::jsonb, public._tablero_hoy(), NULL, NULL, %L::uuid)::text',
+             v_br, '[{"monto": 100, "forma_pago": "efectivo"}]', v_clave));
+  v_txt := v_txt || ' / ' || pg_temp.r(v_ad, format('SELECT public.registrar_pagos_pedido(%s, %L::jsonb, public._tablero_hoy(), NULL, NULL, %L::uuid)::text',
+             v_br, '[{"monto": 100, "forma_pago": "adelanto_sueldo"}]', v_clave));
+  IF v_txt !~ '^PASA .* / 22023 ' OR pg_temp.en_boleta(v_br) <> 0
+     OR (SELECT count(*) FROM pagos WHERE pedido_id = v_br) <> 1 THEN
+    v_fallas := v_fallas || ('B8 · la misma clave con otra forma: ' || v_txt);
   END IF;
 
   -- ---------------------------------------- C1 · la cancelación lo devuelve -
@@ -326,6 +406,9 @@ BEGIN
   -- ------------------------------------ C2/C3 · el cambio de cliente lo devuelve -
   v_bx := pg_temp.boleta(v_ad, v_ce, v_prod, v_t);
   v_by := pg_temp.boleta(v_ad, v_ce, v_prod, v_t);
+  v_bx2 := pg_temp.boleta(v_ad, v_ce, v_prod, v_t);
+  v_txt := pg_temp.r(v_ad, pg_temp.cobro(v_bx2, 500, 'adelanto_sueldo'));
+  IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('MC2 · no se armó el adelanto de BX2: ' || v_txt); END IF;
   v_txt := pg_temp.r(v_ad, pg_temp.cobro(v_bx, 600, 'adelanto_sueldo'))
         || pg_temp.r(v_ad, pg_temp.cobro(v_by, 400, 'adelanto_sueldo'));
   IF v_txt !~ '^PASA.*PASA' THEN v_fallas := v_fallas || ('C2/C3 · no se armaron los adelantos: ' || v_txt); END IF;
@@ -362,6 +445,23 @@ BEGIN
     v_fallas := v_fallas || format('C3 · el cambio a «pedido_nuevo» no devolvió el adelanto: %s (debe %s, antes %s; a favor %s)',
                                    v_txt, pg_temp.debe(v_emp), v_debe, pg_temp.a_favor(v_ce));
   END IF;
+
+  -- MC2 · sin la devolución de la cancelación, la rama «cliente_original» no lo devuelve. Va después de
+  -- los cambios de cliente de verdad: el plan de cambiar_cliente_pedido que llamó al mutante no se reusa.
+  v_debe := pg_temp.debe(v_emp);
+  BEGIN
+    PERFORM pg_temp.mutar('public.cancelar_pedido_con_stock(bigint,text,uuid,text)',
+                          'AND forma_pago = ''adelanto_sueldo''', 'AND false');
+    v_txt := pg_temp.r(v_ad, pg_temp.cambiar(v_ad, v_bx2, v_cl, v_prod, 'cliente_original'));
+    IF v_txt ~ '"success": true' AND pg_temp.debe(v_emp) = v_debe - 500 THEN
+      v_txt := 'PASA igual: ' || v_txt;
+    END IF;
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = v_txt;
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  -- Sin la pieza, la red de abajo frena la rama: el adelanto no se suelta, pero tampoco se devuelve.
+  IF v_txt !~ 'es un adelanto de sueldo: va siempre contra una boleta' THEN v_fallas := v_fallas || ('MC2 · C2 no muerde: ' || v_txt); END IF;
 
   -- ----------------------------------------------- C4 · el excedente lo devuelve -
   INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por,
@@ -453,6 +553,107 @@ BEGIN
                                    pg_temp.a_favor(v_ce));
   END IF;
 
+  -- R1 · el reintento de quitar el de B2, que ya no existe.
+  v_txt := pg_temp.r(v_ad, format('SELECT public.desimputar_pago(%s, %s)::text', v_pv, v_b2));
+  IF v_txt !~ '^PASA .*"ya_devuelto": true' THEN
+    v_fallas := v_fallas || ('R1 · el reintento de quitar un adelanto ya devuelto: ' || v_txt);
+  END IF;
+  -- MR1 · sin mirar audit_logs, el reintento da «Pago no encontrado».
+  BEGIN
+    PERFORM pg_temp.mutar('public.desimputar_pago(bigint,bigint)',
+                          'IF EXISTS (SELECT 1 FROM audit_logs a', 'IF false AND EXISTS (SELECT 1 FROM audit_logs a');
+    v_txt := pg_temp.r(v_ad, format('SELECT public.desimputar_pago(%s, %s)::text', v_pv, v_b2));
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = v_txt;
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt !~ '^P0002 Pago no encontrado' THEN v_fallas := v_fallas || ('MR1 · R1 no muerde: ' || v_txt); END IF;
+
+  -- C6 · eliminar la boleta lo devuelve.
+  INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por,
+                       sucursal_id, transportista_id)
+  VALUES (v_ce, v_hoy, 'asignado', 1000, 0, 'pendiente', 'app', v_ad, v_ad, 1, v_t) RETURNING id INTO v_be;
+  v_txt := pg_temp.r(v_ad, pg_temp.cobro(v_be, 1000, 'adelanto_sueldo'));
+  IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('C6 · no se armó el adelanto de BE: ' || v_txt); END IF;
+  v_debe := pg_temp.debe(v_emp);
+  -- MC6 · sin la devolución, eliminar la boleta no lo devuelve (lo frena la red de abajo).
+  BEGIN
+    PERFORM pg_temp.mutar('public.eliminar_pedido_completo(bigint,uuid,text,boolean)',
+                          'AND forma_pago = ''adelanto_sueldo''', 'AND false');
+    v_txt := pg_temp.r_srv(v_ad, format('SELECT public.eliminar_pedido_completo(%s, %L::uuid, ''ensayo ADL'')::text', v_be, v_ad));
+    IF pg_temp.debe(v_emp) = v_debe - 1000 THEN v_txt := 'PASA igual: ' || v_txt; END IF;
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = v_txt;
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt LIKE 'PASA igual%' OR v_txt LIKE 'el mutante%' THEN v_fallas := v_fallas || ('MC6 · C6 no muerde: ' || v_txt); END IF;
+  v_txt := pg_temp.r_srv(v_ad, format('SELECT public.eliminar_pedido_completo(%s, %L::uuid, ''ensayo ADL'')::text', v_be, v_ad));
+  IF v_txt !~ '"success": true' OR EXISTS (SELECT 1 FROM pedidos WHERE id = v_be)
+     OR pg_temp.debe(v_emp) <> v_debe - 1000 OR pg_temp.a_favor(v_ce) <> 0 THEN
+    v_fallas := v_fallas || format('C6 · eliminar la boleta no devolvió el adelanto: %s (debe %s, antes %s; a favor %s)',
+                                   v_txt, pg_temp.debe(v_emp), v_debe, pg_temp.a_favor(v_ce));
+  END IF;
+
+  -- P1 · nadie se devuelve un adelanto de su propia ficha.
+  INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por,
+                       sucursal_id, transportista_id)
+  VALUES (v_cf, v_hoy, 'asignado', 1000, 0, 'pendiente', 'app', v_ad, v_ad, 1, v_t) RETURNING id INTO v_bf;
+  v_txt := pg_temp.r(v_ad, pg_temp.cobro(v_bf, 300, 'adelanto_sueldo'));
+  IF v_txt NOT LIKE 'PASA%' OR pg_temp.debe(v_emp2) <> 300 THEN
+    v_fallas := v_fallas || format('P1 · no se armó el adelanto de BF: %s (EMP2 debe %s)', v_txt, pg_temp.debe(v_emp2));
+  END IF;
+  v_pv := (SELECT id FROM pagos WHERE pedido_id = v_bf AND forma_pago = 'adelanto_sueldo');
+  v_txt := pg_temp.r(v_ad2, format('SELECT public.desimputar_pago(%s, %s)::text', v_pv, v_bf));
+  IF v_txt !~ '^42501 Un adelanto de sueldo de tu propia ficha' OR pg_temp.en_boleta(v_bf) <> 300 OR pg_temp.debe(v_emp2) <> 300 THEN
+    v_fallas := v_fallas || ('P1 · AD2 se quitó un adelanto de su propia ficha: ' || v_txt);
+  END IF;
+  -- MP1 · sin el freno, AD2 se lo quita.
+  BEGIN
+    PERFORM pg_temp.mutar('public._adelanto_devolver_a_cuenta(bigint[],text)',
+                          'IF auth.uid() IS NOT NULL
+       AND (EXISTS', 'IF false
+       AND (EXISTS');
+    v_txt := pg_temp.r(v_ad2, format('SELECT public.desimputar_pago(%s, %s)::text', v_pv, v_bf));
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = v_txt;
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('MP1 · P1 no muerde: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_ad, format('SELECT public.desimputar_pago(%s, %s)::text', v_pv, v_bf));
+  IF v_txt !~ '"adelanto_devuelto": true' OR pg_temp.debe(v_emp2) <> 0 THEN
+    v_fallas := v_fallas || format('P1 · AD no le quitó el adelanto a AD2: %s (EMP2 debe %s)', v_txt, pg_temp.debe(v_emp2));
+  END IF;
+
+  -- K1 · con la caja de quien lo cobró cerrada no se devuelve. Se deshace al salir del bloque (la caja
+  -- de AD cerrada hoy frenaría los cobros de abajo).
+  INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por,
+                       sucursal_id, transportista_id)
+  VALUES (v_ce, v_hoy, 'asignado', 1000, 0, 'pendiente', 'app', v_ad, v_ad, 1, v_t) RETURNING id INTO v_bk;
+  v_txt := pg_temp.r(v_ad, pg_temp.cobro(v_bk, 200, 'adelanto_sueldo'));
+  IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('K1 · no se armó el adelanto de BK: ' || v_txt); END IF;
+  v_pv := (SELECT id FROM pagos WHERE pedido_id = v_bk AND forma_pago = 'adelanto_sueldo');
+  BEGIN
+    INSERT INTO rendiciones_control (fecha, transportista_id, sucursal_id, estado)
+    VALUES (v_hoy, (SELECT cobrado_por FROM pagos WHERE id = v_pv), 1, 'confirmada');
+    v_txt := pg_temp.r(v_ad, format('SELECT public.desimputar_pago(%s, %s)::text', v_pv, v_bk));
+    IF v_txt !~ '^42501 .*cerrada' OR pg_temp.en_boleta(v_bk) <> 200 THEN
+      v_fallas := v_fallas || ('K1 · la caja cerrada no frenó la devolución: ' || v_txt);
+    END IF;
+    -- MK1 · sin el UPDATE monto = monto, la caja cerrada no la frena.
+    BEGIN
+      PERFORM pg_temp.mutar('public._adelanto_devolver_a_cuenta(bigint[],text)',
+                            'SET monto = monto,
+           notas', 'SET notas');
+      v_txt := pg_temp.r(v_ad, format('SELECT public.desimputar_pago(%s, %s)::text', v_pv, v_bk));
+      RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = v_txt;
+    EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+              WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+    END;
+    IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('MK1 · K1 no muerde: ' || v_txt); END IF;
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0K1';
+  EXCEPTION WHEN SQLSTATE 'ZZ0K1' THEN NULL;
+  END;
+
   -- La baja de total: el adelanto de E ($ 400) que quedó en B1 se recorta a $ 100.
   v_debe := pg_temp.debe(v_emp);
   v_txt := pg_temp.r(NULL, format('UPDATE public.pedidos SET total = 100 WHERE id = %s RETURNING id::text', v_b1));
@@ -490,7 +691,7 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = 'ENSAYO FALLÓ · ' || array_to_string(v_fallas, ' | ');
   END IF;
   RAISE EXCEPTION USING ERRCODE = 'ZZ0OK',
-    MESSAGE = format('ENSAYO OK · F1 F2 F3 B1 B2 B3 B4 B5 C1 C2 C3 C4 C5 S3 S4 I1 M1 M2 M3 M4 MC1 MC3 MC4 MC5 M5 M6 END (hoy %s)', v_hoy);
+    MESSAGE = format('ENSAYO OK · F1 F2 F3 B1-B8 C1-C6 R1 P1 K1 S3 S4 I1 M1 M2 M3 M4 MC1 MC2 MC3 MC4 MC5 MC6 MR1 MP1 MK1 M5 M6 END (hoy %s)', v_hoy);
  END;
 END
 $ensayo$;

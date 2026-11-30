@@ -420,11 +420,9 @@ export default function ModalRegistrarPago({
   // El adelanto de sueldo se descuenta de la ficha del empleado: si el cliente no
   // lo es (o todavía no se sabe), no se puede confirmar. Se mira la forma elegida
   // ahora —en el pago simple o en alguna línea del dividido—, no sólo el permiso.
-  const adelantoElegido = permitirAdelantoSueldo && !!pedidoSeleccionado && (
-    pagoDividido
-      ? pagos.some(p => p.formaPago === FORMA_ADELANTO_SUELDO.value)
-      : formaPago === FORMA_ADELANTO_SUELDO.value
-  )
+  // El dividido no ofrece el adelanto (#1721): sólo el pago simple contra la boleta.
+  const adelantoElegido = permitirAdelantoSueldo && !!pedidoSeleccionado && !pagoDividido &&
+    formaPago === FORMA_ADELANTO_SUELDO.value
   const adelantoSinEmpleado = adelantoElegido && clienteEsEmpleado === false
   const adelantoComprobando = adelantoElegido && clienteEsEmpleado == null
   const adelantoBloqueado = adelantoSinEmpleado || adelantoComprobando
@@ -940,7 +938,8 @@ export default function ModalRegistrarPago({
                     onChange={e => handlePagoChange(index, 'formaPago', e.target.value)}
                     className="px-2 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white text-sm"
                   >
-                    {FORMAS_PAGO.map(fp => (
+                    {/* #1721: el adelanto va en un pago simple contra la boleta; el dividido no lo ofrece. */}
+                    {FORMAS_PAGO_BASE.map(fp => (
                       <option key={fp.value} value={fp.value}>{fp.label}</option>
                     ))}
                   </select>

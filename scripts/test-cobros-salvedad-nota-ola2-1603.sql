@@ -1,5 +1,8 @@
 -- Ensayo de la migración 533_cobros_salvedad_y_nota_restos (plan #1603, ola 2, tanda 5, tarjeta C1).
 --
+-- OJO (#1721): L2 y L11 FABRICAN un adelanto suelto (y su pedazo) que en prod ya no puede existir:
+-- c1_fifo_adelanto lo arma como el FIFO de antes, con el freno de la mig NNN apagado en el sub-bloque.
+--
 -- Los casos L fallan sin la migración; los E pasan con y sin ella (regresión):
 --
 --   1595-b2 · el cobro repuesto por anular una salvedad conserva sus marcas

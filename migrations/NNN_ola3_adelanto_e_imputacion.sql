@@ -20,8 +20,8 @@
 --      figurar como adelanto (Com-B7). El pago a cuenta con plata sigue siendo de admin y encargado.
 --  2 · El adelanto se carga contra la boleta elegida (registrar_pagos_pedido_impl), con el tope de
 --      lo que falta que ese camino ya tiene. Sólo admin y encargado (los que lo cargaban por el
---      FIFO): para el resto la forma sigue siendo inválida. Que sea la ficha de un empleado activo
---      lo sigue exigiendo trg_pagos_cuenta_empleado.
+--      FIFO), y sólo esa forma: para el resto sigue siendo inválida. Que sea la ficha de un empleado
+--      activo lo sigue exigiendo trg_pagos_cuenta_empleado.
 --  3 · Ningún camino deja un adelanto suelto. Los que hoy lo dejaban se lo devuelven al empleado
 --      con _adelanto_devolver_a_cuenta (lo borra; trg_pagos_cuenta_empleado anula el movimiento):
 --        - la cancelación (cancelar_pedido_con_stock), antes de desimputar: el adelanto no entra en
@@ -32,7 +32,17 @@
 --          bien. Un adelanto no viaja a la boleta nueva (es de la compra del empleado);
 --        - el excedente de una boleta nueva menor (_pagos_excedente_a_favor): un adelanto se
 --          recorta (o se devuelve entero) en vez de soltarse, como en desafectar_sobrepago_pedido;
---        - quitarlo de la boleta (desimputar_pago): se devuelve a la cuenta, con o sin marcas.
+--        - quitarlo de la boleta (desimputar_pago): se devuelve a la cuenta, con o sin marcas. El
+--          reintento de uno que ya se devolvió (el pago no existe y audit_logs lo tiene borrado como
+--          adelanto de esa boleta) contesta lo mismo, no «Pago no encontrado»;
+--        - eliminar la boleta (eliminar_pedido_completo): la FK pagos_pedido_id_fkey es ON DELETE
+--          SET NULL y soltaba el adelanto; se devuelve antes del DELETE.
+--      Al devolverlo, nadie se devuelve un adelanto de su propia ficha (como el DELETE REST en
+--      trg_pagos_cuenta_empleado) y la caja cerrada lo frena (UPDATE monto = monto antes del DELETE,
+--      como desafectar_sobrepago_pedido).
+--      GTO-E: la cancelación, el cambio de cliente, desimputar, eliminar y el cobro con adelanto
+--      toman el empleado de la ficha (_adelanto_tomar_empleado) antes que la boleta, como
+--      liquidar_empleado.
 --      La baja de total ya lo hacía (desafectar_sobrepago_pedido recorta el adelanto) y la NC no
 --      toca el adelanto (su crédito es forma nota_credito). Detrás de todo, el CHECK
 --      pagos_adelanto_con_boleta (forma adelanto_sueldo ⇒ pedido_id) y trg_pagos_adelanto_con_boleta,
@@ -44,11 +54,13 @@
 -- el CHECK y el trigger no existan, y que no haya ningún adelanto suelto (medido el 30/11: 0 de 12).
 --
 -- LOCKS: el CHECK toma ACCESS EXCLUSIVE sobre pagos (NOWAIT) y lo valida en la misma transacción.
--- Ningún orden de locks de una RPC cambia.
+-- Los caminos del punto 3 (y el cobro con adelanto) toman primero el empleado de la ficha de la
+-- boleta (GTO-E); el resto del orden no cambia.
 --
--- Revertir: las ocho funciones a su cuerpo de la 563 (está en el ledger), DROP TRIGGER
--- trg_pagos_adelanto_con_boleta, DROP FUNCTION pagos_adelanto_con_boleta() y
--- _adelanto_devolver_a_cuenta(bigint[], text), y DROP CONSTRAINT pagos_adelanto_con_boleta.
+-- Revertir: las nueve funciones a su cuerpo de la 563 (está en el ledger), DROP TRIGGER
+-- trg_pagos_adelanto_con_boleta, DROP FUNCTION pagos_adelanto_con_boleta(),
+-- _adelanto_devolver_a_cuenta(bigint[], text) y _adelanto_tomar_empleado(bigint), y DROP
+-- CONSTRAINT pagos_adelanto_con_boleta.
 -- =========================================================================
 
 BEGIN;
@@ -78,7 +90,8 @@ BEGIN
     ('public.cancelar_pedido_con_stock(bigint,text,uuid,text)',                              'eb4c246d31095d3c2071356941938e86'),
     ('public.cambiar_cliente_pedido(bigint,bigint,uuid,jsonb,numeric,numeric,numeric,text,text)', '7d313f0793a7809db1d07598c5ce1d47'),
     ('public._pagos_excedente_a_favor(bigint)',                                              '4198b16cb0fda45856c2407693c4abc3'),
-    ('public.desimputar_pago(bigint,bigint)',                                                'e37884bac45972ca3c11b3a44c50b27f')
+    ('public.desimputar_pago(bigint,bigint)',                                                'e37884bac45972ca3c11b3a44c50b27f'),
+    ('public.eliminar_pedido_completo(bigint,uuid,text,boolean)',                            '4699d753d43fe0e55ad104f07d0f9ba4')
   ) AS t(f, h)
   LOOP
     IF to_regprocedure(r.f) IS NULL THEN
@@ -92,6 +105,7 @@ BEGIN
 
   IF to_regprocedure('public.pagos_adelanto_con_boleta()') IS NOT NULL
      OR to_regprocedure('public._adelanto_devolver_a_cuenta(bigint[],text)') IS NOT NULL
+     OR to_regprocedure('public._adelanto_tomar_empleado(bigint)') IS NOT NULL
      OR EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_pagos_adelanto_con_boleta'
                  AND tgrelid = 'public.pagos'::regclass)
      OR EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'pagos_adelanto_con_boleta'
@@ -178,14 +192,29 @@ $v$    PERFORM public._forma_pago_de_cobro(v_metodo->>'forma_pago', true);
 $v$,
 $v$    -- #1721 (decision del dueño 28/11): el adelanto de sueldo se carga contra una boleta
     -- concreta, con el tope de lo que falta de abajo. Lo cargan admin y encargado (los que lo
-    -- cargaban por el FIFO de la ficha); para el resto sigue siendo una forma invalida. Que la
-    -- boleta sea de la ficha de un empleado activo lo exige trg_pagos_cuenta_empleado.
-    PERFORM public._forma_pago_de_cobro(v_metodo->>'forma_pago', NOT public.es_encargado_o_admin());
+    -- cargaban por el FIFO de la ficha), y solo esa forma no dineraria; para el resto sigue siendo
+    -- una forma invalida. Que la boleta sea de la ficha de un empleado activo lo exige
+    -- trg_pagos_cuenta_empleado.
+    PERFORM public._forma_pago_de_cobro(v_metodo->>'forma_pago',
+      NOT (trim(v_metodo->>'forma_pago') = 'adelanto_sueldo' AND public.es_encargado_o_admin()));
 $v$, 1);
   v := pg_temp.adl_parche(v,
 $v$      public._forma_pago_de_cobro(v_metodo->>'forma_pago', true), p_fecha,
 $v$,
-$v$      public._forma_pago_de_cobro(v_metodo->>'forma_pago', NOT public.es_encargado_o_admin()), p_fecha,
+$v$      public._forma_pago_de_cobro(v_metodo->>'forma_pago',
+        NOT (trim(v_metodo->>'forma_pago') = 'adelanto_sueldo' AND public.es_encargado_o_admin())), p_fecha,
+$v$, 1);
+  v := pg_temp.adl_parche(v,
+$v$  -- Serializa contra los otros cobros de esta boleta (FIFO, masivos, otro
+$v$,
+$v$  -- #1721 (GTO-E): con un adelanto, el empleado de la ficha antes que la boleta, como
+  -- liquidar_empleado: el adelanto escribe su cuenta.
+  IF EXISTS (SELECT 1 FROM jsonb_array_elements(p_metodos) m
+              WHERE trim(m->>'forma_pago') = 'adelanto_sueldo') THEN
+    PERFORM public._adelanto_tomar_empleado(p_pedido_id);
+  END IF;
+
+  -- Serializa contra los otros cobros de esta boleta (FIFO, masivos, otro
 $v$, 1);
   EXECUTE v;
 END
@@ -266,15 +295,28 @@ BEGIN
   -- queda como saldo a favor ni va FIFO. Las notas dicen por que, para audit_logs. Solo toca
   -- adelantos: otro pago de la lista no cambia.
   FOR r IN
-    SELECT id, monto
+    SELECT id, monto, cliente_id
       FROM pagos
      WHERE id = ANY (COALESCE(p_pagos, '{}'::bigint[]))
        AND forma_pago = 'adelanto_sueldo'
      ORDER BY id
        FOR UPDATE
   LOOP
+    -- Nadie se devuelve un adelanto de su propia ficha (decision 3 de Gastos, como el DELETE REST
+    -- en trg_pagos_cuenta_empleado): ni el de la ficha de hoy ni el del empleado al que el pago ya
+    -- le cargo la cuenta. El server (sin sesion) no pasa por aca.
+    IF auth.uid() IS NOT NULL
+       AND (EXISTS (SELECT 1 FROM empleados e WHERE e.cliente_id = r.cliente_id AND e.usuario_id = auth.uid())
+            OR EXISTS (SELECT 1 FROM empleado_movimientos m JOIN empleados e ON e.id = m.empleado_id
+                        WHERE m.pago_id = r.id AND e.usuario_id = auth.uid())) THEN
+      RAISE EXCEPTION 'Un adelanto de sueldo de tu propia ficha lo anula otro admin' USING ERRCODE = '42501';
+    END IF;
+    -- El UPDATE sin cambio de monto pasa por la guarda de la caja (guard_pago_fecha_cerrada es
+    -- BEFORE UPDATE OF monto y el DELETE no la dispara), como desafectar_sobrepago_pedido: con la
+    -- caja de quien lo cobro cerrada, no se devuelve.
     UPDATE pagos
-       SET notas = trim(COALESCE(notas, '') || ' [adelanto devuelto a la cuenta del empleado: '
+       SET monto = monto,
+           notas = trim(COALESCE(notas, '') || ' [adelanto devuelto a la cuenta del empleado: '
                         || COALESCE(p_motivo, 'sin motivo') || ']')
      WHERE id = r.id;
     DELETE FROM pagos WHERE id = r.id;
@@ -286,6 +328,25 @@ $function$;
 
 REVOKE ALL ON FUNCTION public._adelanto_devolver_a_cuenta(bigint[], text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public._adelanto_devolver_a_cuenta(bigint[], text) TO service_role;
+
+-- GTO-E (ola 2 de #1603): un camino que escribe la cuenta de un empleado lo toma primero, por id,
+-- antes que la boleta y la rendicion, como liquidar_empleado. INVOKER, como el de arriba.
+CREATE FUNCTION public._adelanto_tomar_empleado(p_pedido_id bigint)
+RETURNS void
+LANGUAGE sql
+SET search_path = public, pg_temp
+AS $function$
+  SELECT NULL::void
+    FROM (SELECT 1
+            FROM empleados e
+           WHERE e.cliente_id = (SELECT pd.cliente_id FROM pedidos pd WHERE pd.id = p_pedido_id)
+           ORDER BY e.id
+             FOR UPDATE) t
+   LIMIT 1;
+$function$;
+
+REVOKE ALL ON FUNCTION public._adelanto_tomar_empleado(bigint) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public._adelanto_tomar_empleado(bigint) TO service_role;
 
 DO $cancelar$
 DECLARE
@@ -310,6 +371,15 @@ $v$    -- #1721 (decision del dueño 30/11): un adelanto de sueldo no queda como
     -- #1538 (B1): cuales se desimputan, para aplicar solo esos. La boleta ya esta
     -- bloqueada: ningun pago le entra ni le sale hasta el UPDATE de abajo.
     v_pagos_liberados := ARRAY(SELECT id FROM pagos
+$v$, 1);
+  v := pg_temp.adl_parche(v,
+$v$  -- #1512 (COB-1): si la boleta tiene cobros, lo que queda a favor alcanza a
+$v$,
+$v$  -- #1721 (GTO-E): el empleado de la ficha antes que la boleta, como liquidar_empleado: la
+  -- cancelacion le devuelve los adelantos de la boleta a su cuenta.
+  PERFORM public._adelanto_tomar_empleado(p_pedido_id);
+
+  -- #1512 (COB-1): si la boleta tiene cobros, lo que queda a favor alcanza a
 $v$, 1);
   EXECUTE v;
 END
@@ -342,6 +412,15 @@ $v$    RETURN v_cancel;
       'cambio de cliente del pedido #' || p_pedido_id);
   END IF;
 
+$v$, 1);
+  v := pg_temp.adl_parche(v,
+$v$  -- 1595-b3 (#1595): los GUC de la reatribucion (el minimo, el cargo y los
+$v$,
+$v$  -- #1721 (GTO-E): el empleado de la ficha de X antes que las boletas, como liquidar_empleado
+  -- (los adelantos de X se le devuelven a su cuenta).
+  PERFORM public._adelanto_tomar_empleado(p_pedido_id);
+
+  -- 1595-b3 (#1595): los GUC de la reatribucion (el minimo, el cargo y los
 $v$, 1);
   EXECUTE v;
 END
@@ -422,9 +501,69 @@ $v$  -- #1721 (decision del dueño 30/11): un adelanto de sueldo no vuelve a sal
   END IF;
   -- #1538 (B2): un credito de NC (nota_credito_id) tampoco es un cobro de la
 $v$, 1);
+  v := pg_temp.adl_parche(v,
+$v$  -- El orden global: la boleta, sus rutas por id (el UPDATE llega a la ruta por
+$v$,
+$v$  -- #1721 (GTO-E): el empleado de la ficha antes que la boleta, como liquidar_empleado (un
+  -- adelanto quitado se le devuelve a su cuenta).
+  PERFORM public._adelanto_tomar_empleado(p_pedido_id);
+
+  -- El orden global: la boleta, sus rutas por id (el UPDATE llega a la ruta por
+$v$, 1);
+  v := pg_temp.adl_parche(v,
+$v$  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Pago no encontrado' USING ERRCODE = 'P0002';
+  END IF;
+$v$,
+$v$  IF NOT FOUND THEN
+    -- #1721: el reintento de un adelanto que ya se devolvio (el pago se borro) no es un error:
+    -- audit_logs lo tiene borrado como adelanto de esta boleta, con la marca de la devolucion.
+    IF EXISTS (SELECT 1 FROM audit_logs a
+                WHERE a.tabla = 'pagos' AND a.registro_id = p_pago_id::text AND a.accion = 'DELETE'
+                  AND a.old_data->>'forma_pago' = 'adelanto_sueldo'
+                  AND a.old_data->>'pedido_id' = p_pedido_id::text
+                  AND (a.old_data->>'sucursal_id')::bigint = v_sucursal
+                  AND a.old_data->>'notas' LIKE '%[adelanto devuelto a la cuenta del empleado: quitado del pedido #%') THEN
+      RETURN jsonb_build_object('success', true, 'pago_id', p_pago_id, 'pedido_id', p_pedido_id,
+                                'ya_estaba_suelto', false, 'adelanto_devuelto', true, 'ya_devuelto', true);
+    END IF;
+    RAISE EXCEPTION 'Pago no encontrado' USING ERRCODE = 'P0002';
+  END IF;
+$v$, 1);
   EXECUTE v;
 END
 $desimputar$;
+
+DO $eliminar$
+DECLARE
+  v text := pg_get_functiondef('public.eliminar_pedido_completo(bigint,uuid,text,boolean)'::regprocedure);
+BEGIN
+  v := pg_temp.adl_parche(v,
+$v$  SELECT * INTO v_pedido FROM pedidos WHERE id = p_pedido_id AND sucursal_id = v_sucursal FOR UPDATE;
+$v$,
+$v$  -- #1721 (GTO-E): el empleado de la ficha antes que la boleta, como liquidar_empleado.
+  PERFORM public._adelanto_tomar_empleado(p_pedido_id);
+
+  SELECT * INTO v_pedido FROM pedidos WHERE id = p_pedido_id AND sucursal_id = v_sucursal FOR UPDATE;
+$v$, 1);
+  v := pg_temp.adl_parche(v,
+$v$  DELETE FROM pedidos WHERE id = p_pedido_id AND sucursal_id = v_sucursal;
+$v$,
+$v$  -- #1721 (decision del dueño 30/11): la FK deja los pagos sin boleta, y un adelanto no queda
+  -- como saldo a favor: se le devuelve al empleado antes (se borra y trg_pagos_cuenta_empleado
+  -- anula el movimiento).
+  PERFORM public._adelanto_devolver_a_cuenta(
+    ARRAY(SELECT id FROM pagos
+           WHERE pedido_id = p_pedido_id AND sucursal_id = v_sucursal
+             AND forma_pago = 'adelanto_sueldo'
+           ORDER BY id),
+    'eliminación del pedido #' || p_pedido_id);
+
+  DELETE FROM pedidos WHERE id = p_pedido_id AND sucursal_id = v_sucursal;
+$v$, 1);
+  EXECUTE v;
+END
+$eliminar$;
 
 -- ---------------------------------------------------------------------------
 -- 3b · Detrás de todo: ningún camino deja un adelanto suelto
@@ -438,7 +577,7 @@ BEGIN
   -- #1721 (decision del dueño 28/11): un adelanto de sueldo va siempre contra una boleta y no
   -- queda como saldo a favor. Lo cierra el CHECK pagos_adelanto_con_boleta; esto da el motivo
   -- antes, sea quien sea el que lo suelta (la cancelacion, el cambio de cliente, quitarlo de la
-  -- boleta, un excedente o el FIFO).
+  -- boleta, un excedente, eliminar la boleta o el FIFO).
   IF NEW.forma_pago = 'adelanto_sueldo' AND NEW.pedido_id IS NULL THEN
     RAISE EXCEPTION 'El pago #% es un adelanto de sueldo: va siempre contra una boleta y no puede quedar como saldo a favor del cliente',
       COALESCE(NEW.id::text, '(nuevo)')
@@ -481,6 +620,7 @@ BEGIN
               'public.imputar_credito_a_pedido_impl(bigint,bigint,numeric)'::regprocedure,
               'public._pagos_excedente_a_favor(bigint)'::regprocedure,
               'public._adelanto_devolver_a_cuenta(bigint[],text)'::regprocedure,
+              'public._adelanto_tomar_empleado(bigint)'::regprocedure,
               'public.pagos_adelanto_con_boleta()'::regprocedure)
   LOOP
     IF NOT EXISTS (SELECT 1 FROM unnest(r.proconfig) c WHERE c ~ '^search_path=.*pg_temp$') THEN
@@ -510,7 +650,16 @@ BEGIN
      OR (SELECT prosrc FROM pg_proc WHERE oid = 'public._pagos_excedente_a_favor(bigint)'::regprocedure)
        !~ '_adelanto_devolver_a_cuenta'
      OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.desimputar_pago(bigint,bigint)'::regprocedure)
-       !~ '_adelanto_devolver_a_cuenta' THEN
+       !~ '_adelanto_devolver_a_cuenta'
+     OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.eliminar_pedido_completo(bigint,uuid,text,boolean)'::regprocedure)
+       !~ '_adelanto_devolver_a_cuenta'
+     OR (SELECT count(*) FROM pg_proc
+          WHERE oid IN ('public.cancelar_pedido_con_stock(bigint,text,uuid,text)'::regprocedure,
+                        'public.cambiar_cliente_pedido(bigint,bigint,uuid,jsonb,numeric,numeric,numeric,text,text)'::regprocedure,
+                        'public.desimputar_pago(bigint,bigint)'::regprocedure,
+                        'public.eliminar_pedido_completo(bigint,uuid,text,boolean)'::regprocedure,
+                        'public.registrar_pagos_pedido_impl(bigint,jsonb,date,text,text,uuid)'::regprocedure)
+            AND prosrc ~ '_adelanto_tomar_empleado\(p_pedido_id\)') <> 5 THEN
     RAISE EXCEPTION 'mig NNN · un parche no quedó';
   END IF;
 

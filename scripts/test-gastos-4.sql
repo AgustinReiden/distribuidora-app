@@ -2,6 +2,10 @@
 -- empleados, su arreglo y su cuenta, con la mercaderia y el reintegro que
 -- entran solos por trigger).
 --
+-- OJO (#1721): para los casos del FIFO con adelanto este ensayo FABRICA adelantos sueltos (y sus
+-- pedazos) que en prod ya no pueden existir: lo hace fifo_adelanto_legado, con el freno de la mig NNN
+-- (el CHECK pagos_adelanto_con_boleta y su trigger) apagado dentro del ensayo, que se revierte.
+--
 -- Corre contra prod SIN dejar rastro: un unico DO que termina SIEMPRE en RAISE
 -- EXCEPTION, asi que todo lo que escribe (empleados, clientes, pedido, pagos,
 -- gastos) se deshace. Lo que tiene que fallar corre en un subbloque que se

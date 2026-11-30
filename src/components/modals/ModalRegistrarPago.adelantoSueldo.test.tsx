@@ -133,26 +133,19 @@ describe('ModalRegistrarPago · adelanto de sueldo', () => {
       expect(screen.getAllByText(AVISO_NO_EMPLEADO).length).toBeGreaterThan(0)
     })
 
-    it('en el dividido, una línea con adelanto avisa igual', async () => {
+    // #1721: el adelanto va en un pago simple contra la boleta; el dividido no lo ofrece (desde
+    // la ficha no hay cobro dividido de una boleta).
+    it('el dividido no ofrece el adelanto', async () => {
       const user = userEvent.setup()
-      const onConfirmar = vi.fn(async () => ({ monto: 500 }) as never)
-      renderModal(true, [boleta], onConfirmar, false)
+      renderModal(true, [boleta], undefined, true)
 
       await elegirBoleta(user)
+      expect(screen.getByText('Adelanto de sueldo')).toBeTruthy()
       await user.click(screen.getByLabelText(/Pago dividido/))
-      const montos = screen.getAllByPlaceholderText('0.00')
-      await user.type(montos[0], '500')
-      await user.type(montos[1], '500')
-      expect(screen.queryByRole('alert')).toBeNull()
-      expect(botonRegistrar().disabled).toBe(false)
-
-      await user.selectOptions(screen.getAllByRole('combobox')[1], 'adelanto_sueldo')
-
-      expect(within(screen.getByRole('alert')).getByText(AVISO_NO_EMPLEADO)).toBeTruthy()
-      expect(botonRegistrar().disabled).toBe(true)
-
-      fireEvent.submit(botonRegistrar().closest('form') as HTMLFormElement)
-      expect(onConfirmar).not.toHaveBeenCalled()
+      const formas = screen.getAllByRole('combobox').slice(0, -1)
+      for (const sel of formas) {
+        expect(within(sel).queryByRole('option', { name: 'Adelanto de sueldo' })).toBeNull()
+      }
     })
 
     it('comprobando, no deja confirmar', async () => {

@@ -13,7 +13,7 @@ import { alicuotaIvaVenta } from '../../utils/alicuotaIvaVenta'
 import { preventistaIdsDelAlta } from '../../utils/asignacionClienteAlAlta'
 import { catalogoDebeRelerse } from '../../utils/catalogoDeVenta'
 import { formularioAltaAlAbrir } from '../../utils/formularioAltaAlAbrir'
-import { avisoCobroAltaRecortado, mensajeSaldoAFavorAlta, saldoMostradoAlta } from '../../utils/saldoAFavor'
+import { avisoCobroAltaRecortado, mensajeCancelarConCobro, mensajeSaldoAFavorAlta, saldoMostradoAlta } from '../../utils/saldoAFavor'
 import { construirOrigenPrecioItems, type OrigenPrecioItem } from '../../utils/origenPrecio'
 import AvisosPedidos from '../pedidos/AvisosPedidos'
 import { filasPedidosExcel, resumenPagosExcel } from '../../utils/pedidosExcel'
@@ -1169,11 +1169,7 @@ export default function PedidosContainer(): React.ReactElement {
     if (cobrado > 0) {
       setConfirmConfig({
         visible: true, tipo: 'warning', titulo: 'El pedido tiene pagos registrados',
-        mensaje:
-          `Este pedido tiene ${formatPrecio(cobrado)} cobrados. Al cancelarlo, ese cobro no se ` +
-          'devuelve: queda como saldo a favor del cliente y se aplica solo a sus otras boletas ' +
-          'impagas (la más vieja primero). Lo que sobre le queda a favor. ' +
-          'Al confirmar se continúa con la cancelación.',
+        mensaje: mensajeCancelarConCobro(cobrado, pedido.pagos, formatPrecio),
         onConfirm: () => {
           setConfirmConfig({ visible: false })
           setPedidoCancelando(pedido)

@@ -376,6 +376,20 @@ describe('ModalPagoPedido — quitar de la boleta el saldo a favor aplicado (COB
     expect(onAnularPago).not.toHaveBeenCalled()
   })
 
+  // #1721: un adelanto de sueldo no vuelve a saldo a favor: vuelve a la cuenta del empleado.
+  it('quitar un adelanto dice que vuelve a la cuenta del empleado, no a saldo a favor', async () => {
+    const { onQuitarDeBoleta } = renderConAcciones(aplicado({ a_cuenta: true, forma_pago: 'adelanto_sueldo' }))
+
+    const boton = screen.getByRole('button', { name: 'Quitar de la boleta' })
+    expect(boton.getAttribute('title')).toBe('Quitar de esta boleta: el adelanto vuelve a la cuenta del empleado y deja de debérselo')
+    fireEvent.click(boton)
+    const dialogo = await screen.findByRole('dialog', { name: /quitar de la boleta/i })
+    expect(dialogo.textContent).toMatch(/vuelve a la cuenta del empleado y deja de debérselo/)
+    expect(dialogo.textContent).not.toMatch(/saldo a favor del cliente:/)
+    await confirmarQuitar()
+    expect(onQuitarDeBoleta).toHaveBeenCalledWith('1')
+  })
+
   // 1544-b3: en la ficha del cliente el «Quitar» se confirma; acá iba directo.
   it('«Quitar» pide confirmar y no hace nada hasta que se confirma', async () => {
     const { onQuitarDeBoleta } = renderConAcciones(aplicado({ de_saldo_a_favor: true }))
