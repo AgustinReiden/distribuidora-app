@@ -19,7 +19,10 @@
 --        adelanto y $ 500 impagos, NC de $ 500: la boleta queda saldada y el empleado sigue
 --        debiendo los $ 500).
 --   T7 (regla del dueño, Com-B7) · el consumo de un empleado no cuenta para ninguna meta y lo
---        cobrado con adelanto no comisiona, aunque después el adelanto se devuelva.
+--        cobrado con adelanto no comisiona, aunque después el adelanto se devuelva. Y (30/11, CM2,
+--        «Nunca comisiona»): aunque después se anule la nota que lo devolvió (boleta de $ 1.000 pagada
+--        con adelanto, NC «otro» que lo devuelve, la NC se anula: la boleta queda sin comisión para
+--        siempre, como queda fuera de las metas).
 --   #1728 (28/11) · imputar un saldo a favor A MANO a una boleta elegida es sólo del admin; lo
 --        normal es la imputación automática (FIFO). El pago a cuenta con plata nueva (FIFO de la
 --        ficha) sigue siendo de admin y encargado (30/11).
@@ -71,10 +74,11 @@
 --          hoy tienen uno; _metas_logrado deja afuera las marcadas además de las que tienen un
 --          adelanto vivo (NC, desimputar, cancelar o cualquier otro camino que lo devuelva).
 --        - Comisión: _comision_lineas cuenta como adelanto, además de los pagos vivos, lo que
---          devolvieron las notas vigentes de la boleta (notas_credito_venta.adelanto_devuelto): una
---          nota no produce ajuste en el libro. reporte_gerencial copia esa regla en su base de
---          comisión (base_comision y base_nc), así que lleva el mismo parche: si no, no cierran. Anulada la nota, la boleta vuelve a deber y lo que se
---          cobre después comisiona normal.
+--          devolvieron TODAS las notas de la boleta, vigentes y anuladas
+--          (notas_credito_venta.adelanto_devuelto): una nota no produce ajuste en el libro, ni al
+--          emitirse ni al anularse, y la boleta no vuelve a comisionar nunca. reporte_gerencial
+--          copia esa regla en su base de comisión (base_comision y base_nc), así que lleva el mismo
+--          parche: si no, no cierran.
 --  4 · imputar_credito_a_pedido_impl: sólo un admin (es_admin(), que mira activo). La rama del
 --      encargado con la caja cerrada queda sin uso y se va.
 --
@@ -177,7 +181,7 @@ ALTER TABLE public.notas_credito_venta
   ADD COLUMN adelanto_devuelto numeric(14, 2) NOT NULL DEFAULT 0
   CONSTRAINT notas_credito_venta_adelanto_devuelto_rango CHECK (adelanto_devuelto >= 0 AND adelanto_devuelto <> 'NaN'::numeric);
 COMMENT ON COLUMN public.notas_credito_venta.adelanto_devuelto IS
-  '#1721: lo que la nota le devolvió al empleado del adelanto de sueldo de su boleta. _comision_lineas lo sigue contando como adelanto mientras la nota esté vigente.';
+  '#1721: lo que la nota le devolvió al empleado del adelanto de sueldo de su boleta. _comision_lineas y reporte_gerencial lo siguen contando como adelanto aunque la nota se anule: la boleta no vuelve a comisionar (decisión del dueño 30/11).';
 
 -- Parche por ancla: cada ancla tiene que aparecer exactamente las veces que se espera.
 CREATE OR REPLACE FUNCTION pg_temp.adl_parche(p_def text, p_viejo text, p_nuevo text, p_veces int)
@@ -700,7 +704,7 @@ $v$  -- #1721 (decisiones del dueño 30/11): antes, la nota devuelve el adelanto
     END IF;
     RAISE;
   END;
-  -- T7: lo devuelto sigue contando como adelanto para la comision mientras la nota este vigente.
+  -- T7: lo devuelto sigue contando como adelanto para la comision, aunque la nota se anule.
   IF v_adelanto > 0 THEN
     UPDATE notas_credito_venta SET adelanto_devuelto = round(v_adelanto, 2) WHERE id = v_nc_id;
   END IF;
@@ -728,12 +732,12 @@ $v$      SELECT SUM(g.monto) AS monto
          AND g.forma_pago = 'adelanto_sueldo'
     ) ad ON true
 $v$,
-$v$      -- #1721 (T7): y lo que devolvieron las notas vigentes de la boleta, que sigue siendo
-      -- consumo del empleado: una nota no produce ajuste en el libro. Anulada la nota, la boleta
-      -- vuelve a deber y lo que se cobre despues comisiona normal.
+$v$      -- #1721 (T7): y lo que devolvieron las notas de la boleta, vigentes y anuladas, que sigue
+      -- siendo consumo del empleado (decision del dueño 30/11, «Nunca comisiona»): una nota no
+      -- produce ajuste en el libro, ni al emitirse ni al anularse.
       SELECT COALESCE(SUM(g.monto), 0)
              + COALESCE((SELECT SUM(n.adelanto_devuelto) FROM public.notas_credito_venta n
-                          WHERE n.pedido_id = p.id AND NOT n.anulada), 0) AS monto
+                          WHERE n.pedido_id = p.id), 0) AS monto
         FROM pagos g
        WHERE g.pedido_id = p.id
          AND g.forma_pago = 'adelanto_sueldo'
@@ -752,11 +756,11 @@ $v$        SELECT SUM(g.monto) AS monto FROM pagos g
          WHERE g.pedido_id = pe.id AND g.forma_pago = 'adelanto_sueldo'
       ) ad ON true
 $v$,
-$v$        -- #1721 (T7): y lo que devolvieron las notas vigentes, como _comision_lineas (si no,
-        -- base_comision y base_nc no cierran contra la comision).
+$v$        -- #1721 (T7): y lo que devolvieron las notas, vigentes y anuladas, como
+        -- _comision_lineas (si no, base_comision y base_nc no cierran contra la comision).
         SELECT COALESCE(SUM(g.monto), 0)
                + COALESCE((SELECT SUM(n.adelanto_devuelto) FROM public.notas_credito_venta n
-                            WHERE n.pedido_id = pe.id AND NOT n.anulada), 0) AS monto
+                            WHERE n.pedido_id = pe.id), 0) AS monto
           FROM pagos g
          WHERE g.pedido_id = pe.id AND g.forma_pago = 'adelanto_sueldo'
       ) ad ON true

@@ -69,7 +69,9 @@
 --        la boleta: _comision_lineas no la comisiona (lo devuelto sigue contando como adelanto).
 --   CM4 · reporte_gerencial copia la regla: con la NC de CM1, la base de comisión de P (base_nc) es 0
 --        y la suma de las base_nc de los vendedores cierra contra kpis.base_comision.
---   CM2 · Anulada esa NC, la boleta vuelve a deber y comisiona normal.
+--   CM2 · Anulada esa NC, la boleta vuelve a deber pero nunca comisiona (decisión del dueño 30/11): ni
+--        _comision_lineas ni el gerencial la cuentan, y la liquidación de P congelada con la NC
+--        vigente no tiene ajuste después de anularla (_liquidacion_lineas no trae nada de BC).
 --   CM3 · Metas (T7): BD, vendida por P, con $ 1.000 de adelanto que se quita de la boleta y se cobra
 --        en efectivo: tiene la marca tuvo_adelanto_sueldo, y la facturación de P (BC y BD) es 0.
 --   P1 · Nadie se devuelve un adelanto de su propia ficha: AD le carga $ 300 de adelanto a BF (de
@@ -105,6 +107,7 @@
 --   MCM1 · sin lo devuelto por las notas en _comision_lineas, CM1 comisiona.
 --   MME1 · sin la marca en _metas_logrado, CM3 cuenta en las metas.
 --   MRG1 · sin lo devuelto por las notas en reporte_gerencial, la base_nc de P en CM4 no es 0.
+--   MCM2 · contando sólo las notas vigentes, CM2 comisiona y la liquidación trae un ajuste.
 --   M5 · sin el trigger, S3 lo frena el CHECK pagos_adelanto_con_boleta (otro mensaje).
 --   M6 · sin el trigger y sin el CHECK, S3 pasa y el adelanto queda suelto.
 
@@ -130,6 +133,8 @@ DECLARE
   v_bcm    bigint;
   v_bd     bigint;
   v_meta   bigint;
+  v_ep     bigint;
+  v_liq    bigint;
   v_n2     numeric;
   v_clave  uuid := gen_random_uuid();
   v_t      uuid := gen_random_uuid();
@@ -846,11 +851,49 @@ BEGIN
             WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
   END;
   IF v_txt !~ '^[1-9]' THEN v_fallas := v_fallas || ('MRG1 · CM4 no muerde: ' || v_txt); END IF;
-  -- CM2 · anulada la NC, comisiona normal.
-  v_txt := pg_temp.r(v_ad, format('SELECT public.anular_nota_credito_venta(%s, ''ensayo ADL'')::text', v_nc));
-  IF v_txt !~ '"success": true' OR NOT EXISTS (SELECT 1 FROM public._comision_lineas(ARRAY[v_bcm]) c WHERE c.base > 0) THEN
-    v_fallas := v_fallas || ('CM2 · anulada la NC, la boleta no comisiona: ' || v_txt);
+  -- CM2 · anulada la NC, nunca comisiona y la liquidación no tiene ajuste. La ficha de P y su
+  -- liquidación congelada con la NC vigente (como liquidar_empleado: las líneas de
+  -- _liquidacion_lineas, de las que no sale nada de BC).
+  INSERT INTO empleados (sucursal_id, nombre, puesto, usuario_id, creado_por)
+  VALUES (1, v_tag || ' EP', 'preventista', v_p, v_ad) RETURNING id INTO v_ep;
+  INSERT INTO empleado_arreglos (empleado_id, vigente_desde, sueldo, frecuencia, comisiona, creado_por)
+  VALUES (v_ep, v_hoy - 30, 0, 'mensual', true, v_ad);
+  INSERT INTO empleado_liquidaciones (empleado_id, desde, hasta, frecuencia, sucursal_al_liquidar, de_las_dos,
+                                      saldo_anterior, a_pagar, pagado, fecha_pago, creado_por, created_at)
+  VALUES (v_ep, date_trunc('month', v_hoy)::date, v_hoy, 'mensual', 1, false, 0, 0, 0, v_hoy, v_ad, now())
+  RETURNING id INTO v_liq;
+  INSERT INTO empleado_liquidacion_lineas (liquidacion_id, empleado_id, pedido_id, usuario_id, clave, producto_id,
+                                           combo_id, origen_precio, regla_id, pct, base, comision, tipo, motivo, entregado_el)
+  SELECT v_liq, v_ep, l.pedido_id, l.usuario_id, l.clave, l.producto_id, l.combo_id, l.origen_precio, l.regla_id,
+         l.pct, l.base, l.comision, l.tipo, l.motivo, l.entregado_el
+    FROM public._liquidacion_lineas((SELECT e FROM empleados e WHERE e.id = v_ep), v_hoy) l;
+  IF EXISTS (SELECT 1 FROM empleado_liquidacion_lineas WHERE liquidacion_id = v_liq AND pedido_id = v_bcm) THEN
+    v_fallas := v_fallas || text 'CM2 · con la NC vigente la liquidación ya traía una línea de BC';
   END IF;
+  v_txt := pg_temp.r(v_ad, format('SELECT public.anular_nota_credito_venta(%s, ''ensayo ADL'')::text', v_nc));
+  IF v_txt !~ '"success": true'
+     OR EXISTS (SELECT 1 FROM public._comision_lineas(ARRAY[v_bcm]) c WHERE c.base > 0)
+     OR EXISTS (SELECT 1 FROM public._liquidacion_lineas((SELECT e FROM empleados e WHERE e.id = v_ep), v_hoy) l
+                 WHERE l.pedido_id = v_bcm) THEN
+    v_fallas := v_fallas || ('CM2 · anulada la NC, la boleta comisiona o la liquidación tiene un ajuste: ' || v_txt);
+  END IF;
+  v_txt := pg_temp.r(v_ad, format('SELECT public.reporte_gerencial(1, %L::date, %L::date)::text', v_hoy, v_hoy));
+  IF COALESCE((SELECT (x->>'base_nc')::numeric FROM jsonb_array_elements(substr(v_txt, 6)::jsonb->'vendedores') x
+                WHERE x->>'id' = v_p::text), 0) <> 0 THEN
+    v_fallas := v_fallas || ('CM2 · anulada la NC, el gerencial le cuenta la base a P: ' || left(v_txt, 300));
+  END IF;
+  -- MCM2 · contando sólo las notas vigentes, comisiona y la liquidación trae un ajuste.
+  BEGIN
+    PERFORM pg_temp.mutar('public._comision_lineas(bigint[])',
+                          'WHERE n.pedido_id = p.id), 0)', 'WHERE n.pedido_id = p.id AND NOT n.anulada), 0)');
+    v_txt := (SELECT count(*) FROM public._comision_lineas(ARRAY[v_bcm]) c WHERE c.base > 0)::text || '/'
+          || (SELECT count(*) FROM public._liquidacion_lineas((SELECT e FROM empleados e WHERE e.id = v_ep), v_hoy) l
+               WHERE l.pedido_id = v_bcm)::text;
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = v_txt;
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt !~ '^[1-9][0-9]*/[1-9]' THEN v_fallas := v_fallas || ('MCM2 · CM2 no muerde: ' || v_txt); END IF;
   -- CM3 · metas: desimputar, cobrar en efectivo, y sigue afuera.
   v_bd := pg_temp.boleta(v_ad, v_ce, v_prod, v_t);
   UPDATE pedidos SET usuario_id = v_p WHERE id = v_bd;
@@ -982,7 +1025,7 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = 'ENSAYO FALLÓ · ' || array_to_string(v_fallas, ' | ');
   END IF;
   RAISE EXCEPTION USING ERRCODE = 'ZZ0OK',
-    MESSAGE = format('ENSAYO OK · F1 F2 F3 B1-B8 C1-C6 R1 N1-N8 CM1-CM4 P1 K1 K2 S3 S4 I1 M1 M2 M3 M4 MC1-MC6 MR1 MN1-MN4 MP1 MP2 MCM1 MME1 MRG1 MK1 M5 M6 END (hoy %s)', v_hoy);
+    MESSAGE = format('ENSAYO OK · F1 F2 F3 B1-B8 C1-C6 R1 N1-N8 CM1-CM4 P1 K1 K2 S3 S4 I1 M1 M2 M3 M4 MC1-MC6 MR1 MN1-MN4 MP1 MP2 MCM1 MCM2 MME1 MRG1 MK1 M5 M6 END (hoy %s)', v_hoy);
  END;
 END
 $ensayo$;

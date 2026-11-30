@@ -404,7 +404,8 @@ suelta en `sucursales`.
   (decisiones del dueño 30/11). Devolver un adelanto no convierte la boleta en venta del vendedor
   (T7): `pedidos.tuvo_adelanto_sueldo` no se borra y `_metas_logrado` la deja afuera para siempre,
   y `_comision_lineas` (y la base de comisión de `reporte_gerencial`, que copia su regla) cuenta como
-  adelanto lo devuelto por las notas vigentes. Nadie se devuelve uno de su propia ficha, y la caja cerrada de quien lo cobró lo
+  adelanto lo devuelto por todas las notas de la boleta, también las anuladas: anular la nota no la
+  hace comisionar nunca (decisión del dueño 30/11, «Nunca comisiona»). Nadie se devuelve uno de su propia ficha, y la caja cerrada de quien lo cobró lo
   frena. Esos caminos toman antes el empleado de la ficha (`_adelanto_tomar_empleado`, GTO-E). Un
   camino nuevo que suelte pagos de una boleta hace lo mismo con sus adelantos; si no, lo frenan el
   CHECK `pagos_adelanto_con_boleta` y su trigger.
