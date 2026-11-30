@@ -296,11 +296,11 @@ BEGIN
   END;
 
   -- ================================================== K · permisos ===
-  IF NOT (SELECT prosecdef FROM pg_proc WHERE oid = 'public.anular_salvedad(bigint,text)'::regprocedure) THEN
+  IF NOT (SELECT prosecdef FROM pg_proc WHERE oid = 'public.anular_salvedad(bigint,text,text)'::regprocedure) THEN
     v_fallas := v_fallas || 'K anular_salvedad dejo de ser SECURITY DEFINER';
   END IF;
-  IF has_function_privilege('anon', 'public.anular_salvedad(bigint,text)', 'EXECUTE')
-     OR NOT has_function_privilege('authenticated', 'public.anular_salvedad(bigint,text)', 'EXECUTE') THEN
+  IF has_function_privilege('anon', 'public.anular_salvedad(bigint,text,text)', 'EXECUTE')
+     OR NOT has_function_privilege('authenticated', 'public.anular_salvedad(bigint,text,text)', 'EXECUTE') THEN
     v_fallas := v_fallas || 'K los permisos de anular_salvedad cambiaron';
   END IF;
 

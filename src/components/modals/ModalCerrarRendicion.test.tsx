@@ -238,6 +238,27 @@ describe('ModalCerrarRendicion — agregar, quitar y confirmar', () => {
     expect(screen.queryByText('Se quita al confirmar')).not.toBeInTheDocument()
   })
 
+  // T5 (decisión del dueño 28/11): «Editar cierre» de una disconformidad, del admin. Corrige el gasto
+  // sin reabrirla: no se elige el resultado y lo que se manda sigue en disconformidad.
+  it('al corregir una disconformidad no elige el resultado y manda disconformidad con el gasto corregido', async () => {
+    const siete = gastoDeRendicion(7, 50000)
+    const { user, onConfirmar } = renderCierre({
+      gastos: [siete], corregirDisconformidad: true, observacionesPrevias: 'faltan 5000',
+    })
+
+    expect(screen.queryByRole('button', { name: /Confirmar rendición/ })).toBeNull()
+    expect(screen.getByText(/sigue en disconformidad/)).toBeInTheDocument()
+    await user.click(screen.getAllByRole('button', { name: 'Editar gasto de Combustible' })[0])
+    await guardarDesdeElStub(user)
+    await user.click(screen.getByRole('button', { name: 'Guardar la corrección' }))
+
+    expect(onConfirmar).toHaveBeenCalledTimes(1)
+    const [estado, observaciones, cambios] = onConfirmar.mock.calls[0]
+    expect(estado).toBe('disconformidad')
+    expect(observaciones).toBe('faltan 5000')
+    expect(cambios.guardar[0]).toMatchObject({ id: 7, monto_total: 70000 })
+  })
+
   it('confirmar manda los cambios: lo editado, lo nuevo y lo quitado', async () => {
     const siete = gastoDeRendicion(7, 50000)
     const ocho = gastoDeRendicion(8, 12000)

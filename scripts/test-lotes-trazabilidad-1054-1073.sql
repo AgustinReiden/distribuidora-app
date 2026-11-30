@@ -873,7 +873,7 @@ CREATE OR REPLACE FUNCTION pg_temp.caso_s3(p_cli bigint, p_adm uuid, p_suc bigin
 RETURNS jsonb LANGUAGE plpgsql AS $fn$
 DECLARE
   v_reg text := pg_get_functiondef('public.registrar_salvedad(bigint,bigint,integer,character varying,text,text,boolean,uuid)'::regprocedure);
-  v_anu text := pg_get_functiondef('public.anular_salvedad(bigint,text)'::regprocedure);
+  v_anu text := pg_get_functiondef('public.anular_salvedad(bigint,text,text)'::regprocedure);
   v_r_ped int; v_r_item int; v_r_lock int; v_a_ped int; v_a_item int;
   f text[] := '{}';
 BEGIN

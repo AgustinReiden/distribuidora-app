@@ -111,6 +111,13 @@ describe('textoFaltante', () => {
     expect(textoFaltante(faltante())).toBe('A cargo de Marcos Delgado · ' + formatPrecio(2000))
   })
 
+  // SEG-2 (T5, decisión del dueño 28/11): el chofer ve que hubo un faltante y el monto que se le cobró a
+  // otra persona, sin el nombre (el server no se lo manda).
+  it('a cargo de otra persona: el monto, sin el nombre', () => {
+    expect(textoFaltante(faltante({ monto: 4000, empleado: null, a_cargo: 'otro' })))
+      .toBe('Faltante ' + formatPrecio(4000) + ' · a cargo de otra persona')
+  })
+
   it('robo o pérdida', () => {
     expect(textoFaltante(faltante({ causal: 'robo_perdida', monto: 1000, empleado: null, gasto_id: 40 })))
       .toBe('Robo o pérdida · ' + formatPrecio(1000))

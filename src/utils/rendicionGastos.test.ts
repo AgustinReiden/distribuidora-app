@@ -6,6 +6,7 @@ import {
   itemsDelCierre,
   totalDelCierre,
   cambiosDelCierre,
+  quienCerro,
   gastosVistos,
   cobrosVistosDe,
   type ItemCierre,
@@ -133,6 +134,15 @@ describe('cambiosDelCierre', () => {
     })
   })
 
+  // Rend-B7 (T5): las huellas del resumen viajan tal cual; sin ellas no se mandan (el server compara la suma).
+  it('manda las huellas de los pagos al personal y los faltantes si las hay', () => {
+    expect(cambiosDelCierre([], [], 0, 0, undefined, { pagos: 'h-pagos', faltantes: 'h-falt' })).toMatchObject({
+      huella_pagos_personal: 'h-pagos', huella_faltantes: 'h-falt',
+    })
+    expect(cambiosDelCierre([], [], 0)).not.toHaveProperty('huella_pagos_personal')
+    expect(cambiosDelCierre([], [], 0)).not.toHaveProperty('huella_faltantes')
+  })
+
   it('manda los faltantes que vio el modal, y 0 si no hay', () => {
     expect(cambiosDelCierre([], [], 0, 5000).faltantes_visto).toBe(5000)
     expect(cambiosDelCierre([], [], 0)).toHaveProperty('faltantes_visto', 0)
@@ -165,5 +175,21 @@ describe('cobrosVistosDe (#1547)', () => {
 describe('gastosVistos', () => {
   it('lleva el id y el updated_at tal como llegaron, sin reformatear la fecha', () => {
     expect(gastosVistos([combustible])).toEqual([{ id: 7, updated_at: '2026-10-28T13:05:22.123456+00:00' }])
+  })
+})
+
+// T5 (decisión del dueño 28/11): toda rendición cerrada dice quién la cerró.
+describe('quienCerro', () => {
+  const r = (estado: string, c: string | null, res: string | null) =>
+    ({ estado, controlada_por_nombre: c, resuelta_por_nombre: res })
+  it('la resuelta, quien la resolvió; la confirmada y la disconformidad, quien la controló', () => {
+    expect(quienCerro(r('resuelta', 'Encargada Uno', 'Admin Dos'))).toBe('Admin Dos')
+    expect(quienCerro(r('confirmada', 'Encargada Uno', null))).toBe('Encargada Uno')
+    expect(quienCerro(r('disconformidad', 'Encargada Uno', null))).toBe('Encargada Uno')
+  })
+  it('sin el dato, «sin dato»; una pendiente no tiene', () => {
+    expect(quienCerro(r('confirmada', null, null))).toBe('sin dato')
+    expect(quienCerro(r('resuelta', 'Encargada Uno', null))).toBe('sin dato')
+    expect(quienCerro(r('pendiente', null, null))).toBeNull()
   })
 })

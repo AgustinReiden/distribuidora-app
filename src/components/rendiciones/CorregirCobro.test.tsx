@@ -48,6 +48,19 @@ describe('CorregirCobro', () => {
     expect(corregir.mock.calls[0][0]).toEqual({ pagoId: 7, formaPago: null, cobradoPor: 'e1', motivo: 'Lo cobró en el mostrador' })
   })
 
+  it('en una disconformidad el admin corrige sólo la forma: $ 100.000 de transferencia pasan a efectivo (T5, decisión del dueño 29/11)', async () => {
+    const onHecho = vi.fn()
+    render(<CorregirCobro pagoId={9} formaActual="transferencia" esAdmin soloForma personas={[{ id: 'e1', nombre: 'Encargada' }]}
+                          onHecho={onHecho} onCancelar={vi.fn()} />)
+    // Quién cobró no se ofrece.
+    expect(screen.queryByLabelText(/quién cobró/i)).toBeNull()
+    fireEvent.change(screen.getByLabelText(/forma de pago/i), { target: { value: 'efectivo' } })
+    fireEvent.change(screen.getByLabelText(/motivo/i), { target: { value: 'Era efectivo' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Corregir' }))
+    await waitFor(() => expect(onHecho).toHaveBeenCalled())
+    expect(corregir).toHaveBeenCalledWith({ pagoId: 9, formaPago: 'efectivo', cobradoPor: null, motivo: 'Era efectivo' })
+  })
+
   it('el rechazo del server se muestra', async () => {
     corregir.mockRejectedValue(new Error('La rendición de ese cobro ya está cerrada: para corregirlo, reabrila'))
     render(<CorregirCobro pagoId={7} formaActual="transferencia" esAdmin={false} onHecho={vi.fn()} onCancelar={vi.fn()} />)

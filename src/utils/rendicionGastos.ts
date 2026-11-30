@@ -99,12 +99,16 @@ export function cambiosDelCierre(
   pagosPersonalVisto: number,
   faltantesVisto = 0,
   cobrosVisto?: CobrosVistos,
+  // Rend-B7 (T5): las huellas de los pagos al personal y los faltantes que dio el resumen.
+  huellas?: { pagos?: string; faltantes?: string },
 ): CambiosGastosRendicion {
   return {
     vistos,
     pagos_personal_visto: pagosPersonalVisto,
     faltantes_visto: faltantesVisto,
     ...(cobrosVisto ? { cobros_visto: cobrosVisto } : {}),
+    ...(huellas?.pagos ? { huella_pagos_personal: huellas.pagos } : {}),
+    ...(huellas?.faltantes ? { huella_faltantes: huellas.faltantes } : {}),
     guardar: items.filter(i => !i.quitado && (i.original === null || i.editado)).map(i => i.payload),
     quitar: items.filter(i => i.quitado && i.original !== null).map(i => i.original!.id),
   }
@@ -132,6 +136,21 @@ export function cobrosVistosDe(r: {
     otros: r.total_otros,
     entregas: r.total_entregas,
   }
+}
+
+/**
+ * T5 (decisión del dueño 28/11): quién cerró una rendición, para la etiqueta «Cerró: …». La resuelta,
+ * quien la resolvió; la confirmada y la que está en disconformidad (también cerrada), quien la
+ * controló. Sin el dato, «sin dato» (no se inventa). Una pendiente no tiene: null.
+ */
+export function quienCerro(r: {
+  estado: string
+  controlada_por_nombre: string | null
+  resuelta_por_nombre: string | null
+}): string | null {
+  if (r.estado === 'resuelta') return r.resuelta_por_nombre || 'sin dato'
+  if (r.estado === 'confirmada' || r.estado === 'disconformidad') return r.controlada_por_nombre || 'sin dato'
+  return null
 }
 
 /** El nombre del transportista de una rendición; "otro usuario" si ya no está en la lista. */

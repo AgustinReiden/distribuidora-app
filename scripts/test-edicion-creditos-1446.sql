@@ -367,7 +367,7 @@ BEGIN
        'PERFORM public._edicion_bloquea_boletas\(p_pedido_id, v_sucursal\);\s+-- #826: FOR UPDATE serializa'),
       ('public.registrar_salvedad(bigint,bigint,integer,character varying,text,text,boolean,uuid)',
        'PERFORM public._edicion_bloquea_boletas\(p_pedido_id, v_sucursal\);\s+PERFORM 1 FROM pedidos\s+WHERE id = p_pedido_id'),
-      ('public.anular_salvedad(bigint,text)',
+      ('public.anular_salvedad(bigint,text,text)',
        'PERFORM public._edicion_bloquea_boletas\(v_salvedad.pedido_id, v_sucursal\);\s+PERFORM 1 FROM pedidos\s+WHERE id = v_salvedad.pedido_id'),
       ('public.cambiar_tipo_factura_pedido(bigint,character varying,uuid)',
        'PERFORM public._edicion_bloquea_boletas\(p_pedido_id, v_sucursal\);\s+SELECT id, estado, tipo_factura, cliente_id')

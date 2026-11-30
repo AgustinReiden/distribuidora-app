@@ -41,7 +41,7 @@ import { useAuthData } from '../../contexts/AuthDataContext'
 import { useSucursal } from '../../contexts/SucursalContext'
 import { FORMAS_PAGO, formaPagoLabel } from '../../constants/formasPago'
 import type { ResumenRendicionDiaria, PerfilDB, EstadoRendicion, CambiosGastosRendicion, ClienteDB, ResolucionRendicion } from '../../types'
-import { cobrosVistosDe, efectivoAEntregar } from '../../utils/rendicionGastos'
+import { cobrosVistosDe, efectivoAEntregar, quienCerro } from '../../utils/rendicionGastos'
 import { gastosDeResolucion, textoFaltante } from '../../utils/faltantesRendicion'
 import { lazyWithReload } from '../../utils/lazyWithReload'
 import { faltantesParaMostrar, pendienteDelFaltante, puedeCorregirCobro, quienesCobranDe } from '../../utils/quienCobro'
@@ -567,6 +567,12 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
                 </div>
               </>
             )}
+            {/* T5 (decisión del dueño 28/11): toda rendición cerrada dice quién la cerró. */}
+            {quienCerro(resumen) && (
+              <span className="text-xs px-2 py-0.5 rounded-full bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200">
+                Cerró: {quienCerro(resumen)}
+              </span>
+            )}
             {resumen.estado === 'pendiente' && (
               <>
                 <Clock className="w-5 h-5 text-gray-400" />
@@ -594,13 +600,23 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
               )
             ) : resumen.estado === 'disconformidad' ? (
               esAdmin ? (
-                <Button
-                  onClick={() => onResolver(resumen)}
-                  variant="primary"
-                  size="md"
-                >
-                  Resolver
-                </Button>
+                <>
+                  {/* T5 (decisión del dueño 28/11): el admin corrige los gastos sin reabrirla. */}
+                  <Button
+                    onClick={() => onCerrar(resumen)}
+                    variant="secondary"
+                    size="md"
+                  >
+                    Editar cierre
+                  </Button>
+                  <Button
+                    onClick={() => onResolver(resumen)}
+                    variant="primary"
+                    size="md"
+                  >
+                    Resolver
+                  </Button>
+                </>
               ) : (
                 <p className="text-xs text-gray-500 dark:text-gray-400">La resuelve un admin</p>
               )
@@ -826,6 +842,7 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
                                                 formaActual={p.forma_pago}
                                                 esAdmin={esAdmin}
                                                 personas={personas}
+                                                soloForma={resumen.estado === 'disconformidad'}
                                                 onCancelar={() => setCorrigiendo(null)}
                                                 onHecho={() => {
                                                   setCorrigiendo(null)
@@ -1253,12 +1270,15 @@ export default function VistaRendiciones(): React.ReactElement {
             cobrosVistos={cobrosVistosDe(cerrarResumen)}
             totalPagosPersonal={cerrarResumen.total_pagos_personal}
             totalFaltantesEmpleados={cerrarResumen.total_faltantes_empleados}
+            huellaPagosPersonal={cerrarResumen.huella_pagos_personal}
+            huellaFaltantes={cerrarResumen.huella_faltantes}
             gastos={cerrarResumen.gastos}
             faltantes={cerrarResumen.faltantes}
             observacionesPrevias={cerrarResumen.observaciones}
             onConfirmar={handleCerrar}
             onClose={() => setCerrarResumen(null)}
             guardando={guardando}
+            corregirDisconformidad={cerrarResumen.estado === 'disconformidad'}
           />
         </Suspense>
       )}
@@ -1278,6 +1298,10 @@ export default function VistaRendiciones(): React.ReactElement {
             )}
             gastos={resolverResumen.gastos}
             totalPagosPersonal={resolverResumen.total_pagos_personal}
+            cobrosVistos={cobrosVistosDe(resolverResumen)}
+            totalFaltantesEmpleados={resolverResumen.total_faltantes_empleados}
+            huellaPagosPersonal={resolverResumen.huella_pagos_personal}
+            huellaFaltantes={resolverResumen.huella_faltantes}
             onResolver={handleResolver}
             onClose={() => setResolverResumen(null)}
             guardando={guardando}

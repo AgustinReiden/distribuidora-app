@@ -101,10 +101,12 @@ vi.mock('../../modals/ModalCerrarRendicion', () => ({
     totalPagosPersonal?: number
     cobrosVistos?: unknown
     observacionesPrevias?: string | null
+    corregirDisconformidad?: boolean
     onConfirmar: (e: 'confirmada' | 'disconformidad', o: string | null, g: unknown) => void
     onClose: () => void
   }) => (
     <div role="dialog" aria-label="Cerrar rendición">
+      <p>{props.corregirDisconformidad ? 'modo: corregir disconformidad' : 'modo: cierre'}</p>
       <p>pagos personal {props.totalPagosPersonal}</p>
       <p>cobros {JSON.stringify(props.cobrosVistos)}</p>
       <p>cerrar {props.fecha} {props.transportistaNombre}</p>
@@ -411,6 +413,19 @@ describe('VistaRendiciones — filtros', () => {
   })
 })
 
+// T5 (decisión del dueño 28/11): toda rendición cerrada dice quién la cerró; una pendiente, no.
+describe('VistaRendiciones — quién la cerró', () => {
+  it('la confirmada, la disconforme y la resuelta llevan «Cerró: …»; la pendiente no', async () => {
+    await renderVista()
+    await screen.findAllByText('Pedro Chofer', { selector: 'span' })
+
+    expect(within(tarjeta('Pedro Chofer', '2026-10-04')).getByText('Cerró: Ana Admin')).toBeInTheDocument()
+    expect(within(tarjeta('Tito Transportista', '2026-10-03')).getByText('Cerró: Ana Admin')).toBeInTheDocument()
+    expect(within(tarjeta('Pedro Chofer', '2026-10-02')).getByText('Cerró: Ana Admin')).toBeInTheDocument()
+    expect(within(tarjeta('Tito Transportista', '2026-10-05')).queryByText(/^Cerró:/)).toBeNull()
+  })
+})
+
 describe('VistaRendiciones — acciones por estado', () => {
   it('pendiente: "Cerrar rendición"; confirmada: "Editar cierre"; disconformidad: "Resolver"; resuelta: ninguno (#1547)', async () => {
     await renderVista()
@@ -422,13 +437,16 @@ describe('VistaRendiciones — acciones por estado', () => {
     expect(within(tarjeta('Tito Transportista', '2026-10-03')).getByRole('button', { name: 'Resolver' })).toBeInTheDocument()
   })
 
-  it('una disconformidad NO ofrece cerrar/editar cierre, y las demás NO ofrecen "Resolver"', async () => {
+  // T5 (decisión del dueño 28/11): el admin corrige el cierre de una disconformidad sin reabrirla.
+  it('una disconformidad no ofrece cerrar, al admin le ofrece "Editar cierre" (modo corregir), y las demás NO ofrecen "Resolver"', async () => {
+    const user = userEvent.setup()
     await renderVista()
     await screen.findAllByText('Pedro Chofer', { selector: 'span' })
 
     const disc = tarjeta('Tito Transportista', '2026-10-03')
     expect(within(disc).queryByRole('button', { name: 'Cerrar rendición' })).toBeNull()
-    expect(within(disc).queryByRole('button', { name: 'Editar cierre' })).toBeNull()
+    await user.click(within(disc).getByRole('button', { name: 'Editar cierre' }))
+    expect(await screen.findByRole('dialog', { name: 'Cerrar rendición' })).toHaveTextContent('modo: corregir disconformidad')
     for (const [n, f] of [['Tito Transportista', '2026-10-05'], ['Pedro Chofer', '2026-10-04'], ['Pedro Chofer', '2026-10-02']]) {
       expect(within(tarjeta(n, f)).queryByRole('button', { name: 'Resolver' })).toBeNull()
     }
@@ -451,7 +469,8 @@ describe('VistaRendiciones — acciones por estado', () => {
       p_transportista_id: 'tr-1',
       p_estado: 'confirmada',
       p_observaciones: 'todo ok',
-      p_gastos_rendicion: { vistos: [], guardar: [], quitar: [], pagos_personal_visto: 0 },
+      // T5: con la clave del cierre (el reintento de lo mismo no se vuelve a guardar).
+      p_gastos_rendicion: { vistos: [], guardar: [], quitar: [], pagos_personal_visto: 0, clave: expect.any(String) },
     })
     expect(llamadas('confirmar_rendicion')[0][1]).not.toHaveProperty('p_gastos')
     await waitFor(() => expect(notifyMock.success).toHaveBeenCalledWith('Rendición confirmada'))
@@ -504,7 +523,7 @@ describe('VistaRendiciones — acciones por estado', () => {
       p_fecha: '2026-10-03',
       p_transportista_id: 'tr-1',
       p_observaciones: 'se devolvió la diferencia',
-      p_resolucion: RESOLUCION,
+      p_resolucion: { ...RESOLUCION, clave: expect.any(String) },
     })
     await waitFor(() => expect(notifyMock.success).toHaveBeenCalledWith('Disconformidad resuelta'))
     await waitFor(() => expect(llamadas('obtener_resumen_rendiciones')).toHaveLength(2))
@@ -1143,6 +1162,8 @@ describe('VistaRendiciones — faltantes de la rendición (gastos 6)', () => {
     const disc = tarjeta('Tito Transportista', '2026-10-03')
     expect(within(disc).getByText('La resuelve un admin')).toBeInTheDocument()
     expect(within(disc).queryByRole('button', { name: 'Resolver' })).toBeNull()
+    // T5: el cierre de una disconformidad lo corrige sólo un admin.
+    expect(within(disc).queryByRole('button', { name: 'Editar cierre' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Deshacer resolución' })).toBeNull()
   })
 

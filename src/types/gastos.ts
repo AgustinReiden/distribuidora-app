@@ -166,6 +166,11 @@ export interface CambiosGastosRendicion {
    * manda siempre.
    */
   cobros_visto?: CobrosVistos
+  /** Rend-B7 (T5): las huellas del resumen (`huella_pagos_personal`, `huella_faltantes`), tal como llegaron. */
+  huella_pagos_personal?: string
+  huella_faltantes?: string
+  /** T5: la clave del cierre. El mismo cierre reintentado con la misma clave no se vuelve a guardar. */
+  clave?: string
 }
 
 /**
@@ -200,6 +205,11 @@ export interface FaltanteDeRendicion {
   created_at: string
   /** Lo que el cliente ya pagó después contra esta línea (T4, #1710): descuenta el faltante. */
   recuperado?: number
+  /**
+   * SEG-2 (T5, decisión del dueño 28/11): de quién es la deuda, visto por quien pregunta. Al chofer, de
+   * la línea de otra persona el server no le manda ni el id ni el nombre (`empleado` en null): sólo esto.
+   */
+  a_cargo?: 'propio' | 'otro' | null
 }
 
 /** Una línea de lo que manda `resolver_rendicion` en `p_resolucion`. */
@@ -213,4 +223,13 @@ export interface ResolucionRendicion {
   lineas: LineaResolucion[]
   vistos: GastoVisto[]
   pagos_personal_visto: number
+  /** m1 (T5): lo imputado a empleados al abrir el modal, como en el cierre. */
+  faltantes_visto?: number
+  /** m1 (T5): lo cobrado al abrir el modal: un cobro se puede corregir en una disconformidad. */
+  cobros_visto?: CobrosVistos
+  /** Rend-B7 (T5): las huellas del resumen. */
+  huella_pagos_personal?: string
+  huella_faltantes?: string
+  /** T5: la clave de la resolución (el reintento no vuelve a imputar). */
+  clave?: string
 }

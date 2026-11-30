@@ -764,8 +764,10 @@ BEGIN
   PERFORM pg_temp.er_reset();
   f := pg_temp.er_si(f, pg_temp.er_ok(v_res), format('anular con la caja abierta dio %s', v_res));
 
+  -- T5 (D6): la caja que frena anular la salvedad es la del chofer que entregó la boleta (o de quien
+  -- la cobró) ese día, no la de cualquiera de la sucursal: se cierra la de v_tr.
   INSERT INTO public.rendiciones_control (fecha, transportista_id, sucursal_id, estado, controlada_at, controlada_por)
-  VALUES (v_dia, p_adm, p_suc, 'confirmada', now(), p_adm);
+  VALUES (v_dia, v_tr, p_suc, 'confirmada', now(), p_adm);
   v_res := pg_temp.er_salvedad(v_ped, pg_temp.er_linea(v_ped, x, false), 1);
   f := pg_temp.er_si(f, NOT pg_temp.er_ok(v_res) AND v_res->>'codigo' = 'caja_cerrada',
                      format('con la caja cerrada dio %s, esperado el rechazo', v_res));
