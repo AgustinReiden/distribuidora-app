@@ -11,6 +11,9 @@
 --   #1721 (30/11, opción 1) · un adelanto ya aplicado que una operación saca de su boleta «se le
 --        devuelve a su cuenta»: se borra y trg_pagos_cuenta_empleado anula el movimiento (el
 --        empleado deja de deberlo), como ya hacía la baja de total. Nunca queda a favor ni va FIFO.
+--   #1721 (30/11, opción 1 de la NC) · la nota de crédito de venta sobre una boleta pagada con
+--        adelanto devuelve primero el adelanto («Juan paga $ 1.000 con adelanto, devuelve todo con
+--        una NC de $ 1.000: deja de deber los $ 1.000 de su sueldo y no le queda nada a favor»).
 --   #1728 (28/11) · imputar un saldo a favor A MANO a una boleta elegida es sólo del admin; lo
 --        normal es la imputación automática (FIFO). El pago a cuenta con plata nueva (FIFO de la
 --        ficha) sigue siendo de admin y encargado (30/11).
@@ -36,12 +39,18 @@
 --          reintento de uno que ya se devolvió (el pago no existe y audit_logs lo tiene borrado como
 --          adelanto de esa boleta) contesta lo mismo, no «Pago no encontrado»;
 --        - eliminar la boleta (eliminar_pedido_completo): la FK pagos_pedido_id_fkey es ON DELETE
---          SET NULL y soltaba el adelanto; se devuelve antes del DELETE.
+--          SET NULL y soltaba el adelanto; se devuelve antes del DELETE;
+--        - la nota de crédito de venta (crear_nota_credito_venta_impl): antes de que su crédito baje
+--          la boleta o vaya FIFO, devuelve el adelanto de su boleta hasta el monto de la nota
+--          (_adelanto_devolver_hasta: del más nuevo al más viejo, recortado si la nota es menor). La
+--          boleta vuelve a deber eso y el crédito de la nota la paga; lo que sobre sigue el camino de
+--          siempre. Anular la nota no repone el adelanto (como revertir una cancelación): borra el
+--          crédito de la nota y la boleta queda debiendo lo que pagaba.
 --      Al devolverlo, nadie se devuelve un adelanto de su propia ficha (como el DELETE REST en
 --      trg_pagos_cuenta_empleado) y la caja cerrada lo frena (UPDATE monto = monto antes del DELETE,
 --      como desafectar_sobrepago_pedido).
---      GTO-E: la cancelación, el cambio de cliente, desimputar, eliminar y el cobro con adelanto
---      toman el empleado de la ficha (_adelanto_tomar_empleado) antes que la boleta, como
+--      GTO-E: la cancelación, el cambio de cliente, desimputar, eliminar, la nota de crédito y el
+--      cobro con adelanto toman el empleado de la ficha (_adelanto_tomar_empleado) antes que la boleta, como
 --      liquidar_empleado.
 --      La baja de total ya lo hacía (desafectar_sobrepago_pedido recorta el adelanto) y la NC no
 --      toca el adelanto (su crédito es forma nota_credito). Detrás de todo, el CHECK
@@ -57,9 +66,10 @@
 -- Los caminos del punto 3 (y el cobro con adelanto) toman primero el empleado de la ficha de la
 -- boleta (GTO-E); el resto del orden no cambia.
 --
--- Revertir: las nueve funciones a su cuerpo de la 563 (está en el ledger), DROP TRIGGER
+-- Revertir: las diez funciones a su cuerpo de la 563 (está en el ledger), DROP TRIGGER
 -- trg_pagos_adelanto_con_boleta, DROP FUNCTION pagos_adelanto_con_boleta(),
--- _adelanto_devolver_a_cuenta(bigint[], text) y _adelanto_tomar_empleado(bigint), y DROP
+-- _adelanto_devolver_a_cuenta(bigint[], text), _adelanto_devolver_hasta(bigint, numeric, text),
+-- _adelanto_frenar_propia_ficha(bigint, bigint) y _adelanto_tomar_empleado(bigint), y DROP
 -- CONSTRAINT pagos_adelanto_con_boleta.
 -- =========================================================================
 
@@ -91,7 +101,8 @@ BEGIN
     ('public.cambiar_cliente_pedido(bigint,bigint,uuid,jsonb,numeric,numeric,numeric,text,text)', '7d313f0793a7809db1d07598c5ce1d47'),
     ('public._pagos_excedente_a_favor(bigint)',                                              '4198b16cb0fda45856c2407693c4abc3'),
     ('public.desimputar_pago(bigint,bigint)',                                                'e37884bac45972ca3c11b3a44c50b27f'),
-    ('public.eliminar_pedido_completo(bigint,uuid,text,boolean)',                            '4699d753d43fe0e55ad104f07d0f9ba4')
+    ('public.eliminar_pedido_completo(bigint,uuid,text,boolean)',                            '4699d753d43fe0e55ad104f07d0f9ba4'),
+    ('public.crear_nota_credito_venta_impl(bigint,bigint,jsonb,text,text)',                  '136cea05f40700734bb75cf4f2e43e49')
   ) AS t(f, h)
   LOOP
     IF to_regprocedure(r.f) IS NULL THEN
@@ -106,6 +117,8 @@ BEGIN
   IF to_regprocedure('public.pagos_adelanto_con_boleta()') IS NOT NULL
      OR to_regprocedure('public._adelanto_devolver_a_cuenta(bigint[],text)') IS NOT NULL
      OR to_regprocedure('public._adelanto_tomar_empleado(bigint)') IS NOT NULL
+     OR to_regprocedure('public._adelanto_devolver_hasta(bigint,numeric,text)') IS NOT NULL
+     OR to_regprocedure('public._adelanto_frenar_propia_ficha(bigint,bigint)') IS NOT NULL
      OR EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_pagos_adelanto_con_boleta'
                  AND tgrelid = 'public.pagos'::regclass)
      OR EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'pagos_adelanto_con_boleta'
@@ -278,8 +291,29 @@ $imputar$;
 -- ---------------------------------------------------------------------------
 -- 3 · El adelanto que sale de su boleta se le devuelve al empleado
 -- ---------------------------------------------------------------------------
--- INVOKER a propósito: la llaman RPCs DEFINER que ya tomaron la boleta y sus pagos; no es
--- alcanzable desde afuera.
+-- INVOKER a propósito, como los de abajo: la llaman RPCs DEFINER que ya tomaron la boleta y sus
+-- pagos; no son alcanzables desde afuera.
+-- Nadie se devuelve un adelanto de su propia ficha (decision 3 de Gastos, como el DELETE REST en
+-- trg_pagos_cuenta_empleado): ni el de la ficha de hoy ni el del empleado al que el pago ya le cargo
+-- la cuenta. El server (sin sesion) no pasa por aca.
+CREATE FUNCTION public._adelanto_frenar_propia_ficha(p_pago_id bigint, p_cliente_id bigint)
+RETURNS void
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $function$
+BEGIN
+  IF auth.uid() IS NOT NULL
+     AND (EXISTS (SELECT 1 FROM empleados e WHERE e.cliente_id = p_cliente_id AND e.usuario_id = auth.uid())
+          OR EXISTS (SELECT 1 FROM empleado_movimientos m JOIN empleados e ON e.id = m.empleado_id
+                      WHERE m.pago_id = p_pago_id AND e.usuario_id = auth.uid())) THEN
+    RAISE EXCEPTION 'Un adelanto de sueldo de tu propia ficha lo anula otro admin' USING ERRCODE = '42501';
+  END IF;
+END
+$function$;
+
+REVOKE ALL ON FUNCTION public._adelanto_frenar_propia_ficha(bigint, bigint) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public._adelanto_frenar_propia_ficha(bigint, bigint) TO service_role;
+
 CREATE FUNCTION public._adelanto_devolver_a_cuenta(p_pagos bigint[], p_motivo text)
 RETURNS numeric
 LANGUAGE plpgsql
@@ -302,15 +336,7 @@ BEGIN
      ORDER BY id
        FOR UPDATE
   LOOP
-    -- Nadie se devuelve un adelanto de su propia ficha (decision 3 de Gastos, como el DELETE REST
-    -- en trg_pagos_cuenta_empleado): ni el de la ficha de hoy ni el del empleado al que el pago ya
-    -- le cargo la cuenta. El server (sin sesion) no pasa por aca.
-    IF auth.uid() IS NOT NULL
-       AND (EXISTS (SELECT 1 FROM empleados e WHERE e.cliente_id = r.cliente_id AND e.usuario_id = auth.uid())
-            OR EXISTS (SELECT 1 FROM empleado_movimientos m JOIN empleados e ON e.id = m.empleado_id
-                        WHERE m.pago_id = r.id AND e.usuario_id = auth.uid())) THEN
-      RAISE EXCEPTION 'Un adelanto de sueldo de tu propia ficha lo anula otro admin' USING ERRCODE = '42501';
-    END IF;
+    PERFORM public._adelanto_frenar_propia_ficha(r.id, r.cliente_id);
     -- El UPDATE sin cambio de monto pasa por la guarda de la caja (guard_pago_fecha_cerrada es
     -- BEFORE UPDATE OF monto y el DELETE no la dispara), como desafectar_sobrepago_pedido: con la
     -- caja de quien lo cobro cerrada, no se devuelve.
@@ -328,6 +354,53 @@ $function$;
 
 REVOKE ALL ON FUNCTION public._adelanto_devolver_a_cuenta(bigint[], text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public._adelanto_devolver_a_cuenta(bigint[], text) TO service_role;
+
+-- #1721 (decision del dueño 30/11, la NC): devuelve los adelantos de la boleta hasta p_monto, del
+-- mas nuevo al mas viejo (como desafectar_sobrepago_pedido): el que entra entero se borra (por
+-- _adelanto_devolver_a_cuenta) y el ultimo se recorta. El recorte pasa por el mismo freno de la
+-- propia ficha y por la guarda de la caja (guard_pago_fecha_cerrada es BEFORE UPDATE OF monto).
+-- trg_pagos_cuenta_empleado concilia la cuenta. Devuelve lo devuelto.
+CREATE FUNCTION public._adelanto_devolver_hasta(p_pedido_id bigint, p_monto numeric, p_motivo text)
+RETURNS numeric
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $function$
+DECLARE
+  r        record;
+  v_resto  numeric := round(GREATEST(COALESCE(p_monto, 0), 0), 2);
+  v_quitar numeric;
+  v_total  numeric := 0;
+BEGIN
+  FOR r IN
+    SELECT id, monto, cliente_id
+      FROM pagos
+     WHERE pedido_id = p_pedido_id
+       AND forma_pago = 'adelanto_sueldo'
+     ORDER BY fecha DESC, id DESC
+       FOR UPDATE
+  LOOP
+    EXIT WHEN v_resto <= 0.005;
+    v_quitar := LEAST(r.monto, v_resto);
+    IF v_quitar >= r.monto - 0.005 THEN
+      PERFORM public._adelanto_devolver_a_cuenta(ARRAY[r.id], p_motivo);
+      v_quitar := r.monto;
+    ELSE
+      PERFORM public._adelanto_frenar_propia_ficha(r.id, r.cliente_id);
+      UPDATE pagos
+         SET monto = monto - v_quitar,
+             notas = trim(COALESCE(notas, '') || ' [adelanto devuelto en parte a la cuenta del empleado: -'
+                          || trim(to_char(v_quitar, 'FM999999990.00')) || ' por ' || COALESCE(p_motivo, 'sin motivo') || ']')
+       WHERE id = r.id;
+    END IF;
+    v_resto := v_resto - v_quitar;
+    v_total := v_total + v_quitar;
+  END LOOP;
+  RETURN v_total;
+END
+$function$;
+
+REVOKE ALL ON FUNCTION public._adelanto_devolver_hasta(bigint, numeric, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public._adelanto_devolver_hasta(bigint, numeric, text) TO service_role;
 
 -- GTO-E (ola 2 de #1603): un camino que escribe la cuenta de un empleado lo toma primero, por id,
 -- antes que la boleta y la rendicion, como liquidar_empleado. INVOKER, como el de arriba.
@@ -534,6 +607,46 @@ $v$, 1);
 END
 $desimputar$;
 
+DO $nc$
+DECLARE
+  v text := pg_get_functiondef('public.crear_nota_credito_venta_impl(bigint,bigint,jsonb,text,text)'::regprocedure);
+BEGIN
+  v := pg_temp.adl_parche(v,
+$v$  v_a_mover     bigint[];         -- las líneas de esos renglones
+$v$,
+$v$  v_a_mover     bigint[];         -- las líneas de esos renglones
+  v_adelanto    numeric := 0;     -- #1721: el adelanto de la boleta que la nota devuelve
+$v$, 1);
+  v := pg_temp.adl_parche(v,
+$v$  -- #1512 (COB-1): el credito baja esta boleta y lo que sobra va FIFO a las
+$v$,
+$v$  -- #1721 (GTO-E): el empleado de la ficha antes que la boleta, como liquidar_empleado (la nota
+  -- le devuelve el adelanto de la boleta a su cuenta).
+  PERFORM public._adelanto_tomar_empleado(p_pedido_id);
+
+  -- #1512 (COB-1): el credito baja esta boleta y lo que sobra va FIFO a las
+$v$, 1);
+  v := pg_temp.adl_parche(v,
+$v$  -- #1512 (COB-1, decision del dueño 10/11): el credito baja primero esta boleta,
+$v$,
+$v$  -- #1721 (decision del dueño 30/11): antes, la nota devuelve el adelanto de su boleta hasta su
+  -- monto (recortado si la nota es menor): el empleado deja de deberlo, la boleta lo vuelve a deber
+  -- y el credito de abajo la paga. Lo que sobre de la nota sigue el camino de siempre. Anular la
+  -- nota no repone el adelanto: borra su credito y la boleta queda debiendo lo que pagaba.
+  v_adelanto := public._adelanto_devolver_hasta(p_pedido_id, v_total, 'nota de crédito #' || v_nc_id);
+
+  -- #1512 (COB-1, decision del dueño 10/11): el credito baja primero esta boleta,
+$v$, 1);
+  v := pg_temp.adl_parche(v,
+$v$    'credito_aplicado_pedido', round(v_aplicado, 2),
+$v$,
+$v$    'credito_aplicado_pedido', round(v_aplicado, 2),
+    'adelanto_devuelto', round(v_adelanto, 2),
+$v$, 1);
+  EXECUTE v;
+END
+$nc$;
+
 DO $eliminar$
 DECLARE
   v text := pg_get_functiondef('public.eliminar_pedido_completo(bigint,uuid,text,boolean)'::regprocedure);
@@ -621,6 +734,9 @@ BEGIN
               'public._pagos_excedente_a_favor(bigint)'::regprocedure,
               'public._adelanto_devolver_a_cuenta(bigint[],text)'::regprocedure,
               'public._adelanto_tomar_empleado(bigint)'::regprocedure,
+              'public._adelanto_devolver_hasta(bigint,numeric,text)'::regprocedure,
+              'public._adelanto_frenar_propia_ficha(bigint,bigint)'::regprocedure,
+              'public.crear_nota_credito_venta_impl(bigint,bigint,jsonb,text,text)'::regprocedure,
               'public.pagos_adelanto_con_boleta()'::regprocedure)
   LOOP
     IF NOT EXISTS (SELECT 1 FROM unnest(r.proconfig) c WHERE c ~ '^search_path=.*pg_temp$') THEN
@@ -653,13 +769,18 @@ BEGIN
        !~ '_adelanto_devolver_a_cuenta'
      OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.eliminar_pedido_completo(bigint,uuid,text,boolean)'::regprocedure)
        !~ '_adelanto_devolver_a_cuenta'
+     OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.crear_nota_credito_venta_impl(bigint,bigint,jsonb,text,text)'::regprocedure)
+       !~ 'v_adelanto := public\._adelanto_devolver_hasta\(p_pedido_id, v_total,'
+     OR (SELECT prosrc FROM pg_proc WHERE oid = 'public._adelanto_devolver_a_cuenta(bigint[],text)'::regprocedure)
+       !~ '_adelanto_frenar_propia_ficha\(r\.id, r\.cliente_id\)'
      OR (SELECT count(*) FROM pg_proc
           WHERE oid IN ('public.cancelar_pedido_con_stock(bigint,text,uuid,text)'::regprocedure,
                         'public.cambiar_cliente_pedido(bigint,bigint,uuid,jsonb,numeric,numeric,numeric,text,text)'::regprocedure,
                         'public.desimputar_pago(bigint,bigint)'::regprocedure,
                         'public.eliminar_pedido_completo(bigint,uuid,text,boolean)'::regprocedure,
-                        'public.registrar_pagos_pedido_impl(bigint,jsonb,date,text,text,uuid)'::regprocedure)
-            AND prosrc ~ '_adelanto_tomar_empleado\(p_pedido_id\)') <> 5 THEN
+                        'public.registrar_pagos_pedido_impl(bigint,jsonb,date,text,text,uuid)'::regprocedure,
+                        'public.crear_nota_credito_venta_impl(bigint,bigint,jsonb,text,text)'::regprocedure)
+            AND prosrc ~ '_adelanto_tomar_empleado\(p_pedido_id\)') <> 6 THEN
     RAISE EXCEPTION 'mig NNN · un parche no quedó';
   END IF;
 
@@ -678,7 +799,8 @@ BEGIN
     ('public.imputar_credito_a_pedido(bigint,bigint,numeric,uuid)'),
     ('public.cancelar_pedido_con_stock(bigint,text,uuid,text)'),
     ('public.cambiar_cliente_pedido(bigint,bigint,uuid,jsonb,numeric,numeric,numeric,text,text)'),
-    ('public.desimputar_pago(bigint,bigint)')
+    ('public.desimputar_pago(bigint,bigint)'),
+    ('public.crear_nota_credito_venta(bigint,bigint,jsonb,text,text,uuid)')
   ) AS t(f) LOOP
     IF NOT has_function_privilege('authenticated', r.f::regprocedure, 'EXECUTE')
        OR has_function_privilege('anon', r.f::regprocedure, 'EXECUTE') THEN

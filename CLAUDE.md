@@ -397,7 +397,9 @@ suelta en `sucursales`.
   cancelación, el cambio de cliente con los dos destinos, el excedente, `desimputar_pago` y
   eliminar la boleta, cuya FK a pagos es SET NULL) se lo devuelve al empleado con
   `_adelanto_devolver_a_cuenta`: lo borra y la cuenta deja de deberlo; revertir la cancelación no lo
-  vuelve a poner. Nadie se devuelve uno de su propia ficha, y la caja cerrada de quien lo cobró lo
+  vuelve a poner. La nota de crédito de venta devuelve primero el adelanto de su boleta hasta su
+  monto (`_adelanto_devolver_hasta`, recortado si la nota es menor) y su crédito paga lo que la
+  boleta vuelve a deber; anular la nota no repone el adelanto (decisión del dueño 30/11). Nadie se devuelve uno de su propia ficha, y la caja cerrada de quien lo cobró lo
   frena. Esos caminos toman antes el empleado de la ficha (`_adelanto_tomar_empleado`, GTO-E). Un
   camino nuevo que suelte pagos de una boleta hace lo mismo con sus adelantos; si no, lo frenan el
   CHECK `pagos_adelanto_con_boleta` y su trigger.
