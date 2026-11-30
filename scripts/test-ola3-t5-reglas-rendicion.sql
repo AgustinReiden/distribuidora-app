@@ -1,4 +1,4 @@
--- Ensayo de las migraciones NNN_ola3_t5_reglas_rendicion_parte1 y _parte2 (tarjeta T5 de la ola 3,
+-- Ensayo de las migraciones 562_ola3_t5_reglas_rendicion_parte1 y 563_ola3_t5_reglas_rendicion_parte2 (tarjeta T5 de la ola 3,
 -- #1690; D6 a D9 y las decisiones del 28/11: «Editar cierre» de una disconformidad, del admin, y los
 -- gastos del admin que repartió en su propia rendición).
 --
