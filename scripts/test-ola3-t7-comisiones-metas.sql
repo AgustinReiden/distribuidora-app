@@ -1,4 +1,4 @@
--- Ensayo de la migración NNN_ola3_t7_comisiones_metas (ola 3, tarjeta T7 de #1677: comisiones y
+-- Ensayo de las migraciones 560 y 561 (ola3_t7_comisiones_metas, partes 1 y 2; ola 3, tarjeta T7 de #1677: comisiones y
 -- metas; COM-1, COM-2, Com-B2, Com-B6, Com-B7, Com-B8, Fr-B8, SEG-03/VTA-09, REP-7 y D11 de #1690,
 -- #1551, #1554 y #1522).
 --
