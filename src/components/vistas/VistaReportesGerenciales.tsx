@@ -221,6 +221,8 @@ export default function VistaReportesGerenciales({
   comisionCalculada, comisionCalculadaPrev, comisionPorVendedor,
 }: VistaReportesGerencialesProps): React.ReactElement {
   const [comPct, setComPct] = useState(2)
+  // D11 en la Red: mientras nadie toque el %, cada venta simula con el de su sucursal.
+  const [comPctEditado, setComPctEditado] = useState(false)
   const [comBase, setComBase] = useState<'nc' | 'ent'>('nc')
   const [detalleAbierto, setDetalleAbierto] = useState(false)
   const [showMetas, setShowMetas] = useState(false)
@@ -257,7 +259,9 @@ export default function VistaReportesGerenciales({
   }
 
   useEffect(() => {
-    if (reporte?.kpis?.comision_pct_default) setComPct(reporte.kpis.comision_pct_default)
+    // D11: el % de la política de la sucursal; un 0 configurado también vale (antes quedaba el 2).
+    if (reporte?.kpis?.comision_pct_default != null) setComPct(Number(reporte.kpis.comision_pct_default))
+    setComPctEditado(false)
   }, [reporte?.kpis?.comision_pct_default])
 
   const k = reporte?.kpis
@@ -266,13 +270,25 @@ export default function VistaReportesGerenciales({
   // entre dos CUENTAS sobre la misma: 'nc' usa `calcular_comisiones` (las reglas
   // vigentes, lo que se liquida) y 'ent' simula un % plano para todos.
   const usaComisionReglas = comBase === 'nc' && comisionCalculada != null
+  // D11 en la Red (decisión del dueño del 28/11): con sucursales de % distintos y el % sin
+  // tocar, la simulación la hace el server con el % de la sucursal de cada venta.
+  const simPorSucursal = !!k?.comision_simulacion?.por_sucursal && !comPctEditado
   const derived = useMemo(() => {
     if (!k) return null
     const comBaseTotal = comBase === 'nc' ? k.base_comision : k.venta
-    const comision = usaComisionReglas ? (comisionCalculada as number) : comBaseTotal * comPct / 100
+    const simulada = simPorSucursal && k.comision_simulacion
+      ? (comBase === 'nc' ? k.comision_simulacion.base : k.comision_simulacion.venta)
+      : comBaseTotal * comPct / 100
+    const comision = usaComisionReglas ? (comisionCalculada as number) : simulada
     const contrib = contribucionEstimada(k, comision)
     return { comision, contrib }
-  }, [k, comPct, comBase, usaComisionReglas, comisionCalculada])
+  }, [k, comPct, comBase, usaComisionReglas, comisionCalculada, simPorSucursal])
+  const textoPct = simPorSucursal ? '% de cada sucursal' : `${String(comPct).replace('.', ',')}%`
+  /** La comisión simulada de un vendedor: con el % de cada sucursal, o el % plano. */
+  const simuladaVendedor = (v: { base_nc: number; venta: number; comision_simulada_base?: number; comision_simulada_venta?: number }): number =>
+    simPorSucursal && v.comision_simulada_base != null && v.comision_simulada_venta != null
+      ? (comBase === 'nc' ? v.comision_simulada_base : v.comision_simulada_venta)
+      : (comBase === 'nc' ? v.base_nc : v.venta) * comPct / 100
 
   // Período anterior (lo calcula el RPC y viene en reporte.comparativo).
   const kp = comparar ? (reporte?.comparativo ?? null) : null
@@ -285,11 +301,14 @@ export default function VistaReportesGerenciales({
   const derivedPrev = useMemo(() => {
     if (!kp || todos) return null
     const base = comBase === 'nc' ? kp.base_comision : kp.venta
+    const simPrev = simPorSucursal && kp.comision_simulacion
+      ? (comBase === 'nc' ? kp.comision_simulacion.base : kp.comision_simulacion.venta)
+      : base * comPct / 100
     const comision = comBase === 'nc' && comisionCalculadaPrev != null
       ? comisionCalculadaPrev
-      : base * comPct / 100
+      : simPrev
     return { comision, contrib: contribucionEstimada(kp, comision) }
-  }, [kp, todos, comPct, comBase, comisionCalculadaPrev])
+  }, [kp, todos, comPct, comBase, comisionCalculadaPrev, simPorSucursal])
 
   // Cobranza en tres partes (#845): plata, crédito no dinerario aplicado y pendiente.
   const cobranza = resumenCobranza(reporte?.cobranza ?? { cobrado: 0, pendiente: 0 })
@@ -536,7 +555,7 @@ export default function VistaReportesGerenciales({
             {todos ? (
               <KpiCard label="Comisión" value="—" sub={SOLO_ENTREGADAS} accent={ACCENTS.slate} />
             ) : (
-              <KpiCard label={usaComisionReglas ? 'Comisión (reglas)' : `Comisión ${String(comPct).replace('.', ',')}%`} value={moneyC(derived.comision)} sub={usaComisionReglas ? 'según reglas vigentes · igual que /comisiones' : 'simulación: % plano, sin mirar rol ni reglas'} accent={ACCENTS.slate}
+              <KpiCard label={usaComisionReglas ? 'Comisión (reglas)' : `Comisión ${textoPct}`} value={moneyC(derived.comision)} sub={usaComisionReglas ? 'según reglas vigentes · igual que /comisiones' : simPorSucursal ? 'simulación: el % de cada sucursal, sin mirar rol ni reglas' : 'simulación: % plano, sin mirar rol ni reglas'} accent={ACCENTS.slate}
                 delta={cmp && derivedPrev ? <Delta cur={derived.comision} prev={derivedPrev.comision} invert /> : undefined} />
             )}
             <KpiCard label="Mermas" value={moneyC(k.mermas)}
@@ -762,7 +781,7 @@ export default function VistaReportesGerenciales({
                 <div className="flex items-center gap-3 bg-gray-50 dark:bg-gray-700/40 border dark:border-gray-600 rounded-lg px-3 py-2">
                   <div className="flex items-center gap-1.5">
                     <span className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase">Comisión</span>
-                    <NumberInput aria-label="Porcentaje de comisión a simular" sinMiles min={0} max={100} motivoMax="No puede pasar de 100 %" value={comPct} onChange={setComPct} commitOnChange emptyValue={0}
+                    <NumberInput aria-label="Porcentaje de comisión a simular" sinMiles min={0} max={100} motivoMax="No puede pasar de 100 %" value={comPct} onChange={v => { setComPct(v); setComPctEditado(true) }} commitOnChange emptyValue={0}
                       className="w-14 px-2 py-1 border rounded text-center text-sm font-semibold dark:bg-gray-700 dark:border-gray-600 dark:text-white" />
                     <span className="text-sm font-medium text-gray-600 dark:text-gray-300">%</span>
                   </div>
@@ -797,15 +816,14 @@ export default function VistaReportesGerenciales({
                     )}
                     {!todos && (
                     <th className={`${th} text-right ${hayComisionReal ? 'text-gray-400 dark:text-gray-500' : ''}`}
-                        title={hayComisionReal ? 'Simulación: el mismo % para todos, sin mirar rol ni reglas. No es lo que se paga.' : undefined}>
-                      {hayComisionReal ? `Simulado ${String(comPct).replace('.', ',')}%` : 'Comisión'}
+                        title={hayComisionReal ? (simPorSucursal ? 'Simulación: el % de la sucursal de cada venta, sin mirar rol ni reglas. No es lo que se paga.' : 'Simulación: el mismo % para todos, sin mirar rol ni reglas. No es lo que se paga.') : undefined}>
+                      {hayComisionReal ? `Simulado ${textoPct}` : 'Comisión'}
                     </th>
                     )}
                   </tr></thead>
                   <tbody className="divide-y dark:divide-gray-700/60">
                     {[...reporte.vendedores].sort((a, b) => b.venta - a.venta).map((v, i) => {
                       const mn = v.margen_comercial - v.bonif
-                      const base = comBase === 'nc' ? v.base_nc : v.venta
                       // 1562-b6: sobre la venta con costo, como el margen.
                       const mnp = margenSobreConCosto(mn, v.venta, sinCostoFueraDelMargen(reporte.kpis, v.venta_sin_costo))
                       return (
@@ -827,7 +845,7 @@ export default function VistaReportesGerenciales({
                               fuera el que se paga. */}
                           {!todos && (
                           <td className={`${td} text-right tabular-nums ${hayComisionReal ? 'text-gray-400 dark:text-gray-500' : 'font-bold text-gray-900 dark:text-white'}`}>
-                            {money(base * comPct / 100)}
+                            {money(simuladaVendedor(v))}
                           </td>
                           )}
                         </tr>
@@ -847,7 +865,7 @@ export default function VistaReportesGerenciales({
                       )}
                       {!todos && (
                       <td className={`${td} text-right tabular-nums ${hayComisionReal ? 'text-gray-400 dark:text-gray-500 font-normal' : ''}`}>
-                        {money(reporte.vendedores.reduce((s, v) => s + (comBase === 'nc' ? v.base_nc : v.venta) * comPct / 100, 0))}
+                        {money(reporte.vendedores.reduce((s, v) => s + simuladaVendedor(v), 0))}
                       </td>
                       )}
                     </tr>
