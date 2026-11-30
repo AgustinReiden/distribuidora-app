@@ -72,7 +72,8 @@
 --          adelanto vivo (NC, desimputar, cancelar o cualquier otro camino que lo devuelva).
 --        - Comisión: _comision_lineas cuenta como adelanto, además de los pagos vivos, lo que
 --          devolvieron las notas vigentes de la boleta (notas_credito_venta.adelanto_devuelto): una
---          nota no produce ajuste en el libro. Anulada la nota, la boleta vuelve a deber y lo que se
+--          nota no produce ajuste en el libro. reporte_gerencial copia esa regla en su base de
+--          comisión (base_comision y base_nc), así que lleva el mismo parche: si no, no cierran. Anulada la nota, la boleta vuelve a deber y lo que se
 --          cobre después comisiona normal.
 --  4 · imputar_credito_a_pedido_impl: sólo un admin (es_admin(), que mira activo). La rama del
 --      encargado con la caja cerrada queda sin uso y se va.
@@ -85,7 +86,7 @@
 -- Los caminos del punto 3 (y el cobro con adelanto) toman primero el empleado de la ficha de la
 -- boleta (GTO-E); el resto del orden no cambia.
 --
--- Revertir: las doce funciones a su cuerpo de la 563 (está en el ledger), DROP TRIGGER
+-- Revertir: las trece funciones a su cuerpo de la 563 (está en el ledger), DROP TRIGGER
 -- trg_pagos_adelanto_con_boleta y trg_pagos_marca_tuvo_adelanto, DROP FUNCTION
 -- pagos_adelanto_con_boleta(), pagos_marca_tuvo_adelanto(), DROP COLUMN
 -- pedidos.tuvo_adelanto_sueldo y notas_credito_venta.adelanto_devuelto,
@@ -127,7 +128,8 @@ BEGIN
     ('public.eliminar_pedido_completo(bigint,uuid,text,boolean)',                            '4699d753d43fe0e55ad104f07d0f9ba4'),
     ('public.crear_nota_credito_venta_impl(bigint,bigint,jsonb,text,text)',                  '136cea05f40700734bb75cf4f2e43e49'),
     ('public._comision_lineas(bigint[])',                                                    '4563ea3111bbc6ee675bf77fdad882a9'),
-    ('public._metas_logrado(bigint[])',                                                      '239c35dc5835c770c6143313139f974b')
+    ('public._metas_logrado(bigint[])',                                                      '239c35dc5835c770c6143313139f974b'),
+    ('public.reporte_gerencial(bigint,date,date,boolean,boolean)',                           'aac324ec4cfe8a6274c3f1c3f95c82e9')
   ) AS t(f, h)
   LOOP
     IF to_regprocedure(r.f) IS NULL THEN
@@ -687,8 +689,13 @@ $v$  -- #1721 (decisiones del dueño 30/11): antes, la nota devuelve el adelanto
                                                   'nota de crédito #' || v_nc_id);
   EXCEPTION WHEN insufficient_privilege THEN
     -- M1 de la revisión: la caja de quien cobro el adelanto esta cerrada (guard_pago_fecha_cerrada).
+    -- Su propio mensaje, con la fecha limite: la del ultimo cierre de quien cobro sus adelantos.
     IF SQLERRM ~* 'caja' THEN
-      RAISE EXCEPTION 'No se puede emitir la nota: el adelanto de esta boleta está en una caja ya cerrada (%)', SQLERRM
+      RAISE EXCEPTION 'No se puede emitir la nota: el adelanto de esta boleta está en una caja ya cerrada%',
+        COALESCE(' (hasta el ' || to_char((SELECT max(public.ultima_fecha_caja_cerrada(v_sucursal, COALESCE(g.cobrado_por, g.usuario_id)))
+                                             FROM pagos g
+                                            WHERE g.pedido_id = p_pedido_id AND g.forma_pago = 'adelanto_sueldo'),
+                                          'DD/MM/YYYY') || ')', '')
         USING ERRCODE = '42501';
     END IF;
     RAISE;
@@ -735,6 +742,28 @@ $v$, 1);
   EXECUTE v;
 END
 $comision$;
+
+DO $gerencial$
+DECLARE
+  v text := pg_get_functiondef('public.reporte_gerencial(bigint,date,date,boolean,boolean)'::regprocedure);
+BEGIN
+  v := pg_temp.adl_parche(v,
+$v$        SELECT SUM(g.monto) AS monto FROM pagos g
+         WHERE g.pedido_id = pe.id AND g.forma_pago = 'adelanto_sueldo'
+      ) ad ON true
+$v$,
+$v$        -- #1721 (T7): y lo que devolvieron las notas vigentes, como _comision_lineas (si no,
+        -- base_comision y base_nc no cierran contra la comision).
+        SELECT COALESCE(SUM(g.monto), 0)
+               + COALESCE((SELECT SUM(n.adelanto_devuelto) FROM public.notas_credito_venta n
+                            WHERE n.pedido_id = pe.id AND NOT n.anulada), 0) AS monto
+          FROM pagos g
+         WHERE g.pedido_id = pe.id AND g.forma_pago = 'adelanto_sueldo'
+      ) ad ON true
+$v$, 1);
+  EXECUTE v;
+END
+$gerencial$;
 
 DO $metas$
 DECLARE
@@ -916,6 +945,8 @@ BEGIN
        !~ 'SUM\(n\.adelanto_devuelto\)'
      OR (SELECT prosrc FROM pg_proc WHERE oid = 'public._metas_logrado(bigint[])'::regprocedure)
        !~ 'WHERE tp\.tuvo_adelanto_sueldo'
+     OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.reporte_gerencial(bigint,date,date,boolean,boolean)'::regprocedure)
+       !~ 'SUM\(n\.adelanto_devuelto\)'
      OR (SELECT prosrc FROM pg_proc WHERE oid = 'public._adelanto_devolver_a_cuenta(bigint[],text)'::regprocedure)
        !~ '_adelanto_frenar_propia_ficha\(r\.id, r\.cliente_id\)'
      OR (SELECT count(*) FROM pg_proc

@@ -67,6 +67,8 @@
 --   K2 · M1: con la caja de quien cobró el adelanto cerrada, la NC se rechaza con su propio mensaje.
 --   CM1 · Comisión (T7): BC, vendida por P, pagada con $ 1.000 de adelanto, con una NC «otro» de toda
 --        la boleta: _comision_lineas no la comisiona (lo devuelto sigue contando como adelanto).
+--   CM4 · reporte_gerencial copia la regla: con la NC de CM1, la base de comisión de P (base_nc) es 0
+--        y la suma de las base_nc de los vendedores cierra contra kpis.base_comision.
 --   CM2 · Anulada esa NC, la boleta vuelve a deber y comisiona normal.
 --   CM3 · Metas (T7): BD, vendida por P, con $ 1.000 de adelanto que se quita de la boleta y se cobra
 --        en efectivo: tiene la marca tuvo_adelanto_sueldo, y la facturación de P (BC y BD) es 0.
@@ -102,6 +104,7 @@
 --   MP2 · sin el freno en el recorte, AD2 emite la NC de N5.
 --   MCM1 · sin lo devuelto por las notas en _comision_lineas, CM1 comisiona.
 --   MME1 · sin la marca en _metas_logrado, CM3 cuenta en las metas.
+--   MRG1 · sin lo devuelto por las notas en reporte_gerencial, la base_nc de P en CM4 no es 0.
 --   M5 · sin el trigger, S3 lo frena el CHECK pagos_adelanto_con_boleta (otro mensaje).
 --   M6 · sin el trigger y sin el CHECK, S3 pasa y el adelanto queda suelto.
 
@@ -822,6 +825,27 @@ BEGIN
             WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
   END;
   IF v_txt !~ '^[1-9]' THEN v_fallas := v_fallas || ('MCM1 · CM1 no muerde: ' || v_txt); END IF;
+  -- CM4 · el gerencial: la base de P es 0 y las base_nc cierran contra base_comision.
+  v_txt := pg_temp.r(v_ad, format('SELECT public.reporte_gerencial(1, %L::date, %L::date)::text', v_hoy, v_hoy));
+  IF v_txt NOT LIKE 'PASA%'
+     OR COALESCE((SELECT (x->>'base_nc')::numeric FROM jsonb_array_elements(substr(v_txt, 6)::jsonb->'vendedores') x
+                   WHERE x->>'id' = v_p::text), 0) <> 0
+     OR (SELECT COALESCE(sum((x->>'base_nc')::numeric), 0) FROM jsonb_array_elements(substr(v_txt, 6)::jsonb->'vendedores') x)
+        <> (substr(v_txt, 6)::jsonb->'kpis'->>'base_comision')::numeric THEN
+    v_fallas := v_fallas || ('CM4 · el gerencial no cierra con la NC del adelanto: ' || left(v_txt, 300));
+  END IF;
+  -- MRG1 · sin lo devuelto por las notas, la base de P no es 0.
+  BEGIN
+    PERFORM pg_temp.mutar('public.reporte_gerencial(bigint,date,date,boolean,boolean)',
+                          'SUM(n.adelanto_devuelto)', '0 * SUM(n.adelanto_devuelto)');
+    v_txt := pg_temp.r(v_ad, format('SELECT public.reporte_gerencial(1, %L::date, %L::date)::text', v_hoy, v_hoy));
+    v_txt := COALESCE((SELECT x->>'base_nc' FROM jsonb_array_elements(substr(v_txt, 6)::jsonb->'vendedores') x
+                        WHERE x->>'id' = v_p::text), '0');
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = v_txt;
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt !~ '^[1-9]' THEN v_fallas := v_fallas || ('MRG1 · CM4 no muerde: ' || v_txt); END IF;
   -- CM2 · anulada la NC, comisiona normal.
   v_txt := pg_temp.r(v_ad, format('SELECT public.anular_nota_credito_venta(%s, ''ensayo ADL'')::text', v_nc));
   IF v_txt !~ '"success": true' OR NOT EXISTS (SELECT 1 FROM public._comision_lineas(ARRAY[v_bcm]) c WHERE c.base > 0) THEN
@@ -897,7 +921,8 @@ BEGIN
     INSERT INTO rendiciones_control (fecha, transportista_id, sucursal_id, estado)
     VALUES (v_hoy, (SELECT cobrado_por FROM pagos WHERE id = v_pv), 1, 'confirmada');
     v_txt := pg_temp.r(v_ad, pg_temp.nc(v_bkn, 10));
-    IF v_txt !~ '^42501 No se puede emitir la nota: el adelanto de esta boleta está en una caja ya cerrada'
+    IF v_txt !~ ('^42501 No se puede emitir la nota: el adelanto de esta boleta está en una caja ya cerrada \(hasta el '
+                 || to_char(v_hoy, 'DD/MM/YYYY') || '\)$')
        OR pg_temp.en_boleta(v_bkn) <> 1000 THEN
       v_fallas := v_fallas || ('K2 · la NC con la caja del adelanto cerrada: ' || v_txt);
     END IF;
@@ -957,7 +982,7 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = 'ENSAYO FALLÓ · ' || array_to_string(v_fallas, ' | ');
   END IF;
   RAISE EXCEPTION USING ERRCODE = 'ZZ0OK',
-    MESSAGE = format('ENSAYO OK · F1 F2 F3 B1-B8 C1-C6 R1 N1-N8 CM1-CM3 P1 K1 K2 S3 S4 I1 M1 M2 M3 M4 MC1-MC6 MR1 MN1-MN4 MP1 MP2 MCM1 MME1 MK1 M5 M6 END (hoy %s)', v_hoy);
+    MESSAGE = format('ENSAYO OK · F1 F2 F3 B1-B8 C1-C6 R1 N1-N8 CM1-CM4 P1 K1 K2 S3 S4 I1 M1 M2 M3 M4 MC1-MC6 MR1 MN1-MN4 MP1 MP2 MCM1 MME1 MRG1 MK1 M5 M6 END (hoy %s)', v_hoy);
  END;
 END
 $ensayo$;
