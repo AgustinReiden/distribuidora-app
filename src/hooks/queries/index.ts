@@ -618,6 +618,8 @@ export {
   useGuardarRubroGastoMutation,
 } from './useRubrosGastoQuery'
 export type { GuardarRubroGastoInput } from './useRubrosGastoQuery'
+// Las boletas pendientes de un cliente (la imputación a mano y el adelanto contra una boleta, #1721)
+export { usePedidosParaImputarQuery } from './useImputarCreditoQuery'
 // Personal: empleados, arreglos de sueldo y su cuenta corriente (entrega 3 de gastos)
 export {
   personalKeys,

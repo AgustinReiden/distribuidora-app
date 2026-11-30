@@ -4,7 +4,7 @@
  *
  * Escritura sólo por la RPC `imputar_credito_a_pedido`: imputa LEAST(crédito,
  * faltante del pedido, monto pedido) y deja el resto a favor en una fila nueva.
- * Sólo admin/encargado (el espejo en la UI es `puedeRegistrarPagoCliente`). Es
+ * Sólo admin (#1728; el espejo en la UI es `puedeImputarCreditoAMano`). Es
  * idempotente con `client_request_id`, el mismo ledger que los pagos (mig 167).
  *
  * La cuenta previa que ve el usuario vive en `utils/imputacionCredito`.

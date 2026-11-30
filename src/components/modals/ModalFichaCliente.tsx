@@ -8,7 +8,7 @@ import { Button } from '../ui/Button'
 import { useFichaCliente, usePagos } from '../../hooks/supabase'
 import { useAuthData } from '../../contexts/AuthDataContext'
 import { useNotification } from '../../contexts/NotificationContext'
-import { puedeRegistrarPagoCliente, puedeAnularPago, puedeAnularNotaCreditoVenta, puedeVerPreciosLineaPedido } from '../../lib/permisos'
+import { puedeRegistrarPagoCliente, puedeAnularPago, puedeImputarCreditoAMano, puedeAnularNotaCreditoVenta, puedeVerPreciosLineaPedido } from '../../lib/permisos'
 import { formatPrecio as formatCurrency, formatFecha as formatDate } from '../../utils/formatters'
 import { Badge } from '../ui/Badge'
 import { toneDeEstadoPedido, toneDeEstadoPago } from '../../lib/estadoTones'
@@ -74,6 +74,8 @@ export default function ModalFichaCliente({ cliente, onClose, onRegistrarPago, o
   const rol = perfil?.rol
   const puedeRegistrarPago = puedeRegistrarPagoCliente(rol)
   const puedeAnular = puedeAnularPago(rol)
+  // #1728: imputar a mano un saldo a favor es del admin; lo normal es que se impute solo.
+  const puedeImputar = puedeImputarCreditoAMano(rol)
   const [resumenCuenta, setResumenCuenta] = useState<ResumenCuenta | null>(null)
   // La RPC del resumen falló (COB-F-6): se muestra "no disponible", nunca un saldo
   // recalculado en el front, que cuenta los vales blancos como deuda.
@@ -651,9 +653,9 @@ export default function ModalFichaCliente({ cliente, onClose, onRegistrarPago, o
                         {pago.nota_credito_id && (
                           <span className="text-xs text-teal-700 dark:text-teal-400">NC #{pago.nota_credito_id}</span>
                         )}
-                        {/* Crédito a favor (sin pedido): se puede imputar a un
-                            pedido elegido en vez de esperar al FIFO. */}
-                        {puedeRegistrarPago && !pago.pedido_id && Number(pago.monto) > TOLERANCIA_CENTAVOS && (
+                        {/* Crédito a favor (sin pedido): el admin lo puede imputar a un
+                            pedido elegido en vez de esperar al FIFO (#1728). */}
+                        {puedeImputar && !pago.pedido_id && Number(pago.monto) > TOLERANCIA_CENTAVOS && (
                           <Button
                             onClick={() => setCreditoAImputar({
                               pagoId: String(pago.id),
@@ -732,7 +734,7 @@ export default function ModalFichaCliente({ cliente, onClose, onRegistrarPago, o
               puedeAnular={puedeAnularNotaCreditoVenta(rol)}
               pagos={pagos}
               pagosNoDisponibles={errorPagos}
-              onImputar={puedeRegistrarPago && !errorPagos ? setCreditoAImputar : undefined}
+              onImputar={puedeImputar && !errorPagos ? setCreditoAImputar : undefined}
               // FRT-1 (#1544): anular una NC cambia pagos, saldo y el estado de pago de las
               // boletas de la ficha: se refresca todo, no sólo pagos y resumen.
               onCambio={refrescarTrasImputar}

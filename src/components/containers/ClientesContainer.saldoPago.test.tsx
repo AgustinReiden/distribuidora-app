@@ -26,6 +26,7 @@ vi.mock('../../hooks/queries', () => ({
   useZonasEstandarizadasQuery: () => ({ data: [] }),
   useProductosQuery: () => ({ data: [] }),
   useClienteAdmiteAdelantoQuery: () => ({ data: undefined }),
+  usePedidosParaImputarQuery: () => ({ data: undefined }),
   useUsuariosQuery: () => ({ data: [] }),
 }))
 vi.mock('../../hooks/queries/useUltimaFechaCajaCerradaQuery', () => ({

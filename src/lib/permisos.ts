@@ -62,6 +62,15 @@ export function puedeAnularPago(rol: RolUsuario | null | undefined): boolean {
 }
 
 /**
+ * Si el rol puede imputar A MANO un saldo a favor a una boleta elegida (#1728, decisión del
+ * dueño 28/11). Lo normal es que se impute solo (FIFO); a mano es del admin, para un caso
+ * puntual. Espejo de `imputar_credito_a_pedido_impl`, que pide es_admin().
+ */
+export function puedeImputarCreditoAMano(rol: RolUsuario | null | undefined): boolean {
+  return rol === 'admin'
+}
+
+/**
  * Si el rol puede ANULAR una salvedad (mig 244, #621). Anular no es resolver:
  * restituye la linea del pedido, recalcula los totales --el cliente vuelve a
  * pagar lo que la salvedad le habia sacado-- y revierte la merma.

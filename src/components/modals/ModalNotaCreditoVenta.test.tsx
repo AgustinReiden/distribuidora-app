@@ -84,7 +84,7 @@ describe('ModalNotaCreditoVenta', () => {
   // emitir el modal dice cuántas unidades van a merma.
   it('manda a la RPC sólo las líneas elegidas y pasa al paso final', async () => {
     const onClose = vi.fn()
-    render(<ModalNotaCreditoVenta pedido={pedido} onClose={onClose} />)
+    render(<ModalNotaCreditoVenta puedeImputar pedido={pedido} onClose={onClose} />)
     elegirMotivo('producto_vencido')
     fireEvent.change(screen.getByLabelText('Cantidad a acreditar de Fideos'), { target: { value: '1' } })
     fireEvent.change(screen.getByLabelText('Cantidad a acreditar de Arroz'), { target: { value: '1' } })
@@ -124,7 +124,7 @@ describe('ModalNotaCreditoVenta', () => {
       nota_credito_id: 1, pago_id: 901, total: 16700,
       credito_aplicado_pedido: 10000, credito_aplicado_otras: 4000, credito_disponible: 2700,
     })
-    render(<ModalNotaCreditoVenta pedido={pedido} onClose={() => {}} />)
+    render(<ModalNotaCreditoVenta puedeImputar pedido={pedido} onClose={() => {}} />)
     await emitir16700()
 
     expect(await screen.findByText(/Se aplicaron .*10\.000.* a este pedido/)).toBeInTheDocument()
@@ -132,6 +132,21 @@ describe('ModalNotaCreditoVenta', () => {
     expect(screen.getByText(/Quedan .*2\.700.* de saldo a favor/)).toBeInTheDocument()
     // Quedó algo suelto: se ofrece imputarlo.
     expect(screen.getByRole('button', { name: 'Imputar a un pedido' })).toBeInTheDocument()
+  })
+
+  // #1728: imputar a mano lo suelto es del admin; el encargado ve que se imputa solo.
+  it('sin puedeImputar (el encargado) no ofrece imputar lo suelto a mano', async () => {
+    mutateAsync.mockResolvedValue({
+      nota_credito_id: 1, pago_id: 901, total: 16700,
+      credito_aplicado_pedido: 10000, credito_aplicado_otras: 4000, credito_disponible: 2700,
+    })
+    render(<ModalNotaCreditoVenta pedido={pedido} onClose={() => {}} />)
+    await emitir16700()
+
+    expect(await screen.findByText(/Quedan .*2\.700.* de saldo a favor/)).toBeInTheDocument()
+    expect(screen.getByText('Lo que quedó a favor se imputa solo a la próxima boleta del cliente.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Imputar a un pedido' })).toBeNull()
+    expect(screen.queryByText('¿Imputar lo que quedó a favor ahora a un pedido?')).toBeNull()
   })
 
   it('si todo se aplicó no hay saldo suelto: no ofrece imputar y sólo deja cerrar', async () => {
@@ -161,7 +176,7 @@ describe('ModalNotaCreditoVenta', () => {
     ]
     imputarMutate.mockResolvedValue({ pagoId: '901', pedidoId: '7001', montoImputado: 10000, restoAFavor: 6700, pagoRestoId: '902', idempotentReplay: false })
     const onClose = vi.fn()
-    render(<ModalNotaCreditoVenta pedido={pedido} onClose={onClose} />)
+    render(<ModalNotaCreditoVenta puedeImputar pedido={pedido} onClose={onClose} />)
     elegirMotivo('otro')
     fireEvent.change(screen.getByLabelText('Cantidad a acreditar de Fideos'), { target: { value: '1' } })
     fireEvent.change(screen.getByLabelText('Cantidad a acreditar de Arroz'), { target: { value: '1' } })

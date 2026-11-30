@@ -53,6 +53,7 @@ vi.mock('../../hooks/queries', () => ({
   useUsuariosQuery: () => ({ data: [] }),
   useProductosQuery: () => ({ data: [] }),
   useClienteAdmiteAdelantoQuery: () => ({ data: undefined }),
+  usePedidosParaImputarQuery: () => ({ data: undefined }),
 }))
 vi.mock('../../hooks/supabase', () => ({
   usePagos: () => ({

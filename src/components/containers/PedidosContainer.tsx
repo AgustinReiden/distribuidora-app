@@ -46,7 +46,7 @@ import {
   MENSAJE_CLIENTE_NO_HABILITADO_VB,
   MENSAJE_VB_NO_SE_EDITA,
 } from '../../utils/valeBlanco'
-import { puedeVerDeudaCliente, puedeCrearNotaCreditoVenta } from '../../lib/permisos'
+import { puedeVerDeudaCliente, puedeCrearNotaCreditoVenta, puedeImputarCreditoAMano } from '../../lib/permisos'
 import { useRequestIdEstable } from '../../hooks/useRequestIdEstable'
 import { mensajeOrigenPendiente, registrarOrigenPrecios } from '../../utils/origenPrecioPendiente'
 import { useTrabajoEnCurso } from '../../hooks/useTrabajoEnCurso'
@@ -3392,6 +3392,7 @@ export default function PedidosContainer(): React.ReactElement {
           <ModalNotaCreditoVenta
             pedido={pedidoParaNotaCredito}
             onClose={() => setPedidoParaNotaCredito(null)}
+            puedeImputar={puedeImputarCreditoAMano(perfil?.rol)}
           />
         </Suspense>
       )}

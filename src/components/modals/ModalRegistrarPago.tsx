@@ -168,7 +168,8 @@ export interface ModalRegistrarPagoProps {
   /**
    * Ofrece la forma "Adelanto de sueldo" (#832). Solo lo activa la ficha del
    * cliente: el empleado es un cliente y el pago no es dinero. El resto de los
-   * llamadores (ruta activa, pedidos) no lo pasan.
+   * llamadores (ruta activa, pedidos) no lo pasan. Se ofrece sólo con una boleta
+   * elegida (#1721): un adelanto no va a cuenta.
    */
   permitirAdelantoSueldo?: boolean;
   /**
@@ -331,10 +332,10 @@ export default function ModalRegistrarPago({
   const [referencia, setReferencia] = useState<string>('')
   const [notas, setNotas] = useState<string>('')
   const [pedidoSeleccionado, setPedidoSeleccionado] = useState<string>(pedidoIdFijo ?? '')
-  // #1293: una boleta elegida se cobra por `registrar_pagos_pedido`, que sólo
-  // toma plata. El adelanto de sueldo va a cuenta, por el FIFO de la ficha, que
-  // es de admin y encargado: con una boleta elegida no se ofrece.
-  const FORMAS_PAGO = permitirAdelantoSueldo && !pedidoSeleccionado
+  // #1721 (decisión del dueño 28/11): un adelanto de sueldo va contra una boleta concreta y
+  // nunca deja saldo a favor. Se ofrece sólo con una boleta elegida (lo cobra
+  // `registrar_pagos_pedido`, con el tope de lo que falta); a cuenta general (el FIFO) no.
+  const FORMAS_PAGO = permitirAdelantoSueldo && pedidoSeleccionado
     ? [...FORMAS_PAGO_BASE, FORMA_ADELANTO_SUELDO]
     : FORMAS_PAGO_BASE
   // COB-5 (#1512): con una boleta elegida el tope es lo que le FALTA a esa boleta, no el
@@ -419,7 +420,7 @@ export default function ModalRegistrarPago({
   // El adelanto de sueldo se descuenta de la ficha del empleado: si el cliente no
   // lo es (o todavía no se sabe), no se puede confirmar. Se mira la forma elegida
   // ahora —en el pago simple o en alguna línea del dividido—, no sólo el permiso.
-  const adelantoElegido = permitirAdelantoSueldo && !pedidoSeleccionado && (
+  const adelantoElegido = permitirAdelantoSueldo && !!pedidoSeleccionado && (
     pagoDividido
       ? pagos.some(p => p.formaPago === FORMA_ADELANTO_SUELDO.value)
       : formaPago === FORMA_ADELANTO_SUELDO.value
@@ -447,11 +448,11 @@ export default function ModalRegistrarPago({
     setPagos(prev => prev.map((p, i) => i === index ? { ...p, [field]: value } : p))
   }
 
-  // Al elegir una boleta el adelanto deja de ofrecerse: si ya estaba elegido,
-  // vuelve a efectivo en vez de quedar marcado sin botón.
+  // Al volver a cuenta general el adelanto deja de ofrecerse (#1721): si ya estaba
+  // elegido, vuelve a efectivo en vez de quedar marcado sin botón.
   const handlePedidoChange = (pedidoId: string) => {
     setPedidoSeleccionado(pedidoId)
-    if (!pedidoId) return
+    if (pedidoId) return
     const adelanto = FORMA_ADELANTO_SUELDO.value
     if (formaPago === adelanto) setFormaPago('efectivo')
     setPagos(prev => prev.map(p => p.formaPago === adelanto ? { ...p, formaPago: 'efectivo' } : p))
@@ -1120,6 +1121,12 @@ export default function ModalRegistrarPago({
                 </option>
               ))}
             </select>
+            {/* #1721: el adelanto va contra una boleta; a cuenta general no se ofrece. */}
+            {permitirAdelantoSueldo && clienteEsEmpleado === true && !pedidoSeleccionado && (
+              <p className="mt-1 text-xs text-gray-500 dark:text-gray-400" data-testid="aviso-adelanto-con-boleta">
+                Para un adelanto de sueldo, elegí la boleta: un adelanto va contra una boleta y no queda a favor.
+              </p>
+            )}
           </div>
         )}
 

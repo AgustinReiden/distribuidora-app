@@ -139,9 +139,14 @@ function motivoPorcentajeNC(texto: string): string | null {
 export interface ModalNotaCreditoVentaProps {
   pedido: PedidoDB
   onClose: () => void
+  /**
+   * Ofrecer imputar a mano lo que quedó a favor (#1728): sólo el admin
+   * (`puedeImputarCreditoAMano`). Sin esto, lo suelto queda a favor y se imputa solo.
+   */
+  puedeImputar?: boolean
 }
 
-export default function ModalNotaCreditoVenta({ pedido, onClose }: ModalNotaCreditoVentaProps) {
+export default function ModalNotaCreditoVenta({ pedido, onClose, puedeImputar = false }: ModalNotaCreditoVentaProps) {
   const notify = useNotification()
   // frv-B4 (tanda 6): si la consulta de las notas del pedido falla, no se sabe qué ya está
   // acreditado. Con `[]` el modal ofrecía todo como acreditable; ahora dice que no pudo cargar.
@@ -265,7 +270,8 @@ export default function ModalNotaCreditoVenta({ pedido, onClose }: ModalNotaCred
                   {lineasReparto.map(l => <li key={l}>{l}</li>)}
                 </ul>
               )}
-              {!imputando && haySuelto && <p className="mt-1">¿Imputar lo que quedó a favor ahora a un pedido?</p>}
+              {!imputando && haySuelto && puedeImputar && <p className="mt-1">¿Imputar lo que quedó a favor ahora a un pedido?</p>}
+              {haySuelto && !puedeImputar && <p className="mt-1">Lo que quedó a favor se imputa solo a la próxima boleta del cliente.</p>}
             </div>
           </div>
 
@@ -291,7 +297,7 @@ export default function ModalNotaCreditoVenta({ pedido, onClose }: ModalNotaCred
             </Suspense>
           ) : (
             <div className="flex flex-wrap justify-end gap-2 border-t pt-4 dark:border-gray-700">
-              {haySuelto ? (
+              {haySuelto && puedeImputar ? (
                 <>
                   <Button variant="secondary" onClick={onClose}>Dejar como saldo a favor</Button>
                   <Button onClick={() => setImputando(true)}>Imputar a un pedido</Button>

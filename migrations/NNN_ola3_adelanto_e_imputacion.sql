@@ -8,8 +8,12 @@
 --   #1721 (28/11) · «un adelanto no puede dejar saldo a favor, es sólo contra ventas efectivas»:
 --        un pago con forma adelanto_sueldo se carga únicamente contra una boleta concreta y nunca
 --        por más de lo que esa boleta debe.
+--   #1721 (30/11, opción 1) · un adelanto ya aplicado que una operación saca de su boleta «se le
+--        devuelve a su cuenta»: se borra y trg_pagos_cuenta_empleado anula el movimiento (el
+--        empleado deja de deberlo), como ya hacía la baja de total. Nunca queda a favor ni va FIFO.
 --   #1728 (28/11) · imputar un saldo a favor A MANO a una boleta elegida es sólo del admin; lo
---        normal es la imputación automática (FIFO).
+--        normal es la imputación automática (FIFO). El pago a cuenta con plata nueva (FIFO de la
+--        ficha) sigue siendo de admin y encargado (30/11).
 --
 --  1 · El pago a cuenta de la ficha (registrar_pago_cliente_fifo_impl y la combinada) rechaza el
 --      adelanto: el FIFO deja lo que sobra como saldo a favor, y una boleta futura lo absorbía sin
@@ -18,14 +22,21 @@
 --      lo que falta que ese camino ya tiene. Sólo admin y encargado (los que lo cargaban por el
 --      FIFO): para el resto la forma sigue siendo inválida. Que sea la ficha de un empleado activo
 --      lo sigue exigiendo trg_pagos_cuenta_empleado.
---  3 · Ningún camino deja un adelanto suelto: CHECK pagos_adelanto_con_boleta (forma
---      adelanto_sueldo ⇒ pedido_id) y, delante, trg_pagos_adelanto_con_boleta con el motivo. Hoy lo
---      harían la cancelación, el cambio de cliente (lo que no viaja y el excedente), quitar el pago
---      de la boleta (desimputar_pago) y el FIFO: ahora se rechazan. La baja de total ya no lo
---      hacía (desafectar_sobrepago_pedido recorta el adelanto y la cuenta del empleado lo
---      devuelve), y la NC no toca el adelanto (su crédito es forma nota_credito). Qué hacer con el
---      adelanto al cancelar o cambiar de cliente queda para el dueño (devolverlo a la cuenta del
---      empleado o pedir que se anule antes): mientras tanto, la operación se rechaza con el motivo.
+--  3 · Ningún camino deja un adelanto suelto. Los que hoy lo dejaban se lo devuelven al empleado
+--      con _adelanto_devolver_a_cuenta (lo borra; trg_pagos_cuenta_empleado anula el movimiento):
+--        - la cancelación (cancelar_pedido_con_stock), antes de desimputar: el adelanto no entra en
+--          la foto, así que revertir la cancelación (revertir_cancelacion_pedido) no lo vuelve a
+--          poner (la boleta revertida queda debiéndolo);
+--        - el cambio de cliente, con los dos destinos: con «cliente_original» lo hace la
+--          cancelación; con «pedido_nuevo», cambiar_cliente_pedido apenas la cancelación salió
+--          bien. Un adelanto no viaja a la boleta nueva (es de la compra del empleado);
+--        - el excedente de una boleta nueva menor (_pagos_excedente_a_favor): un adelanto se
+--          recorta (o se devuelve entero) en vez de soltarse, como en desafectar_sobrepago_pedido;
+--        - quitarlo de la boleta (desimputar_pago): se devuelve a la cuenta, con o sin marcas.
+--      La baja de total ya lo hacía (desafectar_sobrepago_pedido recorta el adelanto) y la NC no
+--      toca el adelanto (su crédito es forma nota_credito). Detrás de todo, el CHECK
+--      pagos_adelanto_con_boleta (forma adelanto_sueldo ⇒ pedido_id) y trg_pagos_adelanto_con_boleta,
+--      que dice el motivo si un camino nuevo lo intentara.
 --  4 · imputar_credito_a_pedido_impl: sólo un admin (es_admin(), que mira activo). La rama del
 --      encargado con la caja cerrada queda sin uso y se va.
 --
@@ -35,9 +46,9 @@
 -- LOCKS: el CHECK toma ACCESS EXCLUSIVE sobre pagos (NOWAIT) y lo valida en la misma transacción.
 -- Ningún orden de locks de una RPC cambia.
 --
--- Revertir: las cuatro funciones a su cuerpo de la 563 (está en el ledger), DROP TRIGGER
--- trg_pagos_adelanto_con_boleta, DROP FUNCTION pagos_adelanto_con_boleta() y DROP CONSTRAINT
--- pagos_adelanto_con_boleta.
+-- Revertir: las ocho funciones a su cuerpo de la 563 (está en el ledger), DROP TRIGGER
+-- trg_pagos_adelanto_con_boleta, DROP FUNCTION pagos_adelanto_con_boleta() y
+-- _adelanto_devolver_a_cuenta(bigint[], text), y DROP CONSTRAINT pagos_adelanto_con_boleta.
 -- =========================================================================
 
 BEGIN;
@@ -63,7 +74,11 @@ BEGIN
     ('public.registrar_pago_cliente_fifo_impl(bigint,numeric,text,date,text,text,uuid)',      'a7911445aefcdeb03ccf2c627d6a6fc4'),
     ('public.registrar_pago_combinado_cliente_fifo_impl(bigint,jsonb,date,text,text,uuid)',  '927e022cd9ae733b581f9f602282c63c'),
     ('public.registrar_pagos_pedido_impl(bigint,jsonb,date,text,text,uuid)',                 '9a7e9a37572f87cd70d7415ac79bd2d4'),
-    ('public.imputar_credito_a_pedido_impl(bigint,bigint,numeric)',                          '19ae6e2e89358547b2f171c4e7c24452')
+    ('public.imputar_credito_a_pedido_impl(bigint,bigint,numeric)',                          '19ae6e2e89358547b2f171c4e7c24452'),
+    ('public.cancelar_pedido_con_stock(bigint,text,uuid,text)',                              'eb4c246d31095d3c2071356941938e86'),
+    ('public.cambiar_cliente_pedido(bigint,bigint,uuid,jsonb,numeric,numeric,numeric,text,text)', '7d313f0793a7809db1d07598c5ce1d47'),
+    ('public._pagos_excedente_a_favor(bigint)',                                              '4198b16cb0fda45856c2407693c4abc3'),
+    ('public.desimputar_pago(bigint,bigint)',                                                'e37884bac45972ca3c11b3a44c50b27f')
   ) AS t(f, h)
   LOOP
     IF to_regprocedure(r.f) IS NULL THEN
@@ -76,6 +91,7 @@ BEGIN
   END LOOP;
 
   IF to_regprocedure('public.pagos_adelanto_con_boleta()') IS NOT NULL
+     OR to_regprocedure('public._adelanto_devolver_a_cuenta(bigint[],text)') IS NOT NULL
      OR EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_pagos_adelanto_con_boleta'
                  AND tgrelid = 'public.pagos'::regclass)
      OR EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'pagos_adelanto_con_boleta'
@@ -231,7 +247,187 @@ END
 $imputar$;
 
 -- ---------------------------------------------------------------------------
--- 3 · Ningún camino deja un adelanto suelto
+-- 3 · El adelanto que sale de su boleta se le devuelve al empleado
+-- ---------------------------------------------------------------------------
+-- INVOKER a propósito: la llaman RPCs DEFINER que ya tomaron la boleta y sus pagos; no es
+-- alcanzable desde afuera.
+CREATE FUNCTION public._adelanto_devolver_a_cuenta(p_pagos bigint[], p_motivo text)
+RETURNS numeric
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $function$
+DECLARE
+  r       record;
+  v_total numeric := 0;
+BEGIN
+  -- #1721 (decision del dueño 30/11): un adelanto de sueldo que una operacion saca de su boleta
+  -- «se le devuelve a su cuenta»: se borra, y trg_pagos_cuenta_empleado anula su movimiento (el
+  -- empleado deja de deberlo), como hace desafectar_sobrepago_pedido en la baja de total. Nunca
+  -- queda como saldo a favor ni va FIFO. Las notas dicen por que, para audit_logs. Solo toca
+  -- adelantos: otro pago de la lista no cambia.
+  FOR r IN
+    SELECT id, monto
+      FROM pagos
+     WHERE id = ANY (COALESCE(p_pagos, '{}'::bigint[]))
+       AND forma_pago = 'adelanto_sueldo'
+     ORDER BY id
+       FOR UPDATE
+  LOOP
+    UPDATE pagos
+       SET notas = trim(COALESCE(notas, '') || ' [adelanto devuelto a la cuenta del empleado: '
+                        || COALESCE(p_motivo, 'sin motivo') || ']')
+     WHERE id = r.id;
+    DELETE FROM pagos WHERE id = r.id;
+    v_total := v_total + r.monto;
+  END LOOP;
+  RETURN v_total;
+END
+$function$;
+
+REVOKE ALL ON FUNCTION public._adelanto_devolver_a_cuenta(bigint[], text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public._adelanto_devolver_a_cuenta(bigint[], text) TO service_role;
+
+DO $cancelar$
+DECLARE
+  v text := pg_get_functiondef('public.cancelar_pedido_con_stock(bigint,text,uuid,text)'::regprocedure);
+BEGIN
+  v := pg_temp.adl_parche(v,
+$v$    -- #1538 (B1): cuales se desimputan, para aplicar solo esos. La boleta ya esta
+    -- bloqueada: ningun pago le entra ni le sale hasta el UPDATE de abajo.
+    v_pagos_liberados := ARRAY(SELECT id FROM pagos
+$v$,
+$v$    -- #1721 (decision del dueño 30/11): un adelanto de sueldo no queda como saldo a favor: se le
+    -- devuelve al empleado (se borra y trg_pagos_cuenta_empleado anula el movimiento), antes de
+    -- desimputar. No entra en la foto (pagos_liberados ni pagos_marcas): revertir la cancelacion
+    -- (revertir_cancelacion_pedido) no lo vuelve a poner, y la boleta revertida queda debiendolo.
+    PERFORM public._adelanto_devolver_a_cuenta(
+      ARRAY(SELECT id FROM pagos
+             WHERE pedido_id = p_pedido_id AND sucursal_id = v_sucursal
+               AND forma_pago = 'adelanto_sueldo'
+             ORDER BY id),
+      'cancelación del pedido #' || p_pedido_id);
+
+    -- #1538 (B1): cuales se desimputan, para aplicar solo esos. La boleta ya esta
+    -- bloqueada: ningun pago le entra ni le sale hasta el UPDATE de abajo.
+    v_pagos_liberados := ARRAY(SELECT id FROM pagos
+$v$, 1);
+  EXECUTE v;
+END
+$cancelar$;
+
+DO $cambio$
+DECLARE
+  v text := pg_get_functiondef('public.cambiar_cliente_pedido(bigint,bigint,uuid,jsonb,numeric,numeric,numeric,text,text)'::regprocedure);
+BEGIN
+  v := pg_temp.adl_parche(v,
+$v$    RETURN v_cancel;
+  END IF;
+
+$v$,
+$v$    RETURN v_cancel;
+  END IF;
+
+  -- #1721 (decision del dueño 30/11): un adelanto de sueldo es de la compra del empleado: no
+  -- viaja a la boleta nueva ni queda a favor. Se le devuelve a su cuenta (se borra y
+  -- trg_pagos_cuenta_empleado anula el movimiento). Con 'cliente_original' ya lo hizo la
+  -- cancelacion; con 'pedido_nuevo' la cancelacion conserva los pagos de X, y se hace aca, con
+  -- la cancelacion ya hecha (antes, un rechazo suyo devolvia success false con el adelanto
+  -- borrado). Sus ids siguen en v_pagos_x, pero ya no existen: no vuelven a nadie.
+  IF p_destino_pagos = 'pedido_nuevo' THEN
+    PERFORM public._adelanto_devolver_a_cuenta(
+      ARRAY(SELECT id FROM pagos
+             WHERE pedido_id = p_pedido_id AND sucursal_id = v_sucursal
+               AND forma_pago = 'adelanto_sueldo'
+             ORDER BY id),
+      'cambio de cliente del pedido #' || p_pedido_id);
+  END IF;
+
+$v$, 1);
+  EXECUTE v;
+END
+$cambio$;
+
+DO $excedente$
+DECLARE
+  v text := pg_get_functiondef('public._pagos_excedente_a_favor(bigint)'::regprocedure);
+BEGIN
+  v := pg_temp.adl_parche(v,
+$v$    SELECT id, monto
+      FROM pagos
+     WHERE pedido_id = p_pedido_id
+$v$,
+$v$    SELECT id, monto, forma_pago
+      FROM pagos
+     WHERE pedido_id = p_pedido_id
+$v$, 1);
+  v := pg_temp.adl_parche(v,
+$v$    v_mover := LEAST(v_pago.monto, v_excedente);
+
+$v$,
+$v$    v_mover := LEAST(v_pago.monto, v_excedente);
+
+    -- #1721 (decision del dueño 30/11): un adelanto de sueldo no queda a favor: lo que sobra se le
+    -- devuelve al empleado (se recorta, o se borra entero; trg_pagos_cuenta_empleado lo concilia),
+    -- como en desafectar_sobrepago_pedido. No cuenta como movido a favor.
+    IF v_pago.forma_pago = 'adelanto_sueldo' THEN
+      IF v_mover >= v_pago.monto - 0.005 THEN
+        PERFORM public._adelanto_devolver_a_cuenta(ARRAY[v_pago.id], 'excedente del pedido #' || p_pedido_id);
+      ELSE
+        UPDATE pagos
+           SET monto = monto - v_mover,
+               notas = trim(COALESCE(notas, '') || ' [ajustado -' || trim(to_char(v_mover, 'FM999999990.00'))
+                            || ' por excedente del pedido #' || p_pedido_id || ']')
+         WHERE id = v_pago.id;
+      END IF;
+      v_excedente := v_excedente - v_mover;
+      CONTINUE;
+    END IF;
+
+$v$, 1);
+  EXECUTE v;
+END
+$excedente$;
+
+DO $desimputar$
+DECLARE
+  v text := pg_get_functiondef('public.desimputar_pago(bigint,bigint)'::regprocedure);
+BEGIN
+  v := pg_temp.adl_parche(v,
+$v$  SELECT id, pedido_id, cliente_id, monto, de_saldo_a_favor, a_cuenta, pago_origen_id,
+         nota_credito_id
+$v$,
+$v$  SELECT id, pedido_id, cliente_id, monto, de_saldo_a_favor, a_cuenta, pago_origen_id,
+         nota_credito_id, forma_pago
+$v$, 1);
+  v := pg_temp.adl_parche(v,
+$v$  -- #1538 (B2): un credito de NC (nota_credito_id) tampoco es un cobro de la
+$v$,
+$v$  -- #1721 (decision del dueño 30/11): un adelanto de sueldo no vuelve a saldo a favor: quitarlo
+  -- de la boleta se lo devuelve al empleado (se borra y trg_pagos_cuenta_empleado anula el
+  -- movimiento), tenga o no las marcas. La boleta vuelve a deberlo.
+  IF v_pago.forma_pago = 'adelanto_sueldo' THEN
+    PERFORM public._adelanto_devolver_a_cuenta(ARRAY[p_pago_id], 'quitado del pedido #' || p_pedido_id);
+    RETURN jsonb_build_object(
+      'success', true,
+      'pago_id', p_pago_id,
+      'pedido_id', p_pedido_id,
+      'monto', v_pago.monto,
+      'ya_estaba_suelto', false,
+      'adelanto_devuelto', true,
+      'saldo_a_favor', round(COALESCE((SELECT sum(monto) FROM pagos
+                                        WHERE cliente_id = v_pago.cliente_id
+                                          AND sucursal_id = v_sucursal
+                                          AND pedido_id IS NULL), 0), 2)
+    );
+  END IF;
+  -- #1538 (B2): un credito de NC (nota_credito_id) tampoco es un cobro de la
+$v$, 1);
+  EXECUTE v;
+END
+$desimputar$;
+
+-- ---------------------------------------------------------------------------
+-- 3b · Detrás de todo: ningún camino deja un adelanto suelto
 -- ---------------------------------------------------------------------------
 CREATE FUNCTION public.pagos_adelanto_con_boleta()
 RETURNS trigger
@@ -283,12 +479,14 @@ BEGIN
               'public.registrar_pago_combinado_cliente_fifo_impl(bigint,jsonb,date,text,text,uuid)'::regprocedure,
               'public.registrar_pagos_pedido_impl(bigint,jsonb,date,text,text,uuid)'::regprocedure,
               'public.imputar_credito_a_pedido_impl(bigint,bigint,numeric)'::regprocedure,
+              'public._pagos_excedente_a_favor(bigint)'::regprocedure,
+              'public._adelanto_devolver_a_cuenta(bigint[],text)'::regprocedure,
               'public.pagos_adelanto_con_boleta()'::regprocedure)
   LOOP
     IF NOT EXISTS (SELECT 1 FROM unnest(r.proconfig) c WHERE c ~ '^search_path=.*pg_temp$') THEN
       RAISE EXCEPTION 'mig NNN · % no termina su search_path en pg_temp (%)', r.firma, r.proconfig;
     END IF;
-    -- Las _impl las llama su wrapper DEFINER; el trigger, el executor. Nadie de afuera.
+    -- Las _impl las llama su wrapper DEFINER; los helpers, las RPCs; el trigger, el executor.
     IF has_function_privilege('anon', r.oid, 'EXECUTE')
        OR has_function_privilege('authenticated', r.oid, 'EXECUTE') THEN
       RAISE EXCEPTION 'mig NNN · % quedó con EXECUTE para anon o authenticated', r.firma;
@@ -304,7 +502,15 @@ BEGIN
      OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.imputar_credito_a_pedido_impl(bigint,bigint,numeric)'::regprocedure)
        !~ 'IF NOT public\.es_admin\(\) THEN'
      OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.imputar_credito_a_pedido_impl(bigint,bigint,numeric)'::regprocedure)
-       ~ 'v_rol' THEN
+       ~ 'v_rol'
+     OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.cancelar_pedido_con_stock(bigint,text,uuid,text)'::regprocedure)
+       !~ '_adelanto_devolver_a_cuenta'
+     OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.cambiar_cliente_pedido(bigint,bigint,uuid,jsonb,numeric,numeric,numeric,text,text)'::regprocedure)
+       !~ '_adelanto_devolver_a_cuenta'
+     OR (SELECT prosrc FROM pg_proc WHERE oid = 'public._pagos_excedente_a_favor(bigint)'::regprocedure)
+       !~ '_adelanto_devolver_a_cuenta'
+     OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.desimputar_pago(bigint,bigint)'::regprocedure)
+       !~ '_adelanto_devolver_a_cuenta' THEN
     RAISE EXCEPTION 'mig NNN · un parche no quedó';
   END IF;
 
@@ -320,7 +526,10 @@ BEGIN
     ('public.registrar_pago_cliente_fifo(bigint,numeric,text,date,text,text,uuid,uuid)'),
     ('public.registrar_pago_combinado_cliente_fifo(bigint,jsonb,date,text,text,uuid,uuid)'),
     ('public.registrar_pagos_pedido(bigint,jsonb,date,text,text,uuid,uuid)'),
-    ('public.imputar_credito_a_pedido(bigint,bigint,numeric,uuid)')
+    ('public.imputar_credito_a_pedido(bigint,bigint,numeric,uuid)'),
+    ('public.cancelar_pedido_con_stock(bigint,text,uuid,text)'),
+    ('public.cambiar_cliente_pedido(bigint,bigint,uuid,jsonb,numeric,numeric,numeric,text,text)'),
+    ('public.desimputar_pago(bigint,bigint)')
   ) AS t(f) LOOP
     IF NOT has_function_privilege('authenticated', r.f::regprocedure, 'EXECUTE')
        OR has_function_privilege('anon', r.f::regprocedure, 'EXECUTE') THEN
