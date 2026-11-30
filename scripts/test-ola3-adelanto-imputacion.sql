@@ -55,8 +55,21 @@
 --        el camino de siempre.
 --   N4 · Anular la NC de N1 no repone el adelanto: la boleta vuelve a deber $ 1.000 y EMP sigue sin
 --        deberlo.
---   N5 · La NC pasa por el freno de la propia ficha: AD2 no emite una NC sobre BN5 (de CF, con $ 300
---        de adelanto); AD sí y EMP2 deja de deberlo.
+--   N5 · La NC pasa por el freno de la propia ficha, también en el recorte: BN5 (de CF) pagada con
+--        $ 300 de adelanto y $ 700 en efectivo; AD2 no emite una NC de $ 200 (42501); AD sí, y el
+--        adelanto queda en $ 100 (EMP2 debe $ 200 menos).
+--   N6 · Del más nuevo al más viejo: BN6 con $ 300 de adelanto, después $ 400 de adelanto y $ 300
+--        en efectivo; una NC de $ 300 recorta el de $ 400 a $ 100 y deja el de $ 300.
+--   N7 · Primero la deuda (I2, el ejemplo del dueño): BN7 de $ 1.000 con $ 500 de adelanto y $ 500
+--        impagos; una NC de $ 500 paga la deuda, la boleta queda saldada y EMP sigue debiendo.
+--   N8 · Una NC de $ 700 sobre el mismo armado: $ 500 a la deuda y $ 200 de adelanto devuelto (queda
+--        en $ 300).
+--   K2 · M1: con la caja de quien cobró el adelanto cerrada, la NC se rechaza con su propio mensaje.
+--   CM1 · Comisión (T7): BC, vendida por P, pagada con $ 1.000 de adelanto, con una NC «otro» de toda
+--        la boleta: _comision_lineas no la comisiona (lo devuelto sigue contando como adelanto).
+--   CM2 · Anulada esa NC, la boleta vuelve a deber y comisiona normal.
+--   CM3 · Metas (T7): BD, vendida por P, con $ 1.000 de adelanto que se quita de la boleta y se cobra
+--        en efectivo: tiene la marca tuvo_adelanto_sueldo, y la facturación de P (BC y BD) es 0.
 --   P1 · Nadie se devuelve un adelanto de su propia ficha: AD le carga $ 300 de adelanto a BF (de
 --        CF); AD2 no lo quita de la boleta (42501) y EMP2 sigue debiéndolo; AD sí.
 --   K1 · Con la caja de quien lo cobró cerrada no se devuelve: AD cobró $ 200 de adelanto en BK y se
@@ -84,6 +97,11 @@
 --   MK1 · sin el UPDATE monto = monto, la caja cerrada no frena K1.
 --   MN1 · sin la devolución en la NC, N1 deja el crédito a favor y EMP sigue debiendo.
 --   MN2 · sin el recorte de _adelanto_devolver_hasta, N2 no baja la cuenta de EMP.
+--   MN3 · sin «primero la deuda», N7 devuelve los $ 500 del adelanto.
+--   MN4 · con el orden al revés (ASC), N6 recorta el adelanto viejo.
+--   MP2 · sin el freno en el recorte, AD2 emite la NC de N5.
+--   MCM1 · sin lo devuelto por las notas en _comision_lineas, CM1 comisiona.
+--   MME1 · sin la marca en _metas_logrado, CM3 cuenta en las metas.
 --   M5 · sin el trigger, S3 lo frena el CHECK pagos_adelanto_con_boleta (otro mensaje).
 --   M6 · sin el trigger y sin el CHECK, S3 pasa y el adelanto queda suelto.
 
@@ -105,6 +123,11 @@ DECLARE
   v_bk     bigint;
   v_bn     bigint;
   v_nc     bigint;
+  v_bkn    bigint;
+  v_bcm    bigint;
+  v_bd     bigint;
+  v_meta   bigint;
+  v_n2     numeric;
   v_clave  uuid := gen_random_uuid();
   v_t      uuid := gen_random_uuid();
   v_ce     bigint;
@@ -627,8 +650,8 @@ BEGIN
   -- MN1 · sin la devolución en la NC, el crédito queda a favor y EMP sigue debiendo.
   BEGIN
     PERFORM pg_temp.mutar('public.crear_nota_credito_venta_impl(bigint,bigint,jsonb,text,text)',
-                          'v_adelanto := public._adelanto_devolver_hasta(p_pedido_id, v_total,',
-                          'v_adelanto := public._adelanto_devolver_hasta(p_pedido_id, 0,');
+                          '_adelanto_devolver_hasta(p_pedido_id, GREATEST(v_total - v_falta_adl, 0),',
+                          '_adelanto_devolver_hasta(p_pedido_id, 0,');
     v_txt := pg_temp.r(v_ad, pg_temp.nc(v_bn, 10));
     IF v_txt LIKE 'PASA%' AND pg_temp.debe(v_emp) = v_debe - 1000 THEN v_txt := 'PASA igual: ' || v_txt; END IF;
     RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = v_txt;
@@ -689,19 +712,145 @@ BEGIN
     v_fallas := v_fallas || format('N3 · la NC mayor que el adelanto: %s (debe %s, antes %s)', v_txt, pg_temp.debe(v_emp), v_debe);
   END IF;
 
-  -- N5 · la NC pasa por el freno de la propia ficha.
+  -- N5 · la NC pasa por el freno de la propia ficha, también en el recorte.
   v_bn := pg_temp.boleta(v_ad, v_cf, v_prod, v_t);
-  v_txt := pg_temp.r(v_ad, pg_temp.cobro(v_bn, 300, 'adelanto_sueldo'));
+  v_txt := pg_temp.r(v_ad, pg_temp.cobro(v_bn, 300, 'adelanto_sueldo'))
+        || pg_temp.r(v_ad, pg_temp.cobro(v_bn, 700, 'efectivo'));
   UPDATE pedidos SET estado = 'entregado', fecha_entrega = now() WHERE id = v_bn;
   v_debe := pg_temp.debe(v_emp2);
-  v_txt := pg_temp.r(v_ad2, pg_temp.nc(v_bn, 3));
+  v_txt := pg_temp.r(v_ad2, pg_temp.nc(v_bn, 2));
   IF v_txt !~ '^42501 Un adelanto de sueldo de tu propia ficha' OR pg_temp.en_boleta(v_bn) <> 300 THEN
     v_fallas := v_fallas || ('N5 · AD2 emitió una NC que le devolvía su propio adelanto: ' || v_txt);
   END IF;
-  v_txt := pg_temp.r(v_ad, pg_temp.nc(v_bn, 3));
-  IF v_txt !~ '"adelanto_devuelto": 300' OR pg_temp.debe(v_emp2) <> v_debe - 300 THEN
+  -- MP2 · sin el freno en la rama del recorte, AD2 la emite.
+  BEGIN
+    PERFORM pg_temp.mutar('public._adelanto_devolver_hasta(bigint,numeric,text)',
+                          'PERFORM public._adelanto_frenar_propia_ficha(r.id, r.cliente_id);', 'NULL;');
+    v_txt := pg_temp.r(v_ad2, pg_temp.nc(v_bn, 2));
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = v_txt;
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('MP2 · N5 no muerde: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_ad, pg_temp.nc(v_bn, 2));
+  IF v_txt !~ '"adelanto_devuelto": 200' OR pg_temp.en_boleta(v_bn) <> 100 OR pg_temp.debe(v_emp2) <> v_debe - 200 THEN
     v_fallas := v_fallas || format('N5 · la NC de AD: %s (EMP2 debe %s, antes %s)', v_txt, pg_temp.debe(v_emp2), v_debe);
   END IF;
+
+  -- N6 · del más nuevo al más viejo.
+  v_bn := pg_temp.boleta(v_ad, v_ce, v_prod, v_t);
+  v_txt := pg_temp.r(v_ad, pg_temp.cobro(v_bn, 300, 'adelanto_sueldo'))
+        || pg_temp.r(v_ad, pg_temp.cobro(v_bn, 400, 'adelanto_sueldo'))
+        || pg_temp.r(v_ad, pg_temp.cobro(v_bn, 300, 'efectivo'));
+  UPDATE pedidos SET estado = 'entregado', fecha_entrega = now() WHERE id = v_bn;
+  -- MN4 · con el orden al revés, recorta el viejo.
+  BEGIN
+    PERFORM pg_temp.mutar('public._adelanto_devolver_hasta(bigint,numeric,text)',
+                          'ORDER BY fecha DESC, id DESC', 'ORDER BY fecha ASC, id ASC');
+    v_txt := pg_temp.r(v_ad, pg_temp.nc(v_bn, 3));
+    v_txt := (SELECT string_agg(monto::text, ',' ORDER BY id) FROM pagos WHERE pedido_id = v_bn AND forma_pago = 'adelanto_sueldo');
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = COALESCE(v_txt, '');
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt = '300.00,100.00' OR v_txt LIKE 'el mutante%' THEN v_fallas := v_fallas || ('MN4 · N6 no muerde: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_ad, pg_temp.nc(v_bn, 3));
+  IF v_txt !~ '"adelanto_devuelto": 300'
+     OR (SELECT string_agg(monto::text, ',' ORDER BY id) FROM pagos WHERE pedido_id = v_bn AND forma_pago = 'adelanto_sueldo')
+        IS DISTINCT FROM '300.00,100.00' THEN
+    v_fallas := v_fallas || format('N6 · el orden de la devolución: %s (adelantos %s)', v_txt,
+                                   (SELECT string_agg(monto::text, ',' ORDER BY id) FROM pagos WHERE pedido_id = v_bn AND forma_pago = 'adelanto_sueldo'));
+  END IF;
+
+  -- N7 · primero la deuda.
+  v_bn := pg_temp.boleta(v_ad, v_ce, v_prod, v_t);
+  v_txt := pg_temp.r(v_ad, pg_temp.cobro(v_bn, 500, 'adelanto_sueldo'));
+  UPDATE pedidos SET estado = 'entregado', fecha_entrega = now() WHERE id = v_bn;
+  v_debe := pg_temp.debe(v_emp);
+  -- MN3 · sin «primero la deuda», devuelve el adelanto.
+  BEGIN
+    PERFORM pg_temp.mutar('public.crear_nota_credito_venta_impl(bigint,bigint,jsonb,text,text)',
+                          'GREATEST(v_total - v_falta_adl, 0)', 'v_total');
+    v_txt := pg_temp.r(v_ad, pg_temp.nc(v_bn, 5));
+    IF v_txt LIKE 'PASA%' AND pg_temp.debe(v_emp) = v_debe THEN v_txt := 'PASA igual: ' || v_txt; END IF;
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = v_txt;
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt LIKE 'PASA igual%' OR v_txt LIKE 'el mutante%' THEN v_fallas := v_fallas || ('MN3 · N7 no muerde: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_ad, pg_temp.nc(v_bn, 5));
+  IF v_txt !~ '"adelanto_devuelto": 0' OR pg_temp.en_boleta(v_bn) <> 500 OR pg_temp.debe(v_emp) <> v_debe
+     OR (SELECT total - COALESCE(monto_pagado, 0) FROM pedidos WHERE id = v_bn) <> 0 THEN
+    v_fallas := v_fallas || format('N7 · primero la deuda: %s (en BN7 %s, debe %s, antes %s)',
+                                   v_txt, pg_temp.en_boleta(v_bn), pg_temp.debe(v_emp), v_debe);
+  END IF;
+
+  -- N8 · la NC supera la deuda: el resto devuelve adelanto.
+  v_bn := pg_temp.boleta(v_ad, v_ce, v_prod, v_t);
+  v_txt := pg_temp.r(v_ad, pg_temp.cobro(v_bn, 500, 'adelanto_sueldo'));
+  UPDATE pedidos SET estado = 'entregado', fecha_entrega = now() WHERE id = v_bn;
+  v_debe := pg_temp.debe(v_emp);
+  v_txt := pg_temp.r(v_ad, pg_temp.nc(v_bn, 7));
+  IF v_txt !~ '"adelanto_devuelto": 200' OR pg_temp.en_boleta(v_bn) <> 300 OR pg_temp.debe(v_emp) <> v_debe - 200
+     OR (SELECT total - COALESCE(monto_pagado, 0) FROM pedidos WHERE id = v_bn) <> 0 THEN
+    v_fallas := v_fallas || format('N8 · la NC mayor que la deuda: %s (en BN8 %s, debe %s, antes %s)',
+                                   v_txt, pg_temp.en_boleta(v_bn), pg_temp.debe(v_emp), v_debe);
+  END IF;
+
+  -- CM1/CM2/CM3 · comisión y metas de P.
+  INSERT INTO metas_preventista (sucursal_id, preventista_id, periodo, periodo_fin, tipo_meta, valor_objetivo, usuario_id)
+  VALUES (1, v_p, date_trunc('month', v_hoy)::date, (date_trunc('month', v_hoy) + interval '1 month - 1 day')::date,
+          'facturacion', 100000, v_ad) RETURNING id INTO v_meta;
+  v_bcm := pg_temp.boleta(v_ad, v_ce, v_prod, v_t);
+  UPDATE pedidos SET usuario_id = v_p WHERE id = v_bcm;
+  v_txt := pg_temp.r(v_ad, pg_temp.cobro(v_bcm, 1000, 'adelanto_sueldo'));
+  UPDATE pedidos SET estado = 'entregado', fecha_entrega = now() WHERE id = v_bcm;
+  v_txt := pg_temp.r(v_ad, pg_temp.nc(v_bcm, 10));
+  v_nc := (NULLIF(substr(v_txt, 6), '')::jsonb->>'nota_credito_id')::bigint;
+  IF v_txt !~ '"adelanto_devuelto": 1000'
+     OR (SELECT adelanto_devuelto FROM notas_credito_venta WHERE id = v_nc) <> 1000
+     OR EXISTS (SELECT 1 FROM public._comision_lineas(ARRAY[v_bcm]) c WHERE c.base > 0) THEN
+    v_fallas := v_fallas || format('CM1 · la NC «otro» hizo comisionar la boleta del adelanto: %s (%s)', v_txt,
+                                   (SELECT jsonb_agg(to_jsonb(c)) FROM public._comision_lineas(ARRAY[v_bcm]) c));
+  END IF;
+  -- MCM1 · sin lo devuelto por las notas, comisiona.
+  BEGIN
+    PERFORM pg_temp.mutar('public._comision_lineas(bigint[])', 'SUM(n.adelanto_devuelto)', '0 * SUM(n.adelanto_devuelto)');
+    v_n2 := (SELECT count(*) FROM public._comision_lineas(ARRAY[v_bcm]) c WHERE c.base > 0);
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = v_n2::text;
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt !~ '^[1-9]' THEN v_fallas := v_fallas || ('MCM1 · CM1 no muerde: ' || v_txt); END IF;
+  -- CM2 · anulada la NC, comisiona normal.
+  v_txt := pg_temp.r(v_ad, format('SELECT public.anular_nota_credito_venta(%s, ''ensayo ADL'')::text', v_nc));
+  IF v_txt !~ '"success": true' OR NOT EXISTS (SELECT 1 FROM public._comision_lineas(ARRAY[v_bcm]) c WHERE c.base > 0) THEN
+    v_fallas := v_fallas || ('CM2 · anulada la NC, la boleta no comisiona: ' || v_txt);
+  END IF;
+  -- CM3 · metas: desimputar, cobrar en efectivo, y sigue afuera.
+  v_bd := pg_temp.boleta(v_ad, v_ce, v_prod, v_t);
+  UPDATE pedidos SET usuario_id = v_p WHERE id = v_bd;
+  v_txt := pg_temp.r(v_ad, pg_temp.cobro(v_bd, 1000, 'adelanto_sueldo'));
+  v_txt := pg_temp.r(v_ad, format('SELECT public.desimputar_pago(%s, %s)::text',
+                                  (SELECT id FROM pagos WHERE pedido_id = v_bd AND forma_pago = 'adelanto_sueldo'), v_bd));
+  v_txt := v_txt || ' / ' || pg_temp.r(v_ad, pg_temp.cobro(v_bd, 1000, 'efectivo'));
+  UPDATE pedidos SET estado = 'entregado', fecha_entrega = now() WHERE id = v_bd;
+  v_n2 := (SELECT logrado FROM public._metas_logrado(ARRAY[v_meta]));
+  IF v_txt !~ '^PASA .* / PASA' OR NOT (SELECT tuvo_adelanto_sueldo FROM pedidos WHERE id = v_bd)
+     OR COALESCE(v_n2, 0) <> 0 THEN
+    v_fallas := v_fallas || format('CM3 · la boleta que tuvo adelanto cuenta para las metas: %s (logrado %s)', v_txt, v_n2);
+  END IF;
+  -- MME1 · sin la marca, cuenta.
+  BEGIN
+    PERFORM pg_temp.mutar('public._metas_logrado(bigint[])',
+                          'SELECT tp.id FROM pedidos tp WHERE tp.tuvo_adelanto_sueldo',
+                          'SELECT tp.id FROM pedidos tp WHERE false');
+    v_n2 := (SELECT logrado FROM public._metas_logrado(ARRAY[v_meta]));
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = COALESCE(v_n2, 0)::text;
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt !~ '^[1-9]' THEN v_fallas := v_fallas || ('MME1 · CM3 no muerde: ' || v_txt); END IF;
 
   -- P1 · nadie se devuelve un adelanto de su propia ficha.
   INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por,
@@ -740,9 +889,18 @@ BEGIN
   v_txt := pg_temp.r(v_ad, pg_temp.cobro(v_bk, 200, 'adelanto_sueldo'));
   IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('K1 · no se armó el adelanto de BK: ' || v_txt); END IF;
   v_pv := (SELECT id FROM pagos WHERE pedido_id = v_bk AND forma_pago = 'adelanto_sueldo');
+  -- K2 · la boleta de la NC, con el adelanto cobrado por AD antes de cerrar la caja.
+  v_bkn := pg_temp.boleta(v_ad, v_ce, v_prod, v_t);
+  v_txt := pg_temp.r(v_ad, pg_temp.cobro(v_bkn, 1000, 'adelanto_sueldo'));
+  UPDATE pedidos SET estado = 'entregado', fecha_entrega = now() WHERE id = v_bkn;
   BEGIN
     INSERT INTO rendiciones_control (fecha, transportista_id, sucursal_id, estado)
     VALUES (v_hoy, (SELECT cobrado_por FROM pagos WHERE id = v_pv), 1, 'confirmada');
+    v_txt := pg_temp.r(v_ad, pg_temp.nc(v_bkn, 10));
+    IF v_txt !~ '^42501 No se puede emitir la nota: el adelanto de esta boleta está en una caja ya cerrada'
+       OR pg_temp.en_boleta(v_bkn) <> 1000 THEN
+      v_fallas := v_fallas || ('K2 · la NC con la caja del adelanto cerrada: ' || v_txt);
+    END IF;
     v_txt := pg_temp.r(v_ad, format('SELECT public.desimputar_pago(%s, %s)::text', v_pv, v_bk));
     IF v_txt !~ '^42501 .*cerrada' OR pg_temp.en_boleta(v_bk) <> 200 THEN
       v_fallas := v_fallas || ('K1 · la caja cerrada no frenó la devolución: ' || v_txt);
@@ -799,7 +957,7 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = 'ENSAYO FALLÓ · ' || array_to_string(v_fallas, ' | ');
   END IF;
   RAISE EXCEPTION USING ERRCODE = 'ZZ0OK',
-    MESSAGE = format('ENSAYO OK · F1 F2 F3 B1-B8 C1-C6 R1 N1-N5 P1 K1 S3 S4 I1 M1 M2 M3 M4 MC1 MC2 MC3 MC4 MC5 MC6 MR1 MN1 MN2 MP1 MK1 M5 M6 END (hoy %s)', v_hoy);
+    MESSAGE = format('ENSAYO OK · F1 F2 F3 B1-B8 C1-C6 R1 N1-N8 CM1-CM3 P1 K1 K2 S3 S4 I1 M1 M2 M3 M4 MC1-MC6 MR1 MN1-MN4 MP1 MP2 MCM1 MME1 MK1 M5 M6 END (hoy %s)', v_hoy);
  END;
 END
 $ensayo$;

@@ -14,6 +14,12 @@
 --   #1721 (30/11, opción 1 de la NC) · la nota de crédito de venta sobre una boleta pagada con
 --        adelanto devuelve primero el adelanto («Juan paga $ 1.000 con adelanto, devuelve todo con
 --        una NC de $ 1.000: deja de deber los $ 1.000 de su sueldo y no le queda nada a favor»).
+--        Y (30/11, I2, opción 1, «primero la deuda»): si la boleta debe algo, la nota paga primero
+--        eso y devuelve adelanto sólo por lo que excede la deuda (boleta de $ 1.000, $ 500 con
+--        adelanto y $ 500 impagos, NC de $ 500: la boleta queda saldada y el empleado sigue
+--        debiendo los $ 500).
+--   T7 (regla del dueño, Com-B7) · el consumo de un empleado no cuenta para ninguna meta y lo
+--        cobrado con adelanto no comisiona, aunque después el adelanto se devuelva.
 --   #1728 (28/11) · imputar un saldo a favor A MANO a una boleta elegida es sólo del admin; lo
 --        normal es la imputación automática (FIFO). El pago a cuenta con plata nueva (FIFO de la
 --        ficha) sigue siendo de admin y encargado (30/11).
@@ -41,11 +47,13 @@
 --        - eliminar la boleta (eliminar_pedido_completo): la FK pagos_pedido_id_fkey es ON DELETE
 --          SET NULL y soltaba el adelanto; se devuelve antes del DELETE;
 --        - la nota de crédito de venta (crear_nota_credito_venta_impl): antes de que su crédito baje
---          la boleta o vaya FIFO, devuelve el adelanto de su boleta hasta el monto de la nota
---          (_adelanto_devolver_hasta: del más nuevo al más viejo, recortado si la nota es menor). La
---          boleta vuelve a deber eso y el crédito de la nota la paga; lo que sobre sigue el camino de
---          siempre. Anular la nota no repone el adelanto (como revertir una cancelación): borra el
---          crédito de la nota y la boleta queda debiendo lo que pagaba.
+--          la boleta o vaya FIFO, devuelve el adelanto de su boleta por lo que la nota excede lo que
+--          la boleta debe, medido con la boleta tomada (_adelanto_devolver_hasta: del más nuevo al
+--          más viejo, recortado si alcanza menos). La boleta vuelve a deber eso y el crédito de la
+--          nota la paga; lo que sobre sigue el camino de siempre. Lo devuelto queda en
+--          notas_credito_venta.adelanto_devuelto. Con la caja del adelanto cerrada, la nota se
+--          rechaza con su propio mensaje. Anular la nota no repone el adelanto (como revertir una
+--          cancelación): borra el crédito de la nota y la boleta queda debiendo lo que pagaba.
 --      Al devolverlo, nadie se devuelve un adelanto de su propia ficha (como el DELETE REST en
 --      trg_pagos_cuenta_empleado) y la caja cerrada lo frena (UPDATE monto = monto antes del DELETE,
 --      como desafectar_sobrepago_pedido).
@@ -56,18 +64,31 @@
 --      toca el adelanto (su crédito es forma nota_credito). Detrás de todo, el CHECK
 --      pagos_adelanto_con_boleta (forma adelanto_sueldo ⇒ pedido_id) y trg_pagos_adelanto_con_boleta,
 --      que dice el motivo si un camino nuevo lo intentara.
+--  5 · Comisión y metas (T7): devolver un adelanto no convierte la boleta en una venta del
+--      vendedor.
+--        - Metas: pedidos.tuvo_adelanto_sueldo, una marca que no se borra. La pone
+--          trg_pagos_marca_tuvo_adelanto al entrar un adelanto a la boleta, con backfill de las que
+--          hoy tienen uno; _metas_logrado deja afuera las marcadas además de las que tienen un
+--          adelanto vivo (NC, desimputar, cancelar o cualquier otro camino que lo devuelva).
+--        - Comisión: _comision_lineas cuenta como adelanto, además de los pagos vivos, lo que
+--          devolvieron las notas vigentes de la boleta (notas_credito_venta.adelanto_devuelto): una
+--          nota no produce ajuste en el libro. Anulada la nota, la boleta vuelve a deber y lo que se
+--          cobre después comisiona normal.
 --  4 · imputar_credito_a_pedido_impl: sólo un admin (es_admin(), que mira activo). La rama del
 --      encargado con la caja cerrada queda sin uso y se va.
 --
 -- PREMISAS: el md5 de prosrc de cada función que se parchea (los de prod el 30/11, en la 563), que
 -- el CHECK y el trigger no existan, y que no haya ningún adelanto suelto (medido el 30/11: 0 de 12).
 --
--- LOCKS: el CHECK toma ACCESS EXCLUSIVE sobre pagos (NOWAIT) y lo valida en la misma transacción.
+-- LOCKS: el CHECK toma ACCESS EXCLUSIVE sobre pagos (NOWAIT) y lo valida en la misma transacción;
+-- las columnas nuevas, ACCESS EXCLUSIVE sobre pedidos y notas_credito_venta (NOWAIT).
 -- Los caminos del punto 3 (y el cobro con adelanto) toman primero el empleado de la ficha de la
 -- boleta (GTO-E); el resto del orden no cambia.
 --
--- Revertir: las diez funciones a su cuerpo de la 563 (está en el ledger), DROP TRIGGER
--- trg_pagos_adelanto_con_boleta, DROP FUNCTION pagos_adelanto_con_boleta(),
+-- Revertir: las doce funciones a su cuerpo de la 563 (está en el ledger), DROP TRIGGER
+-- trg_pagos_adelanto_con_boleta y trg_pagos_marca_tuvo_adelanto, DROP FUNCTION
+-- pagos_adelanto_con_boleta(), pagos_marca_tuvo_adelanto(), DROP COLUMN
+-- pedidos.tuvo_adelanto_sueldo y notas_credito_venta.adelanto_devuelto,
 -- _adelanto_devolver_a_cuenta(bigint[], text), _adelanto_devolver_hasta(bigint, numeric, text),
 -- _adelanto_frenar_propia_ficha(bigint, bigint) y _adelanto_tomar_empleado(bigint), y DROP
 -- CONSTRAINT pagos_adelanto_con_boleta.
@@ -86,6 +107,8 @@ $lf$;
 SET LOCAL lock_timeout = '5s';
 
 LOCK TABLE public.pagos IN ACCESS EXCLUSIVE MODE NOWAIT;
+LOCK TABLE public.pedidos IN ACCESS EXCLUSIVE MODE NOWAIT;
+LOCK TABLE public.notas_credito_venta IN ACCESS EXCLUSIVE MODE NOWAIT;
 
 DO $premisas$
 DECLARE
@@ -102,7 +125,9 @@ BEGIN
     ('public._pagos_excedente_a_favor(bigint)',                                              '4198b16cb0fda45856c2407693c4abc3'),
     ('public.desimputar_pago(bigint,bigint)',                                                'e37884bac45972ca3c11b3a44c50b27f'),
     ('public.eliminar_pedido_completo(bigint,uuid,text,boolean)',                            '4699d753d43fe0e55ad104f07d0f9ba4'),
-    ('public.crear_nota_credito_venta_impl(bigint,bigint,jsonb,text,text)',                  '136cea05f40700734bb75cf4f2e43e49')
+    ('public.crear_nota_credito_venta_impl(bigint,bigint,jsonb,text,text)',                  '136cea05f40700734bb75cf4f2e43e49'),
+    ('public._comision_lineas(bigint[])',                                                    '4563ea3111bbc6ee675bf77fdad882a9'),
+    ('public._metas_logrado(bigint[])',                                                      '239c35dc5835c770c6143313139f974b')
   ) AS t(f, h)
   LOOP
     IF to_regprocedure(r.f) IS NULL THEN
@@ -119,6 +144,10 @@ BEGIN
      OR to_regprocedure('public._adelanto_tomar_empleado(bigint)') IS NOT NULL
      OR to_regprocedure('public._adelanto_devolver_hasta(bigint,numeric,text)') IS NOT NULL
      OR to_regprocedure('public._adelanto_frenar_propia_ficha(bigint,bigint)') IS NOT NULL
+     OR to_regprocedure('public.pagos_marca_tuvo_adelanto()') IS NOT NULL
+     OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public'
+                 AND ((table_name = 'pedidos' AND column_name = 'tuvo_adelanto_sueldo')
+                      OR (table_name = 'notas_credito_venta' AND column_name = 'adelanto_devuelto')))
      OR EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_pagos_adelanto_con_boleta'
                  AND tgrelid = 'public.pagos'::regclass)
      OR EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'pagos_adelanto_con_boleta'
@@ -133,6 +162,20 @@ BEGIN
   END IF;
 END
 $premisas$;
+
+-- ---------------------------------------------------------------------------
+-- 5 · Las columnas de la comisión y las metas
+-- ---------------------------------------------------------------------------
+ALTER TABLE public.pedidos ADD COLUMN tuvo_adelanto_sueldo boolean NOT NULL DEFAULT false;
+COMMENT ON COLUMN public.pedidos.tuvo_adelanto_sueldo IS
+  '#1721 (T7, Com-B7): la boleta tuvo alguna vez un adelanto de sueldo. No se borra al devolverlo: queda fuera de las metas para siempre. La pone trg_pagos_marca_tuvo_adelanto.';
+CREATE INDEX pedidos_tuvo_adelanto_sueldo_idx ON public.pedidos (id) WHERE tuvo_adelanto_sueldo;
+
+ALTER TABLE public.notas_credito_venta
+  ADD COLUMN adelanto_devuelto numeric(14, 2) NOT NULL DEFAULT 0
+  CONSTRAINT notas_credito_venta_adelanto_devuelto_rango CHECK (adelanto_devuelto >= 0 AND adelanto_devuelto <> 'NaN'::numeric);
+COMMENT ON COLUMN public.notas_credito_venta.adelanto_devuelto IS
+  '#1721: lo que la nota le devolvió al empleado del adelanto de sueldo de su boleta. _comision_lineas lo sigue contando como adelanto mientras la nota esté vigente.';
 
 -- Parche por ancla: cada ancla tiene que aparecer exactamente las veces que se espera.
 CREATE OR REPLACE FUNCTION pg_temp.adl_parche(p_def text, p_viejo text, p_nuevo text, p_veces int)
@@ -616,6 +659,7 @@ $v$  v_a_mover     bigint[];         -- las líneas de esos renglones
 $v$,
 $v$  v_a_mover     bigint[];         -- las líneas de esos renglones
   v_adelanto    numeric := 0;     -- #1721: el adelanto de la boleta que la nota devuelve
+  v_falta_adl   numeric := 0;     -- #1721 (I2): lo que la boleta debía antes de la nota
 $v$, 1);
   v := pg_temp.adl_parche(v,
 $v$  -- #1512 (COB-1): el credito baja esta boleta y lo que sobra va FIFO a las
@@ -629,11 +673,30 @@ $v$, 1);
   v := pg_temp.adl_parche(v,
 $v$  -- #1512 (COB-1, decision del dueño 10/11): el credito baja primero esta boleta,
 $v$,
-$v$  -- #1721 (decision del dueño 30/11): antes, la nota devuelve el adelanto de su boleta hasta su
-  -- monto (recortado si la nota es menor): el empleado deja de deberlo, la boleta lo vuelve a deber
-  -- y el credito de abajo la paga. Lo que sobre de la nota sigue el camino de siempre. Anular la
-  -- nota no repone el adelanto: borra su credito y la boleta queda debiendo lo que pagaba.
-  v_adelanto := public._adelanto_devolver_hasta(p_pedido_id, v_total, 'nota de crédito #' || v_nc_id);
+$v$  -- #1721 (decisiones del dueño 30/11): antes, la nota devuelve el adelanto de su boleta, pero
+  -- primero la deuda (I2): solo por lo que la nota excede lo que la boleta debe, medido con la
+  -- boleta tomada (arriba, FOR UPDATE). El empleado deja de deber lo devuelto, la boleta lo vuelve a
+  -- deber y el credito de abajo la paga; lo que sobre sigue el camino de siempre. Anular la nota no
+  -- repone el adelanto: borra su credito y la boleta queda debiendo lo que pagaba.
+  SELECT GREATEST(total - COALESCE(monto_pagado, 0), 0)
+    INTO v_falta_adl
+    FROM pedidos
+   WHERE id = p_pedido_id;
+  BEGIN
+    v_adelanto := public._adelanto_devolver_hasta(p_pedido_id, GREATEST(v_total - v_falta_adl, 0),
+                                                  'nota de crédito #' || v_nc_id);
+  EXCEPTION WHEN insufficient_privilege THEN
+    -- M1 de la revisión: la caja de quien cobro el adelanto esta cerrada (guard_pago_fecha_cerrada).
+    IF SQLERRM ~* 'caja' THEN
+      RAISE EXCEPTION 'No se puede emitir la nota: el adelanto de esta boleta está en una caja ya cerrada (%)', SQLERRM
+        USING ERRCODE = '42501';
+    END IF;
+    RAISE;
+  END;
+  -- T7: lo devuelto sigue contando como adelanto para la comision mientras la nota este vigente.
+  IF v_adelanto > 0 THEN
+    UPDATE notas_credito_venta SET adelanto_devuelto = round(v_adelanto, 2) WHERE id = v_nc_id;
+  END IF;
 
   -- #1512 (COB-1, decision del dueño 10/11): el credito baja primero esta boleta,
 $v$, 1);
@@ -646,6 +709,53 @@ $v$, 1);
   EXECUTE v;
 END
 $nc$;
+
+DO $comision$
+DECLARE
+  v text := pg_get_functiondef('public._comision_lineas(bigint[])'::regprocedure);
+BEGIN
+  v := pg_temp.adl_parche(v,
+$v$      SELECT SUM(g.monto) AS monto
+        FROM pagos g
+       WHERE g.pedido_id = p.id
+         AND g.forma_pago = 'adelanto_sueldo'
+    ) ad ON true
+$v$,
+$v$      -- #1721 (T7): y lo que devolvieron las notas vigentes de la boleta, que sigue siendo
+      -- consumo del empleado: una nota no produce ajuste en el libro. Anulada la nota, la boleta
+      -- vuelve a deber y lo que se cobre despues comisiona normal.
+      SELECT COALESCE(SUM(g.monto), 0)
+             + COALESCE((SELECT SUM(n.adelanto_devuelto) FROM public.notas_credito_venta n
+                          WHERE n.pedido_id = p.id AND NOT n.anulada), 0) AS monto
+        FROM pagos g
+       WHERE g.pedido_id = p.id
+         AND g.forma_pago = 'adelanto_sueldo'
+    ) ad ON true
+$v$, 1);
+  EXECUTE v;
+END
+$comision$;
+
+DO $metas$
+DECLARE
+  v text := pg_get_functiondef('public._metas_logrado(bigint[])'::regprocedure);
+BEGIN
+  v := pg_temp.adl_parche(v,
+$v$    SELECT DISTINCT g.pedido_id FROM pagos g
+     WHERE g.forma_pago = 'adelanto_sueldo' AND g.pedido_id IS NOT NULL
+  ),
+$v$,
+$v$    SELECT DISTINCT g.pedido_id FROM pagos g
+     WHERE g.forma_pago = 'adelanto_sueldo' AND g.pedido_id IS NOT NULL
+    -- #1721 (T7): y la que tuvo alguna vez un adelanto, aunque se haya devuelto (una nota de
+    -- credito, desimputar, cancelar): la marca no se borra.
+    UNION
+    SELECT tp.id FROM pedidos tp WHERE tp.tuvo_adelanto_sueldo
+  ),
+$v$, 1);
+  EXECUTE v;
+END
+$metas$;
 
 DO $eliminar$
 DECLARE
@@ -716,6 +826,34 @@ ALTER TABLE public.pagos VALIDATE CONSTRAINT pagos_adelanto_con_boleta;
 COMMENT ON CONSTRAINT pagos_adelanto_con_boleta ON public.pagos IS
   '#1721 (decisión del dueño 28/11): un adelanto de sueldo va siempre contra una boleta; nunca queda como saldo a favor.';
 
+-- La marca de las metas: la pone el adelanto al entrar a una boleta (alta o cambio de boleta). La
+-- corre el server (las RPC DEFINER que cargan pagos), asi que no necesita ser DEFINER.
+CREATE FUNCTION public.pagos_marca_tuvo_adelanto()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $function$
+BEGIN
+  UPDATE pedidos SET tuvo_adelanto_sueldo = true
+   WHERE id = NEW.pedido_id AND NOT tuvo_adelanto_sueldo;
+  RETURN NULL;
+END
+$function$;
+
+REVOKE ALL ON FUNCTION public.pagos_marca_tuvo_adelanto() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.pagos_marca_tuvo_adelanto() TO service_role;
+
+CREATE TRIGGER trg_pagos_marca_tuvo_adelanto
+  AFTER INSERT OR UPDATE OF pedido_id, forma_pago ON public.pagos
+  FOR EACH ROW
+  WHEN (NEW.forma_pago = 'adelanto_sueldo' AND NEW.pedido_id IS NOT NULL)
+  EXECUTE FUNCTION public.pagos_marca_tuvo_adelanto();
+
+-- Backfill: las boletas que hoy tienen un adelanto (medido el 30/11: 9).
+UPDATE public.pedidos p SET tuvo_adelanto_sueldo = true
+ WHERE NOT p.tuvo_adelanto_sueldo
+   AND EXISTS (SELECT 1 FROM public.pagos g WHERE g.pedido_id = p.id AND g.forma_pago = 'adelanto_sueldo');
+
 -- ---------------------------------------------------------------------------
 -- Poscondiciones
 -- ---------------------------------------------------------------------------
@@ -737,6 +875,7 @@ BEGIN
               'public._adelanto_devolver_hasta(bigint,numeric,text)'::regprocedure,
               'public._adelanto_frenar_propia_ficha(bigint,bigint)'::regprocedure,
               'public.crear_nota_credito_venta_impl(bigint,bigint,jsonb,text,text)'::regprocedure,
+              'public.pagos_marca_tuvo_adelanto()'::regprocedure,
               'public.pagos_adelanto_con_boleta()'::regprocedure)
   LOOP
     IF NOT EXISTS (SELECT 1 FROM unnest(r.proconfig) c WHERE c ~ '^search_path=.*pg_temp$') THEN
@@ -770,7 +909,13 @@ BEGIN
      OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.eliminar_pedido_completo(bigint,uuid,text,boolean)'::regprocedure)
        !~ '_adelanto_devolver_a_cuenta'
      OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.crear_nota_credito_venta_impl(bigint,bigint,jsonb,text,text)'::regprocedure)
-       !~ 'v_adelanto := public\._adelanto_devolver_hasta\(p_pedido_id, v_total,'
+       !~ '_adelanto_devolver_hasta\(p_pedido_id, GREATEST\(v_total - v_falta_adl, 0\)'
+     OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.crear_nota_credito_venta_impl(bigint,bigint,jsonb,text,text)'::regprocedure)
+       !~ 'SET adelanto_devuelto = round\(v_adelanto, 2\)'
+     OR (SELECT prosrc FROM pg_proc WHERE oid = 'public._comision_lineas(bigint[])'::regprocedure)
+       !~ 'SUM\(n\.adelanto_devuelto\)'
+     OR (SELECT prosrc FROM pg_proc WHERE oid = 'public._metas_logrado(bigint[])'::regprocedure)
+       !~ 'WHERE tp\.tuvo_adelanto_sueldo'
      OR (SELECT prosrc FROM pg_proc WHERE oid = 'public._adelanto_devolver_a_cuenta(bigint[],text)'::regprocedure)
        !~ '_adelanto_frenar_propia_ficha\(r\.id, r\.cliente_id\)'
      OR (SELECT count(*) FROM pg_proc
@@ -787,8 +932,16 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'pagos_adelanto_con_boleta'
                   AND conrelid = 'public.pagos'::regclass AND convalidated)
      OR NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_pagos_adelanto_con_boleta'
+                     AND tgrelid = 'public.pagos'::regclass AND tgenabled = 'O')
+     OR NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_pagos_marca_tuvo_adelanto'
                      AND tgrelid = 'public.pagos'::regclass AND tgenabled = 'O') THEN
     RAISE EXCEPTION 'mig NNN · el freno del adelanto no quedó';
+  END IF;
+
+  -- La marca cubre toda boleta con un adelanto vivo.
+  IF EXISTS (SELECT 1 FROM public.pagos g JOIN public.pedidos p ON p.id = g.pedido_id
+              WHERE g.forma_pago = 'adelanto_sueldo' AND NOT p.tuvo_adelanto_sueldo) THEN
+    RAISE EXCEPTION 'mig NNN · hay boletas con adelanto sin la marca tuvo_adelanto_sueldo';
   END IF;
 
   -- Los wrappers no cambiaron: siguen siendo lo que llama el front.
