@@ -1808,7 +1808,7 @@ export default function PedidosContainer(): React.ReactElement {
     if (!isAdmin) return
     setGuardando(true)
     try {
-      const { yaEstabaSuelto } = await desimputarPago(pagoId, String(pedidoPago.id))
+      const { yaEstabaSuelto, adelantoDevuelto } = await desimputarPago(pagoId, String(pedidoPago.id))
       await refreshPagosPedido(String(pedidoPago.id))
       queryClient.invalidateQueries({ queryKey: ['pedidos'] })
       queryClient.invalidateQueries({ queryKey: ['clientes'] })
@@ -1816,7 +1816,10 @@ export default function PedidosContainer(): React.ReactElement {
       for (const queryKey of [['notas_credito_venta'], ['deudores-mora']]) queryClient.invalidateQueries({ queryKey })
       notify.success(yaEstabaSuelto
         ? 'Ese pago ya estaba fuera de la boleta.'
-        : 'Se quitó de la boleta: vuelve a saldo a favor del cliente.')
+        : adelantoDevuelto
+          // #1721: un adelanto no queda a favor: vuelve a la cuenta del empleado.
+          ? 'Se quitó el adelanto de la boleta: vuelve a la cuenta del empleado y la boleta lo vuelve a deber.'
+          : 'Se quitó de la boleta: vuelve a saldo a favor del cliente.')
     } catch (e) {
       notify.error((e as Error).message)
       void refreshPagosPedido(String(pedidoPago.id))

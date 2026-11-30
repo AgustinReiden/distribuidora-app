@@ -474,13 +474,29 @@ describe('usePagos', () => {
       })
       const { result } = renderHook(() => usePagos())
 
-      let r: { yaEstabaSuelto: boolean; saldoAFavor: number } | undefined
+      let r: { yaEstabaSuelto: boolean; saldoAFavor: number; adelantoDevuelto?: boolean } | undefined
       await act(async () => {
         r = await result.current.desimputarPago('10', '5501')
       })
 
       expect(supabase.rpc).toHaveBeenCalledWith('desimputar_pago', { p_pago_id: '10', p_pedido_id: '5501' })
-      expect(r).toEqual({ yaEstabaSuelto: false, saldoAFavor: 4000 })
+      expect(r).toEqual({ yaEstabaSuelto: false, saldoAFavor: 4000, adelantoDevuelto: false })
+    })
+
+    // #1721: quitar un adelanto de la boleta se lo devuelve al empleado (no queda a favor).
+    it('con un adelanto contesta adelantoDevuelto', async () => {
+      ;(supabase.rpc as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+        data: { success: true, pago_id: 11, pedido_id: 5501, monto: 600, ya_estaba_suelto: false, adelanto_devuelto: true, saldo_a_favor: 0 },
+        error: null,
+      })
+      const { result } = renderHook(() => usePagos())
+
+      let r: { adelantoDevuelto: boolean } | undefined
+      await act(async () => {
+        r = await result.current.desimputarPago('11', '5501')
+      })
+
+      expect(r).toEqual({ yaEstabaSuelto: false, saldoAFavor: 0, adelantoDevuelto: true })
     })
 
     it('con el pago ya suelto contesta yaEstabaSuelto', async () => {

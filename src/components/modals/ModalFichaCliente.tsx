@@ -131,8 +131,9 @@ export default function ModalFichaCliente({ cliente, onClose, onRegistrarPago, o
     try {
       const quitar = esSaldoAFavorAplicado(pago)
       let yaEstabaSuelto = false
+      let adelantoDevuelto: boolean | undefined = false
       if (quitar) {
-        ;({ yaEstabaSuelto } = await desimputarPago(String(pago.id), String(pago.pedido_id)))
+        ;({ yaEstabaSuelto, adelantoDevuelto } = await desimputarPago(String(pago.id), String(pago.pedido_id)))
       } else {
         await eliminarPago(String(pago.id))
       }
@@ -153,7 +154,9 @@ export default function ModalFichaCliente({ cliente, onClose, onRegistrarPago, o
         ? 'Pago anulado. Se ajustó el saldo del cliente.'
         : yaEstabaSuelto
           ? 'Ese pago ya estaba fuera de la boleta.'
-          : 'Se quitó de la boleta: vuelve a saldo a favor del cliente.')
+          : adelantoDevuelto
+            ? 'Se quitó el adelanto de la boleta: vuelve a la cuenta del empleado y la boleta lo vuelve a deber.'
+            : 'Se quitó de la boleta: vuelve a saldo a favor del cliente.')
       setAnulandoId(null)
     } catch (err) {
       // El pago pudo haber dejado de existir (0 filas, 1559-b13): la lista tiene que mostrarlo.
@@ -686,7 +689,13 @@ export default function ModalFichaCliente({ cliente, onClose, onRegistrarPago, o
                       <div className="mt-3 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg">
                         <p className="text-sm text-red-700 dark:text-red-300 mb-2 flex items-start gap-2">
                           <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
-                          {esSaldoAFavorAplicado(pago) ? (
+                          {esSaldoAFavorAplicado(pago) && pago.forma_pago === 'adelanto_sueldo' ? (
+                            <span>
+                              {/* #1721: un adelanto no queda a favor: vuelve a la cuenta del empleado. */}
+                              ¿Quitar este adelanto de sueldo de <strong>{formatCurrency(pago.monto)}</strong> de la boleta #{pago.pedido_id}?{' '}
+                              Vuelve a la cuenta del empleado (deja de debérselo) y la boleta lo vuelve a deber.
+                            </span>
+                          ) : esSaldoAFavorAplicado(pago) ? (
                             <span>
                               ¿Quitar este pago de <strong>{formatCurrency(pago.monto)}</strong> de la boleta #{pago.pedido_id}?{' '}
                               Vuelve a saldo a favor del cliente y el saldo no cambia. Ojo: el próximo pedido o pago a

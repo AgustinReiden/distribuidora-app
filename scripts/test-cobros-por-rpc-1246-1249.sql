@@ -6,8 +6,9 @@
 --   P1  · #1246: el preventista cobra un pedido que no vendio -> 42501; un
 --         cobro sin pedido -> 22023
 --   P2  · #1246: monto 0, monto negativo y un sobrepago -> 22023, sin filas
---   P3  · #1249: 'Efectivo', 'cuenta_corriente' y 'adelanto_sueldo' en el cobro
---         de una boleta -> 22023
+--   P3  · #1249: 'Efectivo' y 'cuenta_corriente' en el cobro de una boleta ->
+--         22023. 'adelanto_sueldo' (#1721: el admin lo carga contra una boleta) a
+--         un cliente que no es la ficha de un empleado -> P0001
 --   P4  · #1246: fecha futura (admin) -> 22023; ayer (transportista) -> 42501
 --   P5  · #1246: el transportista cobra un pedido que no tiene asignado -> 42501
 --   P7  · #1246: cobrar un pedido cancelado -> 22023
@@ -320,10 +321,13 @@ BEGIN
   PERFORM pg_temp.t_abrir_caja(s);
   c := pg_temp.t_cliente(s, 'ZZ ensayo 1246 P3');
   v_ped := pg_temp.t_pedido(c, a, pg_temp.t_prod(s), 1);
-  FOREACH v_forma IN ARRAY ARRAY['Efectivo', 'cuenta_corriente', 'adelanto_sueldo', 'nota_credito', 'vale_blanco', ''] LOOP
+  FOREACH v_forma IN ARRAY ARRAY['Efectivo', 'cuenta_corriente', 'nota_credito', 'vale_blanco', ''] LOOP
     j := pg_temp.t_rpc(a, pg_temp.t_sql_cobro(v_ped, pg_temp.t_metodo(10, v_forma), pg_temp.t_hoy()));
     f := pg_temp.t_rech_j(f, format('forma "%s"', v_forma), j, '22023', '%orma de pago%');
   END LOOP;
+  -- #1721: el adelanto va contra una boleta, pero sólo de la ficha de un empleado.
+  j := pg_temp.t_rpc(a, pg_temp.t_sql_cobro(v_ped, pg_temp.t_metodo(10, 'adelanto_sueldo'), pg_temp.t_hoy()));
+  f := pg_temp.t_rech_j(f, 'forma "adelanto_sueldo"', j, 'P0001', '%ficha de cliente de un empleado%');
   f := pg_temp.t_si(f, NOT EXISTS (SELECT 1 FROM public.pagos WHERE pedido_id = v_ped), 'una forma invalida dejo filas');
   RETURN jsonb_build_object('fallas', to_jsonb(f), 'reporte', j::text);
 END

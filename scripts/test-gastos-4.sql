@@ -272,11 +272,73 @@ BEGIN
   $f$;
 
   -- registrar_pago_cliente_fifo como ModalRegistrarPago desde la ficha.
+  -- #1721 (mig NNN_ola3_adelanto_e_imputacion): el FIFO de la ficha ya no toma el adelanto, y un adelanto no
+  -- queda suelto. Este ensayo prueba cómo la cuenta del empleado sigue a los adelantos que ya están en prod
+  -- (cargados por el FIFO, con lo que sobraba a favor y sus pedazos), así que con 'adelanto_sueldo' el
+  -- helper los arma como los armaba el FIFO (fifo_adelanto_legado): el rol, el cliente de la sucursal, el
+  -- crédito que ya tenía, las boletas por fecha y lo que sobra suelto, con el freno de la NNN apagado. El
+  -- RAISE del final lo deshace todo.
+  CREATE FUNCTION pg_temp.fifo_adelanto_legado(p_cli bigint, p_monto numeric)
+  RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER AS $f$
+  DECLARE
+    v_suc  bigint := public.current_sucursal_id();
+    v_user uuid := auth.uid();
+    v_rest numeric := p_monto;
+    v_apl  numeric;
+    v_id   bigint;
+    v_ids  jsonb := '[]'::jsonb;
+    v_apls jsonb := '[]'::jsonb;
+    v_cred numeric;
+    r      record;
+  BEGIN
+    IF NOT EXISTS (SELECT 1 FROM public.perfiles WHERE id = v_user AND rol IN ('admin', 'encargado')) THEN
+      RAISE EXCEPTION 'No autorizado: solo admin o encargado pueden registrar pagos desde ficha de cliente' USING ERRCODE = '42501';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM public.clientes WHERE id = p_cli AND sucursal_id = v_suc) THEN
+      RAISE EXCEPTION 'Cliente no encontrado' USING ERRCODE = 'P0002';
+    END IF;
+    v_cred := public.aplicar_credito_cliente(p_cli, v_suc);
+    FOR r IN SELECT id, total - COALESCE(monto_pagado, 0) AS falta
+               FROM public.pedidos
+              WHERE cliente_id = p_cli AND sucursal_id = v_suc AND COALESCE(estado, '') NOT IN ('cancelado', 'anulado')
+                AND COALESCE(estado_pago, 'pendiente') <> 'pagado' AND total > COALESCE(monto_pagado, 0)
+              ORDER BY fecha, id
+                FOR UPDATE
+    LOOP
+      EXIT WHEN v_rest <= 0;
+      v_apl := LEAST(v_rest, r.falta);
+      INSERT INTO public.pagos (cliente_id, pedido_id, monto, forma_pago, fecha, usuario_id, sucursal_id, a_cuenta, cobrado_por)
+      VALUES (p_cli, r.id, v_apl, 'adelanto_sueldo', public._tablero_hoy(), v_user, v_suc, true, v_user)
+      RETURNING id INTO v_id;
+      v_ids := v_ids || to_jsonb(v_id);
+      v_apls := v_apls || jsonb_build_object('pago_id', v_id, 'pedido_id', r.id, 'monto', v_apl);
+      v_rest := v_rest - v_apl;
+    END LOOP;
+    IF v_rest > 0 THEN
+      IF EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_pagos_adelanto_con_boleta') THEN
+        ALTER TABLE public.pagos DISABLE TRIGGER trg_pagos_adelanto_con_boleta;
+      END IF;
+      IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'pagos_adelanto_con_boleta') THEN
+        ALTER TABLE public.pagos DROP CONSTRAINT pagos_adelanto_con_boleta;
+      END IF;
+      INSERT INTO public.pagos (cliente_id, pedido_id, monto, forma_pago, fecha, notas, usuario_id, sucursal_id, a_cuenta, cobrado_por)
+      VALUES (p_cli, NULL, v_rest, 'adelanto_sueldo', public._tablero_hoy(), '[saldo a favor]', v_user, v_suc, true, v_user)
+      RETURNING id INTO v_id;
+      v_ids := v_ids || to_jsonb(v_id);
+      v_apls := v_apls || jsonb_build_object('pago_id', v_id, 'pedido_id', NULL, 'monto', v_rest, 'saldo_a_favor', true);
+    END IF;
+    RETURN jsonb_build_object('success', true, 'monto_total', p_monto, 'sobrante', v_rest, 'credito_aplicado', v_cred,
+                              'pago_ids', v_ids, 'aplicaciones', v_apls);
+  END
+  $f$;
+
   CREATE FUNCTION pg_temp.fifo(p_cli bigint, p_monto numeric, p_forma text)
   RETURNS text LANGUAGE sql AS $f$
-    SELECT format('SELECT public.registrar_pago_cliente_fifo(p_cliente_id => %s, p_monto => %s, p_forma_pago => %L, '
-                  || 'p_fecha => %L::date, p_referencia => NULL, p_notas => NULL, p_client_request_id => %L::uuid)',
-                  p_cli, p_monto, p_forma, public._tablero_hoy(), gen_random_uuid());
+    SELECT CASE WHEN p_forma = 'adelanto_sueldo'
+                THEN format('SELECT pg_temp.fifo_adelanto_legado(%s, %s)', p_cli, p_monto)
+                ELSE format('SELECT public.registrar_pago_cliente_fifo(p_cliente_id => %s, p_monto => %s, p_forma_pago => %L, '
+                            || 'p_fecha => %L::date, p_referencia => NULL, p_notas => NULL, p_client_request_id => %L::uuid)',
+                            p_cli, p_monto, p_forma, public._tablero_hoy(), gen_random_uuid()) END;
   $f$;
 
   CREATE FUNCTION pg_temp.lista(p_user uuid, p_suc bigint)
