@@ -25,6 +25,12 @@ export interface ReporteKpis {
   margen_neto: number
   base_comision: number
   comision_pct_default: number
+  /**
+   * D11 en la Red (decisión del dueño del 28/11): la simulación con el % de la sucursal de cada
+   * venta, sobre las dos bases. `por_sucursal` = las sucursales del reporte tienen % distintos.
+   * Opcional: un server de antes no lo trae.
+   */
+  comision_simulacion?: { por_sucursal: boolean; base: number; venta: number }
   /** Total operativo (la contribución resta este número). */
   mermas: number
   /** Split del total (mig 110): perdida+ajuste+muestra = mermas.
@@ -298,6 +304,9 @@ export interface ReporteVendedor {
   margen_comercial: number
   bonif: number
   base_nc: number
+  /** D11 en la Red: la simulación con el % de la sucursal de cada venta (sobre base_nc y venta). */
+  comision_simulada_base?: number
+  comision_simulada_venta?: number
   /** Venta de líneas sin costo, fuera de `margen_comercial` (1562-b6). */
   venta_sin_costo?: number
 }
