@@ -22,16 +22,19 @@
 --      cerrada: decisión del dueño 28/11) y pasárselo a otro (corregir_cobro_rendicion, T4: no a
 --      quien tiene la caja cerrada hasta su fecha).
 --      Anular una salvedad repone el cobro recortado en la caja de quien lo cobró (decisión del
---      dueño 28/11): si el día de esa caja está cerrado, va a su rendición de hoy; la caja que mira
+--      dueño 28/11): si el día de esa caja está cerrado, eligiendo «cobrador» va a su próximo día abierto; la caja que mira
 --      es la de ese cobrador (el dueño del pago vivo; el guardado en el recorte si el recorte lo
 --      borró), no la de la sucursal, y su disconformidad cuenta como cerrada (D8). Y si el día que
 --      se entregó la boleta la rendición de quien la cobró o del chofer que la entregó está cerrada
 --      (confirmada, resuelta o en disconformidad; #1327, antes se rechazaba siempre que la caja de
 --      la sucursal estaba cerrada ese día), el admin la puede anular igual eligiendo a dónde
 --      va la diferencia que recortó la salvedad (anular_salvedad recibe p_destino_cobro):
---      'cobrador' (vuelve como un cobro nuevo de hoy, en la rendición de hoy de quien cobró, que la
---      tiene que entregar) o 'cliente' (no se repone: la boleta vuelve a su total y el cliente la
---      debe). Sin elegir, se rechaza con el motivo. La rendición cerrada (su foto) no cambia.
+--      'cobrador' (vuelve como un cobro nuevo en el próximo día abierto de quien cobró: hoy, o el
+--      siguiente si hoy también está cerrado) o 'cliente' (no se repone: la boleta vuelve a su
+--      total y el cliente la debe). También pide elegir un recorte cuyo cobro es de un día cerrado
+--      (o en disconformidad) de quien lo cobró, y la elección vale para cada recorte con la caja
+--      cerrada: el de una caja abierta se repone como siempre. Sin elegir, se rechaza con el motivo.
+--      La rendición cerrada (su foto) no cambia.
 --      Lo que sigue mirando la caja de la sucursal entera (más estricto, no se tocó): imputar un
 --      crédito (el crédito aplicado no cambia de caja: el pedazo hereda la de su padre, T4), el
 --      cambio de comprobante, la cancelación de un vale blanco y el pedido entregado en un día
@@ -470,8 +473,9 @@ END;', 1);
   -- La caja que decide es la de quien cobró ese día (D6), no la de toda la sucursal: el día que se
   -- entregó la boleta, la del chofer que la entregó y la del dueño de cada cobro recortado (el del
   -- pago vivo: corregir_cobro_rendicion lo pudo cambiar; si el recorte lo borró, el guardado). Una
-  -- disconformidad cuenta como cerrada (D8). Un cobro recortado de otro día con su caja cerrada no
-  -- pide elegir: vuelve hoy a la caja de quien lo cobró (decisión del dueño del 13/11, abajo).
+  -- disconformidad cuenta como cerrada (D8). Un cobro recortado de otro día con su caja cerrada
+  -- también pide elegir, abajo, recorte por recorte (la revisión de la T5; antes volvía hoy sin
+  -- preguntar, decisión del 13/11: con «cobrador» sigue pasando eso).
   v_caja_cerrada := NULL;
   SELECT pd.transportista_id, (pd.fecha_entrega AT TIME ZONE ''America/Argentina/Buenos_Aires'')::date
     INTO v_tr_boleta, v_dia_caja
@@ -498,7 +502,7 @@ END;', 1);
   END IF;
   IF v_caja_cerrada IS NOT NULL AND p_destino_cobro IS NULL THEN
     RETURN jsonb_build_object(''success'', false, ''error'', v_caja_cerrada
-             || '' Como admin la podés anular igual: elegí si la diferencia que recortó vuelve a la caja de quien cobró (hoy) o queda como deuda del cliente.'',
+             || '' Como admin la podés anular igual: elegí si la diferencia que recortó vuelve a la caja de quien cobró (en su próximo día abierto) o queda como deuda del cliente.'',
            ''codigo'', ''caja_cerrada'', ''puede_elegir'', true);
   END IF;', 1);
   v_def := pg_temp.t5_parche(v_def,
@@ -509,21 +513,34 @@ END;', 1);
     '      ELSE
         v_accion := ''nada'';
       END IF;
-      -- T5: el admin eligió que la diferencia quede como deuda del cliente: no se repone.
-      IF v_caja_cerrada IS NOT NULL AND p_destino_cobro = ''cliente'' THEN
-        v_accion := ''nada'';
+      -- T5 (la revisión): la elección es de cada recorte cuya caja está cerrada (confirmada, resuelta
+      -- o en disconformidad, el día del cobro o hoy). Sin elegir, se pide; con «cliente», ese recorte
+      -- queda como deuda; con «cobrador», vuelve en el próximo día abierto de quien cobró (arriba).
+      -- Un recorte cuya caja está abierta se repone como siempre, elija lo que elija.
+      IF v_rec_cerrado AND p_destino_cobro IS NULL THEN
+        RETURN jsonb_build_object(''success'', false, ''codigo'', ''caja_cerrada'', ''puede_elegir'', true, ''error'',
+          format(''El cobro del %s que recortó esta salvedad es de una rendición cerrada (confirmada, resuelta o en disconformidad). Como admin la podés anular igual: elegí si esa diferencia vuelve a la caja de quien cobró (en su próximo día abierto) o queda como deuda del cliente.'',
+                 to_char((r_rec.e->>''fecha'')::date, ''DD/MM/YYYY'')));
+      END IF;
+      IF v_rec_cerrado THEN
+        v_eligio := true;
+        IF p_destino_cobro = ''cliente'' THEN
+          v_accion := ''nada'';
+        END IF;
       END IF;
 ', 1);
   v_def := pg_temp.t5_parche(v_def,
     '                            ''cobro_sin_reponer'', v_sin_reponer);',
     '                            ''cobro_sin_reponer'', v_sin_reponer,
-                            ''destino_cobro'', CASE WHEN v_caja_cerrada IS NOT NULL THEN p_destino_cobro END);', 1);
+                            ''destino_cobro'', CASE WHEN v_caja_cerrada IS NOT NULL OR v_eligio THEN p_destino_cobro END);', 1);
   v_def := pg_temp.t5_parche(v_def,
     '  v_limite_caja   DATE;',
     '  v_limite_caja   DATE;
   v_tr_boleta     UUID;  -- T5: el chofer de la boleta, para un recorte de antes de la T4 sin cobrador
   v_cobrador      UUID;  -- T5: el dueño de la caja de cada cobro recortado
-  v_dia_caja      DATE;  -- T5: el día que se entregó la boleta', 1);
+  v_dia_caja      DATE;  -- T5: el día que se entregó la boleta
+  v_rec_cerrado   BOOLEAN;  -- T5: la caja de este recorte está cerrada
+  v_eligio        BOOLEAN := false;  -- T5: algún recorte pasó por la elección', 1);
   v_def := pg_temp.t5_parche(v_def,
     '    v_limite_caja := public.ultima_fecha_caja_cerrada(v_sucursal);
 
@@ -543,7 +560,8 @@ END;', 1);
         FROM pagos pg
        WHERE pg.id = r_rec.pago_id AND pg.pedido_id = v_salvedad.pedido_id AND pg.sucursal_id = v_sucursal;
       v_cobrador := COALESCE(v_cobrador, (r_rec.e->>''cobrado_por'')::uuid, v_tr_boleta, (r_rec.e->>''usuario_id'')::uuid);
-      v_limite_caja := public.ultima_fecha_caja_cerrada(v_sucursal, v_cobrador);', 1);
+      v_limite_caja := public.ultima_fecha_caja_cerrada(v_sucursal, v_cobrador);
+      v_rec_cerrado := false;', 1);
   v_def := pg_temp.t5_parche(v_def,
     '         AND (v_limite_caja IS NULL OR v_fecha_rec > v_limite_caja) THEN
         v_accion := ''sumar'';',
@@ -554,9 +572,17 @@ END;', 1);
     '        IF v_limite_caja IS NOT NULL AND v_fecha_rec <= v_limite_caja THEN
           v_fecha_rec := public._tablero_hoy();
         END IF;',
-    '        IF (v_limite_caja IS NOT NULL AND v_fecha_rec <= v_limite_caja)
+    '        -- T5: con la caja de su día cerrada (D8: también en disconformidad), el cobro vuelve en el
+        -- próximo día abierto de quien cobró desde hoy: hoy, o el siguiente si hoy también está
+        -- cerrado (la regla de siempre, #1328: al día siguiente del último cerrado).
+        IF (v_limite_caja IS NOT NULL AND v_fecha_rec <= v_limite_caja)
            OR public.control_rendicion_cerrado(v_cobrador, v_sucursal, v_fecha_rec) THEN
+          v_rec_cerrado := true;
           v_fecha_rec := public._tablero_hoy();
+          WHILE (v_limite_caja IS NOT NULL AND v_fecha_rec <= v_limite_caja)
+                OR public.control_rendicion_cerrado(v_cobrador, v_sucursal, v_fecha_rec) LOOP
+            v_fecha_rec := v_fecha_rec + 1;
+          END LOOP;
         END IF;', 1);
   v_def := pg_temp.t5_parche(v_def,
     '      IF v_accion <> ''nada'' AND v_limite_caja IS NOT NULL AND v_fecha_rec <= v_limite_caja THEN
@@ -564,13 +590,8 @@ END;', 1);
           format(''Anular esta salvedad repone el cobro que recortó, y la caja está cerrada hasta el %s, hoy incluido: para anularla hay que reabrir las rendiciones hasta esa fecha.'',
                  to_char(v_limite_caja, ''DD/MM/YYYY'')));
       END IF;',
-    '      IF v_accion <> ''nada''
-         AND ((v_limite_caja IS NOT NULL AND v_fecha_rec <= v_limite_caja)
-              OR public.control_rendicion_cerrado(v_cobrador, v_sucursal, v_fecha_rec)) THEN
-        RETURN jsonb_build_object(''success'', false, ''codigo'', ''caja_cerrada'', ''error'',
-          format(''Anular esta salvedad repone el cobro que recortó, y la caja de quien cobró está cerrada el %s, hoy incluido: elegí que la diferencia quede como deuda del cliente, o reabrí esa rendición.'',
-                 to_char(v_fecha_rec, ''DD/MM/YYYY'')));
-      END IF;', 1);
+    '      -- T5: la fecha del cobro que vuelve ya es un día abierto de quien cobró (arriba): el freno
+      -- de #1327 («reabrí las rendiciones») no hace falta.', 1);
   v_def := pg_temp.t5_parche(v_def,
     '      v_plan := v_plan || jsonb_build_array(r_rec.e || jsonb_build_object(''accion'', v_accion,
                                                                           ''fecha_reposicion'', v_fecha_rec)',

@@ -201,15 +201,15 @@ export default function ModalAnularSalvedad({
           {pideDestino && (
             <fieldset className="p-3 border border-amber-300 dark:border-amber-700 rounded-lg space-y-2 text-sm">
               <legend className="px-1 font-medium text-gray-800 dark:text-white">
-                La caja de ese día está cerrada: ¿a dónde va la diferencia?
+                Una caja de esta boleta está cerrada: ¿a dónde va la diferencia?
               </legend>
               <label className="flex items-start gap-2">
                 <input type="radio" name="destino-cobro" checked={destino === 'cobrador'} onChange={() => setDestino('cobrador')} />
-                <span>A la caja de quien cobró: vuelve como un cobro de hoy en su rendición de hoy, y la tiene que entregar.</span>
+                <span>A la caja de quien cobró: vuelve como un cobro nuevo en su próximo día abierto (hoy, o mañana si hoy ya está cerrada), y la tiene que entregar.</span>
               </label>
               <label className="flex items-start gap-2">
                 <input type="radio" name="destino-cobro" checked={destino === 'cliente'} onChange={() => setDestino('cliente')} />
-                <span>Al cliente: no se repone el cobro y la boleta queda debiendo la diferencia.</span>
+                <span>Al cliente: no se repone el cobro y la boleta queda debiendo la diferencia. Lo que se recortó de una caja abierta se repone igual.</span>
               </label>
             </fieldset>
           )}

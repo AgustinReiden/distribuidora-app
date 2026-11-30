@@ -26,9 +26,10 @@
 --        anota recorte; la anulación no repone nada.
 --   L7 · El cobro recortado ya está en la foto de una rendición confirmada (decisión del dueño del 13/11). Es el
 --        caso de un cobro anticipado: el chofer cobra 100 hace 3 días, la boleta se entrega hoy con una salvedad
---        de 20, y se confirma la rendición de aquel día con el cobro en 80. La anulación entra, y los 20 vuelven
---        como un cobro nuevo del mismo chofer con la fecha de hoy, porque la caja quedó cerrada hasta aquel
---        día. La foto y el cobro de la foto no cambian, la boleta queda pagada y el saldo del cliente en 0.
+--        de 20, y se confirma la rendición de aquel día con el cobro en 80. Desde la T5 (la revisión) la
+--        anulación sin elegir pide elegir (el recorte es de una caja cerrada); con «cobrador» entra, y los 20
+--        vuelven como un cobro nuevo del mismo chofer con la fecha de hoy, porque la caja quedó cerrada hasta
+--        aquel día. La foto y el cobro de la foto no cambian, la boleta queda pagada y el saldo del cliente en 0.
 --        Corre en una sucursal nueva, sin rendiciones, para que los días estén libres.
 --   L6 · Los cuerpos, el definer y los EXECUTE de las seis funciones son los de la migración.
 --
@@ -568,7 +569,18 @@ BEGIN
     RAISE EXCEPTION 'fixture · la foto de la rendición no tiene el cobro recortado: %', v_foto;
   END IF;
 
-  v_res := pg_temp.t6_anular(v_s, v_adm, v_suc);
+  PERFORM pg_temp.t6_claims(v_adm, v_suc);
+  v_res := public.anular_salvedad(v_s, 'ensayo 1559');
+  PERFORM pg_temp.t6_reset();
+  f := pg_temp.t6_si(f, v_res->>'codigo' = 'caja_cerrada' AND COALESCE((v_res->>'puede_elegir')::boolean, false)
+                        AND (SELECT monto FROM public.pagos WHERE id = v_pg) = 80,
+                     format('sin elegir no pidió elegir: %s', v_res));
+  PERFORM pg_temp.t6_claims(v_adm, v_suc);
+  v_res := public.anular_salvedad(v_s, 'ensayo 1559', 'cobrador');
+  PERFORM pg_temp.t6_reset();
+  IF NOT COALESCE((v_res->>'success')::boolean, false) THEN
+    RAISE EXCEPTION 'la anulación con «cobrador» no entró: %', v_res;
+  END IF;
   f := pg_temp.t6_si(f, pg_temp.t6_est(v_ped) = '100.00/100.00 pagado', format('tras anular la boleta quedó %s', pg_temp.t6_est(v_ped)));
   f := pg_temp.t6_si(f, (SELECT monto FROM public.pagos WHERE id = v_pg) = 80,
                      format('el cobro de la foto pasó a %s', (SELECT monto FROM public.pagos WHERE id = v_pg)));
