@@ -1,4 +1,4 @@
--- Ensayo de la migración NNN_ola3_efectivo_contado (parte «efectivo» de #1730, ola 3 de #1690):
+-- Ensayo de la migración 565_ola3_efectivo_contado (parte «efectivo» de #1730, ola 3 de #1690):
 -- el efectivo se cuenta al cerrar, la diferencia sale sola y se reparte exactamente al resolver.
 --
 -- Un único DO que arma sus propios datos (gente y boletas nuevas en la sucursal 1) y termina SIEMPRE
