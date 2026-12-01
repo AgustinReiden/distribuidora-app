@@ -37,6 +37,54 @@
 --   9  pago                     19 invariantes LIQ-A, B y C
 --   10 orden y en curso
 
+-- Ola 3 (#1730): el cierre de la rendición lleva el efectivo contado (sin él: «Actualizá la app»). Este
+-- ensayo es de antes del número: cierra por pg_temp.ec_cierre, que le pone lo que va a quedar a entregar
+-- (o otro número si pide disconformidad) y deja sus disconformidades «de antes» (sin el contado), que se
+-- resuelven como siempre. Lo nuevo lo prueba scripts/test-ola3-efectivo-contado.sql.
+CREATE TEMP TABLE IF NOT EXISTS ec_contado_por_clave (clave text PRIMARY KEY, contado numeric);
+CREATE OR REPLACE FUNCTION pg_temp.ec_contado(p_suc bigint, p_t uuid, p_f date, p_estado text, p_cierre jsonb)
+RETURNS numeric LANGUAGE plpgsql SECURITY DEFINER AS $ecf$
+DECLARE v numeric;
+BEGIN
+  SELECT c.contado INTO v FROM pg_temp.ec_contado_por_clave c WHERE c.clave = p_cierre->>'clave';
+  IF FOUND THEN RETURN v; END IF;
+  v := public._rendicion_efectivo_a_entregar(p_suc, p_t, p_f)
+       - COALESCE((SELECT sum((e->>'monto_total')::numeric - COALESCE(g.monto_total, 0))
+                     FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p_cierre->'guardar') = 'array'
+                                                    THEN p_cierre->'guardar' ELSE '[]'::jsonb END) e
+                     LEFT JOIN public.gastos g ON g.id = (e->>'id')::bigint), 0)
+       + COALESCE((SELECT sum(g.monto_total) FROM public.gastos g
+                    WHERE g.id IN (SELECT (x #>> '{}')::bigint
+                                     FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p_cierre->'quitar') = 'array'
+                                                                    THEN p_cierre->'quitar' ELSE '[]'::jsonb END) x)), 0);
+  v := CASE WHEN p_estado = 'confirmada' THEN v ELSE GREATEST(v, 0) + 1 END;
+  IF p_cierre->>'clave' IS NOT NULL THEN
+    INSERT INTO pg_temp.ec_contado_por_clave VALUES (p_cierre->>'clave', v) ON CONFLICT DO NOTHING;
+  END IF;
+  RETURN v;
+END $ecf$;
+CREATE OR REPLACE FUNCTION pg_temp.ec_de_antes(p_suc bigint, p_t uuid, p_f date) RETURNS void
+LANGUAGE sql SECURITY DEFINER AS $ecf$
+  UPDATE public.rendiciones_control SET efectivo_contado = NULL
+   WHERE sucursal_id = p_suc AND transportista_id = p_t AND fecha = p_f AND estado = 'disconformidad';
+$ecf$;
+CREATE OR REPLACE FUNCTION pg_temp.ec_cierre(p_fecha date, p_transportista_id uuid, p_estado text,
+                                             p_gastos_rendicion jsonb, p_observaciones text DEFAULT NULL)
+RETURNS bigint LANGUAGE plpgsql AS $ecf$
+DECLARE
+  v_suc bigint := public.current_sucursal_id();
+  v_id  bigint;
+BEGIN
+  v_id := public.confirmar_rendicion(p_fecha, p_transportista_id, p_estado,
+            CASE WHEN jsonb_typeof(p_gastos_rendicion) = 'object' AND NOT p_gastos_rendicion ? 'efectivo_contado'
+                 THEN p_gastos_rendicion || jsonb_build_object('efectivo_contado',
+                        pg_temp.ec_contado(v_suc, p_transportista_id, p_fecha, p_estado, p_gastos_rendicion))
+                 ELSE p_gastos_rendicion END,
+            p_observaciones);
+  PERFORM pg_temp.ec_de_antes(v_suc, p_transportista_id, p_fecha);
+  RETURN v_id;
+END $ecf$;
+
 DO $ensayo$
 DECLARE
   v_fallas text[] := '{}';
@@ -342,7 +390,7 @@ BEGIN
 
   CREATE FUNCTION pg_temp.cr(p_fecha date, p_t uuid, p_gastos jsonb, p_estado text DEFAULT 'confirmada')
   RETURNS text LANGUAGE sql AS $f$
-    SELECT format('SELECT public.confirmar_rendicion(p_fecha => %L::date, p_transportista_id => %L::uuid, '
+    SELECT format('SELECT pg_temp.ec_cierre(p_fecha => %L::date, p_transportista_id => %L::uuid, '
                   || 'p_estado => %L, p_observaciones => NULL, p_gastos_rendicion => %L::jsonb)', p_fecha, p_t, p_estado, p_gastos);
   $f$;
 

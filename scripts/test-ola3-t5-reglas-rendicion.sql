@@ -123,6 +123,54 @@
 --        se resuelve sin imputar, con la nota.
 --   AUD· FALT-*, REND-* y PAGO-* de auditoria_integridad() como estaban antes del ensayo.
 
+-- Ola 3 (#1730): el cierre de la rendición lleva el efectivo contado (sin él: «Actualizá la app»). Este
+-- ensayo es de antes del número: cierra por pg_temp.ec_cierre, que le pone lo que va a quedar a entregar
+-- (o otro número si pide disconformidad) y deja sus disconformidades «de antes» (sin el contado), que se
+-- resuelven como siempre. Lo nuevo lo prueba scripts/test-ola3-efectivo-contado.sql.
+CREATE TEMP TABLE IF NOT EXISTS ec_contado_por_clave (clave text PRIMARY KEY, contado numeric);
+CREATE OR REPLACE FUNCTION pg_temp.ec_contado(p_suc bigint, p_t uuid, p_f date, p_estado text, p_cierre jsonb)
+RETURNS numeric LANGUAGE plpgsql SECURITY DEFINER AS $ecf$
+DECLARE v numeric;
+BEGIN
+  SELECT c.contado INTO v FROM pg_temp.ec_contado_por_clave c WHERE c.clave = p_cierre->>'clave';
+  IF FOUND THEN RETURN v; END IF;
+  v := public._rendicion_efectivo_a_entregar(p_suc, p_t, p_f)
+       - COALESCE((SELECT sum((e->>'monto_total')::numeric - COALESCE(g.monto_total, 0))
+                     FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p_cierre->'guardar') = 'array'
+                                                    THEN p_cierre->'guardar' ELSE '[]'::jsonb END) e
+                     LEFT JOIN public.gastos g ON g.id = (e->>'id')::bigint), 0)
+       + COALESCE((SELECT sum(g.monto_total) FROM public.gastos g
+                    WHERE g.id IN (SELECT (x #>> '{}')::bigint
+                                     FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p_cierre->'quitar') = 'array'
+                                                                    THEN p_cierre->'quitar' ELSE '[]'::jsonb END) x)), 0);
+  v := CASE WHEN p_estado = 'confirmada' THEN v ELSE GREATEST(v, 0) + 1 END;
+  IF p_cierre->>'clave' IS NOT NULL THEN
+    INSERT INTO pg_temp.ec_contado_por_clave VALUES (p_cierre->>'clave', v) ON CONFLICT DO NOTHING;
+  END IF;
+  RETURN v;
+END $ecf$;
+CREATE OR REPLACE FUNCTION pg_temp.ec_de_antes(p_suc bigint, p_t uuid, p_f date) RETURNS void
+LANGUAGE sql SECURITY DEFINER AS $ecf$
+  UPDATE public.rendiciones_control SET efectivo_contado = NULL
+   WHERE sucursal_id = p_suc AND transportista_id = p_t AND fecha = p_f AND estado = 'disconformidad';
+$ecf$;
+CREATE OR REPLACE FUNCTION pg_temp.ec_cierre(p_fecha date, p_transportista_id uuid, p_estado text,
+                                             p_gastos_rendicion jsonb, p_observaciones text DEFAULT NULL)
+RETURNS bigint LANGUAGE plpgsql AS $ecf$
+DECLARE
+  v_suc bigint := public.current_sucursal_id();
+  v_id  bigint;
+BEGIN
+  v_id := public.confirmar_rendicion(p_fecha, p_transportista_id, p_estado,
+            CASE WHEN jsonb_typeof(p_gastos_rendicion) = 'object' AND NOT p_gastos_rendicion ? 'efectivo_contado'
+                 THEN p_gastos_rendicion || jsonb_build_object('efectivo_contado',
+                        pg_temp.ec_contado(v_suc, p_transportista_id, p_fecha, p_estado, p_gastos_rendicion))
+                 ELSE p_gastos_rendicion END,
+            p_observaciones);
+  PERFORM pg_temp.ec_de_antes(v_suc, p_transportista_id, p_fecha);
+  RETURN v_id;
+END $ecf$;
+
 DO $ensayo$
 DECLARE
   v_hoy    date := public._tablero_hoy();
@@ -344,7 +392,7 @@ BEGIN
   $f$;
   CREATE OR REPLACE FUNCTION pg_temp.confirmar(p_t uuid, p_estado text, p_cierre jsonb) RETURNS text
   LANGUAGE sql AS $f$
-    SELECT format('SELECT public.confirmar_rendicion(public._tablero_hoy(), %L::uuid, %L, %L::jsonb, ''T5'')::text',
+    SELECT format('SELECT pg_temp.ec_cierre(public._tablero_hoy(), %L::uuid, %L, %L::jsonb, ''T5'')::text',
                   p_t, p_estado, p_cierre);
   $f$;
   CREATE OR REPLACE FUNCTION pg_temp.resolver(p_t uuid, p_res jsonb) RETURNS text
@@ -406,7 +454,7 @@ BEGIN
        OR (SELECT sum(monto) FROM pagos WHERE pedido_id = v_pb) <> 4000 THEN
       v_fallas := v_fallas || format('SC · el armado (%s / %s / %s)', left(v_txt, 120), left(v_h1, 120), left(v_h2, 120));
     END IF;
-    v_txt := pg_temp.r(v_ad, format('SELECT public.confirmar_rendicion(public._tablero_hoy() - 1, %L::uuid, ''confirmada'', ''{}''::jsonb, ''T5'')::text', v_j2));
+    v_txt := pg_temp.r(v_ad, format('SELECT pg_temp.ec_cierre(public._tablero_hoy() - 1, %L::uuid, ''confirmada'', ''{}''::jsonb, ''T5'')::text', v_j2));
     IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('SC · no se confirmó la de J2 de ayer: ' || v_txt); END IF;
   EXCEPTION WHEN OTHERS THEN
     v_fallas := v_fallas || ('SC · error en el armado: ' || SQLERRM);
@@ -712,7 +760,7 @@ BEGIN
     VALUES (v_tag || ' d', v_tag || ' d', 'Calle T5 4', 1) RETURNING id INTO v_id;
     INSERT INTO pagos (cliente_id, pedido_id, monto, forma_pago, fecha, usuario_id, sucursal_id, cobrado_por)
     VALUES (v_id, NULL, 70, 'efectivo', v_hoy - 2, v_q, 1, v_q);
-    v_txt := pg_temp.r(v_ad, format('SELECT public.confirmar_rendicion(public._tablero_hoy() - 1, %L::uuid, ''confirmada'', ''{}''::jsonb, ''T5'')::text', v_q));
+    v_txt := pg_temp.r(v_ad, format('SELECT pg_temp.ec_cierre(public._tablero_hoy() - 1, %L::uuid, ''confirmada'', ''{}''::jsonb, ''T5'')::text', v_q));
     IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('CQ · no se confirmó la de Q de ayer: ' || v_txt); END IF;
     INSERT INTO pagos (cliente_id, pedido_id, monto, forma_pago, fecha, usuario_id, sucursal_id, cobrado_por)
     VALUES (v_cli, NULL, 300, 'efectivo', v_hoy - 3, v_e2, 1, v_e2) RETURNING id INTO v_pago;
@@ -865,7 +913,7 @@ BEGIN
     IF v_salv IS NULL OR (SELECT sum(monto) FROM pagos WHERE pedido_id = v_id) <> 8000 THEN
       v_fallas := v_fallas || ('SV · la salvedad no recortó el cobro de J a 8000: ' || v_txt);
     END IF;
-    v_txt := pg_temp.r(v_ad, format('SELECT public.confirmar_rendicion(public._tablero_hoy() - 1, %L::uuid, ''confirmada'', ''{}''::jsonb, ''T5'')::text', v_jj));
+    v_txt := pg_temp.r(v_ad, format('SELECT pg_temp.ec_cierre(public._tablero_hoy() - 1, %L::uuid, ''confirmada'', ''{}''::jsonb, ''T5'')::text', v_jj));
     IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('SV · no se confirmó la de J de ayer: ' || v_txt); END IF;
     v_num := pg_temp.caja(v_ad, v_hoy);
     v_txt := pg_temp.r(v_ad, format('SELECT public.anular_salvedad(%s, ''ensayo T5'')::text', v_salv));
@@ -945,7 +993,7 @@ BEGIN
   -- ------------------------------------------------------------------- SD ---
   BEGIN
     v_p := v_p || pg_temp.boleta_salvedad(v_ad, v_cli, v_k3, v_tag || ' SD', true);   -- p[19..21]
-    v_txt := pg_temp.r(v_e, format('SELECT public.confirmar_rendicion(public._tablero_hoy() - 1, %L::uuid, ''disconformidad'', ''{}''::jsonb, ''faltan 2000'')::text', v_k3));
+    v_txt := pg_temp.r(v_e, format('SELECT pg_temp.ec_cierre(public._tablero_hoy() - 1, %L::uuid, ''disconformidad'', ''{}''::jsonb, ''faltan 2000'')::text', v_k3));
     IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('SD · disconformidad de K3: ' || v_txt); END IF;
     v_txt := pg_temp.r(v_ad, format('SELECT public.anular_salvedad(%s, ''ensayo T5'')::text', v_p[20]));
     v_j := NULLIF(substr(v_txt, 6), '')::jsonb;
@@ -974,7 +1022,7 @@ BEGIN
     IF v_txt NOT LIKE 'PASA%' OR (SELECT cobrado_por FROM pagos WHERE id = v_p[24]) IS DISTINCT FROM v_m3 THEN
       v_fallas := v_fallas || ('SO · el cobro no pasó a M3: ' || v_txt);
     END IF;
-    v_txt := pg_temp.r(v_ad, format('SELECT public.confirmar_rendicion(public._tablero_hoy() - 1, %L::uuid, ''confirmada'', ''{}''::jsonb, ''T5'')::text', v_m3));
+    v_txt := pg_temp.r(v_ad, format('SELECT pg_temp.ec_cierre(public._tablero_hoy() - 1, %L::uuid, ''confirmada'', ''{}''::jsonb, ''T5'')::text', v_m3));
     IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('SO · no se confirmó la de M3 de ayer: ' || v_txt); END IF;
     v_txt := pg_temp.r(v_ad, format('SELECT public.anular_salvedad(%s, ''ensayo T5'', ''cobrador'')::text', v_p[23]));
     IF v_txt NOT LIKE 'PASA%' OR NOT COALESCE((NULLIF(substr(v_txt, 6), '')::jsonb->>'success')::boolean, false)
@@ -993,7 +1041,7 @@ BEGIN
   BEGIN
     v_p := v_p || pg_temp.boleta_salvedad(v_ad, v_cli, v_t4, v_tag || ' SH1', false, 0);   -- p[25..27]
     v_p := v_p || pg_temp.boleta_salvedad(v_ad, v_cli, v_t4, v_tag || ' SH2', false, 0);   -- p[28..30]
-    v_txt := pg_temp.r(v_e, format('SELECT public.confirmar_rendicion(public._tablero_hoy(), %L::uuid, ''disconformidad'', ''{}''::jsonb, ''faltan 4000'')::text', v_t4));
+    v_txt := pg_temp.r(v_e, format('SELECT pg_temp.ec_cierre(public._tablero_hoy(), %L::uuid, ''disconformidad'', ''{}''::jsonb, ''faltan 4000'')::text', v_t4));
     IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('SH · disconformidad de T4: ' || v_txt); END IF;
     v_txt := pg_temp.r(v_ad, format('SELECT public.anular_salvedad(%s, ''ensayo T5'')::text', v_p[26]));
     v_j := NULLIF(substr(v_txt, 6), '')::jsonb;
@@ -1050,7 +1098,7 @@ BEGIN
       RAISE EXCEPTION 'la salvedad no recortó 1000 de cada uno: % (%)', v_txt,
         (SELECT string_agg(monto || ' ' || cobrado_por, ', ' ORDER BY id) FROM pagos WHERE pedido_id = v_id);
     END IF;
-    v_txt := pg_temp.r(v_ad, format('SELECT public.confirmar_rendicion(public._tablero_hoy() - 1, %L::uuid, ''confirmada'', ''{}''::jsonb, ''T5'')::text', v_x4));
+    v_txt := pg_temp.r(v_ad, format('SELECT pg_temp.ec_cierre(public._tablero_hoy() - 1, %L::uuid, ''confirmada'', ''{}''::jsonb, ''T5'')::text', v_x4));
     IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('MX · no se confirmó la de X4 de ayer: ' || v_txt); END IF;
     v_txt := pg_temp.r(v_ad, format('SELECT public.anular_salvedad(%s, ''ensayo T5'', ''cliente'')::text', v_salv));
     IF v_txt NOT LIKE 'PASA%' OR NOT COALESCE((NULLIF(substr(v_txt, 6), '')::jsonb->>'success')::boolean, false)
@@ -1069,9 +1117,9 @@ BEGIN
   BEGIN
     v_p := v_p || pg_temp.boleta_salvedad(v_ad, v_cli, v_c5, v_tag || ' SE5', true, 0);   -- p[31..33]
     v_p := v_p || pg_temp.boleta_salvedad(v_ad, v_cli, v_c6, v_tag || ' SE6', true, 0);   -- p[34..36]
-    v_txt := pg_temp.r(v_ad, format('SELECT public.confirmar_rendicion(public._tablero_hoy() - 1, %L::uuid, ''confirmada'', ''{}''::jsonb, ''T5'')::text', v_c5));
+    v_txt := pg_temp.r(v_ad, format('SELECT pg_temp.ec_cierre(public._tablero_hoy() - 1, %L::uuid, ''confirmada'', ''{}''::jsonb, ''T5'')::text', v_c5));
     IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('SE · no se confirmó la de C5 de ayer: ' || v_txt); END IF;
-    v_txt := pg_temp.r(v_e, format('SELECT public.confirmar_rendicion(public._tablero_hoy() - 1, %L::uuid, ''disconformidad'', ''{}''::jsonb, ''T5'')::text', v_c6));
+    v_txt := pg_temp.r(v_e, format('SELECT pg_temp.ec_cierre(public._tablero_hoy() - 1, %L::uuid, ''disconformidad'', ''{}''::jsonb, ''T5'')::text', v_c6));
     IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('SE · disconformidad de C6 de ayer: ' || v_txt); END IF;
     v_txt := pg_temp.r(v_ad, format('SELECT public.anular_salvedad(%s, ''ensayo T5'')::text', v_p[32]));
     v_j := NULLIF(substr(v_txt, 6), '')::jsonb;
@@ -1119,7 +1167,7 @@ BEGIN
     v_txt := pg_temp.r(v_v3, pg_temp.cobro(v_id, 100000, 'transferencia'));
     IF v_txt NOT LIKE 'PASA%' THEN RAISE EXCEPTION 'el cobro de V3: %', v_txt; END IF;
     SELECT id INTO v_pago FROM pagos WHERE pedido_id = v_id;
-    v_txt := pg_temp.r(v_e, format('SELECT public.confirmar_rendicion(public._tablero_hoy(), %L::uuid, ''disconformidad'', ''{}''::jsonb, ''faltan 100000 de efectivo'')::text', v_v3));
+    v_txt := pg_temp.r(v_e, format('SELECT pg_temp.ec_cierre(public._tablero_hoy(), %L::uuid, ''disconformidad'', ''{}''::jsonb, ''faltan 100000 de efectivo'')::text', v_v3));
     IF v_txt NOT LIKE 'PASA%' OR public._rendicion_efectivo_a_entregar(1, v_v3, v_hoy) <> 0 THEN
       v_fallas := v_fallas || format('FD · la disconformidad de V3 (%s; efectivo %s)', v_txt, public._rendicion_efectivo_a_entregar(1, v_v3, v_hoy));
     END IF;
@@ -1157,13 +1205,13 @@ BEGIN
   -- ------------------------------------------------------------------- RS ---
   v_txt := pg_temp.r(v_rr, pg_temp.cobro(v_p[18], 1000, 'efectivo'));
   IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('RS · R no cobró: ' || v_txt); END IF;
-  v_txt := pg_temp.r(v_e, format('SELECT public.confirmar_rendicion(public._tablero_hoy(), %L::uuid, ''disconformidad'', %L::jsonb, ''rindió 1000 de menos'')::text',
+  v_txt := pg_temp.r(v_e, format('SELECT pg_temp.ec_cierre(public._tablero_hoy(), %L::uuid, ''disconformidad'', %L::jsonb, ''rindió 1000 de menos'')::text',
              v_rr, jsonb_build_object('clave', v_clave4)));
   IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('RS · disconformidad de R: ' || v_txt); END IF;
   v_h1 := v_txt;
   -- CK: el reintento de E con la misma clave devuelve el mismo control (antes, 42501 de la guarda
   -- «la corrige un admin», que iba antes de la clave).
-  v_txt := pg_temp.r(v_e, format('SELECT public.confirmar_rendicion(public._tablero_hoy(), %L::uuid, ''disconformidad'', %L::jsonb, ''rindió 1000 de menos'')::text',
+  v_txt := pg_temp.r(v_e, format('SELECT pg_temp.ec_cierre(public._tablero_hoy(), %L::uuid, ''disconformidad'', %L::jsonb, ''rindió 1000 de menos'')::text',
              v_rr, jsonb_build_object('clave', v_clave4)));
   IF v_txt IS DISTINCT FROM v_h1 THEN
     v_fallas := v_fallas || format('CK · el reintento de E no devolvió el control que entró (%s; el primero %s)', v_txt, v_h1);

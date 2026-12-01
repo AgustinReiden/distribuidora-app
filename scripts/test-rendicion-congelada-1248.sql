@@ -82,6 +82,54 @@
 --
 --   psql "$DATABASE_URL" -f scripts/test-rendicion-congelada-1248.sql
 
+-- Ola 3 (#1730): el cierre de la rendición lleva el efectivo contado (sin él: «Actualizá la app»). Este
+-- ensayo es de antes del número: cierra por pg_temp.ec_cierre, que le pone lo que va a quedar a entregar
+-- (o otro número si pide disconformidad) y deja sus disconformidades «de antes» (sin el contado), que se
+-- resuelven como siempre. Lo nuevo lo prueba scripts/test-ola3-efectivo-contado.sql.
+CREATE TEMP TABLE IF NOT EXISTS ec_contado_por_clave (clave text PRIMARY KEY, contado numeric);
+CREATE OR REPLACE FUNCTION pg_temp.ec_contado(p_suc bigint, p_t uuid, p_f date, p_estado text, p_cierre jsonb)
+RETURNS numeric LANGUAGE plpgsql SECURITY DEFINER AS $ecf$
+DECLARE v numeric;
+BEGIN
+  SELECT c.contado INTO v FROM pg_temp.ec_contado_por_clave c WHERE c.clave = p_cierre->>'clave';
+  IF FOUND THEN RETURN v; END IF;
+  v := public._rendicion_efectivo_a_entregar(p_suc, p_t, p_f)
+       - COALESCE((SELECT sum((e->>'monto_total')::numeric - COALESCE(g.monto_total, 0))
+                     FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p_cierre->'guardar') = 'array'
+                                                    THEN p_cierre->'guardar' ELSE '[]'::jsonb END) e
+                     LEFT JOIN public.gastos g ON g.id = (e->>'id')::bigint), 0)
+       + COALESCE((SELECT sum(g.monto_total) FROM public.gastos g
+                    WHERE g.id IN (SELECT (x #>> '{}')::bigint
+                                     FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p_cierre->'quitar') = 'array'
+                                                                    THEN p_cierre->'quitar' ELSE '[]'::jsonb END) x)), 0);
+  v := CASE WHEN p_estado = 'confirmada' THEN v ELSE GREATEST(v, 0) + 1 END;
+  IF p_cierre->>'clave' IS NOT NULL THEN
+    INSERT INTO pg_temp.ec_contado_por_clave VALUES (p_cierre->>'clave', v) ON CONFLICT DO NOTHING;
+  END IF;
+  RETURN v;
+END $ecf$;
+CREATE OR REPLACE FUNCTION pg_temp.ec_de_antes(p_suc bigint, p_t uuid, p_f date) RETURNS void
+LANGUAGE sql SECURITY DEFINER AS $ecf$
+  UPDATE public.rendiciones_control SET efectivo_contado = NULL
+   WHERE sucursal_id = p_suc AND transportista_id = p_t AND fecha = p_f AND estado = 'disconformidad';
+$ecf$;
+CREATE OR REPLACE FUNCTION pg_temp.ec_cierre(p_fecha date, p_transportista_id uuid, p_estado text,
+                                             p_gastos_rendicion jsonb, p_observaciones text DEFAULT NULL)
+RETURNS bigint LANGUAGE plpgsql AS $ecf$
+DECLARE
+  v_suc bigint := public.current_sucursal_id();
+  v_id  bigint;
+BEGIN
+  v_id := public.confirmar_rendicion(p_fecha, p_transportista_id, p_estado,
+            CASE WHEN jsonb_typeof(p_gastos_rendicion) = 'object' AND NOT p_gastos_rendicion ? 'efectivo_contado'
+                 THEN p_gastos_rendicion || jsonb_build_object('efectivo_contado',
+                        pg_temp.ec_contado(v_suc, p_transportista_id, p_fecha, p_estado, p_gastos_rendicion))
+                 ELSE p_gastos_rendicion END,
+            p_observaciones);
+  PERFORM pg_temp.ec_de_antes(v_suc, p_transportista_id, p_fecha);
+  RETURN v_id;
+END $ecf$;
+
 CREATE OR REPLACE FUNCTION pg_temp.t_hoy()
 RETURNS date LANGUAGE sql AS $fn$
   SELECT (now() AT TIME ZONE 'America/Argentina/Buenos_Aires')::date;
@@ -184,7 +232,7 @@ $fn$;
 
 CREATE OR REPLACE FUNCTION pg_temp.t_confirmar(p_user uuid, p_fecha date, p_tr uuid, p_estado text)
 RETURNS jsonb LANGUAGE sql AS $fn$
-  SELECT pg_temp.t_rpc(p_user, format('SELECT to_jsonb(public.confirmar_rendicion(p_fecha => %L::date, p_transportista_id => %L::uuid, p_estado => %L, p_observaciones => ''ensayo 1248'', p_gastos_rendicion => ''{"vistos":[],"guardar":[],"quitar":[]}''::jsonb))', p_fecha, p_tr, p_estado));
+  SELECT pg_temp.t_rpc(p_user, format('SELECT to_jsonb(pg_temp.ec_cierre(p_fecha => %L::date, p_transportista_id => %L::uuid, p_estado => %L, p_observaciones => ''ensayo 1248'', p_gastos_rendicion => ''{"vistos":[],"guardar":[],"quitar":[]}''::jsonb))', p_fecha, p_tr, p_estado));
 $fn$;
 
 CREATE OR REPLACE FUNCTION pg_temp.t_num(p jsonb, p_campo text)
@@ -237,7 +285,7 @@ BEGIN
   j := pg_temp.t_detalle(a, v_x, tr);
   f := pg_temp.t_si(f, pg_temp.t_num(j, 'total') = 170, format('antes de confirmar el detalle no da 170: %s', j));
 
-  j := pg_temp.t_rpc(a, format('SELECT to_jsonb(public.confirmar_rendicion(p_fecha => %L::date, p_transportista_id => %L::uuid, p_estado => ''confirmada'', p_observaciones => ''ensayo 1248'', p_gastos_rendicion => ''{"vistos":[],"guardar":[],"quitar":[]}''::jsonb))', v_x, tr));
+  j := pg_temp.t_rpc(a, format('SELECT to_jsonb(pg_temp.ec_cierre(p_fecha => %L::date, p_transportista_id => %L::uuid, p_estado => ''confirmada'', p_observaciones => ''ensayo 1248'', p_gastos_rendicion => ''{"vistos":[],"guardar":[],"quitar":[]}''::jsonb))', v_x, tr));
   f := pg_temp.t_si(f, j ? 'exception' IS NOT TRUE, format('confirmar_rendicion fallo: %s', j));
   SELECT id INTO v_rc FROM public.rendiciones_control WHERE fecha = v_x AND transportista_id = tr AND sucursal_id = s;
   BEGIN
@@ -291,7 +339,7 @@ BEGIN
   -- Reabrir descarta la foto: se ve lo vivo, y el total del dia sigue en 170. Desde la T4 (#1710)
   -- todo sigue siendo del chofer: el cobro es de quien lo cobró (pagos.cobrado_por) y no pasa al
   -- admin porque la boleta se cancele (antes, lo que quedaba suelto era de quien lo cargó).
-  j := pg_temp.t_rpc(a, format('SELECT to_jsonb(public.confirmar_rendicion(p_fecha => %L::date, p_transportista_id => %L::uuid, p_estado => ''disconformidad'', p_observaciones => ''ensayo 1248'', p_gastos_rendicion => ''{"vistos":[],"guardar":[],"quitar":[]}''::jsonb))', v_x, tr));
+  j := pg_temp.t_rpc(a, format('SELECT to_jsonb(pg_temp.ec_cierre(p_fecha => %L::date, p_transportista_id => %L::uuid, p_estado => ''disconformidad'', p_observaciones => ''ensayo 1248'', p_gastos_rendicion => ''{"vistos":[],"guardar":[],"quitar":[]}''::jsonb))', v_x, tr));
   f := pg_temp.t_si(f, NOT EXISTS (SELECT 1 FROM public.rendicion_pagos_confirmados WHERE rendicion_id = v_rc),
                     'reabrir no descarto la foto');
   f := pg_temp.t_si(f, pg_temp.t_num(pg_temp.t_detalle(a, v_x, tr), 'total') = 170
@@ -337,7 +385,7 @@ BEGIN
      SET estado = 'entregado', transportista_id = tr,
          fecha_entrega = (v_x::text || ' 12:00:00 America/Argentina/Buenos_Aires')::timestamptz
    WHERE id = v_ped;
-  j := pg_temp.t_rpc(a, format('SELECT to_jsonb(public.confirmar_rendicion(p_fecha => %L::date, p_transportista_id => %L::uuid, p_estado => ''confirmada'', p_observaciones => ''ensayo 1248'', p_gastos_rendicion => ''{"vistos":[],"guardar":[],"quitar":[]}''::jsonb))', v_x, tr));
+  j := pg_temp.t_rpc(a, format('SELECT to_jsonb(pg_temp.ec_cierre(p_fecha => %L::date, p_transportista_id => %L::uuid, p_estado => ''confirmada'', p_observaciones => ''ensayo 1248'', p_gastos_rendicion => ''{"vistos":[],"guardar":[],"quitar":[]}''::jsonb))', v_x, tr));
   j := pg_temp.t_resumen(a, v_x, tr);
   f := pg_temp.t_si(f, (j->0->>'entregado')::numeric = 200 AND (j->0->>'pedidos')::numeric = 1,
                     format('al confirmar lo entregado no es 200: %s', j));

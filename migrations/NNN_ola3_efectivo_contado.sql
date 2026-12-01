@@ -176,60 +176,60 @@ BEGIN
   v_def := pg_temp.ec_parche(v_def,
     '  -- 2c · #1547 (REN-2): una rendición nueva tiene algo que rendir',
     E'  -- 2d · Ola 3 (#1730, decisión del dueño 01/12): una rendición confirmada no se corrige por abajo\n'
-    E'  --      («Editar cierre» de una confirmada): se reabre y se vuelve a cerrar con el efectivo contado.\n'
-    E'  IF EXISTS (SELECT 1 FROM rendiciones_control rc\n'
-    E'              WHERE rc.fecha = p_fecha AND rc.transportista_id = p_transportista_id\n'
-    E'                AND rc.sucursal_id = v_sucursal_id AND rc.estado = ''confirmada'') THEN\n'
-    E'    RAISE EXCEPTION ''Esta rendición ya está confirmada: para corregirla, reabrila («Reabrir control») y volvé a cerrarla con el efectivo contado''\n'
-    E'      USING ERRCODE = ''42501'';\n'
-    E'  END IF;\n\n'
+    '  --      («Editar cierre» de una confirmada): se reabre y se vuelve a cerrar con el efectivo contado.\n'
+    '  IF EXISTS (SELECT 1 FROM rendiciones_control rc\n'
+    '              WHERE rc.fecha = p_fecha AND rc.transportista_id = p_transportista_id\n'
+    '                AND rc.sucursal_id = v_sucursal_id AND rc.estado = ''confirmada'') THEN\n'
+    '    RAISE EXCEPTION ''Esta rendición ya está confirmada: para corregirla, reabrila («Reabrir control») y volvé a cerrarla con el efectivo contado''\n'
+    '      USING ERRCODE = ''42501'';\n'
+    '  END IF;\n\n'
     '  -- 2c · #1547 (REN-2): una rendición nueva tiene algo que rendir', 1);
 
   -- El contado: obligatorio (un PWA de antes no lo manda), un número al centavo y no negativo.
   v_def := pg_temp.ec_parche(v_def,
     E'  v_huella_falt  := p_gastos_rendicion->>''huella_faltantes'';\n',
     E'  v_huella_falt  := p_gastos_rendicion->>''huella_faltantes'';\n\n'
-    E'  -- 3b · Ola 3 (#1730, decisión del dueño 01/12): el efectivo que contó quien recibe la plata.\n'
-    E'  --      Sin él (un PWA de antes) no se cierra: la diferencia sale de ese número.\n'
-    E'  IF jsonb_typeof(COALESCE(p_gastos_rendicion->''efectivo_contado'', ''null'')) = ''null'' THEN\n'
-    E'    RAISE EXCEPTION ''Actualizá la app para cerrar la rendición: ahora se carga el efectivo contado''\n'
-    E'      USING ERRCODE = ''22023'';\n'
-    E'  END IF;\n'
-    E'  IF jsonb_typeof(p_gastos_rendicion->''efectivo_contado'') <> ''number'' THEN\n'
-    E'    RAISE EXCEPTION ''El efectivo contado viene con un formato inválido'' USING ERRCODE = ''22023'';\n'
-    E'  END IF;\n'
-    E'  v_contado := (p_gastos_rendicion->>''efectivo_contado'')::numeric;\n'
-    E'  IF v_contado < 0 THEN\n'
-    E'    RAISE EXCEPTION ''El efectivo contado no puede ser negativo'' USING ERRCODE = ''22023'';\n'
-    E'  END IF;\n'
-    E'  IF v_contado > 999999999999.99 THEN\n'
-    E'    RAISE EXCEPTION ''El efectivo contado es demasiado grande'' USING ERRCODE = ''22023'';\n'
-    E'  END IF;\n'
-    E'  IF round(v_contado, 2) <> v_contado THEN\n'
-    E'    RAISE EXCEPTION ''El efectivo contado va al centavo: %'', v_contado USING ERRCODE = ''22023'';\n'
-    E'  END IF;\n', 1);
+    '  -- 3b · Ola 3 (#1730, decisión del dueño 01/12): el efectivo que contó quien recibe la plata.\n'
+    '  --      Sin él (un PWA de antes) no se cierra: la diferencia sale de ese número.\n'
+    '  IF jsonb_typeof(COALESCE(p_gastos_rendicion->''efectivo_contado'', ''null'')) = ''null'' THEN\n'
+    '    RAISE EXCEPTION ''Actualizá la app para cerrar la rendición: ahora se carga el efectivo contado''\n'
+    '      USING ERRCODE = ''22023'';\n'
+    '  END IF;\n'
+    '  IF jsonb_typeof(p_gastos_rendicion->''efectivo_contado'') <> ''number'' THEN\n'
+    '    RAISE EXCEPTION ''El efectivo contado viene con un formato inválido'' USING ERRCODE = ''22023'';\n'
+    '  END IF;\n'
+    '  v_contado := (p_gastos_rendicion->>''efectivo_contado'')::numeric;\n'
+    '  IF v_contado < 0 THEN\n'
+    '    RAISE EXCEPTION ''El efectivo contado no puede ser negativo'' USING ERRCODE = ''22023'';\n'
+    '  END IF;\n'
+    '  IF v_contado > 999999999999.99 THEN\n'
+    '    RAISE EXCEPTION ''El efectivo contado es demasiado grande'' USING ERRCODE = ''22023'';\n'
+    '  END IF;\n'
+    '  IF round(v_contado, 2) <> v_contado THEN\n'
+    '    RAISE EXCEPTION ''El efectivo contado va al centavo: %'', v_contado USING ERRCODE = ''22023'';\n'
+    '  END IF;\n', 1);
 
   -- El estado sale del número, con los gastos del cierre ya guardados (el paso 7 los cambia).
   v_def := pg_temp.ec_parche(v_def,
     '  -- 8 · el control, como hasta ahora',
     E'  -- 7b · Ola 3 (#1730): la diferencia es el efectivo a entregar (la cuenta de la tarjeta, con los\n'
-    E'  --      gastos de este cierre) menos lo contado. Si no es 0, queda en disconformidad; una que ya\n'
-    E'  --      estaba en disconformidad («Editar cierre» del admin) sigue en disconformidad hasta resolverla.\n'
-    E'  --      El estado que manda el front tiene que ser el mismo: si no, vio otro número.\n'
-    E'  v_a_entregar := public._rendicion_efectivo_a_entregar(v_sucursal_id, p_transportista_id, p_fecha);\n'
-    E'  v_dif := round(v_a_entregar - v_contado, 2);\n'
-    E'  v_estado_num := CASE\n'
-    E'    WHEN EXISTS (SELECT 1 FROM rendiciones_control rc\n'
-    E'                  WHERE rc.fecha = p_fecha AND rc.transportista_id = p_transportista_id\n'
-    E'                    AND rc.sucursal_id = v_sucursal_id AND rc.estado = ''disconformidad'') THEN ''disconformidad''\n'
-    E'    WHEN v_dif = 0 THEN ''confirmada''\n'
-    E'    ELSE ''disconformidad'' END;\n'
-    E'  IF v_estado_num <> p_estado THEN\n'
-    E'    RAISE EXCEPTION ''Con % contados y % a entregar la rendición queda %: tocá Refrescar y volvé a abrir el cierre'',\n'
-    E'      public._plata_texto(v_contado), public._plata_texto(v_a_entregar),\n'
-    E'      CASE v_estado_num WHEN ''confirmada'' THEN ''confirmada'' ELSE ''en disconformidad'' END\n'
-    E'      USING ERRCODE = ''22023'';\n'
-    E'  END IF;\n\n'
+    '  --      gastos de este cierre) menos lo contado. Si no es 0, queda en disconformidad; una que ya\n'
+    '  --      estaba en disconformidad («Editar cierre» del admin) sigue en disconformidad hasta resolverla.\n'
+    '  --      El estado que manda el front tiene que ser el mismo: si no, vio otro número.\n'
+    '  v_a_entregar := public._rendicion_efectivo_a_entregar(v_sucursal_id, p_transportista_id, p_fecha);\n'
+    '  v_dif := round(v_a_entregar - v_contado, 2);\n'
+    '  v_estado_num := CASE\n'
+    '    WHEN EXISTS (SELECT 1 FROM rendiciones_control rc\n'
+    '                  WHERE rc.fecha = p_fecha AND rc.transportista_id = p_transportista_id\n'
+    '                    AND rc.sucursal_id = v_sucursal_id AND rc.estado = ''disconformidad'') THEN ''disconformidad''\n'
+    '    WHEN v_dif = 0 THEN ''confirmada''\n'
+    '    ELSE ''disconformidad'' END;\n'
+    '  IF v_estado_num <> p_estado THEN\n'
+    '    RAISE EXCEPTION ''Con % contados y % a entregar la rendición queda %: tocá Refrescar y volvé a abrir el cierre'',\n'
+    '      public._plata_texto(v_contado), public._plata_texto(v_a_entregar),\n'
+    '      CASE v_estado_num WHEN ''confirmada'' THEN ''confirmada'' ELSE ''en disconformidad'' END\n'
+    '      USING ERRCODE = ''22023'';\n'
+    '  END IF;\n\n'
     '  -- 8 · el control, como hasta ahora', 1);
 
   v_def := pg_temp.ec_parche(v_def,
@@ -276,38 +276,38 @@ BEGIN
   v_def := pg_temp.ec_parche(v_def,
     E'  IF jsonb_array_length(v_lineas) > 0 THEN\n',
     E'  -- 8b · Ola 3 (#1730, decisiones del dueño 01/12): con el efectivo contado, lo que se reparte es\n'
-    E'  --      EXACTAMENTE la diferencia (el efectivo a entregar de hoy menos lo contado). Si falta plata:\n'
-    E'  --      empleados, gastos que no se cargaron y lo que no se imputa a nadie (un gasto de «Faltantes\n'
-    E'  --      de caja», con su nota). Si sobra: el sobrante de caja, con su nota. Una disconformidad de\n'
-    E'  --      antes, sin el número, se resuelve como siempre (el tope del paso 9).\n'
-    E'  v_suma := COALESCE((SELECT sum(round((l->>''monto'')::numeric, 2)) FROM jsonb_array_elements(v_lineas) l), 0);\n'
-    E'  IF v_contado IS NULL THEN\n'
-    E'    IF EXISTS (SELECT 1 FROM jsonb_array_elements(v_lineas) l WHERE l->>''causal'' = ''sobrante'') THEN\n'
-    E'      RAISE EXCEPTION ''El sobrante de caja se asienta en una rendición cerrada con el efectivo contado'' USING ERRCODE = ''22023'';\n'
-    E'    END IF;\n'
-    E'  ELSE\n'
-    E'    v_a_entregar := public._rendicion_efectivo_a_entregar(v_sucursal_id, p_transportista_id, p_fecha);\n'
-    E'    v_dif := round(v_a_entregar - v_contado, 2);\n'
-    E'    IF v_dif > 0 AND EXISTS (SELECT 1 FROM jsonb_array_elements(v_lineas) l WHERE l->>''causal'' = ''sobrante'') THEN\n'
-    E'      RAISE EXCEPTION ''Faltan %: no hay sobrante que asentar (a entregar %, contado %)'',\n'
-    E'        public._plata_texto(v_dif), public._plata_texto(v_a_entregar), public._plata_texto(v_contado) USING ERRCODE = ''22023'';\n'
-    E'    END IF;\n'
-    E'    IF v_dif < 0 AND EXISTS (SELECT 1 FROM jsonb_array_elements(v_lineas) l WHERE l->>''causal'' <> ''sobrante'') THEN\n'
-    E'      RAISE EXCEPTION ''Sobran %: no hay faltante que imputar, se asienta como sobrante de caja (a entregar %, contado %)'',\n'
-    E'        public._plata_texto(-v_dif), public._plata_texto(v_a_entregar), public._plata_texto(v_contado) USING ERRCODE = ''22023'';\n'
-    E'    END IF;\n'
-    E'    IF v_suma <> abs(v_dif) THEN\n'
-    E'      RAISE EXCEPTION ''Hay que repartir exactamente % (a entregar %, contado %) y lo cargado suma %. Ejemplo: a entregar $ 100.000 y contado $ 95.000: se reparten $ 5.000; imputar $ 8.000 se rechaza'',\n'
-    E'        public._plata_texto(abs(v_dif)), public._plata_texto(v_a_entregar), public._plata_texto(v_contado),\n'
-    E'        public._plata_texto(v_suma) USING ERRCODE = ''22023'';\n'
-    E'    END IF;\n'
-    E'    IF EXISTS (SELECT 1 FROM jsonb_array_elements(v_lineas) l\n'
-    E'                WHERE l->>''causal'' IN (''robo_perdida'', ''sobrante'')\n'
-    E'                  AND btrim(COALESCE(l->>''observacion'', '''')) = '''') THEN\n'
-    E'      RAISE EXCEPTION ''Lo que no se imputa a nadie (faltante o sobrante de caja) lleva una nota: escribí por qué'' USING ERRCODE = ''22023'';\n'
-    E'    END IF;\n'
-    E'  END IF;\n\n'
-    E'  IF jsonb_array_length(v_lineas) > 0 THEN\n', 1);
+    '  --      EXACTAMENTE la diferencia (el efectivo a entregar de hoy menos lo contado). Si falta plata:\n'
+    '  --      empleados, gastos que no se cargaron y lo que no se imputa a nadie (un gasto de «Faltantes\n'
+    '  --      de caja», con su nota). Si sobra: el sobrante de caja, con su nota. Una disconformidad de\n'
+    '  --      antes, sin el número, se resuelve como siempre (el tope del paso 9).\n'
+    '  v_suma := COALESCE((SELECT sum(round((l->>''monto'')::numeric, 2)) FROM jsonb_array_elements(v_lineas) l), 0);\n'
+    '  IF v_contado IS NULL THEN\n'
+    '    IF EXISTS (SELECT 1 FROM jsonb_array_elements(v_lineas) l WHERE l->>''causal'' = ''sobrante'') THEN\n'
+    '      RAISE EXCEPTION ''El sobrante de caja se asienta en una rendición cerrada con el efectivo contado'' USING ERRCODE = ''22023'';\n'
+    '    END IF;\n'
+    '  ELSE\n'
+    '    v_a_entregar := public._rendicion_efectivo_a_entregar(v_sucursal_id, p_transportista_id, p_fecha);\n'
+    '    v_dif := round(v_a_entregar - v_contado, 2);\n'
+    '    IF v_dif > 0 AND EXISTS (SELECT 1 FROM jsonb_array_elements(v_lineas) l WHERE l->>''causal'' = ''sobrante'') THEN\n'
+    '      RAISE EXCEPTION ''Faltan %: no hay sobrante que asentar (a entregar %, contado %)'',\n'
+    '        public._plata_texto(v_dif), public._plata_texto(v_a_entregar), public._plata_texto(v_contado) USING ERRCODE = ''22023'';\n'
+    '    END IF;\n'
+    '    IF v_dif < 0 AND EXISTS (SELECT 1 FROM jsonb_array_elements(v_lineas) l WHERE l->>''causal'' <> ''sobrante'') THEN\n'
+    '      RAISE EXCEPTION ''Sobran %: no hay faltante que imputar, se asienta como sobrante de caja (a entregar %, contado %)'',\n'
+    '        public._plata_texto(-v_dif), public._plata_texto(v_a_entregar), public._plata_texto(v_contado) USING ERRCODE = ''22023'';\n'
+    '    END IF;\n'
+    '    IF v_suma <> abs(v_dif) THEN\n'
+    '      RAISE EXCEPTION ''Hay que repartir exactamente % (a entregar %, contado %) y lo cargado suma %. Ejemplo: a entregar $ 100.000 y contado $ 95.000: se reparten $ 5.000; imputar $ 8.000 se rechaza'',\n'
+    '        public._plata_texto(abs(v_dif)), public._plata_texto(v_a_entregar), public._plata_texto(v_contado),\n'
+    '        public._plata_texto(v_suma) USING ERRCODE = ''22023'';\n'
+    '    END IF;\n'
+    '    IF EXISTS (SELECT 1 FROM jsonb_array_elements(v_lineas) l\n'
+    '                WHERE l->>''causal'' IN (''robo_perdida'', ''sobrante'')\n'
+    '                  AND btrim(COALESCE(l->>''observacion'', '''')) = '''') THEN\n'
+    '      RAISE EXCEPTION ''Lo que no se imputa a nadie (faltante o sobrante de caja) lleva una nota: escribí por qué'' USING ERRCODE = ''22023'';\n'
+    '    END IF;\n'
+    '  END IF;\n\n'
+    '  IF jsonb_array_length(v_lineas) > 0 THEN\n', 1);
 
   -- Con el número, el tope es el de arriba (exacto); sin él, el de siempre.
   v_def := pg_temp.ec_parche(v_def,
@@ -333,8 +333,8 @@ BEGIN
   v_def := pg_temp.ec_parche(v_def,
     E'    ELSE\n      PERFORM public._anular_gasto(v_f.gasto_id,',
     E'    ELSIF v_f.gasto_id IS NOT NULL THEN\n'
-    E'      -- Ola 3 (#1730): el sobrante de caja es sólo la línea; ya quedó anulada arriba.\n'
-    E'      PERFORM public._anular_gasto(v_f.gasto_id,', 1);
+    '      -- Ola 3 (#1730): el sobrante de caja es sólo la línea; ya quedó anulada arriba.\n'
+    '      PERFORM public._anular_gasto(v_f.gasto_id,', 1);
   EXECUTE v_def;
 END
 $deshacer$;
@@ -354,8 +354,8 @@ BEGIN
   v_def := pg_temp.ec_parche(v_def,
     E'''faltante'')::text AS huella_faltantes\n',
     E'''faltante'')::text AS huella_faltantes,\n'
-    E'    -- Ola 3 (#1730): lo que contó quien recibió la plata (NULL en un cierre de antes).\n'
-    E'    rc.efectivo_contado::numeric AS efectivo_contado\n', 1);
+    '    -- Ola 3 (#1730): lo que contó quien recibió la plata (NULL en un cierre de antes).\n'
+    '    rc.efectivo_contado::numeric AS efectivo_contado\n', 1);
   v_def := pg_temp.ec_parche(v_def, 'CREATE OR REPLACE FUNCTION', 'CREATE FUNCTION', 1);
   DROP FUNCTION public.obtener_resumen_rendiciones(date, date, uuid);
   EXECUTE v_def;
@@ -376,7 +376,7 @@ BEGIN
   v_def := pg_temp.ec_parche(v_def,
     E'          AND NOT CASE WHEN f.causal = ''empleado''',
     E'          AND f.causal <> ''sobrante''\n'
-    E'          AND NOT CASE WHEN f.causal = ''empleado''', 2);
+    '          AND NOT CASE WHEN f.causal = ''empleado''', 2);
   EXECUTE v_def;
 END
 $auditoria$;
