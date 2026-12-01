@@ -41,6 +41,14 @@
 --   NG · A entregar negativo (decisión del dueño 01/12): K cobró $ 1.000 y E le carga $ 1.500 de
 --        combustible al cerrar: se rechaza diciendo que sobran $ 500 de gastos («Un empleado»).
 --   NP · Si el negativo viene de un pago al personal, el motivo dice que se revierta; N tiene ficha.
+--   RO · Reabrir (decisión del dueño 01/12): sin motivo no se reabre; E reabre la que cerró él de hace 7
+--        días, no la de hace 8 (con la fecha límite); AD reabre una de hace 30. Lo contado queda en
+--        rendicion_reaperturas, y al volver a cerrar R con otro número queda como lo contado original, con
+--        el motivo de la reapertura, y lo ve el chofer.
+--   RO · Reabrir (decisión del dueño 01/12): sin motivo no se reabre; E reabre la que cerró él de hace 7
+--        días, no la de hace 8 (con la fecha límite); AD reabre una de hace 30. Lo contado queda en
+--        rendicion_reaperturas, y al volver a cerrar R con otro número queda como lo contado original, con
+--        el motivo de la reapertura, y lo ve el chofer.
 --   RA · Quién reabre una confirmada (decisión del dueño 01/12): la de R la cerró AD; E no la reabre
 --        («La cerró un admin»), AD sí. La de A la cerró E y E la reabre (CF).
 --   CO · Corregir un cobro con el número: L cobró dos de $ 5.000 y se contaron $ 9.000 (faltan $ 1.000).
@@ -74,6 +82,10 @@
 --   M8 · con el tope viejo también con el número, el sobrante de P no entra (NS).
 --   M12 · sin el rechazo del a entregar negativo, el cierre de K entra (NG).
 --   M13 · sin el freno del encargado, E reabre la que cerró AD (RA).
+--   M14 · sin el motivo obligatorio para reabrir, E reabre sin motivo (RO).
+--   M15 · con 8 días de margen para el encargado, E reabre la de hace 8 (RO).
+--   M14 · sin el motivo obligatorio para reabrir, E reabre sin motivo (RO).
+--   M15 · con 8 días de margen para el encargado, E reabre la de hace 8 (RO).
 --   M10 · sin el motivo obligatorio, AD corrige lo contado sin motivo (CC).
 --   M11 · con 8 días de margen en vez de 7, la de hace 8 días se corrige (CC).
 --   M9 · sin el rechazo de una línea que no es sobrante cuando sobra, imputarle el sobrante a N entra (SO).
@@ -370,7 +382,7 @@ BEGIN
     v_fallas := v_fallas || format('CF · el efectivo a entregar de la confirmada se movió: %s', pg_temp.a_entregar(v_a));
   END IF;
   -- Se reabre, se corrige y se vuelve a cerrar con lo contado.
-  v_txt := pg_temp.r(v_e, format('SELECT public.desmarcar_rendicion_controlada(public._tablero_hoy(), %L::uuid)::text', v_a));
+  v_txt := pg_temp.r(v_e, format('SELECT public.desmarcar_rendicion_controlada(public._tablero_hoy(), %L::uuid, ''ensayo'')::text', v_a));
   IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('CF · E no reabrió la de A: ' || v_txt); END IF;
   v_txt := pg_temp.r(v_ad, format('SELECT public.actualizar_forma_pago_pago(%s, ''transferencia'')::text',
              (SELECT min(id) FROM pagos WHERE pedido_id = v_p[2])));
@@ -688,7 +700,7 @@ BEGIN
   -- ------------------------------------------------------------------- RA ---
   v_txt := pg_temp.r(v_ad, pg_temp.cerrar(v_ra, 'confirmada', pg_temp.contado(1000)));
   IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('RA · AD no confirmó la de R: ' || v_txt); END IF;
-  v_sql := format('SELECT public.desmarcar_rendicion_controlada(public._tablero_hoy(), %L::uuid)::text', v_ra);
+  v_sql := format('SELECT public.desmarcar_rendicion_controlada(public._tablero_hoy(), %L::uuid, ''ensayo'')::text', v_ra);
   v_txt := pg_temp.r(v_e, v_sql);
   IF v_txt !~ '^42501 La cerró un admin: sólo un admin la puede reabrir'
      OR pg_temp.estado(v_ra) IS DISTINCT FROM 'confirmada/1000.00' THEN
@@ -696,7 +708,7 @@ BEGIN
   END IF;
   -- M13 · sin el freno, E la reabre.
   BEGIN
-    PERFORM pg_temp.mutar('public.desmarcar_rendicion_controlada(date,uuid)',
+    PERFORM pg_temp.mutar('public.desmarcar_rendicion_controlada(date,uuid,text)',
                           'AND rc.controlada_por IS DISTINCT FROM auth.uid()) THEN', 'AND false) THEN');
     v_txt := pg_temp.r(v_e, v_sql);
     IF v_txt !~ '^PASA' THEN v_txt := 'PASA igual: ' || v_txt; END IF;
@@ -705,9 +717,71 @@ BEGIN
             WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
   END;
   IF v_txt LIKE 'PASA igual%' OR v_txt LIKE 'el mutante%' THEN v_fallas := v_fallas || ('M13 · RA no muerde: ' || v_txt); END IF;
-  v_txt := pg_temp.r(v_ad, v_sql);
-  IF v_txt NOT LIKE 'PASA%' OR pg_temp.estado(v_ra) IS NOT NULL THEN
-    v_fallas := v_fallas || format('RA · AD no reabrió la de R (%s; %s)', v_txt, pg_temp.estado(v_ra));
+  -- RO · sin motivo no se reabre (ni el admin); M14 sin el freno.
+  v_txt := pg_temp.r(v_ad, format('SELECT public.desmarcar_rendicion_controlada(public._tablero_hoy(), %L::uuid)::text', v_ra));
+  IF v_txt !~ '^22023 Escribí por qué se reabre' OR pg_temp.estado(v_ra) IS NULL THEN
+    v_fallas := v_fallas || ('RO · se reabrió sin motivo: ' || v_txt);
+  END IF;
+  BEGIN
+    PERFORM pg_temp.mutar('public.desmarcar_rendicion_controlada(date,uuid,text)',
+                          '  IF p_motivo IS NULL OR btrim(p_motivo) = '''' THEN', '  IF false THEN');
+    v_txt := pg_temp.r(v_ad, format('SELECT public.desmarcar_rendicion_controlada(public._tablero_hoy(), %L::uuid)::text', v_ra));
+    IF v_txt !~ '^PASA' THEN v_txt := 'PASA igual: ' || v_txt; END IF;
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = v_txt;
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt LIKE 'PASA igual%' OR v_txt LIKE 'el mutante%' THEN v_fallas := v_fallas || ('M14 · RO no muerde: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_ad, format('SELECT public.desmarcar_rendicion_controlada(public._tablero_hoy(), %L::uuid, ''se contó mal'')::text', v_ra));
+  IF v_txt NOT LIKE 'PASA%' OR pg_temp.estado(v_ra) IS NOT NULL
+     OR NOT EXISTS (SELECT 1 FROM rendicion_reaperturas r
+                     WHERE r.transportista_id = v_ra AND r.fecha = v_hoy AND r.estado_anterior = 'confirmada'
+                       AND r.efectivo_contado = 1000 AND r.controlada_por = v_ad AND r.reabierta_por = v_ad
+                       AND r.motivo = 'se contó mal') THEN
+    v_fallas := v_fallas || format('RA · AD no reabrió la de R con el rastro (%s; %s)', v_txt, pg_temp.estado(v_ra));
+  END IF;
+  -- Al volver a cerrarla con otro número, lo de antes queda como lo contado original (y lo ve el chofer).
+  v_txt := pg_temp.r(v_ad, pg_temp.cerrar(v_ra, 'disconformidad', pg_temp.contado(900)));
+  IF v_txt NOT LIKE 'PASA%'
+     OR NOT EXISTS (SELECT 1 FROM rendiciones_control
+                     WHERE transportista_id = v_ra AND fecha = v_hoy AND estado = 'disconformidad'
+                       AND efectivo_contado = 900 AND efectivo_contado_original = 1000
+                       AND contado_corregido_motivo = 'Reabierta: se contó mal' AND contado_corregido_por = v_ad) THEN
+    v_fallas := v_fallas || ('RO · al volver a cerrar no se conservó lo contado antes: ' || v_txt);
+  END IF;
+  v_txt := pg_temp.r(v_ra, 'SELECT format(''%s|%s|%s'', efectivo_contado, efectivo_contado_original, contado_corregido_motivo) '
+                           || 'FROM public.obtener_resumen_rendiciones(public._tablero_hoy(), public._tablero_hoy())');
+  IF v_txt IS DISTINCT FROM 'PASA 900.00|1000.00|Reabierta: se contó mal' THEN
+    v_fallas := v_fallas || ('RO · el chofer no ve lo contado antes de reabrir: ' || v_txt);
+  END IF;
+  -- El encargado, hasta 7 días después; el admin, sin límite (confirmadas armadas a mano).
+  INSERT INTO rendiciones_control (fecha, transportista_id, sucursal_id, estado, observaciones, controlada_at, controlada_por, efectivo_contado)
+  VALUES (v_hoy - 8, v_l, 1, 'confirmada', 'de hace 8 días', now(), v_e, 500),
+         (v_hoy - 7, v_l, 1, 'confirmada', 'de hace 7 días', now(), v_e, 500),
+         (v_hoy - 30, v_m, 1, 'confirmada', 'de hace 30 días', now(), v_e, 500);
+  v_sql := format('SELECT public.desmarcar_rendicion_controlada(public._tablero_hoy() - 8, %L::uuid, ''recuento'')::text', v_l);
+  v_txt := pg_temp.r(v_e, v_sql);
+  IF v_txt !~ format('^42501 La rendición del %s la reabre un admin: un encargado puede hasta 7 días después \(hasta el %s\)',
+                     to_char(v_hoy - 8, 'DD/MM/YYYY'), to_char(v_hoy - 1, 'DD/MM/YYYY')) THEN
+    v_fallas := v_fallas || ('RO · el encargado reabrió una de hace 8 días: ' || v_txt);
+  END IF;
+  BEGIN
+    PERFORM pg_temp.mutar('public.desmarcar_rendicion_controlada(date,uuid,text)',
+                          'p_fecha < public._tablero_hoy() - 7 THEN', 'p_fecha < public._tablero_hoy() - 8 THEN');
+    v_txt := pg_temp.r(v_e, v_sql);
+    IF v_txt !~ '^PASA' THEN v_txt := 'PASA igual: ' || v_txt; END IF;
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = v_txt;
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt LIKE 'PASA igual%' OR v_txt LIKE 'el mutante%' THEN v_fallas := v_fallas || ('M15 · RO no muerde: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_e, format('SELECT public.desmarcar_rendicion_controlada(public._tablero_hoy() - 7, %L::uuid, ''recuento'')::text', v_l));
+  IF v_txt NOT LIKE 'PASA%' OR EXISTS (SELECT 1 FROM rendiciones_control WHERE transportista_id = v_l AND fecha = v_hoy - 7) THEN
+    v_fallas := v_fallas || ('RO · el encargado no reabrió la suya de hace 7 días: ' || v_txt);
+  END IF;
+  v_txt := pg_temp.r(v_ad, format('SELECT public.desmarcar_rendicion_controlada(public._tablero_hoy() - 30, %L::uuid, ''recuento'')::text', v_m));
+  IF v_txt NOT LIKE 'PASA%' OR EXISTS (SELECT 1 FROM rendiciones_control WHERE transportista_id = v_m AND fecha = v_hoy - 30) THEN
+    v_fallas := v_fallas || ('RO · el admin no reabrió una de hace 30 días: ' || v_txt);
   END IF;
 
   -- ------------------------------------------------------------------- CO ---
@@ -874,7 +948,7 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = 'ENSAYO FALLÓ · ' || array_to_string(v_fallas, ' | ');
   END IF;
   RAISE EXCEPTION USING ERRCODE = 'ZZ0OK',
-    MESSAGE = format('ENSAYO OK · SN C0 CF FI TP RC SO DH EC OL NG NP RA CO EV NS CC DM RS AUD M1 M2 M3 M4 M5 M6 M7 M8 M9 M10 M11 M12 M13 (hoy %s)', v_hoy);
+    MESSAGE = format('ENSAYO OK · SN C0 CF FI TP RC SO DH EC OL NG NP RA RO CO EV NS CC DM RS AUD M1 M2 M3 M4 M5 M6 M7 M8 M9 M10 M11 M12 M13 M14 M15 (hoy %s)', v_hoy);
  EXCEPTION
    WHEN SQLSTATE 'ZZ0OK' OR SQLSTATE 'ZZ0FA' THEN RAISE;
    WHEN OTHERS THEN

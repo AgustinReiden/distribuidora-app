@@ -240,7 +240,7 @@ BEGIN
   PERFORM pg_temp.t2_como(v_enc, v_suc);
   EXECUTE 'SET LOCAL ROLE authenticated';
   BEGIN
-    EXECUTE $q$SELECT public.desmarcar_rendicion_controlada($2, $1)$q$ USING v_chofer, v_dc;
+    EXECUTE $q$SELECT public.desmarcar_rendicion_controlada($2, $1, 'ensayo')$q$ USING v_chofer, v_dc;
     v_res := 'ok';
   EXCEPTION WHEN OTHERS THEN v_res := SQLSTATE || ' ' || SQLERRM;
   END;
@@ -270,7 +270,7 @@ BEGIN
     PERFORM pg_temp.t2_como(v_enc, v_suc);
     EXECUTE 'SET LOCAL ROLE authenticated';
     BEGIN
-      EXECUTE $q$SELECT public.desmarcar_rendicion_controlada($2, $1)$q$ USING v_enc, v_dd;
+      EXECUTE $q$SELECT public.desmarcar_rendicion_controlada($2, $1, 'ensayo')$q$ USING v_enc, v_dd;
       v_res := 'ok';
     EXCEPTION WHEN OTHERS THEN v_res := SQLSTATE || ' ' || SQLERRM;
     END;
@@ -327,7 +327,7 @@ BEGIN
   END IF;
 
   -- L3 · el botón: la rendición antes que el control.
-  SELECT prosrc INTO v_src FROM pg_proc WHERE oid = 'public.desmarcar_rendicion_controlada(date,uuid)'::regprocedure;
+  SELECT prosrc INTO v_src FROM pg_proc WHERE oid = 'public.desmarcar_rendicion_controlada(date,uuid,text)'::regprocedure;
   IF position('_rendicion_bloquear' in v_src) = 0
      OR position('_rendicion_bloquear' in v_src) > position('DELETE FROM rendiciones_control' in v_src) THEN
     v_fallas := v_fallas || text 'L3 desmarcar_rendicion_controlada no toma la rendición antes de borrar el control';

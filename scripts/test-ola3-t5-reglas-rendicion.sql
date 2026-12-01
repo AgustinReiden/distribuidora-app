@@ -813,7 +813,7 @@ BEGIN
   IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('CL · K2 no cobró: ' || v_txt); END IF;
   v_gasto := jsonb_build_object('vistos', '[]'::jsonb, 'clave', v_clave3);
   v_h1 := pg_temp.r(v_ad, pg_temp.confirmar(v_k2, 'confirmada', v_gasto));
-  v_txt := pg_temp.r(v_ad, format('SELECT public.desmarcar_rendicion_controlada(public._tablero_hoy(), %L::uuid)::text', v_k2));
+  v_txt := pg_temp.r(v_ad, format('SELECT public.desmarcar_rendicion_controlada(public._tablero_hoy(), %L::uuid, ''ensayo'')::text', v_k2));
   IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('CL · no se reabrió la de K2: ' || v_txt); END IF;
   v_txt := pg_temp.r(v_ad, pg_temp.confirmar(v_k2, 'confirmada', v_gasto));
   IF v_h1 NOT LIKE 'PASA%' OR v_txt NOT LIKE 'PASA%'
@@ -1224,9 +1224,9 @@ BEGIN
     v_fallas := v_fallas || format('CK · el reintento de E no devolvió el control que entró (%s; el primero %s)', v_txt, v_h1);
   END IF;
   -- DM: «Reabrir control» no reabre una disconformidad, ni para E ni para AD.
-  v_txt := pg_temp.r(v_e, format('SELECT public.desmarcar_rendicion_controlada(public._tablero_hoy(), %L::uuid)::text', v_rr));
+  v_txt := pg_temp.r(v_e, format('SELECT public.desmarcar_rendicion_controlada(public._tablero_hoy(), %L::uuid, ''ensayo'')::text', v_rr));
   IF v_txt !~ '^42501 .*no se reabre: se cierra resolviéndola' THEN v_fallas := v_fallas || ('DM · E reabrió una disconformidad: ' || v_txt); END IF;
-  v_txt := pg_temp.r(v_ad, format('SELECT public.desmarcar_rendicion_controlada(public._tablero_hoy(), %L::uuid)::text', v_rr));
+  v_txt := pg_temp.r(v_ad, format('SELECT public.desmarcar_rendicion_controlada(public._tablero_hoy(), %L::uuid, ''ensayo'')::text', v_rr));
   IF v_txt !~ '^42501 .*no se reabre: se cierra resolviéndola' THEN v_fallas := v_fallas || ('DM · AD reabrió una disconformidad: ' || v_txt); END IF;
   IF NOT EXISTS (SELECT 1 FROM rendiciones_control WHERE transportista_id = v_rr AND fecha = v_hoy AND sucursal_id = 1
                     AND estado = 'disconformidad' AND disconformidad_at IS NOT NULL) THEN

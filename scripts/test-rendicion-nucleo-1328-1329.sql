@@ -199,7 +199,7 @@ $fn$;
 
 CREATE OR REPLACE FUNCTION pg_temp.t_desmarcar(p_user uuid, p_fecha date, p_tr uuid)
 RETURNS jsonb LANGUAGE sql AS $fn$
-  SELECT pg_temp.t_rpc(p_user, format('SELECT ''{}''::jsonb FROM (SELECT public.desmarcar_rendicion_controlada(%L::date, %L::uuid)) x', p_fecha, p_tr));
+  SELECT pg_temp.t_rpc(p_user, format('SELECT ''{}''::jsonb FROM (SELECT public.desmarcar_rendicion_controlada(%L::date, %L::uuid, ''ensayo'')) x', p_fecha, p_tr));
 $fn$;
 
 CREATE OR REPLACE FUNCTION pg_temp.t_foto(p_fecha date, p_tr uuid, p_suc bigint)

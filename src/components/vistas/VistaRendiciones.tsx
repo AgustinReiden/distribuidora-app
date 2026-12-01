@@ -29,7 +29,14 @@ import {
   Users,
   IdCard
 } from 'lucide-react'
-import { fechaLocalISO, formatDateTime, formatPrecio } from '../../utils/formatters'
+import { diaArgentino, fechaLocalISO, formatDateTime, formatPrecio } from '../../utils/formatters'
+
+/** Ola 3 (#1730, decisión del dueño 01/12): el encargado reabre hasta 7 días después del día de la rendición. */
+const DIAS_ENCARGADO_REABRE = 7
+/** Días entre el día de la rendición y hoy argentino (como `_tablero_hoy()`). */
+function diasDesde(fecha: string): number {
+  return Math.round((Date.parse(diaArgentino(new Date().toISOString())) - Date.parse(fecha)) / 86_400_000)
+}
 import { Button } from '../ui/Button'
 import QueryErrorState from '../layout/QueryErrorState'
 import { supabase } from '../../hooks/supabase/base'
@@ -59,6 +66,7 @@ const ModalDeshacerResolucion = lazyWithReload(() => import('../modals/ModalDesh
 const ModalCtaCtePendiente = lazyWithReload(() => import('../modals/ModalCtaCtePendiente'))
 const ModalFichaCliente = lazyWithReload(() => import('../modals/ModalFichaCliente'))
 const ModalConfirmacion = lazyWithReload(() => import('../modals/ModalConfirmacion'))
+const ModalReabrirControl = lazyWithReload(() => import('../modals/ModalReabrirControl'))
 
 function formatFechaCorta(fechaISO: string): string {
   const [y, m, d] = fechaISO.split('-')
@@ -661,7 +669,8 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
                     y se vuelve a cerrar con el efectivo contado. */}
                 {resumen.estado === 'confirmada' ? (
                   // Decisión del dueño 01/12: un encargado reabre sólo la que cerró él; la de un admin, un admin.
-                  esAdmin || (resumen.controlada_por_id != null && resumen.controlada_por_id === yoId) ? (
+                  esAdmin || (resumen.controlada_por_id != null && resumen.controlada_por_id === yoId
+                              && diasDesde(resumen.fecha) <= DIAS_ENCARGADO_REABRE) ? (
                     <Button
                       onClick={() => onReabrir(resumen)}
                       variant="secondary"
@@ -671,7 +680,9 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
                     </Button>
                   ) : (
                     <p className="text-xs text-gray-500 dark:text-gray-400">
-                      La reabre {resumen.controlada_por_nombre ? `${resumen.controlada_por_nombre} o ` : ''}un admin
+                      {resumen.controlada_por_id === yoId
+                        ? `Pasaron más de ${DIAS_ENCARGADO_REABRE} días: la reabre un admin`
+                        : `La reabre ${resumen.controlada_por_nombre ? `${resumen.controlada_por_nombre} o ` : ''}un admin`}
                     </p>
                   )
                 ) : (
@@ -1097,11 +1108,11 @@ export default function VistaRendiciones(): React.ReactElement {
 
   // #1342: reabrir un día es a propósito y desde acá. Una entrega, una edición o una
   // masiva que lo reabrirían se rechazan en el server y mandan a esta pantalla.
-  const handleReabrir = useCallback(async (): Promise<void> => {
+  const handleReabrir = useCallback(async (motivo: string): Promise<void> => {
     if (!reabrirResumen) return
     setGuardando(true)
     try {
-      await desmarcarControlada(reabrirResumen.fecha, reabrirResumen.transportista_id)
+      await desmarcarControlada(reabrirResumen.fecha, reabrirResumen.transportista_id, motivo)
       notify.success('Control reabierto: la rendición vuelve a estar pendiente')
       setReabrirResumen(null)
     } catch {
@@ -1366,15 +1377,11 @@ export default function VistaRendiciones(): React.ReactElement {
 
       {reabrirResumen && (
         <Suspense fallback={null}>
-          <ModalConfirmacion
-            config={{
-              visible: true,
-              tipo: 'warning',
-              titulo: 'Reabrir control',
-              mensaje: `¿Reabrir el control del ${formatFechaCorta(reabrirResumen.fecha)} de ${reabrirResumen.transportista_nombre}? La rendición vuelve a quedar pendiente: se descarta lo controlado y hay que volver a cerrarla.`,
-              textoConfirmar: guardando ? 'Reabriendo…' : 'Reabrir',
-              onConfirm: () => { if (!guardando) void handleReabrir() },
-            }}
+          <ModalReabrirControl
+            fechaCorta={formatFechaCorta(reabrirResumen.fecha)}
+            transportistaNombre={reabrirResumen.transportista_nombre}
+            guardando={guardando}
+            onReabrir={(motivo) => { if (!guardando) void handleReabrir(motivo) }}
             onClose={() => setReabrirResumen(null)}
           />
         </Suspense>

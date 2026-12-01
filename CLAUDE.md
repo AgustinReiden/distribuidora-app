@@ -616,7 +616,9 @@ suelta en `sucursales`.
   `efectivo_contado` en `p_gastos_rendicion` (sin él: «Actualizá la app») y lo guarda en
   `rendiciones_control`; el estado sale de la diferencia (`_rendicion_efectivo_a_entregar` − contado),
   no de quien cierra. Con el a entregar negativo no se cierra (lo pagado de su bolsillo va como gasto
-  de «Un empleado»). Una confirmada no se edita: se reabre, y un encargado reabre sólo la que cerró él.
+  de «Un empleado»). Una confirmada no se edita: se reabre, siempre con motivo; un admin, cualquiera; un
+  encargado, sólo la que cerró él y hasta 7 días después. Lo contado no se pierde (`rendicion_reaperturas`)
+  y al volver a cerrarla con otro número queda como `efectivo_contado_original`.
   Lo contado de una disconformidad lo cambia sólo el admin, con motivo y hasta 7 días después del día de
   la rendición (queda `efectivo_contado_original`, el motivo, quién y cuándo). Con el número, `resolver_rendicion`
   reparte **exactamente** la diferencia: si falta, empleados, gastos no cargados y lo no imputado

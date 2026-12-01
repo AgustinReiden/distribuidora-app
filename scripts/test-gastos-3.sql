@@ -287,7 +287,7 @@ BEGIN
   RETURNS bigint LANGUAGE plpgsql AS $ecf$
   BEGIN
     IF pg_temp.ec_confirmada(p_fecha, p_transportista_id) THEN
-      PERFORM public.desmarcar_rendicion_controlada(p_fecha, p_transportista_id);
+      PERFORM public.desmarcar_rendicion_controlada(p_fecha, p_transportista_id, 'ensayo');
     END IF;
     RETURN pg_temp.ec_cierre(p_fecha, p_transportista_id, p_estado, p_gastos_rendicion, p_observaciones);
   END $ecf$;
@@ -636,7 +636,7 @@ BEGIN
     -- gastos del admin (en un subbloque que se deshace: la rendición sigue cerrada por el admin).
     BEGIN
       PERFORM pg_temp.como(v_adm, v_a, format(
-                'SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid)', v_d, v_t));
+                'SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid, p_motivo => ''ensayo'')', v_d, v_t));
       PERFORM pg_temp.como(v_enc, v_a, pg_temp.cr(v_d, v_t, 'confirmada',
                 jsonb_build_object('vistos', v_vj, 'guardar', '[]'::jsonb, 'quitar', '[]'::jsonb)));
       v_fallas := v_fallas || pg_temp.chk(pg_temp.estado_control(v_a, v_d, v_t) = 'confirmada'
@@ -690,7 +690,7 @@ BEGIN
                     pg_temp.gg(v_base || jsonb_build_object('id', g1, 'monto_total', 9100)),
                     'Este gasto es de una rendición cerrada: se cambia');
       v_fallas := v_fallas || pg_temp.falla('9 en disconformidad: desmarcar', v_adm, v_a,
-                    format('SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid)', v_d, v_t),
+                    format('SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid, p_motivo => ''ensayo'')', v_d, v_t),
                     'no se reabre: se cierra resolviéndola');
       PERFORM pg_temp.como(v_adm, v_a, format(
                 'SELECT public.resolver_rendicion(p_fecha => %L::date, p_transportista_id => %L::uuid, p_observaciones => %L)',
@@ -701,21 +701,21 @@ BEGIN
       -- Desde la 446 (gastos 6) una rendición con la diferencia RESUELTA no se desmarca: hay que deshacer la resolución primero
       -- (decisión del dueño: se deshace todo junto).
       v_fallas := v_fallas || pg_temp.falla('9 resuelta: desmarcar sin deshacer la resolución', v_adm, v_a,
-                    format('SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid)', v_d, v_t),
+                    format('SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid, p_motivo => ''ensayo'')', v_d, v_t),
                     'tiene una diferencia resuelta');
       PERFORM pg_temp.como(v_adm, v_a, format(
                 'SELECT public.deshacer_resolucion_rendicion(p_fecha => %L::date, p_transportista_id => %L::uuid, p_motivo => %L)',
                 v_d, v_t, 'ensayo gastos 3'));
       -- Deshecha la resolución vuelve a la disconformidad, que tampoco se desmarca.
       v_fallas := v_fallas || pg_temp.falla('9 resolución deshecha: desmarcar', v_adm, v_a,
-                    format('SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid)', v_d, v_t),
+                    format('SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid, p_motivo => ''ensayo'')', v_d, v_t),
                     'no se reabre: se cierra resolviéndola');
       RAISE EXCEPTION USING ERRCODE = 'P0097';
     EXCEPTION
       WHEN SQLSTATE 'P0097' THEN NULL;
     END;
     PERFORM pg_temp.como(v_adm, v_a, format(
-              'SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid)', v_d, v_t));
+              'SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid, p_motivo => ''ensayo'')', v_d, v_t));
     PERFORM pg_temp.como(v_adm, v_a, pg_temp.gg(v_base || jsonb_build_object('id', g1, 'monto_total', 9300)));
     v_j := pg_temp.resumen(v_adm, v_a, v_d, v_t);
     v_fallas := v_fallas || pg_temp.chk((SELECT monto_total FROM gastos WHERE id = g1) = 9300

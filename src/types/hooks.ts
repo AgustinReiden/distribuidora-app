@@ -1661,7 +1661,7 @@ export interface UseRendicionesReturn {
     fechaHasta: string,
     transportistaId?: string | null
   ) => Promise<ResumenRendicionDiaria[]>;
-  desmarcarControlada: (fecha: string, transportistaId: string) => Promise<void>;
+  desmarcarControlada: (fecha: string, transportistaId: string, motivo: string) => Promise<void>;
   /** Confirma una rendición (estado: confirmada | disconformidad) y guarda sus gastos en el mismo call. */
   confirmarRendicion: (
     fecha: string,

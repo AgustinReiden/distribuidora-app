@@ -800,7 +800,7 @@ BEGIN
 
   -- ============================================= 11 · la guarda de gastos ===
   BEGIN
-    PERFORM pg_temp.como(v_a1, v_t, format('SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid)', d4, v_tr));
+    PERFORM pg_temp.como(v_a1, v_t, format('SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid, p_motivo => ''ensayo'')', d4, v_tr));
     v_hu := pg_temp.huella(d4, v_tr);
     v_fallas := v_fallas || pg_temp.falla('11 editar desde Gastos', v_a1, v_t,
                   pg_temp.gg((SELECT jsonb_build_object('id', id, 'fecha', fecha, 'rubro_id', rubro_id, 'monto_total', 1500,
@@ -1058,7 +1058,7 @@ BEGIN
     v_fallas := v_fallas || pg_temp.chk(pg_temp.ctl(d21, v_tr4) = 'resuelta' AND pg_temp.vivas(d21, v_tr4) = 1,
                   format('21 resolver: %s', pg_temp.huella(d21, v_tr4)));
     -- Se reabre sola (sin fila de control): se deshace por sus lineas vivas.
-    PERFORM pg_temp.como(v_a1, v_t, format('SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid)', d21, v_tr4));
+    PERFORM pg_temp.como(v_a1, v_t, format('SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid, p_motivo => ''ensayo'')', d21, v_tr4));
     PERFORM pg_temp.como(v_a1, v_t, pg_temp.dz(d21, v_tr4, 'mal cargada'));
     v_fallas := v_fallas || pg_temp.chk(pg_temp.ctl(d21, v_tr4) IS NULL AND pg_temp.vivas(d21, v_tr4) = 0
                                         AND EXISTS (SELECT 1 FROM empleado_movimientos m JOIN rendicion_faltantes f ON f.movimiento_id = m.revierte_id

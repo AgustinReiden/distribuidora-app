@@ -303,7 +303,7 @@ BEGIN
     IF v_txt <> 'PASA' OR pg_temp.estado_rc(v_suc, v_a, v_d) <> 'confirmada' THEN
       v_fallas := v_fallas || format('R2P · confirmar el día pasado %s: %s', v_d, v_txt);
     END IF;
-    v_txt := pg_temp.r(v_e, v_suc, format('SELECT public.desmarcar_rendicion_controlada(%L::date, %L::uuid)', v_d, v_a));
+    v_txt := pg_temp.r(v_e, v_suc, format('SELECT public.desmarcar_rendicion_controlada(%L::date, %L::uuid, ''ensayo'')', v_d, v_a));
     IF v_txt <> 'PASA' OR pg_temp.estado_rc(v_suc, v_a, v_d) <> '-' THEN
       v_fallas := v_fallas || ('R2P · reabrir una confirmada no resuelta: ' || v_txt);
     END IF;
@@ -391,7 +391,7 @@ BEGIN
     END IF;
 
     -- R4a · el encargado reabre la resuelta
-    v_txt := pg_temp.r(v_e, v_suc, format('SELECT public.desmarcar_rendicion_controlada(%L::date, %L::uuid)', v_hoy, v_a));
+    v_txt := pg_temp.r(v_e, v_suc, format('SELECT public.desmarcar_rendicion_controlada(%L::date, %L::uuid, ''ensayo'')', v_hoy, v_a));
     IF v_txt !~ 'deshacer la resolución' OR pg_temp.estado_rc(v_suc, v_a, v_hoy) <> 'resuelta' OR pg_temp.lineas(v_suc, v_a, v_hoy) <> 1 THEN
       v_fallas := v_fallas || format('R4a · reabrir la resuelta (queda %s, %s líneas): %s',
                                      pg_temp.estado_rc(v_suc, v_a, v_hoy), pg_temp.lineas(v_suc, v_a, v_hoy), v_txt);
@@ -402,7 +402,7 @@ BEGIN
       v_fallas := v_fallas || format('R4b · editar el cierre de la resuelta (queda %s): %s', pg_temp.estado_rc(v_suc, v_a, v_hoy), v_txt);
     END IF;
     -- R4c · el admin tampoco, y deshace la resolución
-    v_txt := pg_temp.r(v_adm, v_suc, format('SELECT public.desmarcar_rendicion_controlada(%L::date, %L::uuid)', v_hoy, v_a));
+    v_txt := pg_temp.r(v_adm, v_suc, format('SELECT public.desmarcar_rendicion_controlada(%L::date, %L::uuid, ''ensayo'')', v_hoy, v_a));
     IF v_txt !~ 'deshacer la resolución' THEN
       v_fallas := v_fallas || ('R4c · el admin reabrió la resuelta: ' || v_txt);
     END IF;
@@ -419,7 +419,7 @@ BEGIN
     -- T5 (decisión del dueño 28/11): deshecha la resolución vuelve a la disconformidad, que está
     -- cerrada y sale sólo resolviéndola: ni se reabre ni se confirma. B1 y R4d van sobre el día
     -- pasado (R2P lo dejó sin control), no sobre esta.
-    v_txt := pg_temp.r(v_e, v_suc, format('SELECT public.desmarcar_rendicion_controlada(%L::date, %L::uuid)', v_hoy, v_a));
+    v_txt := pg_temp.r(v_e, v_suc, format('SELECT public.desmarcar_rendicion_controlada(%L::date, %L::uuid, ''ensayo'')', v_hoy, v_a));
     IF v_txt !~ 'no se reabre: se cierra resolviéndola' OR pg_temp.estado_rc(v_suc, v_a, v_hoy) <> 'disconformidad' THEN
       v_fallas := v_fallas || ('R4c · se reabrió la disconformidad: ' || v_txt);
     END IF;
@@ -429,7 +429,7 @@ BEGIN
       v_fallas := v_fallas || ('B1 · confirmar con un bundle viejo: ' || v_txt);
     END IF;
     -- R4d · reabrir una confirmada no resuelta
-    v_txt := pg_temp.r(v_e, v_suc, format('SELECT public.desmarcar_rendicion_controlada(%L::date, %L::uuid)', v_d, v_a));
+    v_txt := pg_temp.r(v_e, v_suc, format('SELECT public.desmarcar_rendicion_controlada(%L::date, %L::uuid, ''ensayo'')', v_d, v_a));
     IF v_txt <> 'PASA' OR pg_temp.estado_rc(v_suc, v_a, v_d) <> '-' THEN
       v_fallas := v_fallas || ('R4d · reabrir una confirmada no resuelta: ' || v_txt);
     END IF;

@@ -175,11 +175,14 @@ export function useRendiciones(): UseRendicionesReturn {
 
   const desmarcarControlada = useCallback(async (
     fecha: string,
-    transportistaId: string
+    transportistaId: string,
+    // Ola 3 (#1730, decisión del dueño 01/12): reabrir lleva el motivo; queda guardado con lo contado.
+    motivo: string
   ): Promise<void> => {
     const { error } = await supabase.rpc('desmarcar_rendicion_controlada', {
       p_fecha: fecha,
-      p_transportista_id: transportistaId
+      p_transportista_id: transportistaId,
+      p_motivo: motivo
     })
 
     if (error) {

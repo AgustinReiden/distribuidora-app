@@ -41,7 +41,11 @@
 --     disconformidad de antes, sin número, se resuelve como siempre (en prod el 01/12: 0 abiertas y 0
 --     disconformidades con el efectivo a entregar negativo).
 --   · Quién reabre una confirmada (decisión del dueño 01/12, desmarcar_rendicion_controlada): un admin,
---     cualquiera; un encargado, sólo la que cerró él (la que cerró un admin, sólo un admin). Nadie la suya.
+--     cualquiera (también la suya); un encargado, sólo la que cerró él y hasta 7 días después del día de la
+--     rendición; siempre con MOTIVO (p_motivo: la firma pasa a (date, uuid, text) y la vieja se borra; un
+--     PWA de antes llega sin motivo y se rechaza). Lo que se contó no se pierde: antes del DELETE queda en
+--     rendicion_reaperturas (contado vigente y original, quién la había cerrado, quién la reabre, cuándo y
+--     por qué), y al volver a cerrarla con otro número queda como efectivo_contado_original con ese motivo.
 --   · El chofer ve en su rendición lo contado, la diferencia y, si el admin lo corrigió, lo que se contó
 --     primero y el motivo (decisión del dueño 01/12).
 --   · Punto 4: las disconformidades que ya existen sin número (2 en prod el 01/12) se resuelven como
@@ -103,6 +107,8 @@ BEGIN
 
   IF to_regprocedure('public._plata_texto(numeric)') IS NOT NULL
      OR to_regprocedure('public._rendicion_motivo_negativo(bigint,uuid,date)') IS NOT NULL
+     OR to_regprocedure('public.desmarcar_rendicion_controlada(date,uuid,text)') IS NOT NULL
+     OR to_regclass('public.rendicion_reaperturas') IS NOT NULL
      OR to_regprocedure('public.diferencias_caja_mes(date)') IS NOT NULL
      OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public'
                  AND table_name = 'rendiciones_control'
@@ -156,6 +162,34 @@ ALTER TABLE public.rendiciones_control ADD CONSTRAINT rendiciones_control_contad
   CHECK ((contado_corregido_at IS NULL) = (contado_corregido_motivo IS NULL)
          AND (contado_corregido_at IS NULL) = (efectivo_contado_original IS NULL)
          AND (contado_corregido_motivo IS NULL OR btrim(contado_corregido_motivo) <> ''));
+-- Las reaperturas de una rendición cerrada (decisión del dueño 01/12): «Reabrir control» borra la fila
+-- de control; acá queda lo que se había contado, quién la había cerrado, quién la reabrió, cuándo y por
+-- qué. Sólo de server: sin escritura REST, sin SELECT y sin policies (la leen confirmar_rendicion y los
+-- reportes por RPC). Sin FK a perfiles a propósito (embeds).
+CREATE TABLE public.rendicion_reaperturas (
+  id                        bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  sucursal_id               bigint NOT NULL REFERENCES public.sucursales(id),
+  transportista_id          uuid NOT NULL,
+  fecha                     date NOT NULL,
+  estado_anterior           text NOT NULL,
+  efectivo_contado          numeric(14,2),
+  efectivo_contado_original numeric(14,2),
+  controlada_por            uuid,
+  reabierta_por             uuid NOT NULL,
+  reabierta_at              timestamptz NOT NULL DEFAULT now(),
+  motivo                    text NOT NULL,
+  CONSTRAINT rendicion_reaperturas_motivo CHECK (btrim(motivo) <> ''),
+  CONSTRAINT rendicion_reaperturas_contado_valido
+    CHECK ((efectivo_contado IS NULL OR (efectivo_contado >= 0 AND efectivo_contado <> 'NaN'::numeric))
+           AND (efectivo_contado_original IS NULL
+                OR (efectivo_contado_original >= 0 AND efectivo_contado_original <> 'NaN'::numeric)))
+);
+CREATE INDEX rendicion_reaperturas_clave ON public.rendicion_reaperturas (sucursal_id, transportista_id, fecha, id);
+ALTER TABLE public.rendicion_reaperturas ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.rendicion_reaperturas FROM PUBLIC, anon, authenticated;
+COMMENT ON TABLE public.rendicion_reaperturas IS
+  'Ola 3 (#1730): cada «Reabrir control» de una rendición cerrada, con lo contado, quién y por qué. Sólo de server.';
+
 COMMENT ON COLUMN public.rendiciones_control.efectivo_contado IS
   'Ola 3 (#1730): el efectivo que contó quien recibió la plata al cerrar. La diferencia es el efectivo a entregar (_rendicion_efectivo_a_entregar) menos esto; NULL en los cierres de antes.';
 
@@ -233,6 +267,8 @@ BEGIN
     '  v_estado_num   text;\n'
     '  v_contado_antes numeric;\n'
     '  v_motivo_contado text;\n'
+    '  v_fila_nueva   boolean;\n'
+    '  v_reap         public.rendicion_reaperturas%ROWTYPE;\n'
     'BEGIN', 1);
 
   -- La confirmada no se corrige por abajo: se reabre. Después de la clave (el reintento recibe el
@@ -335,7 +371,28 @@ BEGIN
     '           contado_corregido_at = now()\n'
     '     WHERE id = v_id;\n'
     '  END IF;\n\n'
+    '  -- 8c · Ola 3 (#1730, decisión del dueño 01/12): volver a cerrar una que se reabrió conserva lo que se\n'
+    '  --      contó antes (rendicion_reaperturas): si cambió, queda como el original, con el motivo de la\n'
+    '  --      reapertura, quién y cuándo.\n'
+    '  IF v_fila_nueva AND v_motivo_contado IS NULL THEN\n'
+    '    SELECT * INTO v_reap FROM rendicion_reaperturas r\n'
+    '     WHERE r.sucursal_id = v_sucursal_id AND r.transportista_id = p_transportista_id AND r.fecha = p_fecha\n'
+    '     ORDER BY r.id DESC LIMIT 1;\n'
+    '    IF FOUND AND COALESCE(v_reap.efectivo_contado_original, v_reap.efectivo_contado) IS NOT NULL\n'
+    '       AND (v_reap.efectivo_contado_original IS NOT NULL OR v_reap.efectivo_contado <> v_contado) THEN\n'
+    '      UPDATE rendiciones_control\n'
+    '         SET efectivo_contado_original = COALESCE(v_reap.efectivo_contado_original, v_reap.efectivo_contado),\n'
+    '             contado_corregido_motivo = ''Reabierta: '' || v_reap.motivo,\n'
+    '             contado_corregido_por = v_reap.reabierta_por,\n'
+    '             contado_corregido_at = v_reap.reabierta_at\n'
+    '       WHERE id = v_id;\n'
+    '    END IF;\n'
+    '  END IF;\n\n'
     '  RETURN v_id;\nEND;', 1);
+
+  v_def := pg_temp.ec_parche(v_def,
+    E'  RETURNING id INTO v_id;\n',
+    E'  RETURNING id, (xmax = 0) INTO v_id, v_fila_nueva;\n', 1);
 
   v_def := pg_temp.ec_parche(v_def,
     '    fecha, transportista_id, sucursal_id, estado, observaciones,',
@@ -513,10 +570,32 @@ BEGIN
     '    END IF;\n'
     '    RAISE EXCEPTION ''La cerró otro encargado: la reabre él o un admin'' USING ERRCODE = ''42501'';\n'
     '  END IF;\n\n'
+    '  -- Ola 3 (#1730, decisión del dueño 01/12): siempre con motivo; el encargado, hasta 7 días después del\n'
+    '  -- día de la rendición (el admin, sin límite). Lo que se contó queda en rendicion_reaperturas.\n'
+    '  IF p_motivo IS NULL OR btrim(p_motivo) = '''' THEN\n'
+    '    RAISE EXCEPTION ''Escribí por qué se reabre la rendición'' USING ERRCODE = ''22023'';\n'
+    '  END IF;\n'
+    '  IF NOT es_admin() AND p_fecha < public._tablero_hoy() - 7 THEN\n'
+    '    RAISE EXCEPTION ''La rendición del % la reabre un admin: un encargado puede hasta 7 días después (hasta el %)'',\n'
+    '      to_char(p_fecha, ''DD/MM/YYYY''), to_char(p_fecha + 7, ''DD/MM/YYYY'') USING ERRCODE = ''42501'';\n'
+    '  END IF;\n'
+    '  INSERT INTO rendicion_reaperturas (sucursal_id, transportista_id, fecha, estado_anterior, efectivo_contado,\n'
+    '                                     efectivo_contado_original, controlada_por, reabierta_por, motivo)\n'
+    '  SELECT rc.sucursal_id, rc.transportista_id, rc.fecha, rc.estado, rc.efectivo_contado,\n'
+    '         rc.efectivo_contado_original, rc.controlada_por, auth.uid(), btrim(p_motivo)\n'
+    '    FROM rendiciones_control rc\n'
+    '   WHERE rc.fecha = p_fecha AND rc.transportista_id = p_transportista_id AND rc.sucursal_id = v_sucursal_id;\n\n'
     '  DELETE FROM rendiciones_control', 1);
+  v_def := pg_temp.ec_parche(v_def,
+    'desmarcar_rendicion_controlada(p_fecha date, p_transportista_id uuid)',
+    'desmarcar_rendicion_controlada(p_fecha date, p_transportista_id uuid, p_motivo text DEFAULT NULL::text)', 1);
+  v_def := pg_temp.ec_parche(v_def, 'CREATE OR REPLACE FUNCTION', 'CREATE FUNCTION', 1);
+  DROP FUNCTION public.desmarcar_rendicion_controlada(date, uuid);
   EXECUTE v_def;
 END
 $desmarcar$;
+REVOKE ALL ON FUNCTION public.desmarcar_rendicion_controlada(date, uuid, text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.desmarcar_rendicion_controlada(date, uuid, text) TO authenticated, service_role;
 
 -- -------------------------------------------------------------------------
 -- 7 · auditoria_integridad: FALT-A y FALT-C no le piden gasto a la línea del sobrante (la
@@ -592,7 +671,8 @@ BEGIN
   -- Una sola firma de cada una (PGRST203).
   IF (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname = 'confirmar_rendicion') <> 1
      OR (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname = 'resolver_rendicion') <> 1
-     OR (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname = 'obtener_resumen_rendiciones') <> 1 THEN
+     OR (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname = 'obtener_resumen_rendiciones') <> 1
+     OR (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname = 'desmarcar_rendicion_controlada') <> 1 THEN
     RAISE EXCEPTION 'mig NNN · quedó más de una firma (PGRST203)';
   END IF;
 
@@ -601,7 +681,7 @@ BEGIN
     ('public.confirmar_rendicion(date,uuid,text,jsonb,text)'),
     ('public.resolver_rendicion(date,uuid,text,jsonb)'),
     ('public.deshacer_resolucion_rendicion(date,uuid,text)'),
-    ('public.desmarcar_rendicion_controlada(date,uuid)'),
+    ('public.desmarcar_rendicion_controlada(date,uuid,text)'),
     ('public.obtener_resumen_rendiciones(date,date,uuid)'),
     ('public.auditoria_integridad()'),
     ('public.diferencias_caja_mes(date)')
@@ -621,6 +701,7 @@ BEGIN
     ('public.obtener_resumen_rendiciones(date,date,uuid)', true),
     ('public.auditoria_integridad()', true),
     ('public.diferencias_caja_mes(date)', true),
+    ('public.desmarcar_rendicion_controlada(date,uuid,text)', true),
     ('public._plata_texto(numeric)', false),
     ('public._rendicion_motivo_negativo(bigint,uuid,date)', false)
   ) AS t(f, auth) LOOP
@@ -639,7 +720,7 @@ BEGIN
        !~ 'ya está confirmada: para corregirla, reabrila'
      OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.confirmar_rendicion(date,uuid,text,jsonb,text)'::regprocedure)
        !~ 'escribí el motivo'
-     OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.desmarcar_rendicion_controlada(date,uuid)'::regprocedure)
+     OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.desmarcar_rendicion_controlada(date,uuid,text)'::regprocedure)
        !~ 'sólo un admin la puede reabrir'
      OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.confirmar_rendicion(date,uuid,text,jsonb,text)'::regprocedure)
        ~ 'GREATEST\(v_a_entregar'
@@ -662,7 +743,7 @@ BEGIN
   IF EXISTS (SELECT 1 FROM public.auditoria_definer_sin_rol() a
               WHERE a.firma IN ('obtener_resumen_rendiciones(date,date,uuid)', 'confirmar_rendicion(date,uuid,text,jsonb,text)',
                                 'resolver_rendicion(date,uuid,text,jsonb)', 'deshacer_resolucion_rendicion(date,uuid,text)',
-                                'diferencias_caja_mes(date)')) THEN
+                                'diferencias_caja_mes(date)', 'desmarcar_rendicion_controlada(date,uuid,text)')) THEN
     RAISE EXCEPTION 'mig NNN · auditoria_definer_sin_rol encuentra una función de esta migración';
   END IF;
 END
