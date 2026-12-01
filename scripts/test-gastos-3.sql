@@ -614,12 +614,12 @@ BEGIN
     v_vj := pg_temp.vistos(v_enc, v_a, v_d, v_t);
     PERFORM pg_temp.como(v_enc, v_a, pg_temp.cr(v_d, v_t, 'confirmada',
               jsonb_build_object('vistos', v_vj, 'guardar', '[]'::jsonb, 'quitar', '[]'::jsonb)));
-    -- T5 (la revisión): reconfirmar en el mismo estado es «Editar cierre», que no cambia quién la
-    -- cerró: sigue el admin (antes pasaba a ser el encargado).
+    -- Ola 3 (#1730): una confirmada ya no se «edita»: el encargado la reabre y la vuelve a cerrar, así
+    -- que ahora la cerró él (antes, T5, «Editar cierre» conservaba al admin). Los gastos del admin quedan.
     v_fallas := v_fallas || pg_temp.chk(pg_temp.estado_control(v_a, v_d, v_t) = 'confirmada'
                                         AND (SELECT controlada_por FROM rendiciones_control
-                                              WHERE sucursal_id = v_a AND fecha = v_d AND transportista_id = v_t) = v_adm,
-                  '8 el encargado no pudo reconfirmar sin tocar los gastos del admin, o cambió quién la cerró');
+                                              WHERE sucursal_id = v_a AND fecha = v_d AND transportista_id = v_t) = v_enc,
+                  '8 el encargado no pudo reabrir y volver a confirmar sin tocar los gastos del admin');
     v_fallas := v_fallas || pg_temp.falla('8 el encargado manda un gasto del admin', v_enc, v_a,
                   pg_temp.cr(v_d, v_t, 'confirmada',
                     jsonb_build_object('vistos', v_vj,
