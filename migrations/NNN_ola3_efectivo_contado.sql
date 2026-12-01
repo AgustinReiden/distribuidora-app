@@ -89,8 +89,6 @@ BEGIN
     ('public.obtener_resumen_rendiciones(date,date,uuid)',              '45d965c488867a553475e518c9a7b5b3'),
     ('public.auditoria_integridad()',                                   'f92aabb8f497eb310b571d0439030ba2'),
     ('public._rendicion_efectivo_a_entregar(bigint,uuid,date)',         '6aeb1b4da9e512527439e57d06643d5d'),
-    ('public.desmarcar_rendicion_controlada(date,uuid)',                '0e873465310ccfec8d8493ce1869be78'),
-    ('public.desmarcar_rendicion_controlada(date,uuid)',                '0e873465310ccfec8d8493ce1869be78'),
     ('public.desmarcar_rendicion_controlada(date,uuid)',                '0e873465310ccfec8d8493ce1869be78')
   ) AS t(f, h)
   LOOP
@@ -104,6 +102,7 @@ BEGIN
   END LOOP;
 
   IF to_regprocedure('public._plata_texto(numeric)') IS NOT NULL
+     OR to_regprocedure('public._rendicion_motivo_negativo(bigint,uuid,date)') IS NOT NULL
      OR to_regprocedure('public.diferencias_caja_mes(date)') IS NOT NULL
      OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public'
                  AND table_name = 'rendiciones_control'
@@ -188,6 +187,35 @@ REVOKE ALL ON FUNCTION public._plata_texto(numeric) FROM PUBLIC, anon, authentic
 GRANT EXECUTE ON FUNCTION public._plata_texto(numeric) TO service_role;
 
 -- -------------------------------------------------------------------------
+-- 2b · Por qué no se cierra una rendición con el efectivo a entregar negativo, y qué hacer: si hay pagos
+--      al personal con esa plata, revertirlos; lo que el chofer pagó de su bolsillo va como gasto de «Un
+--      empleado», y si el chofer no tiene ficha de empleado, antes hay que darlo de alta en Personal.
+-- -------------------------------------------------------------------------
+CREATE FUNCTION public._rendicion_motivo_negativo(p_sucursal_id bigint, p_transportista_id uuid, p_fecha date)
+ RETURNS text
+ LANGUAGE sql
+ STABLE
+ SET search_path = public, pg_temp
+AS $f$
+  SELECT 'Los gastos y los pagos de esta rendición superan en '
+         || public._plata_texto(-public._rendicion_efectivo_a_entregar(p_sucursal_id, p_transportista_id, p_fecha))
+         || ' lo cobrado en efectivo: no se puede cerrar así.'
+         || CASE WHEN pp.total > 0
+                 THEN ' Si es por un pago al personal (' || public._plata_texto(pp.total)
+                      || '), revertilo en Personal y pagalo desde la oficina.'
+                 ELSE '' END
+         || CASE WHEN EXISTS (SELECT 1 FROM empleados e WHERE e.usuario_id = p_transportista_id AND e.activo)
+                 THEN ' Lo que el chofer pagó de su bolsillo se carga como gasto de «Un empleado» (se le devuelve con el sueldo).'
+                 ELSE ' Lo que el chofer pagó de su bolsillo se carga como gasto de «Un empleado»: antes hay que darlo de alta en Personal (no tiene ficha de empleado).' END
+    FROM (SELECT COALESCE(-sum(m.monto), 0) AS total
+            FROM empleado_movimientos m
+           WHERE m.rendicion_sucursal_id = p_sucursal_id AND m.rendicion_transportista_id = p_transportista_id
+             AND m.rendicion_fecha = p_fecha AND m.tipo = 'pago') pp;
+$f$;
+REVOKE ALL ON FUNCTION public._rendicion_motivo_negativo(bigint, uuid, date) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public._rendicion_motivo_negativo(bigint, uuid, date) TO service_role;
+
+-- -------------------------------------------------------------------------
 -- 3 · confirmar_rendicion: el contado, el estado por el número y la confirmada no se corrige
 -- -------------------------------------------------------------------------
 DO $confirmar$
@@ -256,8 +284,8 @@ BEGIN
     '  -- A entregar negativo (decisión del dueño 01/12): los gastos y los pagos superan lo cobrado en\n'
     '  -- efectivo. No se cierra: lo pagado de su bolsillo se carga como gasto de «Un empleado».\n'
     '  IF v_a_entregar < 0 THEN\n'
-    '    RAISE EXCEPTION ''Los gastos y los pagos de esta rendición superan en % lo cobrado en efectivo: no se puede cerrar así. Lo que el chofer pagó de su bolsillo se carga como gasto de «Un empleado» (se le devuelve con el sueldo)'',\n'
-    '      public._plata_texto(-v_a_entregar) USING ERRCODE = ''22023'';\n'
+    '    RAISE EXCEPTION ''%'', public._rendicion_motivo_negativo(v_sucursal_id, p_transportista_id, p_fecha)\n'
+    '      USING ERRCODE = ''22023'';\n'
     '  END IF;\n'
     '  v_dif := round(v_a_entregar - v_contado, 2);\n'
     '  v_estado_num := CASE\n'
@@ -365,8 +393,8 @@ BEGIN
     '  ELSE\n'
     '    v_a_entregar := public._rendicion_efectivo_a_entregar(v_sucursal_id, p_transportista_id, p_fecha);\n'
     '    IF v_a_entregar < 0 THEN\n'
-    '      RAISE EXCEPTION ''Los gastos y los pagos de esta rendición superan en % lo cobrado en efectivo: corregí el cierre («Editar cierre»): lo que el chofer pagó de su bolsillo se carga como gasto de «Un empleado»'',\n'
-    '        public._plata_texto(-v_a_entregar) USING ERRCODE = ''22023'';\n'
+    '      RAISE EXCEPTION ''% Para resolverla, corregí antes el cierre («Editar cierre»).'',\n'
+    '        public._rendicion_motivo_negativo(v_sucursal_id, p_transportista_id, p_fecha) USING ERRCODE = ''22023'';\n'
     '    END IF;\n'
     '    v_dif := round(v_a_entregar - v_contado, 2);\n'
     '    IF v_dif > 0 AND EXISTS (SELECT 1 FROM jsonb_array_elements(v_lineas) l WHERE l->>''causal'' = ''sobrante'') THEN\n'
@@ -464,34 +492,28 @@ DECLARE
 BEGIN
   v_def := pg_get_functiondef('public.desmarcar_rendicion_controlada(date,uuid)'::regprocedure);
   v_def := pg_temp.ec_parche(v_def,
+    E'  v_sucursal_id BIGINT;\nBEGIN',
+    E'  v_sucursal_id BIGINT;\n'
+    '  v_rol_cerro    text;\n'
+    'BEGIN', 1);
+  v_def := pg_temp.ec_parche(v_def,
     '  DELETE FROM rendiciones_control',
-    E'  -- Ola 3 (#1730, decisión del dueño 01/12): un encargado reabre sólo la confirmada que cerró él; la
-'
-    '  -- que cerró un admin (u otro encargado) la reabre un admin.
-'
-    '  IF NOT es_admin() AND EXISTS (SELECT 1 FROM rendiciones_control rc
-'
-    '                                 WHERE rc.fecha = p_fecha AND rc.transportista_id = p_transportista_id
-'
-    '                                   AND rc.sucursal_id = v_sucursal_id
-'
-    '                                   AND rc.controlada_por IS DISTINCT FROM auth.uid()) THEN
-'
-    '    IF EXISTS (SELECT 1 FROM rendiciones_control rc JOIN perfiles pe ON pe.id = rc.controlada_por
-'
-    '                WHERE rc.fecha = p_fecha AND rc.transportista_id = p_transportista_id
-'
-    '                  AND rc.sucursal_id = v_sucursal_id AND pe.rol = ''admin'' AND COALESCE(pe.activo, true)) THEN
-'
-    '      RAISE EXCEPTION ''La cerró un admin: sólo un admin la puede reabrir'' USING ERRCODE = ''42501'';
-'
-    '    END IF;
-'
-    '    RAISE EXCEPTION ''La cerró otro encargado: la reabre él o un admin'' USING ERRCODE = ''42501'';
-'
-    '  END IF;
-
-'
+    E'  -- Ola 3 (#1730, decisión del dueño 01/12): un encargado reabre sólo la confirmada que cerró él; la\n'
+    '  -- que cerró un admin (u otro encargado) la reabre un admin.\n'
+    '  IF NOT es_admin() AND EXISTS (SELECT 1 FROM rendiciones_control rc\n'
+    '                                 WHERE rc.fecha = p_fecha AND rc.transportista_id = p_transportista_id\n'
+    '                                   AND rc.sucursal_id = v_sucursal_id\n'
+    '                                   AND rc.controlada_por IS DISTINCT FROM auth.uid()) THEN\n'
+    '    -- Sólo para el mensaje: el rol de quien la cerró, aunque hoy esté desactivado (el permiso no\n'
+    '    -- depende de esto).\n'
+    '    SELECT pe.rol INTO v_rol_cerro\n'
+    '      FROM rendiciones_control rc JOIN perfiles pe ON pe.id = rc.controlada_por\n'
+    '     WHERE rc.fecha = p_fecha AND rc.transportista_id = p_transportista_id AND rc.sucursal_id = v_sucursal_id;\n'
+    '    IF v_rol_cerro = ''admin'' THEN\n'
+    '      RAISE EXCEPTION ''La cerró un admin: sólo un admin la puede reabrir'' USING ERRCODE = ''42501'';\n'
+    '    END IF;\n'
+    '    RAISE EXCEPTION ''La cerró otro encargado: la reabre él o un admin'' USING ERRCODE = ''42501'';\n'
+    '  END IF;\n\n'
     '  DELETE FROM rendiciones_control', 1);
   EXECUTE v_def;
 END
@@ -600,7 +622,8 @@ BEGIN
     ('public.obtener_resumen_rendiciones(date,date,uuid)', true),
     ('public.auditoria_integridad()', true),
     ('public.diferencias_caja_mes(date)', true),
-    ('public._plata_texto(numeric)', false)
+    ('public._plata_texto(numeric)', false),
+    ('public._rendicion_motivo_negativo(bigint,uuid,date)', false)
   ) AS t(f, auth) LOOP
     IF has_function_privilege('authenticated', r.f::regprocedure, 'EXECUTE') IS DISTINCT FROM r.auth
        OR has_function_privilege('anon', r.f::regprocedure, 'EXECUTE') THEN

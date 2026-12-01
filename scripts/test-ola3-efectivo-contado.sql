@@ -40,6 +40,7 @@
 --        se rechaza (no hay número) y sin líneas, con la nota, entra.
 --   NG · A entregar negativo (decisión del dueño 01/12): K cobró $ 1.000 y E le carga $ 1.500 de
 --        combustible al cerrar: se rechaza diciendo que sobran $ 500 de gastos («Un empleado»).
+--   NP · Si el negativo viene de un pago al personal, el motivo dice que se revierta; N tiene ficha.
 --   RA · Quién reabre una confirmada (decisión del dueño 01/12): la de R la cerró AD; E no la reabre
 --        («La cerró un admin»), AD sí. La de A la cerró E y E la reabre (CF).
 --   CO · Corregir un cobro con el número: L cobró dos de $ 5.000 y se contaron $ 9.000 (faltan $ 1.000).
@@ -52,7 +53,8 @@
 --        asientan (el tope viejo, «no más que lo que había para entregar», no rige con el número).
 --   DM · El resumen del mes (decisión del dueño 01/12; el sobrante es informativo): durante el ensayo
 --        «Faltantes sin imputar» sube $ 300 (C $ 100 y M $ 200; el de B se deshizo) y «Sobrante de caja»
---        $ 11.000 (A $ 5.000, D $ 500, L $ 4.000 y P $ 1.500). Lo ve E; el chofer A, no (42501).
+--        $ 11.000 (A $ 5.000, D $ 500, L $ 4.000 y P $ 1.500). Lo ve E; el chofer A y el preventista PV,
+--        no (42501); un admin desactivado, tampoco; el admin de la sucursal 2 no ve lo de la 1.
 --   CC · Corregir lo contado (decisión del dueño 01/12): Q cobró $ 1.000 y E contó $ 900. E no lo corrige
 --        (42501); AD sin motivo, tampoco; AD con motivo pasa a $ 1.000, guarda los $ 900 originales, el
 --        motivo y quién, sigue en disconformidad y se resuelve sin líneas. De una rendición de hace 8 días
@@ -98,6 +100,10 @@ DECLARE
   v_q7     uuid := gen_random_uuid();
   v_q8     uuid := gen_random_uuid();
   v_ra     uuid := gen_random_uuid();
+  v_ad2    uuid := gen_random_uuid();
+  v_des    uuid := gen_random_uuid();
+  v_pv     uuid := gen_random_uuid();
+  v_dm2    text;
   v_n      uuid := gen_random_uuid();
   v_e      uuid := gen_random_uuid();
   v_ad     uuid := gen_random_uuid();
@@ -125,8 +131,17 @@ BEGIN
                  (v_h, 'transportista', 'H'), (v_k, 'transportista', 'K'), (v_l, 'transportista', 'L'),
                  (v_m, 'transportista', 'M'), (v_pp, 'transportista', 'P'),
                  (v_q, 'transportista', 'Q'), (v_q7, 'transportista', 'Q7'), (v_q8, 'transportista', 'Q8'),
-                 (v_ra, 'transportista', 'R'), (v_n, 'transportista', 'N'), (v_e, 'encargado', 'E'),
+                 (v_ra, 'transportista', 'R'), (v_des, 'admin', 'DES'), (v_pv, 'preventista', 'PV'), (v_n, 'transportista', 'N'), (v_e, 'encargado', 'E'),
                  (v_ad, 'admin', 'AD')) AS u(id, rol, que);
+
+  -- AD2: admin sólo de la sucursal 2.
+  INSERT INTO auth.users (id, instance_id, aud, role, email, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+  VALUES (v_ad2, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'ec-' || v_ad2 || '@ensayo.invalid',
+          jsonb_build_object('rol', 'admin', 'sucursal_id', 2), jsonb_build_object('nombre', v_tag || ' AD2'), now(), now());
+  -- DES: admin de la 1, desactivado (el sync con auth.users pide una columna que la base local no tiene).
+  ALTER TABLE public.perfiles DISABLE TRIGGER trg_perfiles_sync_acceso_auth;
+  UPDATE perfiles SET activo = false WHERE id = v_des;
+  ALTER TABLE public.perfiles ENABLE TRIGGER trg_perfiles_sync_acceso_auth;
 
   INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id)
   VALUES (v_tag, v_tag, 'Calle EC 1', 1) RETURNING id INTO v_cli;
@@ -171,6 +186,19 @@ BEGIN
     ELSE
       EXECUTE 'SET LOCAL ROLE authenticated';
     END IF;
+  END $f$;
+  CREATE OR REPLACE FUNCTION pg_temp.r_en(p_uid uuid, p_suc bigint, p_sql text) RETURNS text LANGUAGE plpgsql AS $f$
+  DECLARE v text;
+  BEGIN
+    PERFORM pg_temp.como(p_uid, p_suc);
+    BEGIN
+      EXECUTE p_sql INTO v;
+      v := 'PASA ' || COALESCE(v, '');
+    EXCEPTION WHEN OTHERS THEN
+      v := SQLSTATE || ' ' || SQLERRM;
+    END;
+    PERFORM pg_temp.como(NULL, NULL);
+    RETURN v;
   END $f$;
   CREATE OR REPLACE FUNCTION pg_temp.r(p_uid uuid, p_sql text) RETURNS text LANGUAGE plpgsql AS $f$
   DECLARE v text;
@@ -250,6 +278,10 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = 'ENSAYO FALLÓ · DM · el resumen del mes al empezar: ' || v_txt;
   END IF;
   v_dm0 := substr(v_txt, 6)::jsonb;
+  v_dm2 := pg_temp.r_en(v_ad2, 2, 'SELECT public.diferencias_caja_mes()::text');
+  IF v_dm2 NOT LIKE 'PASA%' THEN
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = 'ENSAYO FALLÓ · DM · el resumen de la sucursal 2 al empezar: ' || v_dm2;
+  END IF;
 
   -- Los cobros, cada chofer el suyo.
   FOR v_i IN 1..15 LOOP
@@ -627,7 +659,7 @@ BEGIN
              'guardar', jsonb_build_array(jsonb_build_object('fecha', v_hoy, 'rubro_id', v_comb, 'monto_total', 1500,
                                                              'comprobante', 'ninguno'))));
   v_txt := pg_temp.r(v_e, v_sql);
-  IF v_txt !~ '^22023 Los gastos y los pagos de esta rendición superan en \$ 500,00 lo cobrado en efectivo: no se puede cerrar así.*«Un empleado»'
+  IF v_txt !~ '^22023 Los gastos y los pagos de esta rendición superan en \$ 500,00 lo cobrado en efectivo: no se puede cerrar así\. Lo que el chofer pagó de su bolsillo se carga como gasto de «Un empleado»: antes hay que darlo de alta en Personal'
      OR EXISTS (SELECT 1 FROM rendiciones_control WHERE transportista_id = v_k)
      OR EXISTS (SELECT 1 FROM gastos WHERE rendicion_transportista_id = v_k) THEN
     v_fallas := v_fallas || ('NG · se cerró con el efectivo a entregar negativo: ' || v_txt);
@@ -643,6 +675,15 @@ BEGIN
             WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
   END;
   IF v_txt LIKE 'PASA igual%' OR v_txt LIKE 'el mutante%' THEN v_fallas := v_fallas || ('M12 · NG no muerde: ' || v_txt); END IF;
+
+  -- NP · si es por un pago al personal: revertirlo; y N, que tiene ficha, el gasto de «Un empleado».
+  INSERT INTO empleado_movimientos (empleado_id, fecha, tipo, monto, creado_por,
+                                    rendicion_transportista_id, rendicion_fecha, rendicion_sucursal_id)
+  VALUES (v_emp_n, v_hoy, 'pago', -1500, v_ad, v_n, v_hoy, 1);
+  v_txt := pg_temp.r(v_e, pg_temp.cerrar(v_n, 'disconformidad', pg_temp.contado(0) || '{"pagos_personal_visto": 1500}'));
+  IF v_txt !~ '^22023 Los gastos y los pagos de esta rendición superan en \$ 1\.500,00 .*Si es por un pago al personal \(\$ 1\.500,00\), revertilo en Personal y pagalo desde la oficina\. Lo que el chofer pagó de su bolsillo se carga como gasto de «Un empleado» \(se le devuelve con el sueldo\)' THEN
+    v_fallas := v_fallas || ('NP · el motivo del negativo por un pago al personal: ' || v_txt);
+  END IF;
 
   -- ------------------------------------------------------------------- RA ---
   v_txt := pg_temp.r(v_ad, pg_temp.cerrar(v_ra, 'confirmada', pg_temp.contado(1000)));
@@ -806,6 +847,17 @@ BEGIN
   END IF;
   v_txt := pg_temp.r(v_a, 'SELECT public.diferencias_caja_mes()::text');
   IF v_txt !~ '^42501 ' THEN v_fallas := v_fallas || ('DM · el chofer ve el resumen del mes: ' || v_txt); END IF;
+  -- Otra sucursal no ve lo de la 1 (el de AD2 no se movió); un desactivado y un preventista, nada.
+  v_txt := pg_temp.r_en(v_ad2, 2, 'SELECT public.diferencias_caja_mes()::text');
+  IF v_txt IS DISTINCT FROM v_dm2 THEN
+    v_fallas := v_fallas || format('DM · la sucursal 2 ve lo de la 1 (%s; al empezar %s)', v_txt, v_dm2);
+  END IF;
+  v_txt := pg_temp.r_en(v_ad2, 1, 'SELECT public.diferencias_caja_mes()::text');
+  IF v_txt LIKE 'PASA%' THEN v_fallas := v_fallas || ('DM · el admin de la 2 ve el resumen de la 1: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_des, 'SELECT public.diferencias_caja_mes()::text');
+  IF v_txt LIKE 'PASA%' THEN v_fallas := v_fallas || ('DM · un admin desactivado ve el resumen del mes: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_pv, 'SELECT public.diferencias_caja_mes()::text');
+  IF v_txt !~ '^42501 ' THEN v_fallas := v_fallas || ('DM · el preventista ve el resumen del mes: ' || v_txt); END IF;
 
   -- ------------------------------------------------------------------- RS ---
   v_txt := pg_temp.r(v_ad, format('SELECT efectivo_contado::text FROM public.obtener_resumen_rendiciones(public._tablero_hoy(), public._tablero_hoy(), %L::uuid)', v_b));
@@ -822,7 +874,7 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = 'ENSAYO FALLÓ · ' || array_to_string(v_fallas, ' | ');
   END IF;
   RAISE EXCEPTION USING ERRCODE = 'ZZ0OK',
-    MESSAGE = format('ENSAYO OK · SN C0 CF FI TP RC SO DH EC OL NG RA CO EV NS CC DM RS AUD M1 M2 M3 M4 M5 M6 M7 M8 M9 M10 M11 M12 M13 (hoy %s)', v_hoy);
+    MESSAGE = format('ENSAYO OK · SN C0 CF FI TP RC SO DH EC OL NG NP RA CO EV NS CC DM RS AUD M1 M2 M3 M4 M5 M6 M7 M8 M9 M10 M11 M12 M13 (hoy %s)', v_hoy);
  EXCEPTION
    WHEN SQLSTATE 'ZZ0OK' OR SQLSTATE 'ZZ0FA' THEN RAISE;
    WHEN OTHERS THEN

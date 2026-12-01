@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
-import { fechaLocalISO, formatPrecio } from '../../utils/formatters'
+import { diaArgentino, formatPrecio } from '../../utils/formatters'
 import userEvent from '@testing-library/user-event'
 
 const quien = vi.hoisted(() => ({ esAdmin: true, usuarioId: 'u-admin' }))
@@ -589,7 +589,9 @@ describe('ModalCerrarRendicion — a entregar negativo', () => {
     const { user, onConfirmar } = renderCierre({ totalEfectivo: 1000, gastos: [gastoDeRendicion(7, 1500)] })
     const aviso = screen.getByText(/Así no se cierra/)
     expect(aviso.textContent!.replace(/\s/g, ' ')).toContain('Así no se cierra (sobran $ 500,00 de gastos)')
-    expect(aviso).toHaveTextContent('«Un empleado»')
+    // Sin ficha de empleado del chofer: primero hay que darlo de alta.
+    expect(aviso).toHaveTextContent('antes hay que darlo de alta en Personal')
+    expect(aviso).not.toHaveTextContent('pago al personal')
     await user.type(screen.getByLabelText(/Efectivo contado/), '0')
     const boton = screen.getByRole('button', { name: /Confirmar rendición|Marcar disconformidad/ })
     expect(boton).toBeDisabled()
@@ -600,7 +602,7 @@ describe('ModalCerrarRendicion — a entregar negativo', () => {
 // Ola 3 (#1730, decisión del dueño 01/12): al corregir una disconformidad, el admin ve y puede cambiar lo
 // contado, con motivo y hasta 7 días después del día de la rendición.
 describe('ModalCerrarRendicion — corregir lo contado', () => {
-  const hoy = (): string => fechaLocalISO()
+  const hoy = (): string => diaArgentino(new Date().toISOString())
   const haceDias = (n: number): string => {
     const d = new Date(`${hoy()}T12:00:00Z`)
     d.setUTCDate(d.getUTCDate() - n)
@@ -638,5 +640,16 @@ describe('ModalCerrarRendicion — corregir lo contado', () => {
   it('al cerrar una pendiente arranca vacío aunque venga un número', () => {
     renderCierre({ efectivoContadoPrevio: 5000 })
     expect(screen.getByLabelText(/Efectivo contado/)).toHaveValue('')
+  })
+})
+
+describe('ModalCerrarRendicion — el motivo del negativo', () => {
+  it('con un pago al personal y el chofer con ficha, dice que se revierta y que va como «Un empleado»', () => {
+    empleadosStub.lista = [{ id: 3, nombre: 'Tito', usuario_id: 'tr-1', vehiculo_id: null, activo: true }]
+    renderCierre({ totalEfectivo: 1000, totalPagosPersonal: 1500 })
+    const aviso = screen.getByText(/Así no se cierra/)
+    expect(aviso).toHaveTextContent('Si es por un pago al personal, revertilo en Personal y pagalo desde la oficina.')
+    expect(aviso).toHaveTextContent('(se le devuelve con el sueldo)')
+    expect(aviso).not.toHaveTextContent('darlo de alta')
   })
 })

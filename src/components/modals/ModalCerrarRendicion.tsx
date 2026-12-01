@@ -21,7 +21,7 @@ import { Button } from '../ui/Button'
 import NumberInput from '../ui/NumberInput'
 import { AvisoCamposEnRojo } from '../ui/AvisoCamposEnRojo'
 import { RegistroIlegiblesContext, useRegistroIlegibles } from '../../hooks/useRegistroIlegibles'
-import { fechaLocalISO, formatPrecio } from '../../utils/formatters'
+import { diaArgentino, formatPrecio } from '../../utils/formatters'
 import { lazyWithReload } from '../../utils/lazyWithReload'
 import { etiquetaComprobante, puedeTocarGasto } from '../../utils/gastos'
 import { gastosDeResolucion } from '../../utils/faltantesRendicion'
@@ -139,7 +139,8 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
   const [contado, setContado] = useState<number | null>(() => contadoPrevio)
   const [motivoContado, setMotivoContado] = useState('')
   const cambiaContado = contadoPrevio !== null && contado !== null && contado !== contadoPrevio
-  const diasDesdeLaRendicion = Math.round((Date.parse(fechaLocalISO()) - Date.parse(fecha)) / 86_400_000)
+  // El día argentino, como `_tablero_hoy()` del server.
+  const diasDesdeLaRendicion = Math.round((Date.parse(diaArgentino(new Date().toISOString())) - Date.parse(fecha)) / 86_400_000)
   const contadoVencido = cambiaContado && diasDesdeLaRendicion > DIAS_PARA_CORREGIR_CONTADO
   const ilegibles = useRegistroIlegibles()
   const [observaciones, setObservaciones] = useState<string>(observacionesPrevias || '')
@@ -162,7 +163,10 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
   const propsGasto = usePropsModalGasto()
   // El vehículo habitual del chofer: el del empleado activo que es ese usuario. Precarga «Agregar gasto».
   const { data: empleados = [] } = useEmpleadosParaElegirQuery()
-  const vehiculoHabitual = empleados.find(e => e.activo && e.usuario_id === transportistaId)?.vehiculo_id ?? null
+  const fichaDelChofer = empleados.find(e => e.activo && e.usuario_id === transportistaId)
+  const vehiculoHabitual = fichaDelChofer?.vehiculo_id ?? null
+  // Ola 3 (#1730): sin ficha de empleado, lo pagado de su bolsillo no se puede cargar todavía.
+  const tieneFicha = fichaDelChofer !== undefined
   const quien = {
     esAdmin: propsGasto.esAdmin,
     usuarioId: propsGasto.usuarioId ?? '',
@@ -300,7 +304,11 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
           )}
           {aEntregar < 0 && (
             <p className="text-xs text-red-600">
-              {`Así no se cierra (sobran ${formatPrecio(-aEntregar)} de gastos): lo que el chofer pagó de su bolsillo se carga como gasto de «Un empleado».`}
+              {`Así no se cierra (sobran ${formatPrecio(-aEntregar)} de gastos).`}
+              {totalPagosPersonal > 0 && ' Si es por un pago al personal, revertilo en Personal y pagalo desde la oficina.'}
+              {tieneFicha
+                ? ' Lo que el chofer pagó de su bolsillo se carga como gasto de «Un empleado» (se le devuelve con el sueldo).'
+                : ' Lo que el chofer pagó de su bolsillo se carga como gasto de «Un empleado»: antes hay que darlo de alta en Personal.'}
             </p>
           )}
         </div>

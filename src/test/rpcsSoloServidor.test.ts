@@ -155,6 +155,7 @@ const RPCS_SIN_EXECUTE_PARA_AUTHENTICATED: Record<string, string> = {
   purgar_retencion: 'NNN_usuarios_sucursal_default_y_retencion',
   // Ola 3 (#1730): la plata en un mensaje; sólo la llaman confirmar_rendicion y resolver_rendicion.
   _plata_texto: 'NNN_ola3_efectivo_contado',
+  _rendicion_motivo_negativo: 'NNN_ola3_efectivo_contado',
 }
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
