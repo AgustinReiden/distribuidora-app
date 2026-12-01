@@ -276,7 +276,7 @@ BEGIN
   $f$;
 
   -- registrar_pago_cliente_fifo como ModalRegistrarPago desde la ficha.
-  -- #1721 (mig NNN_ola3_adelanto_e_imputacion): el FIFO de la ficha ya no toma el adelanto, y un adelanto no
+  -- #1721 (mig 564_ola3_adelanto_e_imputacion): el FIFO de la ficha ya no toma el adelanto, y un adelanto no
   -- queda suelto. Este ensayo prueba cómo la cuenta del empleado sigue a los adelantos que ya están en prod
   -- (cargados por el FIFO, con lo que sobraba a favor y sus pedazos), así que con 'adelanto_sueldo' el
   -- helper los arma como los armaba el FIFO (fifo_adelanto_legado): el rol, el cliente de la sucursal, el

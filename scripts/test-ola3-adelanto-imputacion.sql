@@ -1,4 +1,4 @@
--- Ensayo de la migración NNN_ola3_adelanto_e_imputacion (ola 3, #1690; #1721 y #1728).
+-- Ensayo de la migración 564_ola3_adelanto_e_imputacion (ola 3, #1690; #1721 y #1728).
 --
 -- Un único DO que arma sus propios datos (gente, clientes, un producto y boletas nuevas en la
 -- sucursal 1) y termina SIEMPRE en una excepción (ENSAYO OK / ENSAYO FALLÓ): no deja rastro. Corre

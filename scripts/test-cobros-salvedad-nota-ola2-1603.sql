@@ -208,7 +208,7 @@ BEGIN
 END
 $fn$;
 
--- #1721 (mig NNN_ola3_adelanto_e_imputacion): el FIFO de la ficha ya no toma el adelanto, y un adelanto no
+-- #1721 (mig 564_ola3_adelanto_e_imputacion): el FIFO de la ficha ya no toma el adelanto, y un adelanto no
 -- queda suelto. Los casos de acá prueban cómo anular una salvedad repone los adelantos que ya están en prod
 -- (cargados por el FIFO, con su marca a_cuenta, y sus pedazos), así que el estado se arma como lo dejaba el
 -- FIFO: un adelanto a_cuenta por boleta abierta, de la más vieja, y lo que sobra suelto. Para lo suelto se
