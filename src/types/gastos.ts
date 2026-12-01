@@ -176,6 +176,8 @@ export interface CambiosGastosRendicion {
    * app») y de ahí sale la diferencia y el estado.
    */
   efectivo_contado?: number
+  /** Ola 3 (#1730): por qué el admin cambió lo contado al corregir una disconformidad (obligatorio si cambia). */
+  motivo_contado?: string
 }
 
 /**

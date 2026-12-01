@@ -131,6 +131,7 @@ export function useRendiciones(): UseRendicionesReturn {
         huella_faltantes: typeof r.huella_faltantes === 'string' ? r.huella_faltantes : undefined,
         // Ola 3 (#1730): lo contado al cerrar; null en un cierre de antes.
         efectivo_contado: r.efectivo_contado === null || r.efectivo_contado === undefined ? null : Number(r.efectivo_contado),
+        controlada_por_id: (r.controlada_por_id as string) || null,
         gastos: gastosPorRendicion.get(claveRendicion(r.transportista_id as string, r.fecha as string)) ?? [],
         faltantes: faltantesPorRendicion.get(claveRendicion(r.transportista_id as string, r.fecha as string)) ?? [],
         estado: ((r.estado as string) || 'pendiente') as EstadoRendicion,

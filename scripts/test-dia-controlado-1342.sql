@@ -137,7 +137,8 @@ BEGIN
   RETURNING id INTO v_peds;
 
   INSERT INTO rendiciones_control (fecha, transportista_id, sucursal_id, estado, created_at, controlada_at, controlada_por)
-  VALUES (v_dc, v_chofer, v_suc, 'confirmada', now(), now(), v_admin),
+  -- Ola 3 (#1730, decisión del dueño 01/12): el encargado reabre sólo la que cerró él (D1).
+  VALUES (v_dc, v_chofer, v_suc, 'confirmada', now(), now(), v_enc),
          (v_ds, v_chofer, v_suc, 'confirmada', now(), now(), v_admin),
          (v_dis, v_chofer, v_suc, 'disconformidad', now(), now(), v_admin);
 

@@ -21,7 +21,7 @@ import { Button } from '../ui/Button'
 import NumberInput from '../ui/NumberInput'
 import { AvisoCamposEnRojo } from '../ui/AvisoCamposEnRojo'
 import { RegistroIlegiblesContext, useRegistroIlegibles } from '../../hooks/useRegistroIlegibles'
-import { formatPrecio } from '../../utils/formatters'
+import { fechaLocalISO, formatPrecio } from '../../utils/formatters'
 import { lazyWithReload } from '../../utils/lazyWithReload'
 import { etiquetaComprobante, puedeTocarGasto } from '../../utils/gastos'
 import { gastosDeResolucion } from '../../utils/faltantesRendicion'
@@ -93,7 +93,15 @@ export interface ModalCerrarRendicionProps {
    * Corrige los gastos sin reabrirla: el resultado queda en disconformidad (se cierra al resolverla).
    */
   corregirDisconformidad?: boolean
+  /**
+   * Ola 3 (#1730, decisión del dueño 01/12): lo que se contó al cerrar. Al corregir una disconformidad el
+   * campo arranca con eso; cambiarlo pide el motivo y va hasta 7 días después del día de la rendición.
+   */
+  efectivoContadoPrevio?: number | null
 }
+
+/** Días entre el de la rendición y hoy (local): el contado se corrige hasta 7 días después. */
+const DIAS_PARA_CORREGIR_CONTADO = 7
 
 /** Qué está abierto en el modal de gasto: uno nuevo, o el ítem que se edita. */
 type Editor = { clave: string | null }
@@ -123,10 +131,16 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
   onConfirmar,
   onClose,
   guardando,
-  corregirDisconformidad = false
+  corregirDisconformidad = false,
+  efectivoContadoPrevio = null
 }: ModalCerrarRendicionProps) {
   // Ola 3 (#1730): lo que contó quien recibe la plata. Vacío hasta que lo cargue: sin él no se cierra.
-  const [contado, setContado] = useState<number | null>(null)
+  const contadoPrevio = corregirDisconformidad ? efectivoContadoPrevio : null
+  const [contado, setContado] = useState<number | null>(() => contadoPrevio)
+  const [motivoContado, setMotivoContado] = useState('')
+  const cambiaContado = contadoPrevio !== null && contado !== null && contado !== contadoPrevio
+  const diasDesdeLaRendicion = Math.round((Date.parse(fechaLocalISO()) - Date.parse(fecha)) / 86_400_000)
+  const contadoVencido = cambiaContado && diasDesdeLaRendicion > DIAS_PARA_CORREGIR_CONTADO
   const ilegibles = useRegistroIlegibles()
   const [observaciones, setObservaciones] = useState<string>(observacionesPrevias || '')
   // Los gastos que mostró el modal al abrirse, con su `updated_at`: el server rechaza el cierre si
@@ -204,11 +218,13 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
   }
 
   const handleSubmit = async (): Promise<void> => {
-    if (contado === null || ilegibles.hay) return
+    if (contado === null || ilegibles.hay || aEntregar < 0 || contadoVencido) return
+    if (cambiaContado && !motivoContado.trim()) return
+    const cambios = cambiosDelCierre(items, vistos, pagosPersonalVisto, faltantesVisto, cobrosVisto, huellas, contado)
     await onConfirmar(
       estado,
       observaciones.trim() || null,
-      cambiosDelCierre(items, vistos, pagosPersonalVisto, faltantesVisto, cobrosVisto, huellas, contado)
+      cambiaContado ? { ...cambios, motivo_contado: motivoContado.trim() } : cambios
     )
   }
 
@@ -282,6 +298,11 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
                   : 'Los gastos superan el efectivo cobrado.'}
             </p>
           )}
+          {aEntregar < 0 && (
+            <p className="text-xs text-red-600">
+              {`Así no se cierra (sobran ${formatPrecio(-aEntregar)} de gastos): lo que el chofer pagó de su bolsillo se carga como gasto de «Un empleado».`}
+            </p>
+          )}
         </div>
 
         {/* Ola 3 (#1730): el efectivo contado. La diferencia y el estado salen de este número. */}
@@ -303,6 +324,31 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
             className="w-full sm:w-56 px-3 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600 dark:text-white text-sm"
             aria-describedby="cierre-contado-ayuda"
           />
+          {contadoPrevio !== null && (
+            <p className="mt-1 text-xs text-gray-600 dark:text-gray-300">
+              {`Al cerrar se contaron ${formatPrecio(contadoPrevio)}.`}
+            </p>
+          )}
+          {cambiaContado && (
+            <div className="mt-2">
+              <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1" htmlFor="cierre-motivo-contado">
+                Motivo del cambio de lo contado <span className="text-red-500">*</span>
+              </label>
+              <input
+                id="cierre-motivo-contado"
+                type="text"
+                value={motivoContado}
+                onChange={e => setMotivoContado(e.target.value)}
+                placeholder="Ej: se volvió a contar y estaban los $ 5.000"
+                className="w-full px-3 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600 dark:text-white text-sm"
+              />
+              {contadoVencido && (
+                <p role="alert" className="mt-1 text-xs text-red-600">
+                  {`Lo contado se corrige hasta ${DIAS_PARA_CORREGIR_CONTADO} días después del día de la rendición: el de esta ya no se puede cambiar.`}
+                </p>
+              )}
+            </div>
+          )}
           <p id="cierre-contado-ayuda" className="mt-1 text-xs text-gray-500 dark:text-gray-400">
             Contá la plata que te entregan y escribí cuánto hay. Ejemplo: a entregar $ 100.000 y contás $ 95.000: faltan $ 5.000 y queda en disconformidad.
           </p>
@@ -472,7 +518,8 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
           variant={estado === 'confirmada' ? 'success' : 'danger'}
           size="md"
           onClick={handleSubmit}
-          disabled={guardando || contado === null || ilegibles.hay || (estado === 'disconformidad' && !observaciones.trim())}
+          disabled={guardando || contado === null || ilegibles.hay || aEntregar < 0 || contadoVencido
+            || (cambiaContado && !motivoContado.trim()) || (estado === 'disconformidad' && !observaciones.trim())}
           loading={guardando}
         >
           {corregirDisconformidad ? 'Guardar la corrección' : estado === 'confirmada' ? 'Confirmar rendición' : 'Marcar disconformidad'}

@@ -614,9 +614,11 @@ suelta en `sucursales`.
   elige sus tipos. Se deshace todo junto (`deshacer_resolucion_rendicion`), nunca un pedazo.
   **El efectivo se cuenta al cerrar** (#1730, decisiones del dueño 01/12): `confirmar_rendicion` pide
   `efectivo_contado` en `p_gastos_rendicion` (sin él: «Actualizá la app») y lo guarda en
-  `rendiciones_control`; el estado sale de la diferencia (`_rendicion_efectivo_a_entregar`, o 0 si es
-  negativo, − contado),
-  no de quien cierra, y una confirmada no se edita: se reabre. Con el número, `resolver_rendicion`
+  `rendiciones_control`; el estado sale de la diferencia (`_rendicion_efectivo_a_entregar` − contado),
+  no de quien cierra. Con el a entregar negativo no se cierra (lo pagado de su bolsillo va como gasto
+  de «Un empleado»). Una confirmada no se edita: se reabre, y un encargado reabre sólo la que cerró él.
+  Lo contado de una disconformidad lo cambia sólo el admin, con motivo y hasta 7 días después del día de
+  la rendición (queda `efectivo_contado_original`, el motivo, quién y cuándo). Con el número, `resolver_rendicion`
   reparte **exactamente** la diferencia: si falta, empleados, gastos no cargados y lo no imputado
   (`robo_perdida`, gasto de «Faltantes de caja» con nota); si sobra, una línea `sobrante` con nota, sin
   gasto. El sobrante es informativo (no es ingreso, no entra al gerencial; decisión del dueño 01/12): los

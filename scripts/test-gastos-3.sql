@@ -149,6 +149,7 @@ DECLARE
   g_of      bigint;
   g_comp    bigint;
   v_cli     bigint;
+  v_cli_ef  bigint;
   v_prod    bigint;
   v_ped     bigint;
   v_base    jsonb;
@@ -491,6 +492,19 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN v_fallas := v_fallas || format('3 · error: %s', SQLERRM);
   END;
 
+  -- ===================================================== 4a · el efectivo ===
+  -- Ola 3 (#1730, decisión del dueño 01/12): una rendición con el efectivo a entregar negativo (gastos sin
+  -- cobros) ya no se cierra, así que t cobra $ 100.000 en efectivo el día D (un pago a cuenta del FIFO de
+  -- la ficha, cargado por el admin a nombre de t), y los gastos salen de esa plata.
+  BEGIN
+    INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id)
+    VALUES ('ZZ ensayo gastos 3 efectivo', 'ZZ ensayo gastos 3 efectivo', 'Ensayo gastos 3', v_a) RETURNING id INTO v_cli_ef;
+    PERFORM pg_temp.como(v_adm, v_a, format(
+              'SELECT public.registrar_pago_cliente_fifo(p_cliente_id => %s, p_monto => 100000, p_forma_pago => ''efectivo'', '
+              || 'p_fecha => %L::date, p_cobrado_por => %L::uuid)::text', v_cli_ef, v_d, v_t));
+  EXCEPTION WHEN OTHERS THEN v_fallas := v_fallas || format('4a · error: %s', SQLERRM);
+  END;
+
   -- ========================================================== 4 · cierre ===
   BEGIN
     PERFORM pg_temp.como(v_adm, v_a, pg_temp.cr(v_d, v_t, 'confirmada',
@@ -612,22 +626,35 @@ BEGIN
   -- ======================================================= 8 · encargado ===
   BEGIN
     v_vj := pg_temp.vistos(v_enc, v_a, v_d, v_t);
-    PERFORM pg_temp.como(v_enc, v_a, pg_temp.cr(v_d, v_t, 'confirmada',
-              jsonb_build_object('vistos', v_vj, 'guardar', '[]'::jsonb, 'quitar', '[]'::jsonb)));
-    -- Ola 3 (#1730): una confirmada ya no se «edita»: el encargado la reabre y la vuelve a cerrar, así
-    -- que ahora la cerró él (antes, T5, «Editar cierre» conservaba al admin). Los gastos del admin quedan.
-    v_fallas := v_fallas || pg_temp.chk(pg_temp.estado_control(v_a, v_d, v_t) = 'confirmada'
-                                        AND (SELECT controlada_por FROM rendiciones_control
-                                              WHERE sucursal_id = v_a AND fecha = v_d AND transportista_id = v_t) = v_enc,
-                  '8 el encargado no pudo reabrir y volver a confirmar sin tocar los gastos del admin');
-    v_fallas := v_fallas || pg_temp.falla('8 el encargado manda un gasto del admin', v_enc, v_a,
+    -- Ola 3 (#1730, decisiones del dueño 01/12): una confirmada ya no se «edita» (se reabre y se vuelve a
+    -- cerrar) y el encargado reabre sólo la que cerró él: la que cerró el admin, no.
+    v_fallas := v_fallas || pg_temp.falla('8 el encargado reabre la que cerró el admin', v_enc, v_a,
                   pg_temp.cr(v_d, v_t, 'confirmada',
-                    jsonb_build_object('vistos', v_vj,
-                                       'guardar', jsonb_build_array(v_base || jsonb_build_object('id', g1, 'monto_total', 9500)))),
-                  'En el gasto de Combustible: El encargado sólo edita los gastos que cargó');
-    v_fallas := v_fallas || pg_temp.falla('8 el encargado quita un gasto del admin', v_enc, v_a,
-                  pg_temp.cr(v_d, v_t, 'confirmada', jsonb_build_object('vistos', v_vj, 'quitar', jsonb_build_array(g3))),
-                  'En el gasto de Peajes y estacionamiento: El encargado sólo anula los gastos que cargó');
+                    jsonb_build_object('vistos', v_vj, 'guardar', '[]'::jsonb, 'quitar', '[]'::jsonb)),
+                  'La cerró un admin: sólo un admin la puede reabrir');
+    -- La que cerró él: la reabre y la vuelve a cerrar sin tocar lo del admin, y no edita ni quita los
+    -- gastos del admin (en un subbloque que se deshace: la rendición sigue cerrada por el admin).
+    BEGIN
+      PERFORM pg_temp.como(v_adm, v_a, format(
+                'SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid)', v_d, v_t));
+      PERFORM pg_temp.como(v_enc, v_a, pg_temp.cr(v_d, v_t, 'confirmada',
+                jsonb_build_object('vistos', v_vj, 'guardar', '[]'::jsonb, 'quitar', '[]'::jsonb)));
+      v_fallas := v_fallas || pg_temp.chk(pg_temp.estado_control(v_a, v_d, v_t) = 'confirmada'
+                                          AND (SELECT controlada_por FROM rendiciones_control
+                                                WHERE sucursal_id = v_a AND fecha = v_d AND transportista_id = v_t) = v_enc,
+                    '8 el encargado no pudo cerrar sin tocar los gastos del admin');
+      v_fallas := v_fallas || pg_temp.falla('8 el encargado manda un gasto del admin', v_enc, v_a,
+                    pg_temp.cr(v_d, v_t, 'confirmada',
+                      jsonb_build_object('vistos', v_vj,
+                                         'guardar', jsonb_build_array(v_base || jsonb_build_object('id', g1, 'monto_total', 9500)))),
+                    'En el gasto de Combustible: El encargado sólo edita los gastos que cargó');
+      v_fallas := v_fallas || pg_temp.falla('8 el encargado quita un gasto del admin', v_enc, v_a,
+                    pg_temp.cr(v_d, v_t, 'confirmada', jsonb_build_object('vistos', v_vj, 'quitar', jsonb_build_array(g3))),
+                    'En el gasto de Peajes y estacionamiento: El encargado sólo anula los gastos que cargó');
+      RAISE EXCEPTION USING ERRCODE = 'P0097';
+    EXCEPTION
+      WHEN SQLSTATE 'P0097' THEN NULL;
+    END;
   EXCEPTION WHEN OTHERS THEN v_fallas := v_fallas || format('8 · error: %s', SQLERRM);
   END;
 

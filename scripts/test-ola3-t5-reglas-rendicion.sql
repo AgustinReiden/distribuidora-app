@@ -610,6 +610,13 @@ BEGIN
   END IF;
 
   -- ------------------------------------------------------------------- B7 ---
+  -- Ola 3 (#1730, decisión del dueño 01/12): con el efectivo a entregar negativo no se cierra, así que G
+  -- cobra $ 1.000 en efectivo antes (los pagos al personal salen de esa plata).
+  INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por,
+                       sucursal_id, transportista_id)
+  VALUES (v_cli, v_hoy, 'asignado', 1000, 0, 'pendiente', 'app', v_e, v_e, 1, v_g) RETURNING id INTO v_id;
+  v_txt := pg_temp.r(v_g, pg_temp.cobro(v_id, 1000, 'efectivo'));
+  IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('B7 · G no cobró: ' || v_txt); END IF;
   INSERT INTO empleado_movimientos (empleado_id, fecha, tipo, monto, creado_por,
                                     rendicion_transportista_id, rendicion_fecha, rendicion_sucursal_id)
   VALUES (v_emp_g, v_hoy, 'pago', -100, v_ad, v_g, v_hoy, 1) RETURNING id INTO v_mov;

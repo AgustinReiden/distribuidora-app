@@ -577,12 +577,18 @@ describe('VistaRendiciones — reabrir el control (#1342)', () => {
     roles.isAdmin = false
     roles.isEncargado = true
     roles.user = { id: 'tr-2' }
-    resumenes = [CONFIRMADA, fila({ ...CONFIRMADA, transportista_id: 'tr-1', transportista_nombre: 'Tito Transportista', fecha: '2026-10-01' })]
+    resumenes = [CONFIRMADA,
+      fila({ ...CONFIRMADA, transportista_id: 'tr-1', transportista_nombre: 'Tito Transportista', fecha: '2026-10-01', controlada_por_id: 'tr-2' }),
+      fila({ ...CONFIRMADA, transportista_id: 'tr-1', transportista_nombre: 'Tito Transportista', fecha: '2026-09-30', controlada_por_id: 'u-admin', controlada_por_nombre: 'Ana Admin' })]
     await renderVista()
     await screen.findAllByText('Pedro Chofer', { selector: 'span' })
 
     expect(within(tarjeta('Pedro Chofer', '2026-10-04')).queryByRole('button', { name: 'Reabrir control' })).toBeNull()
+    // Ola 3 (#1730, decisión del dueño 01/12): el encargado reabre sólo la que cerró él.
     expect(within(tarjeta('Tito Transportista', '2026-10-01')).getByRole('button', { name: 'Reabrir control' })).toBeInTheDocument()
+    const deOtro = tarjeta('Tito Transportista', '2026-09-30')
+    expect(within(deOtro).queryByRole('button', { name: 'Reabrir control' })).toBeNull()
+    expect(within(deOtro).getByText('La reabre Ana Admin o un admin')).toBeInTheDocument()
   })
 
   it('el transportista no ve el botón', async () => {
@@ -995,8 +1001,9 @@ describe('VistaRendiciones — el encargado sigue viendo la de oficina (#724)', 
     expect(screen.getAllByText('Tu rendición la confirma otro encargado o un admin')).toHaveLength(2)
     expect(screen.queryByRole('button', { name: 'Cerrar rendición' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Resolver' })).toBeNull()
-    // La de otro, confirmada: se reabre (ola 3, #1730: no se edita el cierre de una confirmada).
-    expect(screen.getAllByRole('button', { name: 'Reabrir control' }).length).toBeGreaterThan(0)
+    // La de otro, confirmada por otro: no la reabre el encargado (ola 3, #1730): la reabre quien la cerró o un admin.
+    expect(screen.queryByRole('button', { name: 'Reabrir control' })).toBeNull()
+    expect(screen.getAllByText(/^La reabre .*un admin$/).length).toBeGreaterThan(0)
   })
 
   it('el admin sigue cerrando la suya (#1328)', async () => {

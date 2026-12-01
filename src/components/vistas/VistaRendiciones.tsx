@@ -650,13 +650,20 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
                 {/* Ola 3 (#1730, decisión del dueño 01/12): una confirmada no se corrige por abajo: se reabre
                     y se vuelve a cerrar con el efectivo contado. */}
                 {resumen.estado === 'confirmada' ? (
-                  <Button
-                    onClick={() => onReabrir(resumen)}
-                    variant="secondary"
-                    size="md"
-                  >
-                    Reabrir control
-                  </Button>
+                  // Decisión del dueño 01/12: un encargado reabre sólo la que cerró él; la de un admin, un admin.
+                  esAdmin || (resumen.controlada_por_id != null && resumen.controlada_por_id === yoId) ? (
+                    <Button
+                      onClick={() => onReabrir(resumen)}
+                      variant="secondary"
+                      size="md"
+                    >
+                      Reabrir control
+                    </Button>
+                  ) : (
+                    <p className="text-xs text-gray-500 dark:text-gray-400">
+                      La reabre {resumen.controlada_por_nombre ? `${resumen.controlada_por_nombre} o ` : ''}un admin
+                    </p>
+                  )
                 ) : (
                   <Button
                     onClick={() => onCerrar(resumen)}
@@ -1302,6 +1309,7 @@ export default function VistaRendiciones(): React.ReactElement {
             onClose={() => setCerrarResumen(null)}
             guardando={guardando}
             corregirDisconformidad={cerrarResumen.estado === 'disconformidad'}
+            efectivoContadoPrevio={cerrarResumen.efectivo_contado ?? null}
           />
         </Suspense>
       )}

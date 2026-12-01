@@ -1624,6 +1624,8 @@ export interface ResumenRendicionDiaria {
    * (o sin cierre): esa disconformidad se resuelve como siempre.
    */
   efectivo_contado?: number | null;
+  /** Ola 3 (#1730): quién la cerró (id), para ofrecer «Reabrir control» sólo a quien puede. */
+  controlada_por_id?: string | null;
   /** Esos gastos, uno por uno (`obtener_gastos_rendiciones`). */
   gastos: GastoDeRendicion[];
   /** Las líneas vivas de la diferencia imputada (`obtener_faltantes_rendiciones`). */

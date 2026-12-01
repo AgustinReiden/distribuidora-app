@@ -28,12 +28,20 @@
 --     a entregar (cobros, gastos, pagos al personal, faltantes) ya lo rechazaban con la rendición
 --     cerrada; el ensayo lo verifica. «Editar cierre» de una disconformidad (del admin, T5) sigue:
 --     carga el contado de nuevo y la rendición sigue en disconformidad hasta resolverla.
+--   · Corregir lo contado (decisión del dueño 01/12): en «Editar cierre» de una disconformidad (también
+--     tras «Deshacer resolución») sólo el admin cambia el contado, con motivo obligatorio y hasta 7 días
+--     después del día de la rendición (_tablero_hoy()). Lo que se contó primero queda en
+--     efectivo_contado_original, con el motivo, quién y cuándo (y audit_logs guarda cada cambio).
 --   · Punto 3: un cierre SIN el efectivo contado (un PWA de antes) se rechaza con «Actualizá la app
 --     para cerrar la rendición». La firma no cambia: el número viaja en p_gastos_rendicion
 --     (efectivo_contado), así no hay dos sobrecargas (PGRST203).
---   · Un efectivo a entregar negativo (los gastos de la rendición superan lo cobrado en efectivo) no se
---     entrega: la diferencia se mide contra 0, como se cerraba hasta ahora (a entregar −$ 500 y $ 0
---     contados: confirmada). Queda como pregunta al dueño en el PR.
+--   · A entregar negativo (decisión del dueño 01/12): si los gastos y los pagos de la rendición superan
+--     lo cobrado en efectivo, el cierre se rechaza diciendo por cuánto; lo que el chofer pagó de su
+--     bolsillo se carga como gasto de «Un empleado». La resolución con número también. Una
+--     disconformidad de antes, sin número, se resuelve como siempre (en prod el 01/12: 0 abiertas y 0
+--     disconformidades con el efectivo a entregar negativo).
+--   · Quién reabre una confirmada (decisión del dueño 01/12, desmarcar_rendicion_controlada): un admin,
+--     cualquiera; un encargado, sólo la que cerró él (la que cerró un admin, sólo un admin). Nadie la suya.
 --   · Punto 4: las disconformidades que ya existen sin número (2 en prod el 01/12) se resuelven como
 --     hoy: resolver_rendicion con efectivo_contado NULL sigue el camino de siempre (el tope es el
 --     efectivo a entregar y las líneas son opcionales).
@@ -78,7 +86,10 @@ BEGIN
     ('public.deshacer_resolucion_rendicion(date,uuid,text)',            '351d40b778a780204c933abe44325da1'),
     ('public.obtener_resumen_rendiciones(date,date,uuid)',              '45d965c488867a553475e518c9a7b5b3'),
     ('public.auditoria_integridad()',                                   'f92aabb8f497eb310b571d0439030ba2'),
-    ('public._rendicion_efectivo_a_entregar(bigint,uuid,date)',         '6aeb1b4da9e512527439e57d06643d5d')
+    ('public._rendicion_efectivo_a_entregar(bigint,uuid,date)',         '6aeb1b4da9e512527439e57d06643d5d'),
+    ('public.desmarcar_rendicion_controlada(date,uuid)',                '0e873465310ccfec8d8493ce1869be78'),
+    ('public.desmarcar_rendicion_controlada(date,uuid)',                '0e873465310ccfec8d8493ce1869be78'),
+    ('public.desmarcar_rendicion_controlada(date,uuid)',                '0e873465310ccfec8d8493ce1869be78')
   ) AS t(f, h)
   LOOP
     IF to_regprocedure(r.f) IS NULL THEN
@@ -93,7 +104,9 @@ BEGIN
   IF to_regprocedure('public._plata_texto(numeric)') IS NOT NULL
      OR to_regprocedure('public.diferencias_caja_mes(date)') IS NOT NULL
      OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public'
-                 AND table_name = 'rendiciones_control' AND column_name = 'efectivo_contado') THEN
+                 AND table_name = 'rendiciones_control'
+                 AND column_name IN ('efectivo_contado', 'efectivo_contado_original', 'contado_corregido_motivo',
+                                     'contado_corregido_por', 'contado_corregido_at')) THEN
     RAISE EXCEPTION 'mig NNN · el efectivo contado ya existe';
   END IF;
 
@@ -130,6 +143,18 @@ $f$;
 ALTER TABLE public.rendiciones_control ADD COLUMN efectivo_contado numeric(14,2);
 ALTER TABLE public.rendiciones_control ADD CONSTRAINT rendiciones_control_efectivo_contado_valido
   CHECK (efectivo_contado IS NULL OR (efectivo_contado >= 0 AND efectivo_contado <> 'NaN'::numeric));
+-- Corregir lo contado: el primer número se conserva, y el último cambio dice por qué, quién y cuándo.
+-- Sin FK a perfiles a propósito: rendiciones_control ya tiene dos y una tercera vuelve ambiguos los embeds.
+ALTER TABLE public.rendiciones_control ADD COLUMN efectivo_contado_original numeric(14,2);
+ALTER TABLE public.rendiciones_control ADD CONSTRAINT rendiciones_control_contado_original_valido
+  CHECK (efectivo_contado_original IS NULL OR (efectivo_contado_original >= 0 AND efectivo_contado_original <> 'NaN'::numeric));
+ALTER TABLE public.rendiciones_control ADD COLUMN contado_corregido_motivo text;
+ALTER TABLE public.rendiciones_control ADD COLUMN contado_corregido_por uuid;
+ALTER TABLE public.rendiciones_control ADD COLUMN contado_corregido_at timestamptz;
+ALTER TABLE public.rendiciones_control ADD CONSTRAINT rendiciones_control_contado_corregido
+  CHECK ((contado_corregido_at IS NULL) = (contado_corregido_motivo IS NULL)
+         AND (contado_corregido_at IS NULL) = (efectivo_contado_original IS NULL)
+         AND (contado_corregido_motivo IS NULL OR btrim(contado_corregido_motivo) <> ''));
 COMMENT ON COLUMN public.rendiciones_control.efectivo_contado IS
   'Ola 3 (#1730): el efectivo que contó quien recibió la plata al cerrar. La diferencia es el efectivo a entregar (_rendicion_efectivo_a_entregar) menos esto; NULL en los cierres de antes.';
 
@@ -176,6 +201,8 @@ BEGIN
     '  v_a_entregar   numeric;\n'
     '  v_dif          numeric;\n'
     '  v_estado_num   text;\n'
+    '  v_contado_antes numeric;\n'
+    '  v_motivo_contado text;\n'
     'BEGIN', 1);
 
   -- La confirmada no se corrige por abajo: se reabre. Después de la clave (el reintento recibe el
@@ -224,8 +251,13 @@ BEGIN
     '  --      estaba en disconformidad («Editar cierre» del admin) sigue en disconformidad hasta resolverla.\n'
     '  --      El estado que manda el front tiene que ser el mismo: si no, vio otro número.\n'
     '  v_a_entregar := public._rendicion_efectivo_a_entregar(v_sucursal_id, p_transportista_id, p_fecha);\n'
-    '  -- Un efectivo a entregar negativo (los gastos superan lo cobrado) no se entrega: cuenta como 0.\n'
-    '  v_dif := round(GREATEST(v_a_entregar, 0) - v_contado, 2);\n'
+    '  -- A entregar negativo (decisión del dueño 01/12): los gastos y los pagos superan lo cobrado en\n'
+    '  -- efectivo. No se cierra: lo pagado de su bolsillo se carga como gasto de «Un empleado».\n'
+    '  IF v_a_entregar < 0 THEN\n'
+    '    RAISE EXCEPTION ''Los gastos y los pagos de esta rendición superan en % lo cobrado en efectivo: no se puede cerrar así. Lo que el chofer pagó de su bolsillo se carga como gasto de «Un empleado» (se le devuelve con el sueldo)'',\n'
+    '      public._plata_texto(-v_a_entregar) USING ERRCODE = ''22023'';\n'
+    '  END IF;\n'
+    '  v_dif := round(v_a_entregar - v_contado, 2);\n'
     '  v_estado_num := CASE\n'
     '    WHEN EXISTS (SELECT 1 FROM rendiciones_control rc\n'
     '                  WHERE rc.fecha = p_fecha AND rc.transportista_id = p_transportista_id\n'
@@ -239,6 +271,41 @@ BEGIN
     '      USING ERRCODE = ''22023'';\n'
     '  END IF;\n\n'
     '  -- 8 · el control, como hasta ahora', 1);
+
+  -- Corregir lo contado de una disconformidad (decisión del dueño 01/12).
+  v_def := pg_temp.ec_parche(v_def,
+    '  -- 8 · el control, como hasta ahora',
+    E'  -- 7c · Ola 3 (#1730, decisión del dueño 01/12): cambiar lo contado de una disconformidad («Editar cierre»,\n'
+    '  --      también tras deshacer la resolución; sólo el admin: la guarda 2 bis) lleva el motivo y va hasta\n'
+    '  --      7 días después del día de la rendición. Lo que se contó primero se conserva abajo.\n'
+    '  SELECT rc.efectivo_contado INTO v_contado_antes FROM rendiciones_control rc\n'
+    '   WHERE rc.fecha = p_fecha AND rc.transportista_id = p_transportista_id\n'
+    '     AND rc.sucursal_id = v_sucursal_id AND rc.estado = ''disconformidad'';\n'
+    '  IF v_contado_antes IS NOT NULL AND v_contado_antes <> v_contado THEN\n'
+    '    IF p_fecha < public._tablero_hoy() - 7 THEN\n'
+    '      RAISE EXCEPTION ''El efectivo contado de la rendición del % ya no se corrige: se puede hasta 7 días después (hasta el %)'',\n'
+    '        to_char(p_fecha, ''DD/MM/YYYY''), to_char(p_fecha + 7, ''DD/MM/YYYY'') USING ERRCODE = ''22023'';\n'
+    '    END IF;\n'
+    '    v_motivo_contado := NULLIF(btrim(p_gastos_rendicion->>''motivo_contado''), '''');\n'
+    '    IF v_motivo_contado IS NULL THEN\n'
+    '      RAISE EXCEPTION ''Cambiaste el efectivo contado (de % a %): escribí el motivo'',\n'
+    '        public._plata_texto(v_contado_antes), public._plata_texto(v_contado) USING ERRCODE = ''22023'';\n'
+    '    END IF;\n'
+    '  END IF;\n\n'
+    '  -- 8 · el control, como hasta ahora', 1);
+
+  v_def := pg_temp.ec_parche(v_def,
+    E'  RETURN v_id;\nEND;',
+    E'  -- 8b · Ola 3 (#1730): la corrección de lo contado: el primer número, el motivo, quién y cuándo.\n'
+    '  IF v_motivo_contado IS NOT NULL THEN\n'
+    '    UPDATE rendiciones_control\n'
+    '       SET efectivo_contado_original = COALESCE(efectivo_contado_original, v_contado_antes),\n'
+    '           contado_corregido_motivo = v_motivo_contado,\n'
+    '           contado_corregido_por = auth.uid(),\n'
+    '           contado_corregido_at = now()\n'
+    '     WHERE id = v_id;\n'
+    '  END IF;\n\n'
+    '  RETURN v_id;\nEND;', 1);
 
   v_def := pg_temp.ec_parche(v_def,
     '    fecha, transportista_id, sucursal_id, estado, observaciones,',
@@ -295,7 +362,11 @@ BEGIN
     '    END IF;\n'
     '  ELSE\n'
     '    v_a_entregar := public._rendicion_efectivo_a_entregar(v_sucursal_id, p_transportista_id, p_fecha);\n'
-    '    v_dif := round(GREATEST(v_a_entregar, 0) - v_contado, 2);\n'
+    '    IF v_a_entregar < 0 THEN\n'
+    '      RAISE EXCEPTION ''Los gastos y los pagos de esta rendición superan en % lo cobrado en efectivo: corregí el cierre («Editar cierre»): lo que el chofer pagó de su bolsillo se carga como gasto de «Un empleado»'',\n'
+    '        public._plata_texto(-v_a_entregar) USING ERRCODE = ''22023'';\n'
+    '    END IF;\n'
+    '    v_dif := round(v_a_entregar - v_contado, 2);\n'
     '    IF v_dif > 0 AND EXISTS (SELECT 1 FROM jsonb_array_elements(v_lineas) l WHERE l->>''causal'' = ''sobrante'') THEN\n'
     '      RAISE EXCEPTION ''Faltan %: no hay sobrante que asentar (a entregar %, contado %)'',\n'
     '        public._plata_texto(v_dif), public._plata_texto(v_a_entregar), public._plata_texto(v_contado) USING ERRCODE = ''22023'';\n'
@@ -360,12 +431,14 @@ BEGIN
   v_def := pg_get_functiondef('public.obtener_resumen_rendiciones(date,date,uuid)'::regprocedure);
   v_def := pg_temp.ec_parche(v_def,
     'huella_pagos_personal text, huella_faltantes text)',
-    'huella_pagos_personal text, huella_faltantes text, efectivo_contado numeric)', 1);
+    'huella_pagos_personal text, huella_faltantes text, efectivo_contado numeric, controlada_por_id uuid)', 1);
   v_def := pg_temp.ec_parche(v_def,
     E'''faltante'')::text AS huella_faltantes\n',
     E'''faltante'')::text AS huella_faltantes,\n'
     '    -- Ola 3 (#1730): lo que contó quien recibió la plata (NULL en un cierre de antes).\n'
-    '    rc.efectivo_contado::numeric AS efectivo_contado\n', 1);
+    '    rc.efectivo_contado::numeric AS efectivo_contado,\n'
+    '    -- Ola 3 (#1730): quién la cerró, para que el front ofrezca «Reabrir control» sólo a quien puede.\n'
+    '    rc.controlada_por AS controlada_por_id\n', 1);
   v_def := pg_temp.ec_parche(v_def, 'CREATE OR REPLACE FUNCTION', 'CREATE FUNCTION', 1);
   DROP FUNCTION public.obtener_resumen_rendiciones(date, date, uuid);
   EXECUTE v_def;
@@ -373,6 +446,49 @@ END
 $resumen$;
 REVOKE ALL ON FUNCTION public.obtener_resumen_rendiciones(date, date, uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.obtener_resumen_rendiciones(date, date, uuid) TO authenticated, service_role;
+
+-- -------------------------------------------------------------------------
+-- 6b · desmarcar_rendicion_controlada («Reabrir control»): un encargado reabre sólo la que cerró él
+--      (decisión del dueño 01/12); un admin, cualquiera. La regla de la propia rendición sigue.
+-- -------------------------------------------------------------------------
+DO $desmarcar$
+DECLARE
+  v_def text;
+BEGIN
+  v_def := pg_get_functiondef('public.desmarcar_rendicion_controlada(date,uuid)'::regprocedure);
+  v_def := pg_temp.ec_parche(v_def,
+    '  DELETE FROM rendiciones_control',
+    E'  -- Ola 3 (#1730, decisión del dueño 01/12): un encargado reabre sólo la confirmada que cerró él; la
+'
+    '  -- que cerró un admin (u otro encargado) la reabre un admin.
+'
+    '  IF NOT es_admin() AND EXISTS (SELECT 1 FROM rendiciones_control rc
+'
+    '                                 WHERE rc.fecha = p_fecha AND rc.transportista_id = p_transportista_id
+'
+    '                                   AND rc.sucursal_id = v_sucursal_id
+'
+    '                                   AND rc.controlada_por IS DISTINCT FROM auth.uid()) THEN
+'
+    '    IF EXISTS (SELECT 1 FROM rendiciones_control rc JOIN perfiles pe ON pe.id = rc.controlada_por
+'
+    '                WHERE rc.fecha = p_fecha AND rc.transportista_id = p_transportista_id
+'
+    '                  AND rc.sucursal_id = v_sucursal_id AND pe.rol = ''admin'') THEN
+'
+    '      RAISE EXCEPTION ''La cerró un admin: sólo un admin la puede reabrir'' USING ERRCODE = ''42501'';
+'
+    '    END IF;
+'
+    '    RAISE EXCEPTION ''La cerró otro encargado: la reabre él o un admin'' USING ERRCODE = ''42501'';
+'
+    '  END IF;
+
+'
+    '  DELETE FROM rendiciones_control', 1);
+  EXECUTE v_def;
+END
+$desmarcar$;
 
 -- -------------------------------------------------------------------------
 -- 7 · auditoria_integridad: FALT-A y FALT-C no le piden gasto a la línea del sobrante (la
@@ -457,6 +573,7 @@ BEGIN
     ('public.confirmar_rendicion(date,uuid,text,jsonb,text)'),
     ('public.resolver_rendicion(date,uuid,text,jsonb)'),
     ('public.deshacer_resolucion_rendicion(date,uuid,text)'),
+    ('public.desmarcar_rendicion_controlada(date,uuid)'),
     ('public.obtener_resumen_rendiciones(date,date,uuid)'),
     ('public.auditoria_integridad()'),
     ('public.diferencias_caja_mes(date)')
@@ -491,6 +608,12 @@ BEGIN
        !~ 'efectivo_contado = EXCLUDED\.efectivo_contado'
      OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.confirmar_rendicion(date,uuid,text,jsonb,text)'::regprocedure)
        !~ 'ya está confirmada: para corregirla, reabrila'
+     OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.confirmar_rendicion(date,uuid,text,jsonb,text)'::regprocedure)
+       !~ 'escribí el motivo'
+     OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.desmarcar_rendicion_controlada(date,uuid)'::regprocedure)
+       !~ 'sólo un admin la puede reabrir'
+     OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.confirmar_rendicion(date,uuid,text,jsonb,text)'::regprocedure)
+       ~ 'GREATEST\(v_a_entregar'
      OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.resolver_rendicion(date,uuid,text,jsonb)'::regprocedure)
        !~ 'Hay que repartir exactamente'
      OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.resolver_rendicion(date,uuid,text,jsonb)'::regprocedure)

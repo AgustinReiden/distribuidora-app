@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
-import { formatPrecio } from '../../utils/formatters'
+import { fechaLocalISO, formatPrecio } from '../../utils/formatters'
 import userEvent from '@testing-library/user-event'
 
 const quien = vi.hoisted(() => ({ esAdmin: true, usuarioId: 'u-admin' }))
@@ -580,5 +580,63 @@ describe('ModalCerrarRendicion — el estado mostrado es el del número', () => 
     await user.click(boton)
     expect(onConfirmar.mock.calls[0][0]).toBe(esperado)
     expect(onConfirmar.mock.calls[0][2].efectivo_contado).toBe(contado)
+  })
+})
+
+// Ola 3 (#1730, decisión del dueño 01/12): con el efectivo a entregar negativo no se cierra.
+describe('ModalCerrarRendicion — a entregar negativo', () => {
+  it('avisa por cuánto y no deja cerrar', async () => {
+    const { user, onConfirmar } = renderCierre({ totalEfectivo: 1000, gastos: [gastoDeRendicion(7, 1500)] })
+    const aviso = screen.getByText(/Así no se cierra/)
+    expect(aviso.textContent!.replace(/\s/g, ' ')).toContain('Así no se cierra (sobran $ 500,00 de gastos)')
+    expect(aviso).toHaveTextContent('«Un empleado»')
+    await user.type(screen.getByLabelText(/Efectivo contado/), '0')
+    const boton = screen.getByRole('button', { name: /Confirmar rendición|Marcar disconformidad/ })
+    expect(boton).toBeDisabled()
+    expect(onConfirmar).not.toHaveBeenCalled()
+  })
+})
+
+// Ola 3 (#1730, decisión del dueño 01/12): al corregir una disconformidad, el admin ve y puede cambiar lo
+// contado, con motivo y hasta 7 días después del día de la rendición.
+describe('ModalCerrarRendicion — corregir lo contado', () => {
+  const hoy = (): string => fechaLocalISO()
+  const haceDias = (n: number): string => {
+    const d = new Date(`${hoy()}T12:00:00Z`)
+    d.setUTCDate(d.getUTCDate() - n)
+    return d.toISOString().slice(0, 10)
+  }
+
+  it('arranca con lo que se contó, y sin cambiarlo no pide motivo', async () => {
+    const { user, onConfirmar } = renderCierre({ fecha: hoy(), corregirDisconformidad: true, efectivoContadoPrevio: 1000000, observacionesPrevias: 'faltaban' })
+    expect(screen.getByLabelText(/Efectivo contado/)).toHaveValue('1.000.000')
+    expect(screen.getByText(/Al cerrar se contaron/)).toBeInTheDocument()
+    expect(screen.queryByLabelText(/Motivo del cambio/)).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Guardar la corrección' }))
+    expect(onConfirmar.mock.calls[0][2]).toMatchObject({ efectivo_contado: 1000000 })
+    expect(onConfirmar.mock.calls[0][2]).not.toHaveProperty('motivo_contado')
+  })
+
+  it('cambiarlo pide el motivo y lo manda', async () => {
+    const { user, onConfirmar } = renderCierre({ fecha: hoy(), corregirDisconformidad: true, efectivoContadoPrevio: 1000000, observacionesPrevias: 'faltaban' })
+    await contarLoQueHay(user)
+    const boton = screen.getByRole('button', { name: 'Guardar la corrección' })
+    expect(boton).toBeDisabled()
+    await user.type(screen.getByLabelText(/Motivo del cambio/), 'se volvió a contar')
+    await user.click(boton)
+    expect(onConfirmar.mock.calls[0][2]).toMatchObject({ efectivo_contado: 1245300, motivo_contado: 'se volvió a contar' })
+  })
+
+  it('de una rendición de hace más de 7 días no se cambia', async () => {
+    const { user } = renderCierre({ fecha: haceDias(8), corregirDisconformidad: true, efectivoContadoPrevio: 1000000, observacionesPrevias: 'faltaban' })
+    await contarLoQueHay(user)
+    await user.type(screen.getByLabelText(/Motivo del cambio/), 'se volvió a contar')
+    expect(screen.getByText(/se corrige hasta 7 días después/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Guardar la corrección' })).toBeDisabled()
+  })
+
+  it('al cerrar una pendiente arranca vacío aunque venga un número', () => {
+    renderCierre({ efectivoContadoPrevio: 5000 })
+    expect(screen.getByLabelText(/Efectivo contado/)).toHaveValue('')
   })
 })
