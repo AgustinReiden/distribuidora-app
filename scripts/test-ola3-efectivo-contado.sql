@@ -82,9 +82,9 @@
 --   M8 · con el tope viejo también con el número, el sobrante de P no entra (NS).
 --   M12 · sin el rechazo del a entregar negativo, el cierre de K entra (NG).
 --   M13 · sin el freno del encargado, E reabre la que cerró AD (RA).
---   M14 · sin el motivo obligatorio para reabrir, E reabre sin motivo (RO).
+--   M14 · sin el motivo obligatorio para reabrir, el rechazo ya no dice que falta el motivo (RO).
 --   M15 · con 8 días de margen para el encargado, E reabre la de hace 8 (RO).
---   M14 · sin el motivo obligatorio para reabrir, E reabre sin motivo (RO).
+--   M14 · sin el motivo obligatorio para reabrir, el rechazo ya no dice que falta el motivo (RO).
 --   M15 · con 8 días de margen para el encargado, E reabre la de hace 8 (RO).
 --   M10 · sin el motivo obligatorio, AD corrige lo contado sin motivo (CC).
 --   M11 · con 8 días de margen en vez de 7, la de hace 8 días se corrige (CC).
@@ -726,7 +726,8 @@ BEGIN
     PERFORM pg_temp.mutar('public.desmarcar_rendicion_controlada(date,uuid,text)',
                           '  IF p_motivo IS NULL OR btrim(p_motivo) = '''' THEN', '  IF false THEN');
     v_txt := pg_temp.r(v_ad, format('SELECT public.desmarcar_rendicion_controlada(public._tablero_hoy(), %L::uuid)::text', v_ra));
-    IF v_txt !~ '^PASA' THEN v_txt := 'PASA igual: ' || v_txt; END IF;
+    -- Sin el freno, el rechazo ya no dice qué falta (lo frena, sin motivo, el NOT NULL de la tabla).
+    IF v_txt ~ 'Escribí por qué se reabre' THEN v_txt := 'PASA igual: ' || v_txt; END IF;
     RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = v_txt;
   EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
             WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
