@@ -1,12 +1,16 @@
 -- Ensayo de la migración 533_cobros_salvedad_y_nota_restos (plan #1603, ola 2, tanda 5, tarjeta C1).
 --
+-- OJO (#1721): L2 y L11 FABRICAN un adelanto suelto (y su pedazo) que en prod ya no puede existir:
+-- c1_fifo_adelanto lo arma como el FIFO de antes, con el freno de la mig NNN apagado en el sub-bloque.
+--
 -- Los casos L fallan sin la migración; los E pasan con y sin ella (regresión):
 --
 --   1595-b2 · el cobro repuesto por anular una salvedad conserva sus marcas
 --   L1 · Un empleado con ficha de cliente; dos boletas suyas (60 y 40) pagadas con un adelanto de sueldo por el
 --        FIFO de la ficha (dos pagos a cuenta). Una salvedad de toda la boleta de 40 borra su pago; anularla lo
 --        repone como un cobro nuevo, que tiene que seguir a cuenta (a_cuenta) y que desimputar_pago acepta. La
---        cuenta del empleado vuelve a -100.
+--        cuenta del empleado vuelve a -100. Desde #1721 desimputar_pago no lo deja suelto: se lo devuelve al
+--        empleado (el pago se borra y la cuenta queda en -60).
 --   L2 · El adelanto deja 40 sueltos; una boleta nueva de 30 se los lleva como un pedazo (pago_origen_id y
 --        pago_padre_id). Una salvedad de toda esa boleta borra el pedazo; el cobro repuesto es otra vez un pedazo
 --        de la misma raíz y del mismo padre.
@@ -204,12 +208,44 @@ BEGIN
 END
 $fn$;
 
+-- #1721 (mig 564_ola3_adelanto_e_imputacion): el FIFO de la ficha ya no toma el adelanto, y un adelanto no
+-- queda suelto. Los casos de acá prueban cómo anular una salvedad repone los adelantos que ya están en prod
+-- (cargados por el FIFO, con su marca a_cuenta, y sus pedazos), así que el estado se arma como lo dejaba el
+-- FIFO: un adelanto a_cuenta por boleta abierta, de la más vieja, y lo que sobra suelto. Para lo suelto se
+-- apaga el freno de la NNN (el trigger y el CHECK) dentro del sub-bloque del caso, que se revierte.
 CREATE OR REPLACE FUNCTION pg_temp.c1_fifo_adelanto(p_cli bigint, p_monto numeric, p_adm uuid, p_suc bigint)
 RETURNS void LANGUAGE plpgsql AS $fn$
+DECLARE
+  v_rest numeric := p_monto;
+  v_apl  numeric;
+  r      record;
 BEGIN
-  PERFORM pg_temp.c1_claims(p_adm, p_suc);
-  PERFORM public.registrar_pago_cliente_fifo(p_cli, p_monto, 'adelanto_sueldo', public._tablero_hoy(), NULL, 'ensayo C1');
   PERFORM pg_temp.c1_reset();
+  FOR r IN SELECT id, total - COALESCE(monto_pagado, 0) AS falta
+             FROM public.pedidos
+            WHERE cliente_id = p_cli AND sucursal_id = p_suc AND estado <> 'cancelado'
+              AND total > COALESCE(monto_pagado, 0)
+            ORDER BY fecha, id
+  LOOP
+    EXIT WHEN v_rest <= 0;
+    v_apl := LEAST(v_rest, r.falta);
+    INSERT INTO public.pagos (cliente_id, pedido_id, monto, forma_pago, fecha, notas, usuario_id, sucursal_id,
+                              a_cuenta, cobrado_por)
+    VALUES (p_cli, r.id, v_apl, 'adelanto_sueldo', public._tablero_hoy(), 'ensayo C1', p_adm, p_suc, true, p_adm);
+    v_rest := v_rest - v_apl;
+  END LOOP;
+  IF v_rest > 0 THEN
+    IF EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_pagos_adelanto_con_boleta') THEN
+      ALTER TABLE public.pagos DISABLE TRIGGER trg_pagos_adelanto_con_boleta;
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'pagos_adelanto_con_boleta') THEN
+      ALTER TABLE public.pagos DROP CONSTRAINT pagos_adelanto_con_boleta;
+    END IF;
+    INSERT INTO public.pagos (cliente_id, pedido_id, monto, forma_pago, fecha, notas, usuario_id, sucursal_id,
+                              a_cuenta, cobrado_por)
+    VALUES (p_cli, NULL, v_rest, 'adelanto_sueldo', public._tablero_hoy(), 'ensayo C1 [saldo a favor]', p_adm, p_suc,
+            true, p_adm);
+  END IF;
 END
 $fn$;
 
@@ -290,8 +326,11 @@ BEGIN
                      format('el recorte no anotó las marcas: %s', (SELECT cobro_recortado FROM public.salvedades_items WHERE id = v_s)));
   v_r := pg_temp.c1_desimputar(v_nuevo, v_b2, v_adm, v_suc);
   f := pg_temp.c1_si(f, v_r = 'OK', format('desimputar_pago no aceptó el cobro repuesto: %s', v_r));
-  f := pg_temp.c1_si(f, v_r <> 'OK' OR (SELECT pedido_id IS NULL FROM public.pagos WHERE id = v_nuevo),
-                     'el cobro repuesto no quedó suelto');
+  -- #1721: un adelanto quitado de la boleta se le devuelve al empleado, no queda suelto.
+  f := pg_temp.c1_si(f, v_r <> 'OK' OR NOT EXISTS (SELECT 1 FROM public.pagos WHERE id = v_nuevo),
+                     'el adelanto repuesto quedó vivo al quitarlo de la boleta');
+  f := pg_temp.c1_si(f, v_r <> 'OK' OR pg_temp.c1_cuenta(v_emp) = -60,
+                     format('al quitarlo, la cuenta del empleado quedó en %s y no en -60', pg_temp.c1_cuenta(v_emp)));
   RETURN jsonb_build_object('fallas', to_jsonb(f));
 END
 $fn$;

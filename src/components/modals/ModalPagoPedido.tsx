@@ -467,13 +467,16 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
   }
 
   // 1544-b3: quitar el saldo a favor aplicado se confirma, como en la ficha del cliente.
-  const pedirQuitarDeBoleta = (pagoId: string): void => {
+  // #1721: un adelanto de sueldo no vuelve a saldo a favor: vuelve a la cuenta del empleado.
+  const pedirQuitarDeBoleta = (pagoId: string, formaPago?: string | null): void => {
     if (!onQuitarDeBoleta) return
     setConfirmConfig({
       visible: true,
       tipo: 'warning',
       titulo: 'Quitar de la boleta',
-      mensaje: 'El pago sale de esta boleta y vuelve a saldo a favor del cliente: el saldo no cambia y la caja no se mueve. Queda a favor hasta su próximo uso.',
+      mensaje: formaPago === 'adelanto_sueldo'
+        ? 'El adelanto de sueldo sale de esta boleta: vuelve a la cuenta del empleado y deja de debérselo, y la boleta lo vuelve a deber. No queda a favor del cliente.'
+        : 'El pago sale de esta boleta y vuelve a saldo a favor del cliente: el saldo no cambia y la caja no se mueve. Queda a favor hasta su próximo uso.',
       textoConfirmar: 'Sí, quitar',
       onConfirm: () => {
         setConfirmConfig(null)
@@ -634,11 +637,13 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
                           type="button"
                           variant="ghost"
                           size="iconSm"
-                          onClick={() => pedirQuitarDeBoleta(p.id)}
+                          onClick={() => pedirQuitarDeBoleta(p.id, p.forma_pago)}
                           disabled={guardando}
                           className="text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 dark:text-red-400"
                           aria-label="Quitar de la boleta"
-                          title="Quitar de esta boleta: vuelve a saldo a favor del cliente"
+                          title={p.forma_pago === 'adelanto_sueldo'
+                            ? 'Quitar de esta boleta: el adelanto vuelve a la cuenta del empleado y deja de debérselo'
+                            : 'Quitar de esta boleta: vuelve a saldo a favor del cliente'}
                         >
                           <X className="w-4 h-4" />
                         </Button>

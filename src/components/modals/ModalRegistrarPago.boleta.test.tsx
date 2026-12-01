@@ -142,8 +142,12 @@ describe('ModalRegistrarPago — las formas de pago salen del espejo de formas_p
     expect(screen.queryByRole('button', { name: /adelanto de sueldo/i })).toBeNull()
   })
 
-  it('el adelanto de sueldo se suma sólo desde la ficha y sin boleta, como antes', () => {
-    montar({ pedidos: [], permitirAdelantoSueldo: true, clienteEsEmpleado: true })
+  // #1721: el adelanto va contra una boleta elegida; a cuenta general no se ofrece.
+  it('el adelanto de sueldo se suma sólo desde la ficha y con una boleta elegida', async () => {
+    const user = userEvent.setup()
+    montar({ permitirAdelantoSueldo: true, clienteEsEmpleado: true })
+    expect(screen.queryByRole('button', { name: 'Adelanto de sueldo' })).toBeNull()
+    await user.selectOptions(screen.getByRole('combobox'), '7001')
     expect(screen.getByRole('button', { name: 'Adelanto de sueldo' })).toBeInTheDocument()
   })
 })

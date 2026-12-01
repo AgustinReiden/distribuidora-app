@@ -1,21 +1,20 @@
--- Ensayo de #1293: el adelanto de sueldo entra sólo por el FIFO de la ficha.
+-- Ensayo de #1293, al día con #1721: el adelanto de sueldo va contra una boleta.
 --
--- Decisión del dueño (2026-10-29): `registrar_pagos_pedido` cobra sólo plata, y
--- el adelanto de sueldo va por el FIFO de la ficha (admin y encargado), que lo
--- imputa a la boleta más vieja. El modal no lo ofrece con una boleta elegida
--- (ModalRegistrarPago.adelantoSueldo.test.tsx). Desde Gastos 3/5, además, el
--- trigger `trg_pagos_cuenta_empleado` lo acepta sólo sobre la ficha de un
--- empleado.
+-- Decisión del dueño (2026-10-29, #1293): el adelanto entraba sólo por el FIFO de la
+-- ficha. La de #1721 (28/11) la da vuelta: un adelanto no deja saldo a favor, así que
+-- va contra una boleta elegida, por `registrar_pagos_pedido` (admin y encargado, con
+-- el tope de lo que falta), y el FIFO lo rechaza. El modal lo ofrece sólo con una
+-- boleta elegida (ModalRegistrarPago.adelantoSueldo.test.tsx). Desde Gastos 3/5, el
+-- trigger `trg_pagos_cuenta_empleado` lo acepta sólo sobre la ficha de un empleado.
 --
 -- Tienen que pasar:
---   A1 · registrar_pagos_pedido con adelanto_sueldo sobre una boleta se rechaza
---        por la forma (no es plata) y no entra ningún pago.
---   A2 · el FIFO con adelanto sobre un cliente común: con el trigger de Gastos
---        vivo se rechaza con su mensaje; sin el trigger entra, como hasta hoy,
---        y el reporte lo dice.
---   A3 · el FIFO con adelanto sobre la ficha de un empleado entra y se imputa a
---        su boleta. Necesita la tabla `empleados` de Gastos 3/5: sin ella el
---        reporte lo dice.
+--   A1 · registrar_pagos_pedido con adelanto_sueldo sobre la boleta de un cliente
+--        común se rechaza (no es la ficha de un empleado) y no entra ningún pago.
+--   A2 · el FIFO con adelanto sobre un cliente común se rechaza («no va a cuenta»)
+--        y no entra ningún pago.
+--   A3 · sobre la ficha de un empleado, el FIFO con adelanto se rechaza y el cobro
+--        de su boleta con adelanto entra. Necesita la tabla `empleados` de Gastos
+--        3/5: sin ella el reporte lo dice.
 -- Si la caja de hoy ya está cerrada, A2 y A3 no se pueden correr (el FIFO va con
 -- la fecha de hoy) y el reporte lo dice.
 --
@@ -86,18 +85,11 @@ RETURNS jsonb LANGUAGE sql AS $fn$
     p_cli, pg_temp.t_hoy()));
 $fn$;
 
-CREATE OR REPLACE FUNCTION pg_temp.t_con_trigger_de_gastos()
-RETURNS boolean LANGUAGE sql AS $fn$
-  SELECT EXISTS (SELECT 1 FROM pg_trigger
-                  WHERE tgrelid = 'public.pagos'::regclass AND tgname = 'trg_pagos_cuenta_empleado'
-                    AND NOT tgisinternal);
-$fn$;
-
 -- ---------------------------------------------------------------------------
 -- Casos. Firma común: (admin, sucursal)
 -- ---------------------------------------------------------------------------
 
--- A1 · la boleta elegida se cobra sólo con plata.
+-- A1 · la boleta de un cliente común no toma un adelanto.
 CREATE OR REPLACE FUNCTION pg_temp.caso_a1(a uuid, s bigint)
 RETURNS jsonb LANGUAGE plpgsql AS $fn$
 DECLARE
@@ -108,8 +100,8 @@ BEGIN
   j := pg_temp.t_rpc(a, format(
     'SELECT public.registrar_pagos_pedido(%s, ''[{"monto": 100, "forma_pago": "adelanto_sueldo"}]''::jsonb, %L::date)',
     v_ped, pg_temp.t_hoy()));
-  f := pg_temp.t_si(f, j->>'exception' LIKE '%Forma de pago invalida: adelanto_sueldo%',
-                    format('registrar_pagos_pedido no rechazo el adelanto por la forma: %s', j));
+  f := pg_temp.t_si(f, j->>'exception' LIKE '%El adelanto de sueldo es sólo para la ficha de cliente de un empleado%',
+                    format('registrar_pagos_pedido no rechazo el adelanto a un cliente comun: %s', j));
   f := pg_temp.t_si(f, NOT EXISTS (SELECT 1 FROM public.pagos WHERE pedido_id = v_ped),
                     'entro un pago a la boleta');
   RETURN jsonb_build_object('fallas', to_jsonb(f), 'reporte', j->>'exception');
@@ -128,21 +120,16 @@ BEGIN
   c := pg_temp.t_cliente(s, 'ZZ ensayo 1293 A2');
   v_ped := pg_temp.t_boleta(c, a, s);
   j := pg_temp.t_fifo_adelanto(a, c);
-  IF pg_temp.t_con_trigger_de_gastos() THEN
-    f := pg_temp.t_si(f, j->>'exception' LIKE '%El adelanto de sueldo es sólo para la ficha de cliente de un empleado%',
-                      format('con el trigger de Gastos, el adelanto a un cliente comun no se rechazo: %s', j));
-    f := pg_temp.t_si(f, NOT EXISTS (SELECT 1 FROM public.pagos WHERE cliente_id = c),
-                      'entro un pago al cliente comun');
-    RETURN jsonb_build_object('fallas', to_jsonb(f), 'reporte', 'con trigger: ' || COALESCE(j->>'exception', j::text));
-  END IF;
-  f := pg_temp.t_si(f, NOT (j ? 'exception')
-                       AND EXISTS (SELECT 1 FROM public.pagos WHERE pedido_id = v_ped AND forma_pago = 'adelanto_sueldo'),
-                    format('sin el trigger de Gastos, el FIFO no imputo el adelanto: %s', j));
-  RETURN jsonb_build_object('fallas', to_jsonb(f), 'reporte', 'sin el trigger de Gastos 3/5: el adelanto entra, como hasta hoy');
+  -- #1721: el FIFO rechaza el adelanto antes de mirar el cliente.
+  f := pg_temp.t_si(f, j->>'exception' LIKE '%El adelanto de sueldo no va a cuenta%',
+                    format('el FIFO no rechazo el adelanto: %s', j));
+  f := pg_temp.t_si(f, NOT EXISTS (SELECT 1 FROM public.pagos WHERE cliente_id = c),
+                    'entro un pago al cliente comun');
+  RETURN jsonb_build_object('fallas', to_jsonb(f), 'reporte', COALESCE(j->>'exception', j::text));
 END
 $fn$;
 
--- A3 · el FIFO con adelanto sobre la ficha de un empleado.
+-- A3 · la ficha de un empleado: el FIFO no, la boleta sí.
 CREATE OR REPLACE FUNCTION pg_temp.caso_a3(a uuid, s bigint)
 RETURNS jsonb LANGUAGE plpgsql AS $fn$
 DECLARE
@@ -165,10 +152,16 @@ BEGIN
   EXECUTE format('INSERT INTO public.empleados (sucursal_id, nombre, puesto, cliente_id, creado_por) VALUES (%s, %L, %L, %s, %L)',
                  s, 'ZZ ensayo 1293', v_puesto, c, a);
   j := pg_temp.t_fifo_adelanto(a, c);
+  f := pg_temp.t_si(f, j->>'exception' LIKE '%El adelanto de sueldo no va a cuenta%'
+                       AND NOT EXISTS (SELECT 1 FROM public.pagos WHERE cliente_id = c),
+                    format('el FIFO tomo el adelanto de la ficha de un empleado: %s', j));
+  j := pg_temp.t_rpc(a, format(
+    'SELECT public.registrar_pagos_pedido(%s, ''[{"monto": 100, "forma_pago": "adelanto_sueldo"}]''::jsonb, %L::date)',
+    v_ped, pg_temp.t_hoy()));
   f := pg_temp.t_si(f, NOT (j ? 'exception')
                        AND EXISTS (SELECT 1 FROM public.pagos WHERE pedido_id = v_ped AND forma_pago = 'adelanto_sueldo'
                                      AND monto = 100),
-                    format('el adelanto a la ficha de un empleado no se imputo a su boleta: %s', j));
+                    format('el adelanto a la boleta de un empleado no entro: %s', j));
   RETURN jsonb_build_object('fallas', to_jsonb(f), 'reporte', j::text);
 END
 $fn$;

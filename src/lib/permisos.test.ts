@@ -5,6 +5,7 @@ import {
   puedeEditarPreciosPedido,
   puedeCancelarPedido,
   puedeAnularPago,
+  puedeImputarCreditoAMano,
   puedeAnularSalvedad,
   puedeResolverSalvedad,
   puedeCargarRoturaAEmpleado,
@@ -45,6 +46,8 @@ describe('permisos por rol', () => {
       ['puedeEditarPreciosPedido', puedeEditarPreciosPedido],
       ['puedeCancelarPedido', puedeCancelarPedido],
       ['puedeAnularPago', puedeAnularPago],
+      // Espejo de imputar_credito_a_pedido_impl (#1728): imputar a mano un saldo a favor.
+      ['puedeImputarCreditoAMano', puedeImputarCreditoAMano],
       // Espejo de `es_admin_salvedades()`, el gate del RPC anular_salvedad
       // (mig 244). La vista la ve tambien encargado: el permiso, no.
       ['puedeAnularSalvedad', puedeAnularSalvedad],

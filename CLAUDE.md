@@ -388,7 +388,27 @@ suelta en `sucursales`.
   `nota_credito_id` se quita con `desimputar_pago` y vuelve suelto, sin reaplicarse solo (decisión
   del dueño); el `DELETE` REST lo rechaza `trg_pagos_guard_credito_aplicado`. Anular una NC
   desimputa lo que ya aplicó. En una boleta, el crédito de una NC se rotula "Nota de crédito
-  aplicada", nunca "Saldo a favor aplicado" (`saldoAFavor.ts`).
+  aplicada", nunca "Saldo a favor aplicado" (`saldoAFavor.ts`). Imputar a mano un saldo a favor a
+  una boleta elegida (`imputar_credito_a_pedido`) es sólo del admin (#1728, decisión del dueño); el
+  pago a cuenta con plata nueva (FIFO de la ficha) sigue siendo de admin y encargado.
+  **Un adelanto de sueldo va siempre contra una boleta y nunca queda a favor** (#1721, decisión del
+  dueño): se carga por `registrar_pagos_pedido` (admin y encargado, con el tope de lo que falta) y
+  el FIFO de la ficha lo rechaza. El camino que lo saca de su boleta (la baja de total, la
+  cancelación, el cambio de cliente con los dos destinos, el excedente, `desimputar_pago` y
+  eliminar la boleta, cuya FK a pagos es SET NULL) se lo devuelve al empleado con
+  `_adelanto_devolver_a_cuenta`: lo borra y la cuenta deja de deberlo; revertir la cancelación no lo
+  vuelve a poner. La nota de crédito de venta paga primero lo que la boleta debe y, por lo que
+  excede esa deuda, devuelve el adelanto de la boleta (`_adelanto_devolver_hasta`, del más nuevo al
+  más viejo, recortado si alcanza menos); su crédito paga lo que la boleta vuelve a deber y lo
+  devuelto queda en `notas_credito_venta.adelanto_devuelto`. Anular la nota no repone el adelanto
+  (decisiones del dueño 30/11). Devolver un adelanto no convierte la boleta en venta del vendedor
+  (T7): `pedidos.tuvo_adelanto_sueldo` no se borra y `_metas_logrado` la deja afuera para siempre,
+  y `_comision_lineas` (y la base de comisión de `reporte_gerencial`, que copia su regla) cuenta como
+  adelanto lo devuelto por todas las notas de la boleta, también las anuladas: anular la nota no la
+  hace comisionar nunca (decisión del dueño 30/11, «Nunca comisiona»). Nadie se devuelve uno de su propia ficha, y la caja cerrada de quien lo cobró lo
+  frena. Esos caminos toman antes el empleado de la ficha (`_adelanto_tomar_empleado`, GTO-E). Un
+  camino nuevo que suelte pagos de una boleta hace lo mismo con sus adelantos; si no, lo frenan el
+  CHECK `pagos_adelanto_con_boleta` y su trigger.
 - **La diferencia de un canje es informativa** (#1329). `_aplicar_cambio_producto` mueve el
   stock y guarda `cambios_productos.diferencia_monto`, pero no toca `saldo_cuenta`: sin boleta
   ni pago detrás rompe CC-A y no se puede cobrar. Si hay que cobrarla, se hace un pedido.

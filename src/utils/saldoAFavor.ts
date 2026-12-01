@@ -264,14 +264,48 @@ export function esSaldoAFavorAplicado(pago: {
  *
  * Sin la lista de pagos, todo cuenta como cobro (lo que se veía antes).
  */
+/**
+ * El aviso de cancelar una boleta con cobros (#1512 COB-1; #1721): el cobro queda a favor del
+ * cliente y se aplica FIFO a sus otras boletas; un adelanto de sueldo no: vuelve a la cuenta del
+ * empleado.
+ */
+export function mensajeCancelarConCobro(
+  cobrado: number,
+  pagos: readonly PagoDeBoleta[] | null | undefined,
+  formatear: (n: number) => string,
+): string {
+  const adelanto = redondear((pagos ?? []).reduce((s, p) => (p.forma_pago === 'adelanto_sueldo' ? s + (Number(p.monto) || 0) : s), 0))
+  const resto = redondear(Math.max(0, cobrado - adelanto))
+  const partes = [`Este pedido tiene ${formatear(cobrado)} cobrados.`]
+  if (resto > 0.005) {
+    partes.push(
+      (adelanto > 0.005 ? `Al cancelarlo, ${formatear(resto)} no se devuelven` : 'Al cancelarlo, ese cobro no se devuelve') +
+      ': queda como saldo a favor del cliente y se aplica solo a sus otras boletas impagas (la más vieja primero). ' +
+      'Lo que sobre le queda a favor.',
+    )
+  }
+  if (adelanto > 0.005) {
+    partes.push(`${formatear(adelanto)} son un adelanto de sueldo: vuelve a la cuenta del empleado y deja de debérselo (no queda a favor).`)
+  }
+  partes.push('Al confirmar se continúa con la cancelación.')
+  return partes.join(' ')
+}
+
 export function partesCobroCambioCliente(
   montoPagado: number | string | null | undefined,
   pagos: readonly PagoDeBoleta[] | null | undefined,
-): { delCliente: number; cobro: number } {
+): { delCliente: number; cobro: number; adelanto: number } {
   const total = redondear(Number(montoPagado) || 0)
-  const delCliente = Math.min(
+  // #1721: un adelanto de sueldo no viaja ni queda a favor: vuelve a la cuenta del empleado. Va
+  // aparte, antes que lo del cliente y el cobro (con o sin las marcas de saldo a favor).
+  const esAdelanto = (p: PagoDeBoleta): boolean => p.forma_pago === 'adelanto_sueldo'
+  const adelanto = Math.min(
     total,
-    redondear((pagos ?? []).reduce((s, p) => (p.de_saldo_a_favor || p.a_cuenta ? s + (Number(p.monto) || 0) : s), 0)),
+    redondear((pagos ?? []).reduce((s, p) => (esAdelanto(p) ? s + (Number(p.monto) || 0) : s), 0)),
   )
-  return { delCliente, cobro: redondear(Math.max(0, total - delCliente)) }
+  const delCliente = Math.min(
+    total - adelanto,
+    redondear((pagos ?? []).reduce((s, p) => (!esAdelanto(p) && (p.de_saldo_a_favor || p.a_cuenta) ? s + (Number(p.monto) || 0) : s), 0)),
+  )
+  return { delCliente, cobro: redondear(Math.max(0, total - adelanto - delCliente)), adelanto }
 }
