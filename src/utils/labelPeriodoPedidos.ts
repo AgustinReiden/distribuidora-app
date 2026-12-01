@@ -134,8 +134,11 @@ export function labelPeriodoPedidos(
   if (fd) {
     const desdeDate = parseDateSafe(fd);
     const esPrimerDia = fd === primerDiaDelMesISO(desdeDate);
+    // Sin `hasta` el rango llega hasta hoy: es «el mes» sólo si ese mes es el en
+    // curso. Un 1 de un mes anterior sin `hasta` (los últimos 30 días cuando caen
+    // en día 1) cruza de mes y no es «de noviembre».
     const esMesCompleto = esPrimerDia && (
-      !fh || fh === ultimoDiaDelMesISO(desdeDate)
+      fh ? fh === ultimoDiaDelMesISO(desdeDate) : mismoMesYAnio(desdeDate, ref)
     );
     if (esMesCompleto) {
       if (mismoMesYAnio(desdeDate, ref)) {
