@@ -363,6 +363,14 @@ BEGIN
                     format('desmarcar una resuelta no se rechazo: %s', j));
   j := pg_temp.t_rpc(a, format('SELECT to_jsonb(public.deshacer_resolucion_rendicion(%L::date, %L::uuid, ''ensayo 1248''))', v_x, tr));
   f := pg_temp.t_si(f, j ? 'exception' IS NOT TRUE, format('deshacer la resolucion fallo: %s', j));
+  -- La rama de rendicion_control_foto que suelta la foto cuando una cerrada pasa a disconformidad (un
+  -- UPDATE de estado, no el DELETE de «Reabrir control»). Antes la ejercitaba volver a cerrar la
+  -- confirmada en disconformidad; desde la ola 3 (#1730) eso se rechaza y la ejercita deshacer.
+  f := pg_temp.t_si(f, (SELECT estado FROM public.rendiciones_control WHERE id = v_rc) = 'disconformidad'
+                       AND NOT EXISTS (SELECT 1 FROM public.rendicion_pagos_confirmados WHERE rendicion_id = v_rc)
+                       AND (SELECT total_entregado_confirmado IS NULL AND cantidad_pedidos_confirmada IS NULL
+                              FROM public.rendiciones_control WHERE id = v_rc),
+                    'pasar de resuelta a disconformidad no solto la foto (rendicion_control_foto)');
   j := pg_temp.t_confirmar(a, v_x, tr, 'confirmada');
   f := pg_temp.t_si(f, j ? 'exception', format('una disconformidad paso a confirmada sin resolverla: %s', j));
   j := pg_temp.t_rpc(a, format('SELECT ''{}''::jsonb FROM (SELECT public.desmarcar_rendicion_controlada(%L::date, %L::uuid)) x', v_x, tr));

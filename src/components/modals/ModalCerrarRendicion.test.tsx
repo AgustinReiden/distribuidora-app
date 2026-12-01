@@ -69,6 +69,7 @@ vi.mock('./ModalGasto', () => ({
 }))
 
 import ModalCerrarRendicion, { type ModalCerrarRendicionProps } from './ModalCerrarRendicion'
+import { estadoPorContado } from '../../utils/rendicionGastos'
 import type { FaltanteDeRendicion, GastoDeRendicion } from '../../types/gastos'
 
 const NOTA_PIE =
@@ -560,5 +561,24 @@ describe('ModalCerrarRendicion — el efectivo contado', () => {
     expect(screen.queryByText(/^(Faltan|Sobran|Cuadra)/)).toBeNull()
     expect(screen.getByRole('button', { name: /Confirmar rendición|Marcar disconformidad/ })).toBeDisabled()
     expect(onConfirmar).not.toHaveBeenCalled()
+  })
+})
+
+// Ola 3 (#1730): lo que muestra el cierre (el aviso y el botón) es el estado que sale del número, el mismo
+// que calcula el server (`estadoPorContado`): nunca otro.
+describe('ModalCerrarRendicion — el estado mostrado es el del número', () => {
+  // A entregar: 1.245.300 cobrados − 50.000 de gastos = 1.195.300.
+  const A_ENTREGAR = 1195300
+  it.each([0, -0.01, 0.01, -5000, 500, -A_ENTREGAR])('con %d de diferencia en lo contado', async (mas) => {
+    const { user, onConfirmar } = renderCierre({ gastos: [gastoDeRendicion(7, 50000)] })
+    const contado = await contarLoQueHay(user, mas)
+    const esperado = estadoPorContado(A_ENTREGAR, contado)
+    const boton = screen.getByRole('button', { name: esperado === 'confirmada' ? 'Confirmar rendición' : 'Marcar disconformidad' })
+    expect(screen.getByRole('status')).toHaveTextContent(
+      esperado === 'confirmada' ? 'La rendición queda confirmada.' : 'La rendición queda en disconformidad')
+    if (esperado === 'disconformidad') await user.type(screen.getByPlaceholderText(/Describí qué hay que revisar/), 'x')
+    await user.click(boton)
+    expect(onConfirmar.mock.calls[0][0]).toBe(esperado)
+    expect(onConfirmar.mock.calls[0][2].efectivo_contado).toBe(contado)
   })
 })

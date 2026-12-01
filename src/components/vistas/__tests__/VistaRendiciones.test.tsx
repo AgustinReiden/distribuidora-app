@@ -1317,6 +1317,22 @@ describe('VistaRendiciones — faltantes de la rendición (gastos 6)', () => {
     expect(within(t).getByText(norm(`Robo o pérdida · ${formatPrecio(8000)}`))).toBeInTheDocument()
   })
 
+  // Ola 3 (#1730): el sobrante de caja va con su rótulo, no bajo «Diferencia imputada», y no se cobra.
+  it('el sobrante de caja va con su rótulo, aparte de la diferencia imputada', async () => {
+    resumenes = [fila({ estado: 'resuelta', total_efectivo: 100000, efectivo_contado: 100500 })]
+    faltantesRendicion = [{ ...FALTANTE_ROBO, id: 9, causal: 'sobrante', monto: 500, gasto_id: null, rubro_nombre: null,
+                            observacion: 'vuelto de más' }]
+    await renderVista()
+    await screen.findByText('Tito Transportista', { selector: 'span' })
+
+    const t = tarjeta('Tito Transportista', '2026-10-05')
+    expect(within(t).getByText('Sobrante de caja')).toBeInTheDocument()
+    expect(within(t).queryByText('Diferencia imputada')).toBeNull()
+    expect(within(t).getByText(norm(`Sobrante de caja · ${formatPrecio(500)} · vuelto de más`))).toBeInTheDocument()
+    expect(within(t).queryByRole('button', { name: 'Lo pagó el cliente' })).toBeNull()
+    expect(within(t).getByText(norm(`Contado al cerrar: ${formatPrecio(100500)}`))).toBeInTheDocument()
+  })
+
   it('un gasto de la resolución lleva su marca, y uno común no', async () => {
     resumenes = [fila({ total_efectivo: 50000, total_gastos: 9000, cantidad_gastos: 2 })]
     gastosRendicion = [COMBUSTIBLE, { ...COMBUSTIBLE, id: 8, monto_total: 1000, rubro: { id: 2, nombre: 'Peajes', grupo: 'vehiculos' } }]
@@ -1399,5 +1415,27 @@ describe('VistaRendiciones — un error de carga no es «no hay rendiciones» (F
 
     expect(await screen.findByText(/No hay rendiciones en el rango seleccionado/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Reintentar' })).toBeNull()
+  })
+})
+
+// Ola 3 (#1730, decisión del dueño 01/12): el resumen del mes de las diferencias de caja, sólo para la oficina.
+describe('VistaRendiciones — diferencias de caja del mes', () => {
+  it('la oficina ve «Faltantes sin imputar / Sobrante de caja» del mes de «Hasta»', async () => {
+    const base = rpcMock.getMockImplementation()!
+    rpcMock.mockImplementation((nombre: string, args: unknown) => nombre === 'diferencias_caja_mes'
+      ? Promise.resolve({ data: { faltantes_sin_imputar: 2100, sobrante_caja: 5500 }, error: null })
+      : base(nombre, args))
+    await renderVista()
+    await waitFor(() => expect(screen.getByText(/Faltantes sin imputar:/)).toBeInTheDocument())
+    expect(llamadas('diferencias_caja_mes')[0][1]).toEqual({ p_mes: `${fechaLocalISO().slice(0, 7)}-01` })
+  })
+
+  it('el chofer no lo ve ni lo pide', async () => {
+    roles.isAdmin = false
+    roles.isTransportista = true
+    await renderVista('Mis cobros')
+    await screen.findAllByText('Tito Transportista', { selector: 'span' })
+    expect(llamadas('diferencias_caja_mes')).toHaveLength(0)
+    expect(screen.queryByText(/Faltantes sin imputar:/)).toBeNull()
   })
 })

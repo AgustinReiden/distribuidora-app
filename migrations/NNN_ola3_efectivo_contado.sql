@@ -18,8 +18,8 @@
 --   · Punto 1: el SOBRANTE (contado > a entregar) se asienta como «sobrante de caja», por el monto
 --     exacto y con la nota obligatoria: una línea de la resolución con causal 'sobrante', sin gasto
 --     ni movimiento. Ejemplo: a entregar $ 100.000, contado $ 100.500 → sobrante $ 500.
---     «Diferencias sin imputar» y «sobrante de caja» se suman por mes desde rendicion_faltantes
---     (causal 'robo_perdida' y 'sobrante', por rendicion_fecha, sin las anuladas).
+--     Decisión del dueño (01/12, tarde): el sobrante es INFORMATIVO, no un ingreso: no entra al gerencial
+--     ni al estado de resultados. Se ve en el resumen del mes de Rendiciones (diferencias_caja_mes, abajo).
 --   · Todo se deshace junto con deshacer_resolucion_rendicion (la línea del sobrante se anula; no
 --     tiene gasto que anular).
 --   · Punto 2: una rendición confirmada no se corrige por abajo: confirmar_rendicion sobre una
@@ -38,6 +38,9 @@
 --     hoy: resolver_rendicion con efectivo_contado NULL sigue el camino de siempre (el tope es el
 --     efectivo a entregar y las líneas son opcionales).
 --
+--   · Deshacer una resuelta de antes del número (1 en prod el 01/12) la devuelve a disconformidad sin
+--     el contado: se vuelve a resolver con las reglas viejas. No cambia.
+--
 -- PREMISAS: el md5 de prosrc de cada función que se parchea (los de prod el 01/12, tras la 564), los
 -- CHECK de rendicion_faltantes que se cambian y que la columna nueva no exista.
 --
@@ -45,7 +48,7 @@
 -- lock_timeout. Ningún orden de locks de las funciones cambia.
 --
 -- Revertir: cada función a su cuerpo de la 564 (está en el ledger), obtener_resumen_rendiciones sin
--- efectivo_contado, DROP de _plata_texto, los CHECK de rendicion_faltantes como estaban (si no hay
+-- efectivo_contado, DROP de _plata_texto y de diferencias_caja_mes, los CHECK de rendicion_faltantes como estaban (si no hay
 -- líneas 'sobrante') y DROP COLUMN rendiciones_control.efectivo_contado.
 -- =========================================================================
 
@@ -88,6 +91,7 @@ BEGIN
   END LOOP;
 
   IF to_regprocedure('public._plata_texto(numeric)') IS NOT NULL
+     OR to_regprocedure('public.diferencias_caja_mes(date)') IS NOT NULL
      OR EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public'
                  AND table_name = 'rendiciones_control' AND column_name = 'efectivo_contado') THEN
     RAISE EXCEPTION 'mig NNN · el efectivo contado ya existe';
@@ -337,7 +341,9 @@ BEGIN
   v_def := pg_temp.ec_parche(v_def,
     E'    ELSE\n      PERFORM public._anular_gasto(v_f.gasto_id,',
     E'    ELSIF v_f.gasto_id IS NOT NULL THEN\n'
-    '      -- Ola 3 (#1730): el sobrante de caja es sólo la línea; ya quedó anulada arriba.\n'
+    '      -- Ola 3 (#1730): el sobrante de caja es sólo la línea; ya quedó anulada arriba. Una resuelta de\n'
+    '      -- antes del número (efectivo_contado NULL) vuelve a disconformidad sin número: se resuelve otra\n'
+    '      -- vez con las reglas viejas (tope = efectivo a entregar), a propósito.\n'
     '      PERFORM public._anular_gasto(v_f.gasto_id,', 1);
   EXECUTE v_def;
 END
@@ -386,6 +392,53 @@ END
 $auditoria$;
 
 -- -------------------------------------------------------------------------
+-- 8 · El resumen del mes de Rendiciones (decisión del dueño 01/12): «Faltantes sin imputar: $ X /
+--     Sobrante de caja: $ Y». Faltantes sin imputar: los gastos de «Faltantes de caja» de las líneas que
+--     no se imputaron a nadie (robo_perdida), vivos. Sobrante: las líneas de sobrante vigentes. Por el
+--     mes de la rendición (rendicion_fecha), de la sucursal activa, sólo admin y encargado. Sin p_mes,
+--     el mes de hoy argentino.
+-- -------------------------------------------------------------------------
+CREATE FUNCTION public.diferencias_caja_mes(p_mes date DEFAULT NULL)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path = public, pg_temp
+AS $f$
+DECLARE
+  v_sucursal_id bigint := public.current_sucursal_id();
+  v_desde       date;
+  v_hasta       date;
+BEGIN
+  IF v_sucursal_id IS NULL THEN
+    RAISE EXCEPTION 'Sucursal no seleccionada';
+  END IF;
+  IF NOT public.es_encargado_o_admin() THEN
+    RAISE EXCEPTION 'No autorizado' USING ERRCODE = '42501';
+  END IF;
+  v_desde := COALESCE(p_mes, public._tablero_hoy());
+  v_desde := v_desde - (EXTRACT(DAY FROM v_desde)::int - 1);
+  v_hasta := (v_desde + 32) - (EXTRACT(DAY FROM v_desde + 32)::int - 1);
+  RETURN jsonb_build_object(
+    'mes', v_desde,
+    'faltantes_sin_imputar', COALESCE((
+      SELECT sum(g.monto_total)
+        FROM rendicion_faltantes f
+        JOIN gastos g ON g.id = f.gasto_id
+       WHERE f.causal = 'robo_perdida' AND f.anulada_at IS NULL AND g.anulado_at IS NULL
+         AND f.rendicion_sucursal_id = v_sucursal_id AND g.sucursal_id = v_sucursal_id
+         AND f.rendicion_fecha >= v_desde AND f.rendicion_fecha < v_hasta), 0),
+    'sobrante_caja', COALESCE((
+      SELECT sum(f.monto)
+        FROM rendicion_faltantes f
+       WHERE f.causal = 'sobrante' AND f.anulada_at IS NULL
+         AND f.rendicion_sucursal_id = v_sucursal_id
+         AND f.rendicion_fecha >= v_desde AND f.rendicion_fecha < v_hasta), 0));
+END
+$f$;
+REVOKE ALL ON FUNCTION public.diferencias_caja_mes(date) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.diferencias_caja_mes(date) TO authenticated, service_role;
+
+-- -------------------------------------------------------------------------
 -- POSCONDICIONES
 -- -------------------------------------------------------------------------
 DO $pos$
@@ -405,7 +458,8 @@ BEGIN
     ('public.resolver_rendicion(date,uuid,text,jsonb)'),
     ('public.deshacer_resolucion_rendicion(date,uuid,text)'),
     ('public.obtener_resumen_rendiciones(date,date,uuid)'),
-    ('public.auditoria_integridad()')
+    ('public.auditoria_integridad()'),
+    ('public.diferencias_caja_mes(date)')
   ) AS t(f) LOOP
     IF NOT (SELECT prosecdef FROM pg_proc WHERE oid = r.f::regprocedure)
        OR NOT EXISTS (SELECT 1 FROM pg_proc p, unnest(p.proconfig) c
@@ -421,6 +475,7 @@ BEGIN
     ('public.deshacer_resolucion_rendicion(date,uuid,text)', true),
     ('public.obtener_resumen_rendiciones(date,date,uuid)', true),
     ('public.auditoria_integridad()', true),
+    ('public.diferencias_caja_mes(date)', true),
     ('public._plata_texto(numeric)', false)
   ) AS t(f, auth) LOOP
     IF has_function_privilege('authenticated', r.f::regprocedure, 'EXECUTE') IS DISTINCT FROM r.auth
@@ -454,16 +509,25 @@ BEGIN
   -- La lista blanca de SEG-A no encuentra nada de esta migración.
   IF EXISTS (SELECT 1 FROM public.auditoria_definer_sin_rol() a
               WHERE a.firma IN ('obtener_resumen_rendiciones(date,date,uuid)', 'confirmar_rendicion(date,uuid,text,jsonb,text)',
-                                'resolver_rendicion(date,uuid,text,jsonb)', 'deshacer_resolucion_rendicion(date,uuid,text)')) THEN
+                                'resolver_rendicion(date,uuid,text,jsonb)', 'deshacer_resolucion_rendicion(date,uuid,text)',
+                                'diferencias_caja_mes(date)')) THEN
     RAISE EXCEPTION 'mig NNN · auditoria_definer_sin_rol encuentra una función de esta migración';
-  END IF;
-
-  -- La auditoría sigue en verde en lo que toca esta migración (las líneas vivas no cambian).
-  IF EXISTS (SELECT 1 FROM jsonb_array_elements(public.auditoria_integridad()->'checks') c
-              WHERE c->>'id' IN ('FALT-A', 'FALT-B', 'FALT-C') AND NOT (c->>'ok')::boolean) THEN
-    RAISE EXCEPTION 'mig NNN · FALT-* en rojo después de la migración';
   END IF;
 END
 $pos$;
 
 COMMIT;
+
+-- -------------------------------------------------------------------------
+-- VERIFICACIÓN APARTE, con los locks ya soltados: auditoria_integridad() tarda segundos en prod y,
+-- con el ACCESS EXCLUSIVE de rendiciones_control tomado, frenaba control_rendicion_cerrado (los
+-- guards de cobros y gastos). Si da rojo, la migración ya está aplicada: se avisa y se mira a mano.
+-- -------------------------------------------------------------------------
+DO $verificacion$
+BEGIN
+  IF EXISTS (SELECT 1 FROM jsonb_array_elements(public.auditoria_integridad()->'checks') c
+              WHERE c->>'id' IN ('FALT-A', 'FALT-B', 'FALT-C') AND NOT (c->>'ok')::boolean) THEN
+    RAISE EXCEPTION 'mig NNN (ya aplicada) · FALT-* en rojo después de la migración: revisar rendicion_faltantes';
+  END IF;
+END
+$verificacion$;

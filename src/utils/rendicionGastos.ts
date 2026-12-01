@@ -188,3 +188,10 @@ export function nombreDeTransportista(
 ): string {
   return transportistas.find(t => t.id === id)?.nombre ?? 'otro usuario'
 }
+
+/** «noviembre de 2026» a partir de un día del mes. */
+export function nombreDelMes(dia: string): string {
+  const [y, m] = dia.split('-').map(Number)
+  return new Intl.DateTimeFormat('es-AR', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+    .format(new Date(Date.UTC(y, m - 1, 1)))
+}

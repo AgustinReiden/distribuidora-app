@@ -47,6 +47,7 @@ import { lazyWithReload } from '../../utils/lazyWithReload'
 import { faltantesParaMostrar, pendienteDelFaltante, puedeCorregirCobro, quienesCobranDe } from '../../utils/quienCobro'
 import CorregirCobro from '../rendiciones/CorregirCobro'
 import CobrarFaltante from '../rendiciones/CobrarFaltante'
+import DiferenciasCajaMes from '../rendiciones/DiferenciasCajaMes'
 import type { PersonaQueCobra } from '../rendiciones/CampoQuienCobro'
 import { errorDeSupabase } from '../../utils/errorDeSupabase'
 
@@ -476,11 +477,22 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
                 ))}
               </div>
             )}
-            {resumen.faltantes.length > 0 && (
+            {/* Ola 3 (#1730): el sobrante de caja no es una diferencia imputada: va con su rótulo. */}
+            {resumen.faltantes.some(f => f.causal === 'sobrante') && (
+              <div className="mt-2">
+                <p className="text-xs font-medium text-gray-600 dark:text-gray-300">Sobrante de caja</p>
+                <ul className="mt-1 space-y-0.5 text-xs text-gray-700 dark:text-gray-300">
+                  {resumen.faltantes.filter(f => f.causal === 'sobrante').map(f => (
+                    <li key={f.id}>{textoFaltante(f)}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {resumen.faltantes.some(f => f.causal !== 'sobrante') && (
               <div className="mt-2">
                 <p className="text-xs font-medium text-gray-600 dark:text-gray-300">Diferencia imputada</p>
                 <ul className="mt-1 space-y-0.5 text-xs text-gray-700 dark:text-gray-300">
-                  {resumen.faltantes.map(f => {
+                  {resumen.faltantes.filter(f => f.causal !== 'sobrante').map(f => {
                     const pendiente = pendienteDelFaltante(f)
                     const recuperado = Number(f.recuperado ?? 0)
                     return (
@@ -1167,6 +1179,9 @@ export default function VistaRendiciones(): React.ReactElement {
           <p className="text-lg font-bold">{formatPrecio(stats.totalEntregado)}</p>
         </div>
       </div>
+
+      {/* Ola 3 (#1730, decisión del dueño 01/12): las diferencias de caja del mes de «Hasta», sólo de la oficina. */}
+      {esOficina && <DiferenciasCajaMes dia={fechaHasta} recarga={resumenes} />}
 
       {/* Filtros */}
       <div className="bg-white dark:bg-gray-800 rounded-lg p-4 shadow-sm">

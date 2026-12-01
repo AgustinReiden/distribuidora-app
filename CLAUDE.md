@@ -619,7 +619,9 @@ suelta en `sucursales`.
   no de quien cierra, y una confirmada no se edita: se reabre. Con el número, `resolver_rendicion`
   reparte **exactamente** la diferencia: si falta, empleados, gastos no cargados y lo no imputado
   (`robo_perdida`, gasto de «Faltantes de caja» con nota); si sobra, una línea `sobrante` con nota, sin
-  gasto. Se suman por mes desde `rendicion_faltantes`. Una disconformidad sin número (de antes) se
+  gasto. El sobrante es informativo (no es ingreso, no entra al gerencial; decisión del dueño 01/12): los
+  dos se ven en el resumen del mes de Rendiciones (`diferencias_caja_mes`, admin y encargado). Una
+  disconformidad sin número (de antes) se
   resuelve como siempre.
 - **En el personal, el empleado se toma antes que la rendición y que el gasto** (GTO-E, ola 2 de
   #1603): los empleados por id, después la rendición, después la fila. Así lo hacen
