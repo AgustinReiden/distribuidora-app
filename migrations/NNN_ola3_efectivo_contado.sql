@@ -481,7 +481,7 @@ BEGIN
 '
     '                WHERE rc.fecha = p_fecha AND rc.transportista_id = p_transportista_id
 '
-    '                  AND rc.sucursal_id = v_sucursal_id AND pe.rol = ''admin'') THEN
+    '                  AND rc.sucursal_id = v_sucursal_id AND pe.rol = ''admin'' AND COALESCE(pe.activo, true)) THEN
 '
     '      RAISE EXCEPTION ''La cerró un admin: sólo un admin la puede reabrir'' USING ERRCODE = ''42501'';
 '
