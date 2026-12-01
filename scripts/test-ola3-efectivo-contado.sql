@@ -760,6 +760,12 @@ BEGIN
   IF v_txt NOT LIKE 'PASA%' OR pg_temp.estado(v_q) IS DISTINCT FROM 'resuelta/1000.00' THEN
     v_fallas := v_fallas || format('CC · corregida, sin diferencia no se resolvió sin líneas (%s; %s)', v_txt, pg_temp.estado(v_q));
   END IF;
+  -- El chofer ve lo contado, lo que se contó primero y el motivo (decisión del dueño 01/12).
+  v_txt := pg_temp.r(v_q, 'SELECT format(''%s|%s|%s'', efectivo_contado, efectivo_contado_original, contado_corregido_motivo) '
+                          || 'FROM public.obtener_resumen_rendiciones(public._tablero_hoy(), public._tablero_hoy())');
+  IF v_txt IS DISTINCT FROM 'PASA 1000.00|900.00|se contó mal' THEN
+    v_fallas := v_fallas || ('CC · el chofer no ve la corrección de lo contado: ' || v_txt);
+  END IF;
   -- El límite: hace 8 días no, hace 7 sí (disconformidades armadas a mano, con lo contado de entonces).
   INSERT INTO rendiciones_control (fecha, transportista_id, sucursal_id, estado, observaciones, controlada_at, controlada_por, efectivo_contado)
   VALUES (v_hoy - 8, v_q8, 1, 'disconformidad', 'de hace 8 días', now(), v_e, 900),

@@ -1626,6 +1626,9 @@ export interface ResumenRendicionDiaria {
   efectivo_contado?: number | null;
   /** Ola 3 (#1730): quién la cerró (id), para ofrecer «Reabrir control» sólo a quien puede. */
   controlada_por_id?: string | null;
+  /** Ola 3 (#1730): si el admin corrigió lo contado, lo que se contó primero y el motivo (también lo ve el chofer). */
+  efectivo_contado_original?: number | null;
+  contado_corregido_motivo?: string | null;
   /** Esos gastos, uno por uno (`obtener_gastos_rendiciones`). */
   gastos: GastoDeRendicion[];
   /** Las líneas vivas de la diferencia imputada (`obtener_faltantes_rendiciones`). */

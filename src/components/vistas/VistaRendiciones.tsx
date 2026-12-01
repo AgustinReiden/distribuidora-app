@@ -450,6 +450,16 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
             {resumen.efectivo_contado != null && (
               <p className="text-xs text-gray-600 dark:text-gray-300 mt-0.5">
                 {`Contado al cerrar: ${formatPrecio(resumen.efectivo_contado)}`}
+                {` · ${(() => {
+                  const dif = Math.round((efectivoAEntregarResumen - resumen.efectivo_contado) * 100) / 100
+                  return dif === 0 ? 'sin diferencia' : dif > 0 ? `faltan ${formatPrecio(dif)}` : `sobran ${formatPrecio(-dif)}`
+                })()}`}
+              </p>
+            )}
+            {resumen.efectivo_contado_original != null && (
+              <p className="text-xs text-amber-700 dark:text-amber-300 mt-0.5">
+                {`Corregido: se habían contado ${formatPrecio(resumen.efectivo_contado_original)}`}
+                {resumen.contado_corregido_motivo ? ` · ${resumen.contado_corregido_motivo}` : ''}
               </p>
             )}
             {efectivoAEntregarResumen < 0 && (

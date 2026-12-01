@@ -42,6 +42,8 @@
 --     disconformidades con el efectivo a entregar negativo).
 --   · Quién reabre una confirmada (decisión del dueño 01/12, desmarcar_rendicion_controlada): un admin,
 --     cualquiera; un encargado, sólo la que cerró él (la que cerró un admin, sólo un admin). Nadie la suya.
+--   · El chofer ve en su rendición lo contado, la diferencia y, si el admin lo corrigió, lo que se contó
+--     primero y el motivo (decisión del dueño 01/12).
 --   · Punto 4: las disconformidades que ya existen sin número (2 en prod el 01/12) se resuelven como
 --     hoy: resolver_rendicion con efectivo_contado NULL sigue el camino de siempre (el tope es el
 --     efectivo a entregar y las líneas son opcionales).
@@ -431,14 +433,19 @@ BEGIN
   v_def := pg_get_functiondef('public.obtener_resumen_rendiciones(date,date,uuid)'::regprocedure);
   v_def := pg_temp.ec_parche(v_def,
     'huella_pagos_personal text, huella_faltantes text)',
-    'huella_pagos_personal text, huella_faltantes text, efectivo_contado numeric, controlada_por_id uuid)', 1);
+    'huella_pagos_personal text, huella_faltantes text, efectivo_contado numeric, controlada_por_id uuid, '
+    'efectivo_contado_original numeric, contado_corregido_motivo text)', 1);
   v_def := pg_temp.ec_parche(v_def,
     E'''faltante'')::text AS huella_faltantes\n',
     E'''faltante'')::text AS huella_faltantes,\n'
     '    -- Ola 3 (#1730): lo que contó quien recibió la plata (NULL en un cierre de antes).\n'
     '    rc.efectivo_contado::numeric AS efectivo_contado,\n'
     '    -- Ola 3 (#1730): quién la cerró, para que el front ofrezca «Reabrir control» sólo a quien puede.\n'
-    '    rc.controlada_por AS controlada_por_id\n', 1);
+    '    rc.controlada_por AS controlada_por_id,\n'
+    '    -- La corrección de lo contado (decisión del dueño 01/12: el chofer también la ve; no hay datos de\n'
+    '    -- clientes): lo que se contó primero y el motivo.\n'
+    '    rc.efectivo_contado_original::numeric AS efectivo_contado_original,\n'
+    '    rc.contado_corregido_motivo::text AS contado_corregido_motivo\n', 1);
   v_def := pg_temp.ec_parche(v_def, 'CREATE OR REPLACE FUNCTION', 'CREATE FUNCTION', 1);
   DROP FUNCTION public.obtener_resumen_rendiciones(date, date, uuid);
   EXECUTE v_def;

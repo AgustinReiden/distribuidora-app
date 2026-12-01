@@ -1337,7 +1337,21 @@ describe('VistaRendiciones — faltantes de la rendición (gastos 6)', () => {
     expect(within(t).queryByText('Diferencia imputada')).toBeNull()
     expect(within(t).getByText(norm(`Sobrante de caja · ${formatPrecio(500)} · vuelto de más`))).toBeInTheDocument()
     expect(within(t).queryByRole('button', { name: 'Lo pagó el cliente' })).toBeNull()
-    expect(within(t).getByText(norm(`Contado al cerrar: ${formatPrecio(100500)}`))).toBeInTheDocument()
+    expect(within(t).getByText(norm(`Contado al cerrar: ${formatPrecio(100500)} · sobran ${formatPrecio(500)}`))).toBeInTheDocument()
+  })
+
+  // Decisión del dueño 01/12: el chofer ve lo contado, la diferencia y la corrección del admin con su motivo.
+  it('el chofer ve lo contado, la diferencia y que se corrigió, con el motivo', async () => {
+    roles.isAdmin = false
+    roles.isTransportista = true
+    resumenes = [fila({ estado: 'disconformidad', total_efectivo: 100000, efectivo_contado: 95000,
+                        efectivo_contado_original: 90000, contado_corregido_motivo: 'se volvió a contar' })]
+    await renderVista('Mis cobros')
+    await screen.findByText('Tito Transportista', { selector: 'span' })
+
+    const t = tarjeta('Tito Transportista', '2026-10-05')
+    expect(within(t).getByText(norm(`Contado al cerrar: ${formatPrecio(95000)} · faltan ${formatPrecio(5000)}`))).toBeInTheDocument()
+    expect(within(t).getByText(norm(`Corregido: se habían contado ${formatPrecio(90000)} · se volvió a contar`))).toBeInTheDocument()
   })
 
   it('un gasto de la resolución lleva su marca, y uno común no', async () => {

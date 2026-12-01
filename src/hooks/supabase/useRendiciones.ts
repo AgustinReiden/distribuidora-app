@@ -132,6 +132,9 @@ export function useRendiciones(): UseRendicionesReturn {
         // Ola 3 (#1730): lo contado al cerrar; null en un cierre de antes.
         efectivo_contado: r.efectivo_contado === null || r.efectivo_contado === undefined ? null : Number(r.efectivo_contado),
         controlada_por_id: (r.controlada_por_id as string) || null,
+        efectivo_contado_original: r.efectivo_contado_original === null || r.efectivo_contado_original === undefined
+          ? null : Number(r.efectivo_contado_original),
+        contado_corregido_motivo: (r.contado_corregido_motivo as string) || null,
         gastos: gastosPorRendicion.get(claveRendicion(r.transportista_id as string, r.fecha as string)) ?? [],
         faltantes: faltantesPorRendicion.get(claveRendicion(r.transportista_id as string, r.fecha as string)) ?? [],
         estado: ((r.estado as string) || 'pendiente') as EstadoRendicion,
