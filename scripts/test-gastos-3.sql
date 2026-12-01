@@ -273,10 +273,28 @@ BEGIN
     SELECT format('SELECT public.anular_gasto(p_gasto_id => %s, p_motivo => %L)', p_id, p_motivo);
   $f$;
 
+  -- Ola 3 (#1730): una confirmada no se vuelve a cerrar por abajo; este ensayo «edita el cierre» de una
+  -- confirmada, así que primero la reabre («Reabrir control») y después la cierra, como hace la pantalla.
+  CREATE FUNCTION pg_temp.ec_confirmada(p_fecha date, p_t uuid) RETURNS boolean
+  LANGUAGE sql SECURITY DEFINER AS $ecf$
+    SELECT EXISTS (SELECT 1 FROM public.rendiciones_control
+                    WHERE fecha = p_fecha AND transportista_id = p_t AND sucursal_id = public.current_sucursal_id()
+                      AND estado = 'confirmada');
+  $ecf$;
+  CREATE FUNCTION pg_temp.ec_cierre_reabriendo(p_fecha date, p_transportista_id uuid, p_estado text,
+                                               p_gastos_rendicion jsonb, p_observaciones text DEFAULT NULL)
+  RETURNS bigint LANGUAGE plpgsql AS $ecf$
+  BEGIN
+    IF pg_temp.ec_confirmada(p_fecha, p_transportista_id) THEN
+      PERFORM public.desmarcar_rendicion_controlada(p_fecha, p_transportista_id);
+    END IF;
+    RETURN pg_temp.ec_cierre(p_fecha, p_transportista_id, p_estado, p_gastos_rendicion, p_observaciones);
+  END $ecf$;
+
   -- confirmar_rendicion como lo llama useRendiciones: por nombre.
   CREATE FUNCTION pg_temp.cr(p_fecha date, p_t uuid, p_estado text, p_cambios jsonb)
   RETURNS text LANGUAGE sql AS $f$
-    SELECT format('SELECT pg_temp.ec_cierre(p_fecha => %L::date, p_transportista_id => %L::uuid, '
+    SELECT format('SELECT pg_temp.ec_cierre_reabriendo(p_fecha => %L::date, p_transportista_id => %L::uuid, '
                   || 'p_estado => %L, p_observaciones => NULL, p_gastos_rendicion => %L::jsonb)',
                   p_fecha, p_t, p_estado, p_cambios);
   $f$;
