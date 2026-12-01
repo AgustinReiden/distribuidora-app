@@ -1619,6 +1619,16 @@ export interface ResumenRendicionDiaria {
    */
   huella_pagos_personal?: string;
   huella_faltantes?: string;
+  /**
+   * Ola 3 (#1730): el efectivo que contó quien recibió la plata al cerrar. `null` en un cierre de antes
+   * (o sin cierre): esa disconformidad se resuelve como siempre.
+   */
+  efectivo_contado?: number | null;
+  /** Ola 3 (#1730): quién la cerró (id), para ofrecer «Reabrir control» sólo a quien puede. */
+  controlada_por_id?: string | null;
+  /** Ola 3 (#1730): si el admin corrigió lo contado, lo que se contó primero y el motivo (también lo ve el chofer). */
+  efectivo_contado_original?: number | null;
+  contado_corregido_motivo?: string | null;
   /** Esos gastos, uno por uno (`obtener_gastos_rendiciones`). */
   gastos: GastoDeRendicion[];
   /** Las líneas vivas de la diferencia imputada (`obtener_faltantes_rendiciones`). */
@@ -1651,7 +1661,7 @@ export interface UseRendicionesReturn {
     fechaHasta: string,
     transportistaId?: string | null
   ) => Promise<ResumenRendicionDiaria[]>;
-  desmarcarControlada: (fecha: string, transportistaId: string) => Promise<void>;
+  desmarcarControlada: (fecha: string, transportistaId: string, motivo: string) => Promise<void>;
   /** Confirma una rendición (estado: confirmada | disconformidad) y guarda sus gastos en el mismo call. */
   confirmarRendicion: (
     fecha: string,

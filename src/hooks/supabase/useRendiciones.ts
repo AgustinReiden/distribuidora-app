@@ -129,6 +129,12 @@ export function useRendiciones(): UseRendicionesReturn {
         // Rend-B7 (T5): opacas; se devuelven tal cual al cerrar o resolver.
         huella_pagos_personal: typeof r.huella_pagos_personal === 'string' ? r.huella_pagos_personal : undefined,
         huella_faltantes: typeof r.huella_faltantes === 'string' ? r.huella_faltantes : undefined,
+        // Ola 3 (#1730): lo contado al cerrar; null en un cierre de antes.
+        efectivo_contado: r.efectivo_contado === null || r.efectivo_contado === undefined ? null : Number(r.efectivo_contado),
+        controlada_por_id: (r.controlada_por_id as string) || null,
+        efectivo_contado_original: r.efectivo_contado_original === null || r.efectivo_contado_original === undefined
+          ? null : Number(r.efectivo_contado_original),
+        contado_corregido_motivo: (r.contado_corregido_motivo as string) || null,
         gastos: gastosPorRendicion.get(claveRendicion(r.transportista_id as string, r.fecha as string)) ?? [],
         faltantes: faltantesPorRendicion.get(claveRendicion(r.transportista_id as string, r.fecha as string)) ?? [],
         estado: ((r.estado as string) || 'pendiente') as EstadoRendicion,
@@ -169,11 +175,14 @@ export function useRendiciones(): UseRendicionesReturn {
 
   const desmarcarControlada = useCallback(async (
     fecha: string,
-    transportistaId: string
+    transportistaId: string,
+    // Ola 3 (#1730, decisión del dueño 01/12): reabrir lleva el motivo; queda guardado con lo contado.
+    motivo: string
   ): Promise<void> => {
     const { error } = await supabase.rpc('desmarcar_rendicion_controlada', {
       p_fecha: fecha,
-      p_transportista_id: transportistaId
+      p_transportista_id: transportistaId,
+      p_motivo: motivo
     })
 
     if (error) {

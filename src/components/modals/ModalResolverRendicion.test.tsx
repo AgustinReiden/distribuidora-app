@@ -518,3 +518,81 @@ describe('ModalResolverRendicion — teclado', () => {
     expect(onResolver).not.toHaveBeenCalled()
   })
 })
+
+// Ola 3 (#1730, decisiones del dueño 01/12): con el efectivo contado se reparte exactamente la diferencia.
+describe('ModalResolverRendicion — con el efectivo contado', () => {
+  const normal = (s: string | null): string => (s ?? '').replace(/\s/g, ' ')
+
+  it('falta plata: muestra cuánto se reparte y frena si lo cargado no suma exacto', async () => {
+    // A entregar 100.000, contado 95.000: se reparten exactamente 5.000; con 8.000 no.
+    const { user, onResolver } = renderResolver({ aEntregar: 100000, efectivoContado: 95000 })
+    expect(normal(document.body.textContent)).toContain('Faltan $ 5.000,00: repartilos exactamente.')
+    expect(normal(document.body.textContent)).toContain('Ejemplo: a entregar $ 100.000 y contado $ 95.000')
+
+    await user.click(screen.getByRole('button', { name: /Agregar línea/ }))
+    await user.click(screen.getByRole('button', { name: 'A cargo del empleado' }))
+    await user.type(screen.getByLabelText('Monto'), '8000')
+    await user.type(screen.getByLabelText(/¿Cómo se resolvió\?/), 'ok')
+    expect(normal(screen.getByRole('alert').textContent)).toContain('Hay que repartir exactamente $ 5.000,00 y lo cargado suma $ 8.000,00.')
+    expect(screen.getByRole('button', BOTON_RESOLVER)).toBeDisabled()
+
+    await user.clear(screen.getByLabelText('Monto'))
+    await user.type(screen.getByLabelText('Monto'), '5000')
+    expect(screen.queryByRole('alert')).toBeNull()
+    await user.click(screen.getByRole('button', BOTON_RESOLVER))
+    expect(onResolver.mock.calls[0][1].lineas).toEqual([{ causal: 'empleado', monto: 5000, empleado_id: 1, observacion: null }])
+  })
+
+  it('un centavo de menos no deja resolver', async () => {
+    const { user } = renderResolver({ aEntregar: 1000, efectivoContado: 900 })
+    await user.click(screen.getByRole('button', { name: /Agregar línea/ }))
+    await user.click(screen.getByRole('button', { name: 'Robo o pérdida' }))
+    await user.type(screen.getByLabelText('Monto'), '99,99')
+    await user.type(screen.getByLabelText('Nota (obligatoria)'), 'no apareció')
+    await user.type(screen.getByLabelText(/¿Cómo se resolvió\?/), 'ok')
+    expect(screen.getByRole('button', BOTON_RESOLVER)).toBeDisabled()
+  })
+
+  it('lo no imputado (Faltantes de caja) pide la nota', async () => {
+    const { user, onResolver } = renderResolver({ aEntregar: 100000, efectivoContado: 95000 })
+    await user.click(screen.getByRole('button', { name: /Agregar línea/ }))
+    await user.click(screen.getByRole('button', { name: 'Robo o pérdida' }))
+    await user.type(screen.getByLabelText('Monto'), '5000')
+    await user.type(screen.getByLabelText(/¿Cómo se resolvió\?/), 'ok')
+    expect(screen.getByText('Lo que no se imputa a nadie lleva una nota: escribí por qué')).toBeInTheDocument()
+    expect(screen.getByRole('button', BOTON_RESOLVER)).toBeDisabled()
+
+    await user.type(screen.getByLabelText('Nota (obligatoria)'), 'no apareció')
+    await user.click(screen.getByRole('button', BOTON_RESOLVER))
+    expect(onResolver.mock.calls[0][1].lineas).toEqual([{ causal: 'robo_perdida', monto: 5000, observacion: 'no apareció' }])
+  })
+
+  it('sobra plata: una sola línea de sobrante de caja por lo que sobra, con su nota', async () => {
+    // A entregar 100.000, contado 100.500: sobrante de caja 500.
+    const { user, onResolver } = renderResolver({ aEntregar: 100000, efectivoContado: 100500 })
+    expect(normal(document.body.textContent)).toContain('Sobran $ 500,00: se asientan como sobrante de caja.')
+    expect(screen.queryByRole('button', { name: /Agregar línea/ })).toBeNull()
+    await user.type(screen.getByLabelText(/¿Cómo se resolvió\?/), 'ok')
+    expect(screen.getByRole('button', BOTON_RESOLVER)).toBeDisabled()
+
+    await user.type(screen.getByLabelText(/Nota del sobrante/), 'vuelto de más')
+    await user.click(screen.getByRole('button', BOTON_RESOLVER))
+    expect(onResolver.mock.calls[0][1].lineas).toEqual([{ causal: 'sobrante', monto: 500, observacion: 'vuelto de más' }])
+  })
+
+  it('sin diferencia no hay nada que repartir: se resuelve con el texto', async () => {
+    const { user, onResolver } = renderResolver({ aEntregar: 48000, efectivoContado: 48000 })
+    expect(screen.getByText('No hay diferencia: no se reparte nada.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Agregar línea/ })).toBeNull()
+    await user.type(screen.getByLabelText(/¿Cómo se resolvió\?/), 'se corrigió el gasto')
+    await user.click(screen.getByRole('button', BOTON_RESOLVER))
+    expect(onResolver.mock.calls[0][1].lineas).toEqual([])
+  })
+
+  it('una disconformidad de antes (sin el número) se resuelve como siempre', async () => {
+    const { user } = renderResolver({ efectivoContado: null })
+    expect(screen.queryByText(/repartilos exactamente/)).toBeNull()
+    await user.type(screen.getByLabelText(/¿Cómo se resolvió\?/), 'como siempre')
+    expect(screen.getByRole('button', BOTON_RESOLVER)).toBeEnabled()
+  })
+})

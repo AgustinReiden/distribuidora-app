@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
-import { formatPrecio } from '../../utils/formatters'
+import { diaArgentino, formatPrecio } from '../../utils/formatters'
 import userEvent from '@testing-library/user-event'
 
 const quien = vi.hoisted(() => ({ esAdmin: true, usuarioId: 'u-admin' }))
@@ -69,6 +69,7 @@ vi.mock('./ModalGasto', () => ({
 }))
 
 import ModalCerrarRendicion, { type ModalCerrarRendicionProps } from './ModalCerrarRendicion'
+import { estadoPorContado } from '../../utils/rendicionGastos'
 import type { FaltanteDeRendicion, GastoDeRendicion } from '../../types/gastos'
 
 const NOTA_PIE =
@@ -192,6 +193,22 @@ describe('ModalCerrarRendicion — efectivo a entregar', () => {
  * Guarda desde el stub y espera a que el editor se cierre: el stub cierra después de un `await`,
  * y bajo carga la aserción inmediata corría antes del cierre (#1348).
  */
+/**
+ * Ola 3 (#1730): carga en «Efectivo contado» lo que dice «A entregar» (o eso más `mas`): sin el contado no
+ * se cierra, y con lo mismo queda confirmada.
+ */
+async function contarLoQueHay(user: ReturnType<typeof userEvent.setup>, mas = 0): Promise<number> {
+  const texto = screen.getByText('A entregar').parentElement!.textContent ?? ''
+  const m = /\$\s*([\d.]+),(\d{2})/.exec(texto)
+  if (!m) throw new Error(`no leo «A entregar»: ${texto}`)
+  const valor = Math.round((Number(m[1].replace(/\./g, '')) + Number(m[2]) / 100 + mas) * 100) / 100
+  const [entero, cent] = valor.toFixed(2).split('.')
+  const campo = screen.getByLabelText(/Efectivo contado/)
+  await user.clear(campo)
+  await user.type(campo, `${entero},${cent}`)
+  return valor
+}
+
 async function guardarDesdeElStub(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole('button', { name: 'Guardar desde el stub' }))
   await waitFor(() => expect(screen.queryByTestId('modal-gasto')).not.toBeInTheDocument())
@@ -250,6 +267,7 @@ describe('ModalCerrarRendicion — agregar, quitar y confirmar', () => {
     expect(screen.getByText(/sigue en disconformidad/)).toBeInTheDocument()
     await user.click(screen.getAllByRole('button', { name: 'Editar gasto de Combustible' })[0])
     await guardarDesdeElStub(user)
+    await contarLoQueHay(user)
     await user.click(screen.getByRole('button', { name: 'Guardar la corrección' }))
 
     expect(onConfirmar).toHaveBeenCalledTimes(1)
@@ -275,6 +293,7 @@ describe('ModalCerrarRendicion — agregar, quitar y confirmar', () => {
     await user.click(screen.getByRole('button', { name: /Agregar gasto/ }))
     await guardarDesdeElStub(user)
 
+    await contarLoQueHay(user)
     await user.click(screen.getByRole('button', { name: 'Confirmar rendición' }))
 
     expect(onConfirmar).toHaveBeenCalledTimes(1)
@@ -296,17 +315,19 @@ describe('ModalCerrarRendicion — agregar, quitar y confirmar', () => {
     await guardarDesdeElStub(user)
 
     expect(screen.getByText(/Factura A 0005-00012345 · 38,5 litros/)).toBeInTheDocument()
+    await contarLoQueHay(user)
     await user.click(screen.getByRole('button', { name: 'Confirmar rendición' }))
     expect(onConfirmar.mock.calls[0][2].guardar[0]).toMatchObject({ id: 7, monto_total: 70000, litros: 38.5, km_tablero: 184230 })
   })
 
   it('sin tocar nada, confirmar manda los gastos como vistos y nada más', async () => {
     const { user, onConfirmar } = renderCierre({ gastos: [gastoDeRendicion(7, 50000)] })
+    await contarLoQueHay(user)
     await user.click(screen.getByRole('button', { name: 'Confirmar rendición' }))
 
     expect(onConfirmar).toHaveBeenCalledWith('confirmada', null, {
       vistos: [{ id: 7, updated_at: visto(7) }], guardar: [], quitar: [], pagos_personal_visto: 0, faltantes_visto: 0,
-      cobros_visto: COBROS,
+      cobros_visto: COBROS, efectivo_contado: 1195300,
     })
   })
 
@@ -314,6 +335,7 @@ describe('ModalCerrarRendicion — agregar, quitar y confirmar', () => {
     const { user, onConfirmar, conPropsNuevas } = renderCierre()
     // Entre que abrió y confirmó, el chofer cargó un cobro en efectivo y la vista se refrescó.
     conPropsNuevas({ totalCobrado: 1550000, totalEfectivo: 1295300, cobrosVistos: { ...COBROS, efectivo: 1295300 } })
+    await contarLoQueHay(user)
     await user.click(screen.getByRole('button', { name: 'Confirmar rendición' }))
 
     expect(onConfirmar.mock.calls[0][2].cobros_visto).toEqual(COBROS)
@@ -323,6 +345,7 @@ describe('ModalCerrarRendicion — agregar, quitar y confirmar', () => {
     const { user, onConfirmar, conPropsNuevas } = renderCierre({ totalPagosPersonal: 100000 })
     // Entre que abrió y confirmó, la vista se refrescó con un pago más.
     conPropsNuevas({ totalPagosPersonal: 250000 })
+    await contarLoQueHay(user)
     await user.click(screen.getByRole('button', { name: 'Confirmar rendición' }))
 
     expect(onConfirmar.mock.calls[0][2].pagos_personal_visto).toBe(100000)
@@ -330,6 +353,7 @@ describe('ModalCerrarRendicion — agregar, quitar y confirmar', () => {
 
   it('sin pagos al personal manda pagos_personal_visto: 0', async () => {
     const { user, onConfirmar } = renderCierre()
+    await contarLoQueHay(user)
     await user.click(screen.getByRole('button', { name: 'Confirmar rendición' }))
 
     expect(onConfirmar.mock.calls[0][2]).toHaveProperty('pagos_personal_visto', 0)
@@ -356,10 +380,11 @@ describe('ModalCerrarRendicion — permisos', () => {
     expect(screen.getAllByRole('button', { name: /Editar gasto de/ })).toHaveLength(1)
     expect(screen.getAllByRole('button', { name: /Quitar gasto de/ })).toHaveLength(1)
 
+    await contarLoQueHay(user)
     await user.click(screen.getByRole('button', { name: 'Confirmar rendición' }))
     expect(onConfirmar).toHaveBeenCalledWith('confirmada', null, {
       vistos: [{ id: 7, updated_at: visto(7) }, { id: 8, updated_at: visto(8) }], guardar: [], quitar: [], pagos_personal_visto: 0, faltantes_visto: 0,
-      cobros_visto: COBROS,
+      cobros_visto: COBROS, efectivo_contado: 1186300,
     })
   })
 })
@@ -449,6 +474,7 @@ describe('ModalCerrarRendicion — lo imputado al resolver (gastos 6)', () => {
     expect(screen.getAllByRole('button', { name: /Quitar gasto de/ })).toHaveLength(1)
     expect(screen.getAllByText('De la resolución de la diferencia')).toHaveLength(1)
 
+    await contarLoQueHay(user)
     await user.click(screen.getByRole('button', { name: 'Confirmar rendición' }))
     expect(onConfirmar.mock.calls[0][2]).toMatchObject({
       vistos: [{ id: 7, updated_at: visto(7) }, { id: 8, updated_at: visto(8) }],
@@ -461,36 +487,10 @@ describe('ModalCerrarRendicion — lo imputado al resolver (gastos 6)', () => {
     const { user, onConfirmar, conPropsNuevas } = renderCierre({ totalFaltantesEmpleados: 20000, faltantes: [faltante()] })
     // Entre que abrió y confirmó, alguien deshizo la resolución.
     conPropsNuevas({ totalFaltantesEmpleados: 0, faltantes: [] })
+    await contarLoQueHay(user)
     await user.click(screen.getByRole('button', { name: 'Confirmar rendición' }))
 
     expect(onConfirmar.mock.calls[0][2].faltantes_visto).toBe(20000)
-  })
-
-  it('con faltantes no deja elegir disconformidad y dice por qué', async () => {
-    const { user, onConfirmar } = renderCierre({ totalFaltantesEmpleados: 20000, faltantes: [faltante()] })
-
-    const boton = screen.getByRole('button', { name: /Disconformidad/ })
-    expect(boton).toBeDisabled()
-    expect(boton).toHaveTextContent('Deshacé la resolución primero')
-    await user.click(boton)
-    await user.click(screen.getByRole('button', { name: 'Confirmar rendición' }))
-    expect(onConfirmar.mock.calls[0][0]).toBe('confirmada')
-  })
-
-  it('al encargado le dice que un admin tiene que deshacer la resolución', () => {
-    quien.esAdmin = false
-    quien.usuarioId = 'u-encargado'
-    renderCierre({ totalFaltantesEmpleados: 20000, faltantes: [faltante()] })
-
-    const boton = screen.getByRole('button', { name: /Disconformidad/ })
-    expect(boton).toBeDisabled()
-    expect(boton).toHaveTextContent('Un admin tiene que deshacer la resolución primero')
-    expect(boton).not.toHaveTextContent('Deshacé la resolución primero')
-  })
-
-  it('con una resolución de sólo gastos (sin deuda) tampoco deja elegir disconformidad', () => {
-    renderCierre({ gastos: [gastoDeRendicion(7, 50000)], faltantes: [ROBO] })
-    expect(screen.getByRole('button', { name: /Disconformidad/ })).toBeDisabled()
   })
 
   it('sin faltantes, el cierre queda como hoy', async () => {
@@ -498,9 +498,158 @@ describe('ModalCerrarRendicion — lo imputado al resolver (gastos 6)', () => {
 
     expect(screen.queryByText(/Faltantes a cargo de empleados/)).toBeNull()
     expect(screen.queryByText('De la resolución de la diferencia')).toBeNull()
-    expect(screen.getByRole('button', { name: /Disconformidad/ })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Editar gasto de Combustible' })).toBeInTheDocument()
+    await contarLoQueHay(user)
     await user.click(screen.getByRole('button', { name: 'Confirmar rendición' }))
     expect(onConfirmar.mock.calls[0][2].faltantes_visto).toBe(0)
+  })
+})
+
+// Ola 3 (#1730, decisiones del dueño 01/12): el efectivo contado decide el estado.
+describe('ModalCerrarRendicion — el efectivo contado', () => {
+  const normal = (s: string | null): string => (s ?? '').replace(/\s/g, ' ')
+
+  it('sin el contado no se cierra: el botón queda deshabilitado y no se elige el resultado', () => {
+    renderCierre({ gastos: [gastoDeRendicion(7, 50000)] })
+    expect(screen.getByRole('button', { name: 'Confirmar rendición' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: /^Disconformidad/ })).toBeNull()
+    expect(screen.getByText(/Ejemplo: a entregar \$ 100\.000 y contás \$ 95\.000: faltan \$ 5\.000/)).toBeInTheDocument()
+  })
+
+  it('con lo mismo que el a entregar, cuadra y queda confirmada con el contado', async () => {
+    const { user, onConfirmar } = renderCierre({ gastos: [gastoDeRendicion(7, 50000)] })
+    const valor = await contarLoQueHay(user)
+    expect(screen.getByRole('status')).toHaveTextContent('Cuadra: no hay diferencia. La rendición queda confirmada.')
+    await user.click(screen.getByRole('button', { name: 'Confirmar rendición' }))
+    expect(onConfirmar.mock.calls[0][0]).toBe('confirmada')
+    expect(onConfirmar.mock.calls[0][2].efectivo_contado).toBe(valor)
+  })
+
+  it('con menos, muestra lo que falta en vivo, queda en disconformidad y pide la observación', async () => {
+    const { user, onConfirmar } = renderCierre({ gastos: [gastoDeRendicion(7, 50000)] })
+    await contarLoQueHay(user, -5000)
+    const estado = screen.getByRole('status')
+    expect(normal(estado.textContent)).toContain('Faltan $ 5.000,00')
+    expect(estado).toHaveTextContent('La rendición queda en disconformidad y la resuelve un admin.')
+    const boton = screen.getByRole('button', { name: 'Marcar disconformidad' })
+    expect(boton).toBeDisabled()
+    await user.type(screen.getByPlaceholderText(/Describí qué hay que revisar/), 'faltan 5000')
+    await user.click(boton)
+    expect(onConfirmar).toHaveBeenCalledWith('disconformidad', 'faltan 5000', expect.objectContaining({ efectivo_contado: 1190300 }))
+  })
+
+  it('con más, dice que sobra y queda en disconformidad', async () => {
+    const { user } = renderCierre({ gastos: [gastoDeRendicion(7, 50000)] })
+    await contarLoQueHay(user, 500)
+    expect(normal(screen.getByRole('status').textContent)).toContain('Sobran $ 500,00')
+    expect(screen.getByRole('button', { name: 'Marcar disconformidad' })).toBeInTheDocument()
+  })
+
+  it('al corregir una disconformidad, aunque cuadre sigue en disconformidad', async () => {
+    const { user, onConfirmar } = renderCierre({ corregirDisconformidad: true, observacionesPrevias: 'faltaban' })
+    await contarLoQueHay(user)
+    expect(screen.getByRole('status')).toHaveTextContent('Sigue en disconformidad: se cierra cuando un admin la resuelve.')
+    await user.click(screen.getByRole('button', { name: 'Guardar la corrección' }))
+    expect(onConfirmar.mock.calls[0][0]).toBe('disconformidad')
+  })
+
+  it('un contado que no se entiende queda en rojo y no deja cerrar', async () => {
+    const { user, onConfirmar } = renderCierre()
+    const campo = screen.getByLabelText(/Efectivo contado/)
+    await user.type(campo, '1,000,50')
+    expect(campo).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.queryByText(/^(Faltan|Sobran|Cuadra)/)).toBeNull()
+    expect(screen.getByRole('button', { name: /Confirmar rendición|Marcar disconformidad/ })).toBeDisabled()
+    expect(onConfirmar).not.toHaveBeenCalled()
+  })
+})
+
+// Ola 3 (#1730): lo que muestra el cierre (el aviso y el botón) es el estado que sale del número, el mismo
+// que calcula el server (`estadoPorContado`): nunca otro.
+describe('ModalCerrarRendicion — el estado mostrado es el del número', () => {
+  // A entregar: 1.245.300 cobrados − 50.000 de gastos = 1.195.300.
+  const A_ENTREGAR = 1195300
+  it.each([0, -0.01, 0.01, -5000, 500, -A_ENTREGAR])('con %d de diferencia en lo contado', async (mas) => {
+    const { user, onConfirmar } = renderCierre({ gastos: [gastoDeRendicion(7, 50000)] })
+    const contado = await contarLoQueHay(user, mas)
+    const esperado = estadoPorContado(A_ENTREGAR, contado)
+    const boton = screen.getByRole('button', { name: esperado === 'confirmada' ? 'Confirmar rendición' : 'Marcar disconformidad' })
+    expect(screen.getByRole('status')).toHaveTextContent(
+      esperado === 'confirmada' ? 'La rendición queda confirmada.' : 'La rendición queda en disconformidad')
+    if (esperado === 'disconformidad') await user.type(screen.getByPlaceholderText(/Describí qué hay que revisar/), 'x')
+    await user.click(boton)
+    expect(onConfirmar.mock.calls[0][0]).toBe(esperado)
+    expect(onConfirmar.mock.calls[0][2].efectivo_contado).toBe(contado)
+  })
+})
+
+// Ola 3 (#1730, decisión del dueño 01/12): con el efectivo a entregar negativo no se cierra.
+describe('ModalCerrarRendicion — a entregar negativo', () => {
+  it('avisa por cuánto y no deja cerrar', async () => {
+    const { user, onConfirmar } = renderCierre({ totalEfectivo: 1000, gastos: [gastoDeRendicion(7, 1500)] })
+    const aviso = screen.getByText(/Así no se cierra/)
+    expect(aviso.textContent!.replace(/\s/g, ' ')).toContain('Así no se cierra (sobran $ 500,00 de gastos)')
+    // Sin ficha de empleado del chofer: primero hay que darlo de alta.
+    expect(aviso).toHaveTextContent('antes hay que darlo de alta en Personal')
+    expect(aviso).not.toHaveTextContent('pago al personal')
+    await user.type(screen.getByLabelText(/Efectivo contado/), '0')
+    const boton = screen.getByRole('button', { name: /Confirmar rendición|Marcar disconformidad/ })
+    expect(boton).toBeDisabled()
+    expect(onConfirmar).not.toHaveBeenCalled()
+  })
+})
+
+// Ola 3 (#1730, decisión del dueño 01/12): al corregir una disconformidad, el admin ve y puede cambiar lo
+// contado, con motivo y hasta 7 días después del día de la rendición.
+describe('ModalCerrarRendicion — corregir lo contado', () => {
+  const hoy = (): string => diaArgentino(new Date().toISOString())
+  const haceDias = (n: number): string => {
+    const d = new Date(`${hoy()}T12:00:00Z`)
+    d.setUTCDate(d.getUTCDate() - n)
+    return d.toISOString().slice(0, 10)
+  }
+
+  it('arranca con lo que se contó, y sin cambiarlo no pide motivo', async () => {
+    const { user, onConfirmar } = renderCierre({ fecha: hoy(), corregirDisconformidad: true, efectivoContadoPrevio: 1000000, observacionesPrevias: 'faltaban' })
+    expect(screen.getByLabelText(/Efectivo contado/)).toHaveValue('1.000.000')
+    expect(screen.getByText(/Al cerrar se contaron/)).toBeInTheDocument()
+    expect(screen.queryByLabelText(/Motivo del cambio/)).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Guardar la corrección' }))
+    expect(onConfirmar.mock.calls[0][2]).toMatchObject({ efectivo_contado: 1000000 })
+    expect(onConfirmar.mock.calls[0][2]).not.toHaveProperty('motivo_contado')
+  })
+
+  it('cambiarlo pide el motivo y lo manda', async () => {
+    const { user, onConfirmar } = renderCierre({ fecha: hoy(), corregirDisconformidad: true, efectivoContadoPrevio: 1000000, observacionesPrevias: 'faltaban' })
+    await contarLoQueHay(user)
+    const boton = screen.getByRole('button', { name: 'Guardar la corrección' })
+    expect(boton).toBeDisabled()
+    await user.type(screen.getByLabelText(/Motivo del cambio/), 'se volvió a contar')
+    await user.click(boton)
+    expect(onConfirmar.mock.calls[0][2]).toMatchObject({ efectivo_contado: 1245300, motivo_contado: 'se volvió a contar' })
+  })
+
+  it('de una rendición de hace más de 7 días no se cambia', async () => {
+    const { user } = renderCierre({ fecha: haceDias(8), corregirDisconformidad: true, efectivoContadoPrevio: 1000000, observacionesPrevias: 'faltaban' })
+    await contarLoQueHay(user)
+    await user.type(screen.getByLabelText(/Motivo del cambio/), 'se volvió a contar')
+    expect(screen.getByText(/se corrige hasta 7 días después/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Guardar la corrección' })).toBeDisabled()
+  })
+
+  it('al cerrar una pendiente arranca vacío aunque venga un número', () => {
+    renderCierre({ efectivoContadoPrevio: 5000 })
+    expect(screen.getByLabelText(/Efectivo contado/)).toHaveValue('')
+  })
+})
+
+describe('ModalCerrarRendicion — el motivo del negativo', () => {
+  it('con un pago al personal y el chofer con ficha, dice que se revierta y que va como «Un empleado»', () => {
+    empleadosStub.lista = [{ id: 3, nombre: 'Tito', usuario_id: 'tr-1', vehiculo_id: null, activo: true }]
+    renderCierre({ totalEfectivo: 1000, totalPagosPersonal: 1500 })
+    const aviso = screen.getByText(/Así no se cierra/)
+    expect(aviso).toHaveTextContent('Si es por un pago al personal, revertilo en Personal y pagalo desde la oficina.')
+    expect(aviso).toHaveTextContent('(se le devuelve con el sueldo)')
+    expect(aviso).not.toHaveTextContent('darlo de alta')
   })
 })

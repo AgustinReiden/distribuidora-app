@@ -10,10 +10,14 @@ export const ETIQUETA_CAUSAL: Record<CausalFaltante, string> = {
   empleado: 'A cargo del empleado',
   robo_perdida: 'Robo o pérdida',
   gasto_no_cargado: 'Gasto que no se cargó',
+  sobrante: 'Sobrante de caja',
 }
 
 export const MENSAJE_SIN_EMPLEADOS = 'Para cargársela a alguien, primero dalo de alta en Personal'
 export const MENSAJE_SUPERA = 'Lo imputado supera lo que había para entregar'
+/** Ola 3 (#1730): lo que no se imputa a nadie (faltante o sobrante de caja) lleva su nota. */
+export const MENSAJE_NOTA_SIN_IMPUTAR = 'Lo que no se imputa a nadie lleva una nota: escribí por qué'
+export const EJEMPLO_REPARTO = 'Ejemplo: a entregar $ 100.000 y contado $ 95.000: se reparten exactamente $ 5.000; con $ 8.000 no se puede.'
 
 const round2 = (n: number): number => Math.round((n + Number.EPSILON) * 100) / 100
 
@@ -24,6 +28,18 @@ export function totalImputado(lineas: ReadonlyArray<{ monto: number }>): number 
 /** Lo que queda para entregar después de imputar; negativo si se imputó de más. */
 export function quedaAEntregar(aEntregar: number, lineas: ReadonlyArray<{ monto: number }>): number {
   return round2(aEntregar - totalImputado(lineas))
+}
+
+/**
+ * Ola 3 (#1730, punto 5 del dueño): con el efectivo contado, lo que se reparte suma EXACTAMENTE la
+ * diferencia. Devuelve el motivo si no cierra, o null. `diferencia` es la de `diferenciaContado`
+ * (positiva: falta; negativa: sobra), y las líneas van con su monto ya leído.
+ */
+export function motivoRepartoInexacto(diferencia: number, lineas: ReadonlyArray<{ monto: number }>): string | null {
+  const aRepartir = round2(Math.abs(diferencia))
+  const cargado = totalImputado(lineas)
+  if (cargado === aRepartir) return null
+  return `Hay que repartir exactamente ${formatPrecio(aRepartir)} y lo cargado suma ${formatPrecio(cargado)}.`
 }
 
 /** A quién se le puede cargar una deuda: los activos, y nunca al propio usuario. Por nombre. */
@@ -55,6 +71,7 @@ export function textoFaltante(f: FaltanteDeRendicion): string {
   if (f.causal === 'empleado' && !f.empleado) base = `Faltante ${monto} · a cargo de otra persona`
   else if (f.causal === 'empleado') base = `A cargo de ${f.empleado?.nombre} · ${monto}`
   else if (f.causal === 'robo_perdida') base = `${ETIQUETA_CAUSAL.robo_perdida} · ${monto}`
+  else if (f.causal === 'sobrante') base = `${ETIQUETA_CAUSAL.sobrante} · ${monto}`
   else base = `${ETIQUETA_CAUSAL.gasto_no_cargado}${f.rubro_nombre ? `: ${f.rubro_nombre}` : ''} · ${monto}`
   const observacion = f.observacion?.trim()
   return observacion ? `${base} · ${observacion}` : base

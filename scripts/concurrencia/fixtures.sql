@@ -644,6 +644,15 @@ $$;
 -- GO
 GRANT USAGE ON SCHEMA conc TO authenticated;
 -- GO
+-- Ola 3 (#1730): el cierre de una rendición lleva el efectivo contado. Los escenarios cierran con lo que
+-- queda a entregar (confirmada): el JSON del cierre, armado como el server lo pide.
+CREATE OR REPLACE FUNCTION conc.cierre_contado(p_suc bigint, p_tr uuid, p_fecha date) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+  SELECT jsonb_build_object('efectivo_contado', public._rendicion_efectivo_a_entregar(p_suc, p_tr, p_fecha));
+$$;
+-- GO
+GRANT EXECUTE ON FUNCTION conc.cierre_contado(bigint, uuid, date) TO authenticated;
+-- GO
 GRANT EXECUTE ON FUNCTION conc.t10_exigir(jsonb) TO authenticated;
 -- GO
 -- El siguiente día del tramo de las variantes que confirman rendiciones (ver arriba). p_n: cuántos días consecutivos.
@@ -791,7 +800,7 @@ BEGIN
     -- rendir"): el de D - 1 lleva un cobro (un crédito de 1) de OTRO cliente, para no tocar lo que el FIFO aplica.
     PERFORM conc.t10_credito(v_suc, conc.nuevo_cliente(v_suc, 'CONC-cli-t10j'), 1, v_d - 1, v_tr);
     PERFORM conc.como(v_adm, v_suc);
-    v_r := public.confirmar_rendicion(v_d - 1, v_tr, 'confirmada', '{}'::jsonb, 'conc');
+    v_r := public.confirmar_rendicion(v_d - 1, v_tr, 'confirmada', conc.cierre_contado(v_suc, v_tr, v_d - 1), 'conc');
     RESET ROLE;
     PERFORM set_config('app.reimputacion_pagos', 'on', true);
     v_p2 := conc.t10_credito(v_suc, v_cli, 20, v_d - 1, v_tr);

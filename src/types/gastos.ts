@@ -171,6 +171,13 @@ export interface CambiosGastosRendicion {
   huella_faltantes?: string
   /** T5: la clave del cierre. El mismo cierre reintentado con la misma clave no se vuelve a guardar. */
   clave?: string
+  /**
+   * Ola 3 (#1730): el efectivo que contó quien recibe la plata. El server lo pide (sin él: «Actualizá la
+   * app») y de ahí sale la diferencia y el estado.
+   */
+  efectivo_contado?: number
+  /** Ola 3 (#1730): por qué el admin cambió lo contado al corregir una disconformidad (obligatorio si cambia). */
+  motivo_contado?: string
 }
 
 /**
@@ -188,7 +195,7 @@ export interface CobrosVistos {
 }
 
 /** Por qué faltó plata en una rendición: a dónde se imputa. */
-export type CausalFaltante = 'empleado' | 'robo_perdida' | 'gasto_no_cargado'
+export type CausalFaltante = 'empleado' | 'robo_perdida' | 'gasto_no_cargado' | 'sobrante'
 
 /** Una línea viva de la diferencia imputada al resolver una rendición (`obtener_faltantes_rendiciones`). */
 export interface FaltanteDeRendicion {
@@ -217,6 +224,8 @@ export type LineaResolucion =
   | { causal: 'empleado'; monto: number; empleado_id: number; observacion: string | null }
   | { causal: 'robo_perdida'; monto: number; observacion: string | null }
   | { causal: 'gasto_no_cargado'; monto: number; gasto: GuardarGastoPayload }
+  /** Ola 3 (#1730): el sobrante de caja (se contó más que el a entregar), con su nota. */
+  | { causal: 'sobrante'; monto: number; observacion: string }
 
 /** Lo que recibe `resolver_rendicion` en `p_resolucion`: las líneas y lo que vio el modal al abrirse. */
 export interface ResolucionRendicion {

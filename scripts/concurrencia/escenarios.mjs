@@ -234,7 +234,7 @@ function c6() {
     [`select public.actualizar_pedido_items({{c.pedido}}::bigint, jsonb_build_array(jsonb_build_object('producto_id', {{c.relleno}}, 'cantidad', 70, 'precio_unitario', 1)), '{{c.admin}}'::uuid, null, null) as r`],
     { jitter_ms: 6 });
   const confirmar = w("confirmar rendición", "{{c.admin}}", SB,
-    [`select public.confirmar_rendicion('{{c.fecha}}'::date,'{{c.tr}}'::uuid, 'confirmada', '{}'::jsonb, 'conc') as r`], { jitter_ms: 6 });
+    [`select public.confirmar_rendicion('{{c.fecha}}'::date,'{{c.tr}}'::uuid, 'confirmada', conc.cierre_contado({{c.suc}}::bigint, '{{c.tr}}'::uuid, '{{c.fecha}}'::date), 'conc') as r`], { jitter_ms: 6 });
   const verFn = `select true as ok, 'ESTADO=' || conc.estado_pagos({{c.cli}}::bigint) || ';' || (select monto_pagado || '/' || total from public.pedidos where id = {{c.pedido}}::bigint) as msg`;
   const verMain = `select position('|ESTADO=' || q.s || '|' in '|{{refs}}|') > 0 as ok, 'estado=' || q.s as msg
                      from (select conc.estado_pagos({{c.cli}}::bigint) || ';' || (select monto_pagado || '/' || total from public.pedidos where id = {{c.pedido}}::bigint) as s) q`;
@@ -624,7 +624,7 @@ function c8() {
 function c9() {
   const SA = "{{c.suc}}";
   const confirmar = w("confirmar rendición", "{{c.adm}}", SA,
-    [`select public.confirmar_rendicion('{{c.fecha}}'::date, '{{c.tr}}'::uuid, 'confirmada', '{}'::jsonb, 'conc') as r`], { jitter_ms: 12 });
+    [`select public.confirmar_rendicion('{{c.fecha}}'::date, '{{c.tr}}'::uuid, 'confirmada', conc.cierre_contado({{c.suc}}::bigint, '{{c.tr}}'::uuid, '{{c.fecha}}'::date), 'conc') as r`], { jitter_ms: 12 });
   const masivo = w("masivo [X,Y]", "{{c.adm2}}", SA,
     [`select public.marcar_entregas_masivo(array[{{c.x}}, {{c.y}}]::bigint[], '{{c.tr}}'::uuid, '{{c.fecha}}'::date) as r`], { jitter_ms: 12 });
   const masivoPago = w("entrega y pago masivo [X,Y]", "{{c.adm2}}", SA,
@@ -887,7 +887,7 @@ function t10() {
   ];
   // --- contra la foto de la rendición (#1424) ---
   const confirmar = w("confirmar la rendición de D", ADMIN, SA,
-    [`select public.confirmar_rendicion('{{c.fecha}}'::date, '{{c.tr}}'::uuid, 'confirmada', '{}'::jsonb, 'conc') as r`]);
+    [`select public.confirmar_rendicion('{{c.fecha}}'::date, '{{c.tr}}'::uuid, 'confirmada', conc.cierre_contado({{c.suc}}::bigint, '{{c.tr}}'::uuid, '{{c.fecha}}'::date), 'conc') as r`]);
   const eliminar = w("eliminar X (server)", null, null,
     [comoServer("{{c.admin}}"), "select public.eliminar_pedido_completo({{c.pedido}}::bigint, '{{c.admin}}'::uuid, 'conc', true) as r"]);
   const anular = w("anular la NC", ADMIN, SA, ["select public.anular_nota_credito_venta({{c.nc}}::bigint, 'conc') as r"]);

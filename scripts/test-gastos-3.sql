@@ -78,6 +78,54 @@
 --
 --   psql "$DATABASE_URL" -f scripts/test-gastos-3.sql
 
+-- Ola 3 (#1730): el cierre de la rendición lleva el efectivo contado (sin él: «Actualizá la app»). Este
+-- ensayo es de antes del número: cierra por pg_temp.ec_cierre, que le pone lo que va a quedar a entregar
+-- (o otro número si pide disconformidad) y deja sus disconformidades «de antes» (sin el contado), que se
+-- resuelven como siempre. Lo nuevo lo prueba scripts/test-ola3-efectivo-contado.sql.
+CREATE TEMP TABLE IF NOT EXISTS ec_contado_por_clave (clave text PRIMARY KEY, contado numeric);
+CREATE OR REPLACE FUNCTION pg_temp.ec_contado(p_suc bigint, p_t uuid, p_f date, p_estado text, p_cierre jsonb)
+RETURNS numeric LANGUAGE plpgsql SECURITY DEFINER AS $ecf$
+DECLARE v numeric;
+BEGIN
+  SELECT c.contado INTO v FROM pg_temp.ec_contado_por_clave c WHERE c.clave = p_cierre->>'clave';
+  IF FOUND THEN RETURN v; END IF;
+  v := public._rendicion_efectivo_a_entregar(p_suc, p_t, p_f)
+       - COALESCE((SELECT sum((e->>'monto_total')::numeric - COALESCE(g.monto_total, 0))
+                     FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p_cierre->'guardar') = 'array'
+                                                    THEN p_cierre->'guardar' ELSE '[]'::jsonb END) e
+                     LEFT JOIN public.gastos g ON g.id = (e->>'id')::bigint), 0)
+       + COALESCE((SELECT sum(g.monto_total) FROM public.gastos g
+                    WHERE g.id IN (SELECT (x #>> '{}')::bigint
+                                     FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p_cierre->'quitar') = 'array'
+                                                                    THEN p_cierre->'quitar' ELSE '[]'::jsonb END) x)), 0);
+  v := CASE WHEN p_estado = 'confirmada' THEN GREATEST(v, 0) ELSE GREATEST(v, 0) + 1 END;
+  IF p_cierre->>'clave' IS NOT NULL THEN
+    INSERT INTO pg_temp.ec_contado_por_clave VALUES (p_cierre->>'clave', v) ON CONFLICT DO NOTHING;
+  END IF;
+  RETURN v;
+END $ecf$;
+CREATE OR REPLACE FUNCTION pg_temp.ec_de_antes(p_suc bigint, p_t uuid, p_f date) RETURNS void
+LANGUAGE sql SECURITY DEFINER AS $ecf$
+  UPDATE public.rendiciones_control SET efectivo_contado = NULL
+   WHERE sucursal_id = p_suc AND transportista_id = p_t AND fecha = p_f AND estado = 'disconformidad';
+$ecf$;
+CREATE OR REPLACE FUNCTION pg_temp.ec_cierre(p_fecha date, p_transportista_id uuid, p_estado text,
+                                             p_gastos_rendicion jsonb, p_observaciones text DEFAULT NULL)
+RETURNS bigint LANGUAGE plpgsql AS $ecf$
+DECLARE
+  v_suc bigint := public.current_sucursal_id();
+  v_id  bigint;
+BEGIN
+  v_id := public.confirmar_rendicion(p_fecha, p_transportista_id, p_estado,
+            CASE WHEN jsonb_typeof(p_gastos_rendicion) = 'object' AND NOT p_gastos_rendicion ? 'efectivo_contado'
+                 THEN p_gastos_rendicion || jsonb_build_object('efectivo_contado',
+                        pg_temp.ec_contado(v_suc, p_transportista_id, p_fecha, p_estado, p_gastos_rendicion))
+                 ELSE p_gastos_rendicion END,
+            p_observaciones);
+  PERFORM pg_temp.ec_de_antes(v_suc, p_transportista_id, p_fecha);
+  RETURN v_id;
+END $ecf$;
+
 DO $ensayo$
 DECLARE
   v_fallas  text[] := '{}';
@@ -101,6 +149,7 @@ DECLARE
   g_of      bigint;
   g_comp    bigint;
   v_cli     bigint;
+  v_cli_ef  bigint;
   v_prod    bigint;
   v_ped     bigint;
   v_base    jsonb;
@@ -225,10 +274,28 @@ BEGIN
     SELECT format('SELECT public.anular_gasto(p_gasto_id => %s, p_motivo => %L)', p_id, p_motivo);
   $f$;
 
+  -- Ola 3 (#1730): una confirmada no se vuelve a cerrar por abajo; este ensayo «edita el cierre» de una
+  -- confirmada, así que primero la reabre («Reabrir control») y después la cierra, como hace la pantalla.
+  CREATE FUNCTION pg_temp.ec_confirmada(p_fecha date, p_t uuid) RETURNS boolean
+  LANGUAGE sql SECURITY DEFINER AS $ecf$
+    SELECT EXISTS (SELECT 1 FROM public.rendiciones_control
+                    WHERE fecha = p_fecha AND transportista_id = p_t AND sucursal_id = public.current_sucursal_id()
+                      AND estado = 'confirmada');
+  $ecf$;
+  CREATE FUNCTION pg_temp.ec_cierre_reabriendo(p_fecha date, p_transportista_id uuid, p_estado text,
+                                               p_gastos_rendicion jsonb, p_observaciones text DEFAULT NULL)
+  RETURNS bigint LANGUAGE plpgsql AS $ecf$
+  BEGIN
+    IF pg_temp.ec_confirmada(p_fecha, p_transportista_id) THEN
+      PERFORM public.desmarcar_rendicion_controlada(p_fecha, p_transportista_id, 'ensayo');
+    END IF;
+    RETURN pg_temp.ec_cierre(p_fecha, p_transportista_id, p_estado, p_gastos_rendicion, p_observaciones);
+  END $ecf$;
+
   -- confirmar_rendicion como lo llama useRendiciones: por nombre.
   CREATE FUNCTION pg_temp.cr(p_fecha date, p_t uuid, p_estado text, p_cambios jsonb)
   RETURNS text LANGUAGE sql AS $f$
-    SELECT format('SELECT public.confirmar_rendicion(p_fecha => %L::date, p_transportista_id => %L::uuid, '
+    SELECT format('SELECT pg_temp.ec_cierre_reabriendo(p_fecha => %L::date, p_transportista_id => %L::uuid, '
                   || 'p_estado => %L, p_observaciones => NULL, p_gastos_rendicion => %L::jsonb)',
                   p_fecha, p_t, p_estado, p_cambios);
   $f$;
@@ -425,6 +492,19 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN v_fallas := v_fallas || format('3 · error: %s', SQLERRM);
   END;
 
+  -- ===================================================== 4a · el efectivo ===
+  -- Ola 3 (#1730, decisión del dueño 01/12): una rendición con el efectivo a entregar negativo (gastos sin
+  -- cobros) ya no se cierra, así que t cobra $ 100.000 en efectivo el día D (un pago a cuenta del FIFO de
+  -- la ficha, cargado por el admin a nombre de t), y los gastos salen de esa plata.
+  BEGIN
+    INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id)
+    VALUES ('ZZ ensayo gastos 3 efectivo', 'ZZ ensayo gastos 3 efectivo', 'Ensayo gastos 3', v_a) RETURNING id INTO v_cli_ef;
+    PERFORM pg_temp.como(v_adm, v_a, format(
+              'SELECT public.registrar_pago_cliente_fifo(p_cliente_id => %s, p_monto => 100000, p_forma_pago => ''efectivo'', '
+              || 'p_fecha => %L::date, p_cobrado_por => %L::uuid)::text', v_cli_ef, v_d, v_t));
+  EXCEPTION WHEN OTHERS THEN v_fallas := v_fallas || format('4a · error: %s', SQLERRM);
+  END;
+
   -- ========================================================== 4 · cierre ===
   BEGIN
     PERFORM pg_temp.como(v_adm, v_a, pg_temp.cr(v_d, v_t, 'confirmada',
@@ -546,22 +626,35 @@ BEGIN
   -- ======================================================= 8 · encargado ===
   BEGIN
     v_vj := pg_temp.vistos(v_enc, v_a, v_d, v_t);
-    PERFORM pg_temp.como(v_enc, v_a, pg_temp.cr(v_d, v_t, 'confirmada',
-              jsonb_build_object('vistos', v_vj, 'guardar', '[]'::jsonb, 'quitar', '[]'::jsonb)));
-    -- T5 (la revisión): reconfirmar en el mismo estado es «Editar cierre», que no cambia quién la
-    -- cerró: sigue el admin (antes pasaba a ser el encargado).
-    v_fallas := v_fallas || pg_temp.chk(pg_temp.estado_control(v_a, v_d, v_t) = 'confirmada'
-                                        AND (SELECT controlada_por FROM rendiciones_control
-                                              WHERE sucursal_id = v_a AND fecha = v_d AND transportista_id = v_t) = v_adm,
-                  '8 el encargado no pudo reconfirmar sin tocar los gastos del admin, o cambió quién la cerró');
-    v_fallas := v_fallas || pg_temp.falla('8 el encargado manda un gasto del admin', v_enc, v_a,
+    -- Ola 3 (#1730, decisiones del dueño 01/12): una confirmada ya no se «edita» (se reabre y se vuelve a
+    -- cerrar) y el encargado reabre sólo la que cerró él: la que cerró el admin, no.
+    v_fallas := v_fallas || pg_temp.falla('8 el encargado reabre la que cerró el admin', v_enc, v_a,
                   pg_temp.cr(v_d, v_t, 'confirmada',
-                    jsonb_build_object('vistos', v_vj,
-                                       'guardar', jsonb_build_array(v_base || jsonb_build_object('id', g1, 'monto_total', 9500)))),
-                  'En el gasto de Combustible: El encargado sólo edita los gastos que cargó');
-    v_fallas := v_fallas || pg_temp.falla('8 el encargado quita un gasto del admin', v_enc, v_a,
-                  pg_temp.cr(v_d, v_t, 'confirmada', jsonb_build_object('vistos', v_vj, 'quitar', jsonb_build_array(g3))),
-                  'En el gasto de Peajes y estacionamiento: El encargado sólo anula los gastos que cargó');
+                    jsonb_build_object('vistos', v_vj, 'guardar', '[]'::jsonb, 'quitar', '[]'::jsonb)),
+                  'La cerró un admin: sólo un admin la puede reabrir');
+    -- La que cerró él: la reabre y la vuelve a cerrar sin tocar lo del admin, y no edita ni quita los
+    -- gastos del admin (en un subbloque que se deshace: la rendición sigue cerrada por el admin).
+    BEGIN
+      PERFORM pg_temp.como(v_adm, v_a, format(
+                'SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid, p_motivo => ''ensayo'')', v_d, v_t));
+      PERFORM pg_temp.como(v_enc, v_a, pg_temp.cr(v_d, v_t, 'confirmada',
+                jsonb_build_object('vistos', v_vj, 'guardar', '[]'::jsonb, 'quitar', '[]'::jsonb)));
+      v_fallas := v_fallas || pg_temp.chk(pg_temp.estado_control(v_a, v_d, v_t) = 'confirmada'
+                                          AND (SELECT controlada_por FROM rendiciones_control
+                                                WHERE sucursal_id = v_a AND fecha = v_d AND transportista_id = v_t) = v_enc,
+                    '8 el encargado no pudo cerrar sin tocar los gastos del admin');
+      v_fallas := v_fallas || pg_temp.falla('8 el encargado manda un gasto del admin', v_enc, v_a,
+                    pg_temp.cr(v_d, v_t, 'confirmada',
+                      jsonb_build_object('vistos', v_vj,
+                                         'guardar', jsonb_build_array(v_base || jsonb_build_object('id', g1, 'monto_total', 9500)))),
+                    'En el gasto de Combustible: El encargado sólo edita los gastos que cargó');
+      v_fallas := v_fallas || pg_temp.falla('8 el encargado quita un gasto del admin', v_enc, v_a,
+                    pg_temp.cr(v_d, v_t, 'confirmada', jsonb_build_object('vistos', v_vj, 'quitar', jsonb_build_array(g3))),
+                    'En el gasto de Peajes y estacionamiento: El encargado sólo anula los gastos que cargó');
+      RAISE EXCEPTION USING ERRCODE = 'P0097';
+    EXCEPTION
+      WHEN SQLSTATE 'P0097' THEN NULL;
+    END;
   EXCEPTION WHEN OTHERS THEN v_fallas := v_fallas || format('8 · error: %s', SQLERRM);
   END;
 
@@ -597,7 +690,7 @@ BEGIN
                     pg_temp.gg(v_base || jsonb_build_object('id', g1, 'monto_total', 9100)),
                     'Este gasto es de una rendición cerrada: se cambia');
       v_fallas := v_fallas || pg_temp.falla('9 en disconformidad: desmarcar', v_adm, v_a,
-                    format('SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid)', v_d, v_t),
+                    format('SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid, p_motivo => ''ensayo'')', v_d, v_t),
                     'no se reabre: se cierra resolviéndola');
       PERFORM pg_temp.como(v_adm, v_a, format(
                 'SELECT public.resolver_rendicion(p_fecha => %L::date, p_transportista_id => %L::uuid, p_observaciones => %L)',
@@ -608,21 +701,21 @@ BEGIN
       -- Desde la 446 (gastos 6) una rendición con la diferencia RESUELTA no se desmarca: hay que deshacer la resolución primero
       -- (decisión del dueño: se deshace todo junto).
       v_fallas := v_fallas || pg_temp.falla('9 resuelta: desmarcar sin deshacer la resolución', v_adm, v_a,
-                    format('SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid)', v_d, v_t),
+                    format('SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid, p_motivo => ''ensayo'')', v_d, v_t),
                     'tiene una diferencia resuelta');
       PERFORM pg_temp.como(v_adm, v_a, format(
                 'SELECT public.deshacer_resolucion_rendicion(p_fecha => %L::date, p_transportista_id => %L::uuid, p_motivo => %L)',
                 v_d, v_t, 'ensayo gastos 3'));
       -- Deshecha la resolución vuelve a la disconformidad, que tampoco se desmarca.
       v_fallas := v_fallas || pg_temp.falla('9 resolución deshecha: desmarcar', v_adm, v_a,
-                    format('SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid)', v_d, v_t),
+                    format('SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid, p_motivo => ''ensayo'')', v_d, v_t),
                     'no se reabre: se cierra resolviéndola');
       RAISE EXCEPTION USING ERRCODE = 'P0097';
     EXCEPTION
       WHEN SQLSTATE 'P0097' THEN NULL;
     END;
     PERFORM pg_temp.como(v_adm, v_a, format(
-              'SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid)', v_d, v_t));
+              'SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid, p_motivo => ''ensayo'')', v_d, v_t));
     PERFORM pg_temp.como(v_adm, v_a, pg_temp.gg(v_base || jsonb_build_object('id', g1, 'monto_total', 9300)));
     v_j := pg_temp.resumen(v_adm, v_a, v_d, v_t);
     v_fallas := v_fallas || pg_temp.chk((SELECT monto_total FROM gastos WHERE id = g1) = 9300

@@ -39,6 +39,54 @@
 --   6  gasto no cargado 13 deshacer            20 invariantes
 --   7  varias y tope    14 reabierta sola      21 el chofer sin la sucursal
 
+-- Ola 3 (#1730): el cierre de la rendición lleva el efectivo contado (sin él: «Actualizá la app»). Este
+-- ensayo es de antes del número: cierra por pg_temp.ec_cierre, que le pone lo que va a quedar a entregar
+-- (o otro número si pide disconformidad) y deja sus disconformidades «de antes» (sin el contado), que se
+-- resuelven como siempre. Lo nuevo lo prueba scripts/test-ola3-efectivo-contado.sql.
+CREATE TEMP TABLE IF NOT EXISTS ec_contado_por_clave (clave text PRIMARY KEY, contado numeric);
+CREATE OR REPLACE FUNCTION pg_temp.ec_contado(p_suc bigint, p_t uuid, p_f date, p_estado text, p_cierre jsonb)
+RETURNS numeric LANGUAGE plpgsql SECURITY DEFINER AS $ecf$
+DECLARE v numeric;
+BEGIN
+  SELECT c.contado INTO v FROM pg_temp.ec_contado_por_clave c WHERE c.clave = p_cierre->>'clave';
+  IF FOUND THEN RETURN v; END IF;
+  v := public._rendicion_efectivo_a_entregar(p_suc, p_t, p_f)
+       - COALESCE((SELECT sum((e->>'monto_total')::numeric - COALESCE(g.monto_total, 0))
+                     FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p_cierre->'guardar') = 'array'
+                                                    THEN p_cierre->'guardar' ELSE '[]'::jsonb END) e
+                     LEFT JOIN public.gastos g ON g.id = (e->>'id')::bigint), 0)
+       + COALESCE((SELECT sum(g.monto_total) FROM public.gastos g
+                    WHERE g.id IN (SELECT (x #>> '{}')::bigint
+                                     FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p_cierre->'quitar') = 'array'
+                                                                    THEN p_cierre->'quitar' ELSE '[]'::jsonb END) x)), 0);
+  v := CASE WHEN p_estado = 'confirmada' THEN GREATEST(v, 0) ELSE GREATEST(v, 0) + 1 END;
+  IF p_cierre->>'clave' IS NOT NULL THEN
+    INSERT INTO pg_temp.ec_contado_por_clave VALUES (p_cierre->>'clave', v) ON CONFLICT DO NOTHING;
+  END IF;
+  RETURN v;
+END $ecf$;
+CREATE OR REPLACE FUNCTION pg_temp.ec_de_antes(p_suc bigint, p_t uuid, p_f date) RETURNS void
+LANGUAGE sql SECURITY DEFINER AS $ecf$
+  UPDATE public.rendiciones_control SET efectivo_contado = NULL
+   WHERE sucursal_id = p_suc AND transportista_id = p_t AND fecha = p_f AND estado = 'disconformidad';
+$ecf$;
+CREATE OR REPLACE FUNCTION pg_temp.ec_cierre(p_fecha date, p_transportista_id uuid, p_estado text,
+                                             p_gastos_rendicion jsonb, p_observaciones text DEFAULT NULL)
+RETURNS bigint LANGUAGE plpgsql AS $ecf$
+DECLARE
+  v_suc bigint := public.current_sucursal_id();
+  v_id  bigint;
+BEGIN
+  v_id := public.confirmar_rendicion(p_fecha, p_transportista_id, p_estado,
+            CASE WHEN jsonb_typeof(p_gastos_rendicion) = 'object' AND NOT p_gastos_rendicion ? 'efectivo_contado'
+                 THEN p_gastos_rendicion || jsonb_build_object('efectivo_contado',
+                        pg_temp.ec_contado(v_suc, p_transportista_id, p_fecha, p_estado, p_gastos_rendicion))
+                 ELSE p_gastos_rendicion END,
+            p_observaciones);
+  PERFORM pg_temp.ec_de_antes(v_suc, p_transportista_id, p_fecha);
+  RETURN v_id;
+END $ecf$;
+
 DO $ensayo$
 DECLARE
   v_fallas text[] := '{}';
@@ -274,7 +322,7 @@ BEGIN
 
   CREATE FUNCTION pg_temp.cr(p_d date, p_t uuid, p_estado text, p_cambios jsonb)
   RETURNS text LANGUAGE sql AS $f$
-    SELECT format('SELECT public.confirmar_rendicion(p_fecha => %L::date, p_transportista_id => %L::uuid, '
+    SELECT format('SELECT pg_temp.ec_cierre(p_fecha => %L::date, p_transportista_id => %L::uuid, '
                   || 'p_estado => %L, p_observaciones => NULL, p_gastos_rendicion => %L::jsonb)', p_d, p_t, p_estado, p_cambios);
   $f$;
 
@@ -601,7 +649,7 @@ BEGIN
     v_fallas := v_fallas || pg_temp.falla('8 sin texto', v_a1, v_t, pg_temp.rr(d4, v_tr, pg_temp.rs(d4, v_tr, '[]'), '   '), 'Escribí cómo se resolvió');
     v_fallas := v_fallas || pg_temp.falla('8 monto 0', v_a1, v_t, pg_temp.rr(d4, v_tr, pg_temp.rs(d4, v_tr, jsonb_build_array(pg_temp.lr(0)))), 'Cada línea lleva un monto mayor a 0');
     v_fallas := v_fallas || pg_temp.falla('8 monto negativo', v_a1, v_t, pg_temp.rr(d4, v_tr, pg_temp.rs(d4, v_tr, jsonb_build_array(pg_temp.le(e1, -5)))), 'Cada línea lleva un monto mayor a 0');
-    v_fallas := v_fallas || pg_temp.falla('8 causal', v_a1, v_t, pg_temp.rr(d4, v_tr, pg_temp.rs(d4, v_tr, '[{"causal":"sobrante","monto":10}]')), 'La resolución viene con un formato inválido');
+    v_fallas := v_fallas || pg_temp.falla('8 causal', v_a1, v_t, pg_temp.rr(d4, v_tr, pg_temp.rs(d4, v_tr, '[{"causal":"otra_cosa","monto":10}]')), 'La resolución viene con un formato inválido');
     v_fallas := v_fallas || pg_temp.falla('8 monto texto', v_a1, v_t, pg_temp.rr(d4, v_tr, pg_temp.rs(d4, v_tr, '[{"causal":"robo_perdida","monto":"10"}]')), 'La resolución viene con un formato inválido');
     v_fallas := v_fallas || pg_temp.falla('8 sin lineas', v_a1, v_t, pg_temp.rr(d4, v_tr, '{"vistos":[],"pagos_personal_visto":0}'), 'La resolución viene con un formato inválido');
     v_fallas := v_fallas || pg_temp.falla('8 sin empleado', v_a1, v_t, pg_temp.rr(d4, v_tr, pg_temp.rs(d4, v_tr, '[{"causal":"empleado","monto":10,"empleado_id":null}]')), 'Elegí a qué empleado se le carga el faltante');
@@ -752,7 +800,7 @@ BEGIN
 
   -- ============================================= 11 · la guarda de gastos ===
   BEGIN
-    PERFORM pg_temp.como(v_a1, v_t, format('SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid)', d4, v_tr));
+    PERFORM pg_temp.como(v_a1, v_t, format('SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid, p_motivo => ''ensayo'')', d4, v_tr));
     v_hu := pg_temp.huella(d4, v_tr);
     v_fallas := v_fallas || pg_temp.falla('11 editar desde Gastos', v_a1, v_t,
                   pg_temp.gg((SELECT jsonb_build_object('id', id, 'fecha', fecha, 'rubro_id', rubro_id, 'monto_total', 1500,
@@ -1010,7 +1058,7 @@ BEGIN
     v_fallas := v_fallas || pg_temp.chk(pg_temp.ctl(d21, v_tr4) = 'resuelta' AND pg_temp.vivas(d21, v_tr4) = 1,
                   format('21 resolver: %s', pg_temp.huella(d21, v_tr4)));
     -- Se reabre sola (sin fila de control): se deshace por sus lineas vivas.
-    PERFORM pg_temp.como(v_a1, v_t, format('SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid)', d21, v_tr4));
+    PERFORM pg_temp.como(v_a1, v_t, format('SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid, p_motivo => ''ensayo'')', d21, v_tr4));
     PERFORM pg_temp.como(v_a1, v_t, pg_temp.dz(d21, v_tr4, 'mal cargada'));
     v_fallas := v_fallas || pg_temp.chk(pg_temp.ctl(d21, v_tr4) IS NULL AND pg_temp.vivas(d21, v_tr4) = 0
                                         AND EXISTS (SELECT 1 FROM empleado_movimientos m JOIN rendicion_faltantes f ON f.movimiento_id = m.revierte_id

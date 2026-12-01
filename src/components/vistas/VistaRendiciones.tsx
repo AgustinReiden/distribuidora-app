@@ -29,7 +29,14 @@ import {
   Users,
   IdCard
 } from 'lucide-react'
-import { fechaLocalISO, formatDateTime, formatPrecio } from '../../utils/formatters'
+import { diaArgentino, fechaLocalISO, formatDateTime, formatPrecio } from '../../utils/formatters'
+
+/** Ola 3 (#1730, decisión del dueño 01/12): el encargado reabre hasta 7 días después del día de la rendición. */
+const DIAS_ENCARGADO_REABRE = 7
+/** Días entre el día de la rendición y hoy argentino (como `_tablero_hoy()`). */
+function diasDesde(fecha: string): number {
+  return Math.round((Date.parse(diaArgentino(new Date().toISOString())) - Date.parse(fecha)) / 86_400_000)
+}
 import { Button } from '../ui/Button'
 import QueryErrorState from '../layout/QueryErrorState'
 import { supabase } from '../../hooks/supabase/base'
@@ -47,6 +54,7 @@ import { lazyWithReload } from '../../utils/lazyWithReload'
 import { faltantesParaMostrar, pendienteDelFaltante, puedeCorregirCobro, quienesCobranDe } from '../../utils/quienCobro'
 import CorregirCobro from '../rendiciones/CorregirCobro'
 import CobrarFaltante from '../rendiciones/CobrarFaltante'
+import DiferenciasCajaMes from '../rendiciones/DiferenciasCajaMes'
 import type { PersonaQueCobra } from '../rendiciones/CampoQuienCobro'
 import { errorDeSupabase } from '../../utils/errorDeSupabase'
 
@@ -58,6 +66,7 @@ const ModalDeshacerResolucion = lazyWithReload(() => import('../modals/ModalDesh
 const ModalCtaCtePendiente = lazyWithReload(() => import('../modals/ModalCtaCtePendiente'))
 const ModalFichaCliente = lazyWithReload(() => import('../modals/ModalFichaCliente'))
 const ModalConfirmacion = lazyWithReload(() => import('../modals/ModalConfirmacion'))
+const ModalReabrirControl = lazyWithReload(() => import('../modals/ModalReabrirControl'))
 
 function formatFechaCorta(fechaISO: string): string {
   const [y, m, d] = fechaISO.split('-')
@@ -446,6 +455,21 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
                   ` + ${formatPrecio(faltantesVistos.cobradosContraFaltantes)} que pagaron clientes contra faltantes de choferes`}
               </p>
             )}
+            {resumen.efectivo_contado != null && (
+              <p className="text-xs text-gray-600 dark:text-gray-300 mt-0.5">
+                {`Contado al cerrar: ${formatPrecio(resumen.efectivo_contado)}`}
+                {` · ${(() => {
+                  const dif = Math.round((efectivoAEntregarResumen - resumen.efectivo_contado) * 100) / 100
+                  return dif === 0 ? 'sin diferencia' : dif > 0 ? `faltan ${formatPrecio(dif)}` : `sobran ${formatPrecio(-dif)}`
+                })()}`}
+              </p>
+            )}
+            {resumen.efectivo_contado_original != null && (
+              <p className="text-xs text-amber-700 dark:text-amber-300 mt-0.5">
+                {`Corregido: se habían contado ${formatPrecio(resumen.efectivo_contado_original)}`}
+                {resumen.contado_corregido_motivo ? ` · ${resumen.contado_corregido_motivo}` : ''}
+              </p>
+            )}
             {efectivoAEntregarResumen < 0 && (
               <p role="alert" className="text-xs text-red-600 mt-0.5">
                 {resumen.total_faltantes_empleados > 0
@@ -471,11 +495,22 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
                 ))}
               </div>
             )}
-            {resumen.faltantes.length > 0 && (
+            {/* Ola 3 (#1730): el sobrante de caja no es una diferencia imputada: va con su rótulo. */}
+            {resumen.faltantes.some(f => f.causal === 'sobrante') && (
+              <div className="mt-2">
+                <p className="text-xs font-medium text-gray-600 dark:text-gray-300">Sobrante de caja</p>
+                <ul className="mt-1 space-y-0.5 text-xs text-gray-700 dark:text-gray-300">
+                  {resumen.faltantes.filter(f => f.causal === 'sobrante').map(f => (
+                    <li key={f.id}>{textoFaltante(f)}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {resumen.faltantes.some(f => f.causal !== 'sobrante') && (
               <div className="mt-2">
                 <p className="text-xs font-medium text-gray-600 dark:text-gray-300">Diferencia imputada</p>
                 <ul className="mt-1 space-y-0.5 text-xs text-gray-700 dark:text-gray-300">
-                  {resumen.faltantes.map(f => {
+                  {resumen.faltantes.filter(f => f.causal !== 'sobrante').map(f => {
                     const pendiente = pendienteDelFaltante(f)
                     const recuperado = Number(f.recuperado ?? 0)
                     return (
@@ -630,22 +665,35 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
               )
             ) : (
               <>
-                {resumen.estado === 'confirmada' && (
+                {/* Ola 3 (#1730, decisión del dueño 01/12): una confirmada no se corrige por abajo: se reabre
+                    y se vuelve a cerrar con el efectivo contado. */}
+                {resumen.estado === 'confirmada' ? (
+                  // Decisión del dueño 01/12: un encargado reabre sólo la que cerró él; la de un admin, un admin.
+                  esAdmin || (resumen.controlada_por_id != null && resumen.controlada_por_id === yoId
+                              && diasDesde(resumen.fecha) <= DIAS_ENCARGADO_REABRE) ? (
+                    <Button
+                      onClick={() => onReabrir(resumen)}
+                      variant="secondary"
+                      size="md"
+                    >
+                      Reabrir control
+                    </Button>
+                  ) : (
+                    <p className="text-xs text-gray-500 dark:text-gray-400">
+                      {resumen.controlada_por_id === yoId
+                        ? `Pasaron más de ${DIAS_ENCARGADO_REABRE} días: la reabre un admin`
+                        : `La reabre ${resumen.controlada_por_nombre ? `${resumen.controlada_por_nombre} o ` : ''}un admin`}
+                    </p>
+                  )
+                ) : (
                   <Button
-                    onClick={() => onReabrir(resumen)}
-                    variant="secondary"
+                    onClick={() => onCerrar(resumen)}
+                    variant="primary"
                     size="md"
                   >
-                    Reabrir control
+                    Cerrar rendición
                   </Button>
                 )}
-                <Button
-                  onClick={() => onCerrar(resumen)}
-                  variant="primary"
-                  size="md"
-                >
-                  {resumen.estado === 'pendiente' ? 'Cerrar rendición' : 'Editar cierre'}
-                </Button>
               </>
             )}
 
@@ -1060,11 +1108,11 @@ export default function VistaRendiciones(): React.ReactElement {
 
   // #1342: reabrir un día es a propósito y desde acá. Una entrega, una edición o una
   // masiva que lo reabrirían se rechazan en el server y mandan a esta pantalla.
-  const handleReabrir = useCallback(async (): Promise<void> => {
+  const handleReabrir = useCallback(async (motivo: string): Promise<void> => {
     if (!reabrirResumen) return
     setGuardando(true)
     try {
-      await desmarcarControlada(reabrirResumen.fecha, reabrirResumen.transportista_id)
+      await desmarcarControlada(reabrirResumen.fecha, reabrirResumen.transportista_id, motivo)
       notify.success('Control reabierto: la rendición vuelve a estar pendiente')
       setReabrirResumen(null)
     } catch {
@@ -1159,6 +1207,9 @@ export default function VistaRendiciones(): React.ReactElement {
           <p className="text-lg font-bold">{formatPrecio(stats.totalEntregado)}</p>
         </div>
       </div>
+
+      {/* Ola 3 (#1730, decisión del dueño 01/12): las diferencias de caja del mes de «Hasta», sólo de la oficina. */}
+      {esOficina && <DiferenciasCajaMes dia={fechaHasta} recarga={resumenes} />}
 
       {/* Filtros */}
       <div className="bg-white dark:bg-gray-800 rounded-lg p-4 shadow-sm">
@@ -1279,6 +1330,7 @@ export default function VistaRendiciones(): React.ReactElement {
             onClose={() => setCerrarResumen(null)}
             guardando={guardando}
             corregirDisconformidad={cerrarResumen.estado === 'disconformidad'}
+            efectivoContadoPrevio={cerrarResumen.efectivo_contado ?? null}
           />
         </Suspense>
       )}
@@ -1296,6 +1348,7 @@ export default function VistaRendiciones(): React.ReactElement {
               resolverResumen.total_pagos_personal,
               resolverResumen.total_faltantes_empleados,
             )}
+            efectivoContado={resolverResumen.efectivo_contado ?? null}
             gastos={resolverResumen.gastos}
             totalPagosPersonal={resolverResumen.total_pagos_personal}
             cobrosVistos={cobrosVistosDe(resolverResumen)}
@@ -1324,15 +1377,11 @@ export default function VistaRendiciones(): React.ReactElement {
 
       {reabrirResumen && (
         <Suspense fallback={null}>
-          <ModalConfirmacion
-            config={{
-              visible: true,
-              tipo: 'warning',
-              titulo: 'Reabrir control',
-              mensaje: `¿Reabrir el control del ${formatFechaCorta(reabrirResumen.fecha)} de ${reabrirResumen.transportista_nombre}? La rendición vuelve a quedar pendiente: se descarta lo controlado y hay que volver a cerrarla.`,
-              textoConfirmar: guardando ? 'Reabriendo…' : 'Reabrir',
-              onConfirm: () => { if (!guardando) void handleReabrir() },
-            }}
+          <ModalReabrirControl
+            fechaCorta={formatFechaCorta(reabrirResumen.fecha)}
+            transportistaNombre={reabrirResumen.transportista_nombre}
+            guardando={guardando}
+            onReabrir={(motivo) => { if (!guardando) void handleReabrir(motivo) }}
             onClose={() => setReabrirResumen(null)}
           />
         </Suspense>

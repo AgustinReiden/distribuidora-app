@@ -36,6 +36,54 @@
 --             las 12:00 ART (T3: la masiva sin fecha ya no deja el entregado sin fecha).
 --   G   · _actua_como_transportista sin EXECUTE para anon ni authenticated.
 
+-- Ola 3 (#1730): el cierre de la rendición lleva el efectivo contado (sin él: «Actualizá la app»). Este
+-- ensayo es de antes del número: cierra por pg_temp.ec_cierre, que le pone lo que va a quedar a entregar
+-- (o otro número si pide disconformidad) y deja sus disconformidades «de antes» (sin el contado), que se
+-- resuelven como siempre. Lo nuevo lo prueba scripts/test-ola3-efectivo-contado.sql.
+CREATE TEMP TABLE IF NOT EXISTS ec_contado_por_clave (clave text PRIMARY KEY, contado numeric);
+CREATE OR REPLACE FUNCTION pg_temp.ec_contado(p_suc bigint, p_t uuid, p_f date, p_estado text, p_cierre jsonb)
+RETURNS numeric LANGUAGE plpgsql SECURITY DEFINER AS $ecf$
+DECLARE v numeric;
+BEGIN
+  SELECT c.contado INTO v FROM pg_temp.ec_contado_por_clave c WHERE c.clave = p_cierre->>'clave';
+  IF FOUND THEN RETURN v; END IF;
+  v := public._rendicion_efectivo_a_entregar(p_suc, p_t, p_f)
+       - COALESCE((SELECT sum((e->>'monto_total')::numeric - COALESCE(g.monto_total, 0))
+                     FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p_cierre->'guardar') = 'array'
+                                                    THEN p_cierre->'guardar' ELSE '[]'::jsonb END) e
+                     LEFT JOIN public.gastos g ON g.id = (e->>'id')::bigint), 0)
+       + COALESCE((SELECT sum(g.monto_total) FROM public.gastos g
+                    WHERE g.id IN (SELECT (x #>> '{}')::bigint
+                                     FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p_cierre->'quitar') = 'array'
+                                                                    THEN p_cierre->'quitar' ELSE '[]'::jsonb END) x)), 0);
+  v := CASE WHEN p_estado = 'confirmada' THEN GREATEST(v, 0) ELSE GREATEST(v, 0) + 1 END;
+  IF p_cierre->>'clave' IS NOT NULL THEN
+    INSERT INTO pg_temp.ec_contado_por_clave VALUES (p_cierre->>'clave', v) ON CONFLICT DO NOTHING;
+  END IF;
+  RETURN v;
+END $ecf$;
+CREATE OR REPLACE FUNCTION pg_temp.ec_de_antes(p_suc bigint, p_t uuid, p_f date) RETURNS void
+LANGUAGE sql SECURITY DEFINER AS $ecf$
+  UPDATE public.rendiciones_control SET efectivo_contado = NULL
+   WHERE sucursal_id = p_suc AND transportista_id = p_t AND fecha = p_f AND estado = 'disconformidad';
+$ecf$;
+CREATE OR REPLACE FUNCTION pg_temp.ec_cierre(p_fecha date, p_transportista_id uuid, p_estado text,
+                                             p_gastos_rendicion jsonb, p_observaciones text DEFAULT NULL)
+RETURNS bigint LANGUAGE plpgsql AS $ecf$
+DECLARE
+  v_suc bigint := public.current_sucursal_id();
+  v_id  bigint;
+BEGIN
+  v_id := public.confirmar_rendicion(p_fecha, p_transportista_id, p_estado,
+            CASE WHEN jsonb_typeof(p_gastos_rendicion) = 'object' AND NOT p_gastos_rendicion ? 'efectivo_contado'
+                 THEN p_gastos_rendicion || jsonb_build_object('efectivo_contado',
+                        pg_temp.ec_contado(v_suc, p_transportista_id, p_fecha, p_estado, p_gastos_rendicion))
+                 ELSE p_gastos_rendicion END,
+            p_observaciones);
+  PERFORM pg_temp.ec_de_antes(v_suc, p_transportista_id, p_fecha);
+  RETURN v_id;
+END $ecf$;
+
 DO $ensayo$
 DECLARE
   v_suc    bigint;
@@ -190,7 +238,7 @@ BEGIN
            || CASE WHEN p_cobros IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('cobros_visto', p_cobros) END;
   $f$;
   CREATE OR REPLACE FUNCTION pg_temp.confirmar(p_f date, p_tr uuid, p_estado text, p_cierre jsonb) RETURNS text LANGUAGE sql AS $f$
-    SELECT format('SELECT public.confirmar_rendicion(%L::date, %L::uuid, %L, %L::jsonb, %L)',
+    SELECT format('SELECT pg_temp.ec_cierre(%L::date, %L::uuid, %L, %L::jsonb, %L)',
                   p_f, p_tr, p_estado, p_cierre, 'ensayo 1547');
   $f$;
   CREATE OR REPLACE FUNCTION pg_temp.ruta(p_chofer uuid, p_pedido bigint, p_f date) RETURNS text LANGUAGE sql AS $f$
@@ -255,7 +303,7 @@ BEGIN
     IF v_txt <> 'PASA' OR pg_temp.estado_rc(v_suc, v_a, v_d) <> 'confirmada' THEN
       v_fallas := v_fallas || format('R2P · confirmar el día pasado %s: %s', v_d, v_txt);
     END IF;
-    v_txt := pg_temp.r(v_e, v_suc, format('SELECT public.desmarcar_rendicion_controlada(%L::date, %L::uuid)', v_d, v_a));
+    v_txt := pg_temp.r(v_e, v_suc, format('SELECT public.desmarcar_rendicion_controlada(%L::date, %L::uuid, ''ensayo'')', v_d, v_a));
     IF v_txt <> 'PASA' OR pg_temp.estado_rc(v_suc, v_a, v_d) <> '-' THEN
       v_fallas := v_fallas || ('R2P · reabrir una confirmada no resuelta: ' || v_txt);
     END IF;
@@ -343,7 +391,7 @@ BEGIN
     END IF;
 
     -- R4a · el encargado reabre la resuelta
-    v_txt := pg_temp.r(v_e, v_suc, format('SELECT public.desmarcar_rendicion_controlada(%L::date, %L::uuid)', v_hoy, v_a));
+    v_txt := pg_temp.r(v_e, v_suc, format('SELECT public.desmarcar_rendicion_controlada(%L::date, %L::uuid, ''ensayo'')', v_hoy, v_a));
     IF v_txt !~ 'deshacer la resolución' OR pg_temp.estado_rc(v_suc, v_a, v_hoy) <> 'resuelta' OR pg_temp.lineas(v_suc, v_a, v_hoy) <> 1 THEN
       v_fallas := v_fallas || format('R4a · reabrir la resuelta (queda %s, %s líneas): %s',
                                      pg_temp.estado_rc(v_suc, v_a, v_hoy), pg_temp.lineas(v_suc, v_a, v_hoy), v_txt);
@@ -354,7 +402,7 @@ BEGIN
       v_fallas := v_fallas || format('R4b · editar el cierre de la resuelta (queda %s): %s', pg_temp.estado_rc(v_suc, v_a, v_hoy), v_txt);
     END IF;
     -- R4c · el admin tampoco, y deshace la resolución
-    v_txt := pg_temp.r(v_adm, v_suc, format('SELECT public.desmarcar_rendicion_controlada(%L::date, %L::uuid)', v_hoy, v_a));
+    v_txt := pg_temp.r(v_adm, v_suc, format('SELECT public.desmarcar_rendicion_controlada(%L::date, %L::uuid, ''ensayo'')', v_hoy, v_a));
     IF v_txt !~ 'deshacer la resolución' THEN
       v_fallas := v_fallas || ('R4c · el admin reabrió la resuelta: ' || v_txt);
     END IF;
@@ -371,7 +419,7 @@ BEGIN
     -- T5 (decisión del dueño 28/11): deshecha la resolución vuelve a la disconformidad, que está
     -- cerrada y sale sólo resolviéndola: ni se reabre ni se confirma. B1 y R4d van sobre el día
     -- pasado (R2P lo dejó sin control), no sobre esta.
-    v_txt := pg_temp.r(v_e, v_suc, format('SELECT public.desmarcar_rendicion_controlada(%L::date, %L::uuid)', v_hoy, v_a));
+    v_txt := pg_temp.r(v_e, v_suc, format('SELECT public.desmarcar_rendicion_controlada(%L::date, %L::uuid, ''ensayo'')', v_hoy, v_a));
     IF v_txt !~ 'no se reabre: se cierra resolviéndola' OR pg_temp.estado_rc(v_suc, v_a, v_hoy) <> 'disconformidad' THEN
       v_fallas := v_fallas || ('R4c · se reabrió la disconformidad: ' || v_txt);
     END IF;
@@ -381,7 +429,7 @@ BEGIN
       v_fallas := v_fallas || ('B1 · confirmar con un bundle viejo: ' || v_txt);
     END IF;
     -- R4d · reabrir una confirmada no resuelta
-    v_txt := pg_temp.r(v_e, v_suc, format('SELECT public.desmarcar_rendicion_controlada(%L::date, %L::uuid)', v_d, v_a));
+    v_txt := pg_temp.r(v_e, v_suc, format('SELECT public.desmarcar_rendicion_controlada(%L::date, %L::uuid, ''ensayo'')', v_d, v_a));
     IF v_txt <> 'PASA' OR pg_temp.estado_rc(v_suc, v_a, v_d) <> '-' THEN
       v_fallas := v_fallas || ('R4d · reabrir una confirmada no resuelta: ' || v_txt);
     END IF;

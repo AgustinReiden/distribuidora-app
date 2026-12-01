@@ -167,7 +167,7 @@ vi.mock('../../modals/ModalFichaCliente', () => ({
 }))
 
 import VistaRendiciones from '../VistaRendiciones'
-import { fechaLocalISO, formatPrecio } from '../../../utils/formatters'
+import { diaArgentino, fechaLocalISO, formatPrecio } from '../../../utils/formatters'
 
 function fila(overrides: Record<string, unknown>) {
   return {
@@ -427,12 +427,14 @@ describe('VistaRendiciones — quién la cerró', () => {
 })
 
 describe('VistaRendiciones — acciones por estado', () => {
-  it('pendiente: "Cerrar rendición"; confirmada: "Editar cierre"; disconformidad: "Resolver"; resuelta: ninguno (#1547)', async () => {
+  // Ola 3 (#1730, decisión del dueño 01/12): una confirmada no se corrige por abajo: sólo «Reabrir control».
+  it('pendiente: "Cerrar rendición"; confirmada: "Reabrir control" y no "Editar cierre"; disconformidad: "Resolver"; resuelta: ninguno (#1547)', async () => {
     await renderVista()
     await screen.findAllByText('Pedro Chofer', { selector: 'span' })
 
     expect(within(tarjeta('Tito Transportista', '2026-10-05')).getByRole('button', { name: 'Cerrar rendición' })).toBeInTheDocument()
-    expect(within(tarjeta('Pedro Chofer', '2026-10-04')).getByRole('button', { name: 'Editar cierre' })).toBeInTheDocument()
+    expect(within(tarjeta('Pedro Chofer', '2026-10-04')).queryByRole('button', { name: 'Editar cierre' })).toBeNull()
+    expect(within(tarjeta('Pedro Chofer', '2026-10-04')).getByRole('button', { name: 'Reabrir control' })).toBeInTheDocument()
     expect(within(tarjeta('Pedro Chofer', '2026-10-02')).queryByRole('button', { name: 'Editar cierre' })).toBeNull()
     expect(within(tarjeta('Tito Transportista', '2026-10-03')).getByRole('button', { name: 'Resolver' })).toBeInTheDocument()
   })
@@ -494,13 +496,13 @@ describe('VistaRendiciones — acciones por estado', () => {
     await waitFor(() => expect(notifyMock.success).toHaveBeenCalledWith('Disconformidad registrada'))
   })
 
-  it('"Editar cierre" abre el mismo modal de cierre con las observaciones previas', async () => {
+  it('"Cerrar rendición" abre el modal de cierre con las observaciones previas', async () => {
     const user = userEvent.setup()
-    resumenes = [{ ...CONFIRMADA, observaciones: 'ya estaba cerrada' }]
+    resumenes = [{ ...CONFIRMADA, estado: 'pendiente', controlada: false, observaciones: 'ya estaba cerrada' }]
     await renderVista()
     await screen.findByText('Pedro Chofer', { selector: 'span' })
 
-    await user.click(screen.getByRole('button', { name: 'Editar cierre' }))
+    await user.click(screen.getByRole('button', { name: 'Cerrar rendición' }))
     const modal = await screen.findByRole('dialog', { name: 'Cerrar rendición' })
     expect(modal).toHaveTextContent('cerrar 2026-10-04 Pedro Chofer')
     expect(modal).toHaveTextContent('previas: ya estaba cerrada')
@@ -552,9 +554,14 @@ describe('VistaRendiciones — reabrir el control (#1342)', () => {
     expect(await screen.findByText(/¿Reabrir el control del 04\/10\/2026 de Pedro Chofer\?/)).toBeInTheDocument()
     expect(llamadas('desmarcar_rendicion_controlada')).toHaveLength(0)
 
+    // Ola 3 (#1730, decisión del dueño 01/12): sin motivo no se reabre.
+    expect(screen.getByRole('button', { name: 'Reabrir' })).toBeDisabled()
+    await user.type(screen.getByLabelText(/¿Por qué se reabre\?/), 'un cobro era transferencia')
     await user.click(screen.getByRole('button', { name: 'Reabrir' }))
     await waitFor(() => expect(llamadas('desmarcar_rendicion_controlada')).toHaveLength(1))
-    expect(llamadas('desmarcar_rendicion_controlada')[0][1]).toEqual({ p_fecha: '2026-10-04', p_transportista_id: 'tr-2' })
+    expect(llamadas('desmarcar_rendicion_controlada')[0][1]).toEqual({
+      p_fecha: '2026-10-04', p_transportista_id: 'tr-2', p_motivo: 'un cobro era transferencia',
+    })
     await waitFor(() => expect(notifyMock.success).toHaveBeenCalledWith('Control reabierto: la rendición vuelve a estar pendiente'))
     await waitFor(() => expect(llamadas('obtener_resumen_rendiciones')).toHaveLength(2))
     await waitFor(() => expect(screen.queryByText(/¿Reabrir el control/)).toBeNull())
@@ -575,12 +582,30 @@ describe('VistaRendiciones — reabrir el control (#1342)', () => {
     roles.isAdmin = false
     roles.isEncargado = true
     roles.user = { id: 'tr-2' }
-    resumenes = [CONFIRMADA, fila({ ...CONFIRMADA, transportista_id: 'tr-1', transportista_nombre: 'Tito Transportista', fecha: '2026-10-01' })]
+    const hace = (n: number): string => {
+      const d = new Date(`${diaArgentino(new Date().toISOString())}T12:00:00Z`)
+      d.setUTCDate(d.getUTCDate() - n)
+      return d.toISOString().slice(0, 10)
+    }
+    resumenes = [CONFIRMADA,
+      fila({ ...CONFIRMADA, transportista_id: 'tr-1', transportista_nombre: 'Tito Transportista', fecha: '2026-10-01', controlada_por_id: 'tr-2' }),
+      // Ola 3 (#1730): la que cerró él, de hace 7 días, se reabre; la de hace 8, no.
+      fila({ ...CONFIRMADA, transportista_id: 'tr-1', transportista_nombre: 'Tito Transportista', fecha: hace(7), controlada_por_id: 'tr-2' }),
+      fila({ ...CONFIRMADA, transportista_id: 'tr-1', transportista_nombre: 'Tito Transportista', fecha: hace(8), controlada_por_id: 'tr-2' }),
+      fila({ ...CONFIRMADA, transportista_id: 'tr-1', transportista_nombre: 'Tito Transportista', fecha: '2026-09-30', controlada_por_id: 'u-admin', controlada_por_nombre: 'Ana Admin' })]
     await renderVista()
     await screen.findAllByText('Pedro Chofer', { selector: 'span' })
 
     expect(within(tarjeta('Pedro Chofer', '2026-10-04')).queryByRole('button', { name: 'Reabrir control' })).toBeNull()
-    expect(within(tarjeta('Tito Transportista', '2026-10-01')).getByRole('button', { name: 'Reabrir control' })).toBeInTheDocument()
+    // Ola 3 (#1730, decisión del dueño 01/12): el encargado reabre sólo la que cerró él.
+    expect(within(tarjeta('Tito Transportista', hace(7))).getByRole('button', { name: 'Reabrir control' })).toBeInTheDocument()
+    // Ola 3 (#1730): pasados los 7 días, ni la que cerró él.
+    expect(within(tarjeta('Tito Transportista', hace(8))).queryByRole('button', { name: 'Reabrir control' })).toBeNull()
+    expect(within(tarjeta('Tito Transportista', hace(8))).getByText('Pasaron más de 7 días: la reabre un admin')).toBeInTheDocument()
+    expect(within(tarjeta('Tito Transportista', '2026-10-01')).queryByRole('button', { name: 'Reabrir control' })).toBeNull()
+    const deOtro = tarjeta('Tito Transportista', '2026-09-30')
+    expect(within(deOtro).queryByRole('button', { name: 'Reabrir control' })).toBeNull()
+    expect(within(deOtro).getByText('La reabre Ana Admin o un admin')).toBeInTheDocument()
   })
 
   it('el transportista no ve el botón', async () => {
@@ -993,7 +1018,9 @@ describe('VistaRendiciones — el encargado sigue viendo la de oficina (#724)', 
     expect(screen.getAllByText('Tu rendición la confirma otro encargado o un admin')).toHaveLength(2)
     expect(screen.queryByRole('button', { name: 'Cerrar rendición' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Resolver' })).toBeNull()
-    expect(screen.getAllByRole('button', { name: 'Editar cierre' }).length).toBeGreaterThan(0)
+    // La de otro, confirmada por otro: no la reabre el encargado (ola 3, #1730): la reabre quien la cerró o un admin.
+    expect(screen.queryByRole('button', { name: 'Reabrir control' })).toBeNull()
+    expect(screen.getAllByText(/^La reabre .*un admin$/).length).toBeGreaterThan(0)
   })
 
   it('el admin sigue cerrando la suya (#1328)', async () => {
@@ -1314,6 +1341,36 @@ describe('VistaRendiciones — faltantes de la rendición (gastos 6)', () => {
     expect(within(t).getByText(norm(`Robo o pérdida · ${formatPrecio(8000)}`))).toBeInTheDocument()
   })
 
+  // Ola 3 (#1730): el sobrante de caja va con su rótulo, no bajo «Diferencia imputada», y no se cobra.
+  it('el sobrante de caja va con su rótulo, aparte de la diferencia imputada', async () => {
+    resumenes = [fila({ estado: 'resuelta', total_efectivo: 100000, efectivo_contado: 100500 })]
+    faltantesRendicion = [{ ...FALTANTE_ROBO, id: 9, causal: 'sobrante', monto: 500, gasto_id: null, rubro_nombre: null,
+                            observacion: 'vuelto de más' }]
+    await renderVista()
+    await screen.findByText('Tito Transportista', { selector: 'span' })
+
+    const t = tarjeta('Tito Transportista', '2026-10-05')
+    expect(within(t).getByText('Sobrante de caja')).toBeInTheDocument()
+    expect(within(t).queryByText('Diferencia imputada')).toBeNull()
+    expect(within(t).getByText(norm(`Sobrante de caja · ${formatPrecio(500)} · vuelto de más`))).toBeInTheDocument()
+    expect(within(t).queryByRole('button', { name: 'Lo pagó el cliente' })).toBeNull()
+    expect(within(t).getByText(norm(`Contado al cerrar: ${formatPrecio(100500)} · sobran ${formatPrecio(500)}`))).toBeInTheDocument()
+  })
+
+  // Decisión del dueño 01/12: el chofer ve lo contado, la diferencia y la corrección del admin con su motivo.
+  it('el chofer ve lo contado, la diferencia y que se corrigió, con el motivo', async () => {
+    roles.isAdmin = false
+    roles.isTransportista = true
+    resumenes = [fila({ estado: 'disconformidad', total_efectivo: 100000, efectivo_contado: 95000,
+                        efectivo_contado_original: 90000, contado_corregido_motivo: 'se volvió a contar' })]
+    await renderVista('Mis cobros')
+    await screen.findByText('Tito Transportista', { selector: 'span' })
+
+    const t = tarjeta('Tito Transportista', '2026-10-05')
+    expect(within(t).getByText(norm(`Contado al cerrar: ${formatPrecio(95000)} · faltan ${formatPrecio(5000)}`))).toBeInTheDocument()
+    expect(within(t).getByText(norm(`Corregido: se habían contado ${formatPrecio(90000)} · se volvió a contar`))).toBeInTheDocument()
+  })
+
   it('un gasto de la resolución lleva su marca, y uno común no', async () => {
     resumenes = [fila({ total_efectivo: 50000, total_gastos: 9000, cantidad_gastos: 2 })]
     gastosRendicion = [COMBUSTIBLE, { ...COMBUSTIBLE, id: 8, monto_total: 1000, rubro: { id: 2, nombre: 'Peajes', grupo: 'vehiculos' } }]
@@ -1396,5 +1453,27 @@ describe('VistaRendiciones — un error de carga no es «no hay rendiciones» (F
 
     expect(await screen.findByText(/No hay rendiciones en el rango seleccionado/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Reintentar' })).toBeNull()
+  })
+})
+
+// Ola 3 (#1730, decisión del dueño 01/12): el resumen del mes de las diferencias de caja, sólo para la oficina.
+describe('VistaRendiciones — diferencias de caja del mes', () => {
+  it('la oficina ve «Faltantes sin imputar / Sobrante de caja» del mes de «Hasta»', async () => {
+    const base = rpcMock.getMockImplementation()!
+    rpcMock.mockImplementation((nombre: string, args: unknown) => nombre === 'diferencias_caja_mes'
+      ? Promise.resolve({ data: { faltantes_sin_imputar: 2100, sobrante_caja: 5500 }, error: null })
+      : base(nombre, args))
+    await renderVista()
+    await waitFor(() => expect(screen.getByText(/Faltantes sin imputar:/)).toBeInTheDocument())
+    expect(llamadas('diferencias_caja_mes')[0][1]).toEqual({ p_mes: `${fechaLocalISO().slice(0, 7)}-01` })
+  })
+
+  it('el chofer no lo ve ni lo pide', async () => {
+    roles.isAdmin = false
+    roles.isTransportista = true
+    await renderVista('Mis cobros')
+    await screen.findAllByText('Tito Transportista', { selector: 'span' })
+    expect(llamadas('diferencias_caja_mes')).toHaveLength(0)
+    expect(screen.queryByText(/Faltantes sin imputar:/)).toBeNull()
   })
 })
