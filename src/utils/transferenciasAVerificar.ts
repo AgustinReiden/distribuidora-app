@@ -1,0 +1,148 @@
+/**
+ * Transferencias a verificar (ola 3, #1730; decisiones del dueño del 30/11).
+ *
+ * Todo cobro por transferencia nace «a verificar» (lo pone un trigger en el server). La oficina (admin o
+ * encargado) marca cada una «Entró» o «No entró», y si no entró el ADMIN decide quién la debe: el cliente
+ * (el cobro se anula y la boleta vuelve a deber) o quien cobró (se le carga en su cuenta de Personal).
+ * El aviso sale cuando una lleva `dias_aviso` días o más sin verificar (politicas_comerciales).
+ *
+ * Lo de acá es puro: leer la respuesta de `transferencias_a_verificar()`, los textos y qué botones van.
+ * Las reglas las hace cumplir `marcar_transferencia` en el server.
+ */
+
+export type EstadoTransferencia = 'a_verificar' | 'entro' | 'no_entro'
+export type QuienDebe = 'cliente' | 'chofer'
+
+export interface TransferenciaAVerificar {
+  id: number
+  fecha: string
+  dias: number
+  vencida: boolean
+  monto: number
+  /** Lo que sigue cobrado hoy de esa transferencia (sus pagos vivos). */
+  montoVivo: number
+  pedidos: number[]
+  referencia: string | null
+  estado: EstadoTransferencia
+  decision: QuienDebe | null
+  observacion: string | null
+  clienteNombre: string
+  cobradoPorNombre: string
+  marcadaPorNombre: string | null
+}
+
+export interface ListaTransferencias {
+  diasAviso: number
+  vencidas: number
+  items: TransferenciaAVerificar[]
+}
+
+export const DIAS_AVISO_TRANSFERENCIA_POR_DEFECTO = 3
+export const DIAS_AVISO_TRANSFERENCIA_MIN = 1
+export const DIAS_AVISO_TRANSFERENCIA_MAX = 60
+
+function numero(v: unknown, siNo = 0): number {
+  const n = Number(v)
+  return Number.isFinite(n) ? n : siNo
+}
+
+function texto(v: unknown): string | null {
+  return typeof v === 'string' && v.trim() !== '' ? v : null
+}
+
+function estadoDe(v: unknown): EstadoTransferencia {
+  return v === 'entro' || v === 'no_entro' ? v : 'a_verificar'
+}
+
+function decisionDe(v: unknown): QuienDebe | null {
+  return v === 'cliente' || v === 'chofer' ? v : null
+}
+
+/** La respuesta de `transferencias_a_verificar()`, con todo en su tipo. */
+export function leerListaTransferencias(data: unknown): ListaTransferencias {
+  const d = (data ?? {}) as Record<string, unknown>
+  const items = Array.isArray(d.items) ? (d.items as Record<string, unknown>[]) : []
+  return {
+    diasAviso: numero(d.dias_aviso, DIAS_AVISO_TRANSFERENCIA_POR_DEFECTO),
+    vencidas: numero(d.vencidas),
+    items: items.map(i => ({
+      id: numero(i.id),
+      fecha: String(i.fecha ?? ''),
+      dias: numero(i.dias),
+      vencida: i.vencida === true,
+      monto: numero(i.monto),
+      montoVivo: numero(i.monto_vivo),
+      pedidos: Array.isArray(i.pedidos) ? (i.pedidos as unknown[]).map(p => numero(p)).filter(p => p > 0) : [],
+      referencia: texto(i.referencia),
+      estado: estadoDe(i.estado),
+      decision: decisionDe(i.decision),
+      observacion: texto(i.observacion),
+      clienteNombre: texto(i.cliente_nombre) ?? 'Cliente sin nombre',
+      cobradoPorNombre: texto(i.cobrado_por_nombre) ?? 'Sin usuario',
+      marcadaPorNombre: texto(i.marcada_por_nombre),
+    })),
+  }
+}
+
+/** «Hace 3 días», «Hoy», «Ayer». */
+export function textoDias(dias: number): string {
+  if (dias <= 0) return 'Hoy'
+  if (dias === 1) return 'Ayer'
+  return `Hace ${dias} días`
+}
+
+/** El aviso de arriba de la lista, o null si no hay ninguna vencida. */
+export function textoAvisoTransferencias(vencidas: number, diasAviso: number): string | null {
+  if (vencidas <= 0) return null
+  const cuantas = vencidas === 1 ? 'Hay 1 transferencia' : `Hay ${vencidas} transferencias`
+  const dias = diasAviso === 1 ? '1 día' : `${diasAviso} días`
+  return `${cuantas} con ${dias} o más sin verificar. Fijate en el banco si entraron.`
+}
+
+/** Cómo está, en palabras. */
+export function textoEstadoTransferencia(t: Pick<TransferenciaAVerificar, 'estado' | 'decision'>): string {
+  if (t.estado === 'entro') return 'Entró'
+  if (t.estado === 'a_verificar') return 'A verificar'
+  if (t.decision === 'cliente') return 'No entró · la debe el cliente'
+  if (t.decision === 'chofer') return 'No entró · la debe quien cobró'
+  return 'No entró · falta que decida un admin'
+}
+
+export interface AccionesTransferencia {
+  /** «Entró»: una a verificar (cualquiera de la oficina), o una «No entró» sin decidir (sólo el admin). */
+  entro: boolean
+  /** «No entró»: una a verificar; el admin, también una «No entró» sin decidir (para decidir). */
+  noEntro: boolean
+  /** El admin elige quién la debe al marcar «No entró». */
+  eligeQuienDebe: boolean
+}
+
+/** Qué botones van para esta transferencia y quien mira (decisiones 3 y 5 del dueño). */
+export function accionesTransferencia(
+  t: Pick<TransferenciaAVerificar, 'estado' | 'decision'>,
+  esAdmin: boolean,
+): AccionesTransferencia {
+  const pendienteDeDecidir = t.estado === 'no_entro' && t.decision === null
+  return {
+    entro: t.estado === 'a_verificar' || (pendienteDeDecidir && esAdmin),
+    noEntro: t.estado === 'a_verificar' || (pendienteDeDecidir && esAdmin),
+    eligeQuienDebe: esAdmin && (t.estado === 'a_verificar' || pendienteDeDecidir),
+  }
+}
+
+/** Lo que pasa con cada elección, para que el admin lo lea antes de confirmar. */
+export function explicacionQuienDebe(quien: QuienDebe, montoVivo: number, cobradoPor: string, formato: (n: number) => string): string {
+  if (quien === 'cliente') {
+    return `Se anula el cobro de ${formato(montoVivo)} y la boleta vuelve a deber ese monto.`
+  }
+  return `Se le carga ${formato(montoVivo)} a ${cobradoPor} en su cuenta de Personal (se descuenta con el sueldo). La boleta sigue cobrada.`
+}
+
+/** El valor de X que se tipea en /configuracion: entero de 1 a 60, o el motivo del rojo. */
+export function errorDeDiasAvisoTransferencia(dias: number | null): string | null {
+  if (dias === null || !Number.isFinite(dias)) return 'Escribí cuántos días'
+  if (!Number.isInteger(dias)) return 'Va en días enteros'
+  if (dias < DIAS_AVISO_TRANSFERENCIA_MIN) return `El mínimo es ${DIAS_AVISO_TRANSFERENCIA_MIN}`
+  if (dias > DIAS_AVISO_TRANSFERENCIA_MAX) return `El máximo es ${DIAS_AVISO_TRANSFERENCIA_MAX}`
+  return null
+}

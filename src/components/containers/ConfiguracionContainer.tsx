@@ -17,6 +17,7 @@ import {
   useActualizarDiasAtrasFechaPedidoMutation,
   useActualizarMultiploRedondeoPrecioMutation,
   useActualizarComisionPctSimulacionMutation,
+  useActualizarDiasAvisoTransferenciaMutation,
   useImpactoMinimoQuery,
 } from '../../hooks/queries/usePoliticasComercialesQuery'
 import { useNotification } from '../../contexts/NotificationContext'
@@ -50,6 +51,7 @@ export default function ConfiguracionContainer() {
   const actualizarVentana = useActualizarVentanaPrecioAnteriorMutation()
   const actualizarAlertasCombos = useActualizarAlertasCombosMutation()
   const actualizarDiasAtrasFechaPedido = useActualizarDiasAtrasFechaPedidoMutation()
+  const actualizarDiasAvisoTransferencia = useActualizarDiasAvisoTransferenciaMutation()
   const actualizarMultiploRedondeo = useActualizarMultiploRedondeoPrecioMutation()
   const actualizarPctSimulacion = useActualizarComisionPctSimulacionMutation()
 
@@ -163,6 +165,15 @@ export default function ConfiguracionContainer() {
     }
   }, [actualizarDiasAtrasFechaPedido, notify])
 
+  const handleGuardarDiasAvisoTransferencia = useCallback(async (dias: number) => {
+    try {
+      await actualizarDiasAvisoTransferencia.mutateAsync(dias)
+      notify.success(`Las transferencias sin verificar se avisan a los ${dias} ${dias === 1 ? 'día' : 'días'}`)
+    } catch (err) {
+      notify.error(err instanceof Error ? err.message : 'No se pudo guardar la configuración')
+    }
+  }, [actualizarDiasAvisoTransferencia, notify])
+
   const handleGuardarMultiploRedondeo = useCallback(async (multiplo: number) => {
     try {
       await actualizarMultiploRedondeo.mutateAsync(multiplo)
@@ -224,6 +235,10 @@ export default function ConfiguracionContainer() {
         puedeEditarDiasAtrasFechaPedido={isAdmin}
         guardandoDiasAtrasFechaPedido={actualizarDiasAtrasFechaPedido.isPending}
         onGuardarDiasAtrasFechaPedido={handleGuardarDiasAtrasFechaPedido}
+        diasAvisoTransferencia={politicas.diasAvisoTransferencia}
+        puedeEditarDiasAvisoTransferencia={isAdmin}
+        guardandoDiasAvisoTransferencia={actualizarDiasAvisoTransferencia.isPending}
+        onGuardarDiasAvisoTransferencia={handleGuardarDiasAvisoTransferencia}
         multiploRedondeoPrecio={politicas.multiploRedondeoPrecio}
         puedeEditarMultiploRedondeo={isAdmin}
         guardandoMultiploRedondeo={actualizarMultiploRedondeo.isPending}

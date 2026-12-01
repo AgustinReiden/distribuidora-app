@@ -27,6 +27,7 @@ import { cacheData, getCachedData } from '../../lib/offlineDb'
 import { REGLA_MINIMO_POR_DEFECTO, reglaMinimoDe, ventaDePedido, type ModoMinimoPedido, type ReglaMinimoPedido } from '../../utils/montoMinimo'
 import { DIAS_ATRAS_FECHA_PEDIDO_POR_DEFECTO } from '../../utils/fechaPedido'
 import { MULTIPLO_REDONDEO_PRECIO } from '../../utils/precios'
+import { DIAS_AVISO_TRANSFERENCIA_POR_DEFECTO } from '../../utils/transferenciasAVerificar'
 
 export interface PoliticasComerciales {
   /** Monto mínimo en $ que debe alcanzar un pedido. 0 = sin política. */
@@ -86,6 +87,11 @@ export interface PoliticasComerciales {
    * Reservado: lo da `politica_comercial_reservada()`. Sólo lo edita el admin.
    */
   comisionPctSimulacion: number
+  /**
+   * Ola 3 (#1730): los días sin verificar después de los que avisa una transferencia (de 1 a 60,
+   * default 3). Reservado: lo da `politica_comercial_reservada()`. Sólo lo edita el admin.
+   */
+  diasAvisoTransferencia: number
 }
 
 const CACHE_KEY = 'politicas_comerciales'
@@ -112,6 +118,7 @@ export const POLITICAS_POR_DEFECTO: PoliticasComerciales = {
   diasAtrasFechaPedido: DIAS_ATRAS_FECHA_PEDIDO_POR_DEFECTO,
   multiploRedondeoPrecio: MULTIPLO_REDONDEO_PRECIO,
   comisionPctSimulacion: 2,
+  diasAvisoTransferencia: DIAS_AVISO_TRANSFERENCIA_POR_DEFECTO,
 }
 
 function modoValido(modo: unknown): ModoMinimoPedido {
@@ -129,7 +136,7 @@ export const POLITICA_COLUMNAS_PARA_VENDER =
 
 /** Lo que sólo ven admin y encargado: lo da la RPC `politica_comercial_reservada()`. */
 export const POLITICA_COLUMNAS_RESERVADAS =
-  'comision_pct_preventista, comision_pct_otros, ventana_precio_anterior_horas, combo_margen_minimo_pct, combo_descuento_maximo_pct, comision_pct_simulacion'
+  'comision_pct_preventista, comision_pct_otros, ventana_precio_anterior_horas, combo_margen_minimo_pct, combo_descuento_maximo_pct, comision_pct_simulacion, dias_aviso_transferencia'
 
 const SIN_CONEXION_POLITICA = 'Sin conexión: no se pudo cargar la política comercial. Revisá la señal e intentá de nuevo.'
 
@@ -199,6 +206,8 @@ async function fetchPoliticas(sucursalId: number | null): Promise<PoliticasComer
     multiploRedondeoPrecio: Number(data?.multiplo_redondeo_precio ?? MULTIPLO_REDONDEO_PRECIO) || MULTIPLO_REDONDEO_PRECIO,
     // `??`: 0 % es un valor (simular sin comisión). Un server de antes de la migración no lo trae: 2.
     comisionPctSimulacion: Number(data?.comision_pct_simulacion ?? 2),
+    // Un server de antes de la migración (o quien no es de la oficina) no lo trae: 3.
+    diasAvisoTransferencia: Number(data?.dias_aviso_transferencia ?? DIAS_AVISO_TRANSFERENCIA_POR_DEFECTO) || DIAS_AVISO_TRANSFERENCIA_POR_DEFECTO,
   }
 
   // Sin expiración a propósito: un valor viejo es infinitamente mejor que
@@ -649,6 +658,28 @@ export function useActualizarDiasAtrasFechaPedidoMutation() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: politicasComercialesKeys.all(currentSucursalId) })
+    },
+  })
+}
+
+/**
+ * Ola 3 (#1730): a los cuántos días sin verificar avisa una transferencia, en la sucursal activa. Sólo
+ * admin (lo hace cumplir la RPC); es reservado, así que se lee por `politica_comercial_reservada`.
+ */
+export function useActualizarDiasAvisoTransferenciaMutation() {
+  const queryClient = useQueryClient()
+  const { currentSucursalId } = useSucursal()
+
+  return useMutation({
+    mutationFn: async (dias: number) => {
+      const { data, error } = await supabase.rpc('actualizar_dias_aviso_transferencia', { p_dias: dias })
+      if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar que los días del aviso se hayan guardado. Revisá antes de reintentar.')
+      return typeof data === 'number' ? data : dias
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: politicasComercialesKeys.all(currentSucursalId) })
+      // La lista de transferencias a verificar (useTransferenciasAVerificarQuery) calcula el aviso con X.
+      queryClient.invalidateQueries({ queryKey: ['transferencias-a-verificar', currentSucursalId] })
     },
   })
 }

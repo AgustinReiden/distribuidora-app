@@ -1,0 +1,96 @@
+import { describe, expect, it } from 'vitest'
+import {
+  accionesTransferencia,
+  errorDeDiasAvisoTransferencia,
+  explicacionQuienDebe,
+  leerListaTransferencias,
+  textoAvisoTransferencias,
+  textoDias,
+  textoEstadoTransferencia,
+} from './transferenciasAVerificar'
+
+const plata = (n: number) => `$ ${n}`
+
+describe('leerListaTransferencias', () => {
+  it('lee la respuesta del server con sus tipos', () => {
+    const l = leerListaTransferencias({
+      dias_aviso: 3,
+      vencidas: 1,
+      items: [{
+        id: 7, fecha: '2026-11-28', dias: 3, vencida: true, monto: '20000.00', monto_vivo: '20000.00',
+        pedidos: [11, 12], referencia: '', estado: 'a_verificar', decision: null, observacion: null,
+        cliente_nombre: 'Almacén', cobrado_por_nombre: 'Chofer', marcada_por_nombre: null,
+      }],
+    })
+    expect(l.diasAviso).toBe(3)
+    expect(l.vencidas).toBe(1)
+    expect(l.items[0]).toMatchObject({ id: 7, monto: 20000, montoVivo: 20000, pedidos: [11, 12], referencia: null, vencida: true })
+  })
+
+  it('sin datos: lista vacía y X por defecto', () => {
+    expect(leerListaTransferencias(null)).toEqual({ diasAviso: 3, vencidas: 0, items: [] })
+  })
+
+  it('un estado o una decisión desconocidos no se inventan', () => {
+    const l = leerListaTransferencias({ items: [{ id: 1, estado: 'raro', decision: 'otro' }] })
+    expect(l.items[0].estado).toBe('a_verificar')
+    expect(l.items[0].decision).toBeNull()
+  })
+})
+
+describe('textos', () => {
+  it('los días', () => {
+    expect(textoDias(0)).toBe('Hoy')
+    expect(textoDias(1)).toBe('Ayer')
+    expect(textoDias(4)).toBe('Hace 4 días')
+  })
+
+  it('el aviso sale sólo con alguna vencida', () => {
+    expect(textoAvisoTransferencias(0, 3)).toBeNull()
+    expect(textoAvisoTransferencias(1, 3)).toBe('Hay 1 transferencia con 3 días o más sin verificar. Fijate en el banco si entraron.')
+    expect(textoAvisoTransferencias(2, 1)).toBe('Hay 2 transferencias con 1 día o más sin verificar. Fijate en el banco si entraron.')
+  })
+
+  it('el estado en palabras', () => {
+    expect(textoEstadoTransferencia({ estado: 'a_verificar', decision: null })).toBe('A verificar')
+    expect(textoEstadoTransferencia({ estado: 'entro', decision: null })).toBe('Entró')
+    expect(textoEstadoTransferencia({ estado: 'no_entro', decision: null })).toBe('No entró · falta que decida un admin')
+    expect(textoEstadoTransferencia({ estado: 'no_entro', decision: 'cliente' })).toBe('No entró · la debe el cliente')
+    expect(textoEstadoTransferencia({ estado: 'no_entro', decision: 'chofer' })).toBe('No entró · la debe quien cobró')
+  })
+
+  it('qué pasa con cada elección (ejemplo del dueño: $ 20.000)', () => {
+    expect(explicacionQuienDebe('cliente', 20000, 'Juan', plata)).toBe('Se anula el cobro de $ 20000 y la boleta vuelve a deber ese monto.')
+    expect(explicacionQuienDebe('chofer', 20000, 'Juan', plata)).toContain('Se le carga $ 20000 a Juan')
+  })
+})
+
+describe('accionesTransferencia', () => {
+  it('a verificar: la oficina marca Entró o No entró; sólo el admin elige quién la debe', () => {
+    expect(accionesTransferencia({ estado: 'a_verificar', decision: null }, false)).toEqual({ entro: true, noEntro: true, eligeQuienDebe: false })
+    expect(accionesTransferencia({ estado: 'a_verificar', decision: null }, true)).toEqual({ entro: true, noEntro: true, eligeQuienDebe: true })
+  })
+
+  it('No entró sin decidir: el encargado ya no puede nada; el admin decide (o la corrige a Entró)', () => {
+    expect(accionesTransferencia({ estado: 'no_entro', decision: null }, false)).toEqual({ entro: false, noEntro: false, eligeQuienDebe: false })
+    expect(accionesTransferencia({ estado: 'no_entro', decision: null }, true)).toEqual({ entro: true, noEntro: true, eligeQuienDebe: true })
+  })
+
+  it('lo marcado y decidido no tiene botones', () => {
+    for (const t of [{ estado: 'entro', decision: null }, { estado: 'no_entro', decision: 'cliente' }] as const) {
+      expect(accionesTransferencia(t, true)).toEqual({ entro: false, noEntro: false, eligeQuienDebe: false })
+    }
+  })
+})
+
+describe('errorDeDiasAvisoTransferencia', () => {
+  it('de 1 a 60 días enteros', () => {
+    expect(errorDeDiasAvisoTransferencia(3)).toBeNull()
+    expect(errorDeDiasAvisoTransferencia(1)).toBeNull()
+    expect(errorDeDiasAvisoTransferencia(60)).toBeNull()
+    expect(errorDeDiasAvisoTransferencia(0)).toBe('El mínimo es 1')
+    expect(errorDeDiasAvisoTransferencia(61)).toBe('El máximo es 60')
+    expect(errorDeDiasAvisoTransferencia(2.5)).toBe('Va en días enteros')
+    expect(errorDeDiasAvisoTransferencia(null)).toBe('Escribí cuántos días')
+  })
+})
