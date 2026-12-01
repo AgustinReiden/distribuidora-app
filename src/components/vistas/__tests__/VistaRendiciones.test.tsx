@@ -427,12 +427,14 @@ describe('VistaRendiciones — quién la cerró', () => {
 })
 
 describe('VistaRendiciones — acciones por estado', () => {
-  it('pendiente: "Cerrar rendición"; confirmada: "Editar cierre"; disconformidad: "Resolver"; resuelta: ninguno (#1547)', async () => {
+  // Ola 3 (#1730, decisión del dueño 01/12): una confirmada no se corrige por abajo: sólo «Reabrir control».
+  it('pendiente: "Cerrar rendición"; confirmada: "Reabrir control" y no "Editar cierre"; disconformidad: "Resolver"; resuelta: ninguno (#1547)', async () => {
     await renderVista()
     await screen.findAllByText('Pedro Chofer', { selector: 'span' })
 
     expect(within(tarjeta('Tito Transportista', '2026-10-05')).getByRole('button', { name: 'Cerrar rendición' })).toBeInTheDocument()
-    expect(within(tarjeta('Pedro Chofer', '2026-10-04')).getByRole('button', { name: 'Editar cierre' })).toBeInTheDocument()
+    expect(within(tarjeta('Pedro Chofer', '2026-10-04')).queryByRole('button', { name: 'Editar cierre' })).toBeNull()
+    expect(within(tarjeta('Pedro Chofer', '2026-10-04')).getByRole('button', { name: 'Reabrir control' })).toBeInTheDocument()
     expect(within(tarjeta('Pedro Chofer', '2026-10-02')).queryByRole('button', { name: 'Editar cierre' })).toBeNull()
     expect(within(tarjeta('Tito Transportista', '2026-10-03')).getByRole('button', { name: 'Resolver' })).toBeInTheDocument()
   })
@@ -494,13 +496,13 @@ describe('VistaRendiciones — acciones por estado', () => {
     await waitFor(() => expect(notifyMock.success).toHaveBeenCalledWith('Disconformidad registrada'))
   })
 
-  it('"Editar cierre" abre el mismo modal de cierre con las observaciones previas', async () => {
+  it('"Cerrar rendición" abre el modal de cierre con las observaciones previas', async () => {
     const user = userEvent.setup()
-    resumenes = [{ ...CONFIRMADA, observaciones: 'ya estaba cerrada' }]
+    resumenes = [{ ...CONFIRMADA, estado: 'pendiente', controlada: false, observaciones: 'ya estaba cerrada' }]
     await renderVista()
     await screen.findByText('Pedro Chofer', { selector: 'span' })
 
-    await user.click(screen.getByRole('button', { name: 'Editar cierre' }))
+    await user.click(screen.getByRole('button', { name: 'Cerrar rendición' }))
     const modal = await screen.findByRole('dialog', { name: 'Cerrar rendición' })
     expect(modal).toHaveTextContent('cerrar 2026-10-04 Pedro Chofer')
     expect(modal).toHaveTextContent('previas: ya estaba cerrada')
@@ -993,7 +995,8 @@ describe('VistaRendiciones — el encargado sigue viendo la de oficina (#724)', 
     expect(screen.getAllByText('Tu rendición la confirma otro encargado o un admin')).toHaveLength(2)
     expect(screen.queryByRole('button', { name: 'Cerrar rendición' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Resolver' })).toBeNull()
-    expect(screen.getAllByRole('button', { name: 'Editar cierre' }).length).toBeGreaterThan(0)
+    // La de otro, confirmada: se reabre (ola 3, #1730: no se edita el cierre de una confirmada).
+    expect(screen.getAllByRole('button', { name: 'Reabrir control' }).length).toBeGreaterThan(0)
   })
 
   it('el admin sigue cerrando la suya (#1328)', async () => {

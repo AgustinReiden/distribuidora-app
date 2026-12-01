@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import {
   claveRendicion,
+  diferenciaContado,
+  estadoPorContado,
   efectivoAEntregar,
   payloadDeGasto,
   itemsDelCierre,
@@ -191,5 +193,21 @@ describe('quienCerro', () => {
     expect(quienCerro(r('confirmada', null, null))).toBe('sin dato')
     expect(quienCerro(r('resuelta', 'Encargada Uno', null))).toBe('sin dato')
     expect(quienCerro(r('pendiente', null, null))).toBeNull()
+  })
+})
+
+// Ola 3 (#1730): el estado del cierre sale del efectivo contado.
+describe('diferenciaContado y estadoPorContado', () => {
+  it('la diferencia es a entregar menos contado, al centavo', () => {
+    expect(diferenciaContado(100000, 95000)).toBe(5000)
+    expect(diferenciaContado(100000, 100500)).toBe(-500)
+    expect(diferenciaContado(0.3, 0.1)).toBe(0.2)
+  })
+
+  it('sin diferencia, confirmada; con diferencia, disconformidad; una disconformidad sigue así', () => {
+    expect(estadoPorContado(100000, 100000)).toBe('confirmada')
+    expect(estadoPorContado(100000, 95000)).toBe('disconformidad')
+    expect(estadoPorContado(100000, 100500)).toBe('disconformidad')
+    expect(estadoPorContado(100000, 100000, true)).toBe('disconformidad')
   })
 })

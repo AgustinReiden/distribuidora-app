@@ -1,0 +1,561 @@
+-- Ensayo de la migración NNN_ola3_efectivo_contado (parte «efectivo» de #1730, ola 3 de #1690):
+-- el efectivo se cuenta al cerrar, la diferencia sale sola y se reparte exactamente al resolver.
+--
+-- Un único DO que arma sus propios datos (gente y boletas nuevas en la sucursal 1) y termina SIEMPRE
+-- en una excepción (ENSAYO OK / ENSAYO FALLÓ): no deja rastro. Corre sobre la base de CI sin datos.
+-- Sin la migración falla (SN: el cierre sin número entra); con ella, ENSAYO OK. Usa el día
+-- argentino (`_tablero_hoy()`), nunca CURRENT_DATE.
+--
+-- Gente: A, B, C, D, F, G, H choferes de la 1; N chofer con ficha de empleado; E encargado; AD admin.
+--
+--   SN · Cierre sin número (decisión del dueño 01/12, punto 3): A cobró $ 10.000 en efectivo (dos de
+--        $ 5.000). E cierra sin efectivo_contado (un PWA de antes): «Actualizá la app para cerrar la
+--        rendición»; con null, igual. Con un texto, negativo o con medio centavo, se rechaza.
+--   C0 · Diferencia 0: E cierra la de A con $ 10.000 contados. Pidiendo «disconformidad» se rechaza
+--        (con ese número queda confirmada); con «confirmada», entra y guarda el contado.
+--   CF · Cerrada no se corrige por abajo (punto 2): «Editar cierre» de la confirmada (42501), un gasto
+--        de $ 300 cargado desde Gastos y pasar un cobro de $ 5.000 a transferencia se rechazan. E la
+--        reabre, AD pasa el cobro a transferencia (a entregar $ 5.000) y E la vuelve a cerrar con
+--        $ 10.000 contados: confirmada se rechaza, queda en disconformidad con un sobrante de $ 5.000
+--        y AD lo asienta como sobrante de caja.
+--   FI · Faltante (punto 5): B cobró $ 100.000; E cierra con $ 95.000 contados → disconformidad. AD
+--        imputa $ 8.000 a N: se rechaza (hay que repartir exactamente $ 5.000). $ 3.000 a N y
+--        $ 2.000 sin imputar sin nota: se rechaza (la nota es obligatoria). Un sobrante: se rechaza
+--        (faltan). Con la nota: resuelta; N debe $ 3.000, hay un gasto de «Faltantes de caja» de
+--        $ 2.000 y el efectivo a entregar queda en $ 95.000 (lo contado).
+--   TP · El tope exacto: C cobró $ 1.000 y se contaron $ 900. $ 100,01 y $ 99,99 se rechazan;
+--        $ 100,00 entra.
+--   SO · Sobrante (punto 1): D cobró $ 100.000 y se contaron $ 100.500. Imputarle $ 500 a N se
+--        rechaza (sobran); el sobrante sin nota también; con la nota, una línea «sobrante» de $ 500
+--        sin gasto ni movimiento. La suma del mes del sobrante (A y D) da $ 5.500.
+--   DH · Deshacer (punto 4 del pedido): la de D vuelve a disconformidad con la línea anulada y el
+--        contado guardado; la de B también, con la deuda compensada y el gasto anulado. La de D se
+--        vuelve a resolver igual.
+--   EC · «Editar cierre» de una disconformidad: F cobró $ 50.000 y se contaron $ 48.000. AD carga el
+--        gasto de $ 2.000 que faltaba: sigue en disconformidad (la diferencia ya es 0). Pasarla a
+--        confirmada se rechaza; repartir $ 100 se rechaza (no hay diferencia); sin líneas y con la
+--        nota, resuelta.
+--   OL · Disconformidades de antes, sin número (punto 4): G ($ 1.000) se resuelve como siempre con
+--        $ 300 a N (menos que la diferencia). H ($ 1.000): $ 1.500 supera lo que había, un sobrante
+--        se rechaza (no hay número) y sin líneas, con la nota, entra.
+--   RS · obtener_resumen_rendiciones da el contado (B: $ 95.000; G: nada).
+--   AUD· FALT-*, REND-* y PAGO-* de auditoria_integridad() como estaban antes del ensayo.
+--
+-- Mutantes (cada freno muerde): cada uno saca una pieza dentro de un bloque que se deshace, y el
+-- caso que la cubre deja de dar lo que da con ella.
+--   M1 · sin el «Actualizá la app», el cierre sin número no dice eso (SN).
+--   M2 · con el tope «no más que la diferencia» en vez de «exactamente», $ 99,99 entra (TP).
+--   M3 · con «confirmada» siempre, el cierre con $ 95.000 contados no queda en disconformidad (FI).
+--   M4 · sin el freno de la confirmada, «Editar cierre» la corrige por abajo (CF).
+--   M5 · deshacer con el ELSE de antes no deshace el sobrante (DH).
+--   M6 · FALT-A sin la excepción del sobrante se pone rojo con una línea viva (SO).
+--   M7 · sin la nota obligatoria, lo no imputado entra sin nota (FI).
+
+DO $ensayo$
+DECLARE
+  v_hoy    date := public._tablero_hoy();
+  v_tag    text := 'EC ' || left(gen_random_uuid()::text, 8);
+  v_a      uuid := gen_random_uuid();
+  v_b      uuid := gen_random_uuid();
+  v_c      uuid := gen_random_uuid();
+  v_d      uuid := gen_random_uuid();
+  v_f      uuid := gen_random_uuid();
+  v_g      uuid := gen_random_uuid();
+  v_h      uuid := gen_random_uuid();
+  v_n      uuid := gen_random_uuid();
+  v_e      uuid := gen_random_uuid();
+  v_ad     uuid := gen_random_uuid();
+  v_emp_n  bigint;
+  v_cli    bigint;
+  v_comb   bigint;
+  v_p      bigint[] := '{}';
+  v_id     bigint;
+  v_i      int;
+  v_txt    text;
+  v_j      jsonb;
+  v_aud0   text;
+  v_num    numeric;
+  v_fallas text[] := '{}';
+BEGIN
+ BEGIN
+  -- ------------------------------------------------------------- personas ---
+  INSERT INTO auth.users (id, instance_id, aud, role, email, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+  SELECT u.id, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
+         'ec-' || u.id || '@ensayo.invalid',
+         jsonb_build_object('rol', u.rol, 'sucursal_id', 1),
+         jsonb_build_object('nombre', v_tag || ' ' || u.que), now(), now()
+    FROM (VALUES (v_a, 'transportista', 'A'), (v_b, 'transportista', 'B'), (v_c, 'transportista', 'C'),
+                 (v_d, 'transportista', 'D'), (v_f, 'transportista', 'F'), (v_g, 'transportista', 'G'),
+                 (v_h, 'transportista', 'H'), (v_n, 'transportista', 'N'), (v_e, 'encargado', 'E'),
+                 (v_ad, 'admin', 'AD')) AS u(id, rol, que);
+
+  INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id)
+  VALUES (v_tag, v_tag, 'Calle EC 1', 1) RETURNING id INTO v_cli;
+  INSERT INTO empleados (sucursal_id, nombre, puesto, creado_por, usuario_id)
+  VALUES (1, v_tag || ' N', 'transportista', v_ad, v_n) RETURNING id INTO v_emp_n;
+
+  -- Boletas asignadas, de hoy: p[1], p[2] de A ($ 5.000 c/u); p[3] de B ($ 100.000); p[4] de C
+  -- ($ 1.000); p[5] de D ($ 100.000); p[6] de F ($ 50.000); p[7] de G ($ 1.000); p[8] de H ($ 1.000).
+  FOR v_i IN 1..8 LOOP
+    INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por,
+                         sucursal_id, transportista_id)
+    VALUES (v_cli, v_hoy, 'asignado',
+            CASE v_i WHEN 1 THEN 5000 WHEN 2 THEN 5000 WHEN 3 THEN 100000 WHEN 5 THEN 100000 WHEN 6 THEN 50000 ELSE 1000 END,
+            0, 'pendiente', 'app', v_e, v_e, 1,
+            CASE v_i WHEN 1 THEN v_a WHEN 2 THEN v_a WHEN 3 THEN v_b WHEN 4 THEN v_c WHEN 5 THEN v_d
+                     WHEN 6 THEN v_f WHEN 7 THEN v_g ELSE v_h END)
+    RETURNING id INTO v_id;
+    v_p := v_p || v_id;
+  END LOOP;
+
+  SELECT r.id INTO v_comb FROM public.gasto_rubros r WHERE r.nombre = 'Combustible' AND r.activo;
+  IF v_comb IS NULL
+     OR NOT EXISTS (SELECT 1 FROM public.gasto_rubros r WHERE r.nombre = 'Peajes y estacionamiento' AND r.activo)
+     OR NOT EXISTS (SELECT 1 FROM public.gasto_rubros r WHERE r.clave = 'faltantes_caja' AND r.activo) THEN
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = 'ENSAYO FALLÓ · faltan los rubros Combustible, Peajes o Faltantes de caja';
+  END IF;
+
+  -- ---------------------------------------------------------------- helpers -
+  CREATE OR REPLACE FUNCTION pg_temp.como(p_uid uuid, p_suc bigint) RETURNS void LANGUAGE plpgsql AS $f$
+  BEGIN
+    PERFORM set_config('request.jwt.claims',
+                       CASE WHEN p_uid IS NULL THEN ''
+                            ELSE json_build_object('sub', p_uid, 'role', 'authenticated')::text END, true);
+    PERFORM set_config('request.jwt.claim.sub', COALESCE(p_uid::text, ''), true);
+    PERFORM set_config('request.headers',
+                       CASE WHEN p_suc IS NULL THEN '' ELSE json_build_object('x-sucursal-id', p_suc::text)::text END, true);
+    IF p_uid IS NULL THEN
+      EXECUTE 'RESET ROLE';
+    ELSE
+      EXECUTE 'SET LOCAL ROLE authenticated';
+    END IF;
+  END $f$;
+  CREATE OR REPLACE FUNCTION pg_temp.r(p_uid uuid, p_sql text) RETURNS text LANGUAGE plpgsql AS $f$
+  DECLARE v text;
+  BEGIN
+    PERFORM pg_temp.como(p_uid, 1);
+    BEGIN
+      EXECUTE p_sql INTO v;
+      v := 'PASA ' || COALESCE(v, '');
+    EXCEPTION WHEN OTHERS THEN
+      v := SQLSTATE || ' ' || SQLERRM;
+    END;
+    PERFORM pg_temp.como(NULL, NULL);
+    RETURN v;
+  END $f$;
+  CREATE OR REPLACE FUNCTION pg_temp.cobro(p_ped bigint, p_monto numeric) RETURNS text
+  LANGUAGE sql AS $f$
+    SELECT format('SELECT public.registrar_pagos_pedido(%s, %L::jsonb, public._tablero_hoy())::text',
+                  p_ped, jsonb_build_array(jsonb_build_object('monto', p_monto, 'forma_pago', 'efectivo')));
+  $f$;
+  -- El cierre de hoy de p_t: p_cierre es el JSON de p_gastos_rendicion tal cual.
+  CREATE OR REPLACE FUNCTION pg_temp.cerrar(p_t uuid, p_estado text, p_cierre jsonb) RETURNS text
+  LANGUAGE sql AS $f$
+    SELECT format('SELECT public.confirmar_rendicion(public._tablero_hoy(), %L::uuid, %L, %L::jsonb, ''ensayo EC'')::text',
+                  p_t, p_estado, p_cierre);
+  $f$;
+  CREATE OR REPLACE FUNCTION pg_temp.contado(p_monto numeric) RETURNS jsonb LANGUAGE sql AS $f$
+    SELECT jsonb_build_object('vistos', '[]'::jsonb, 'efectivo_contado', p_monto);
+  $f$;
+  CREATE OR REPLACE FUNCTION pg_temp.resolver(p_t uuid, p_lineas jsonb) RETURNS text
+  LANGUAGE sql AS $f$
+    SELECT format('SELECT public.resolver_rendicion(public._tablero_hoy(), %L::uuid, ''Resuelta EC'', %L::jsonb)::text',
+                  p_t, jsonb_build_object('lineas', p_lineas,
+                                          'vistos', COALESCE((SELECT jsonb_agg(jsonb_build_object('id', g.id, 'updated_at', g.updated_at))
+                                                                FROM gastos g
+                                                               WHERE g.origen_pago = 'rendicion' AND g.anulado_at IS NULL
+                                                                 AND g.sucursal_id = 1 AND g.rendicion_transportista_id = p_t
+                                                                 AND g.rendicion_fecha = public._tablero_hoy()), '[]'::jsonb),
+                                          'pagos_personal_visto', 0));
+  $f$;
+  CREATE OR REPLACE FUNCTION pg_temp.estado(p_t uuid) RETURNS text LANGUAGE sql AS $f$
+    SELECT estado || '/' || COALESCE(efectivo_contado::text, 'sin número')
+      FROM rendiciones_control WHERE transportista_id = p_t AND fecha = public._tablero_hoy() AND sucursal_id = 1;
+  $f$;
+  CREATE OR REPLACE FUNCTION pg_temp.a_entregar(p_t uuid) RETURNS numeric LANGUAGE sql AS $f$
+    SELECT public._rendicion_efectivo_a_entregar(1, p_t, public._tablero_hoy());
+  $f$;
+  CREATE OR REPLACE FUNCTION pg_temp.mutar(p_f text, p_de text, p_a text, p_veces int DEFAULT 1) RETURNS void
+  LANGUAGE plpgsql AS $f$
+  DECLARE
+    v_def text := pg_get_functiondef(p_f::regprocedure);
+    v_n   int := (length(v_def) - length(replace(v_def, p_de, ''))) / length(p_de);
+  BEGIN
+    IF v_n <> p_veces THEN
+      RAISE EXCEPTION 'mutar: «%» aparece % veces en % (esperaba %)', p_de, v_n, p_f, p_veces;
+    END IF;
+    EXECUTE replace(v_def, p_de, p_a);
+  END $f$;
+  CREATE OR REPLACE FUNCTION pg_temp.aud() RETURNS text LANGUAGE sql AS $f$
+    SELECT string_agg(format('%s=%s', e->>'id', e->>'violaciones'), ', ')
+      FROM jsonb_array_elements(public.auditoria_integridad()->'checks') e
+     WHERE (e->>'id' LIKE 'FALT-%' OR e->>'id' LIKE 'REND-%' OR e->>'id' LIKE 'PAGO-%')
+       AND (e->>'violaciones')::bigint <> 0;
+  $f$;
+  v_aud0 := pg_temp.aud();
+
+  -- Los cobros, cada chofer el suyo.
+  FOR v_i IN 1..8 LOOP
+    v_txt := pg_temp.r(CASE v_i WHEN 1 THEN v_a WHEN 2 THEN v_a WHEN 3 THEN v_b WHEN 4 THEN v_c WHEN 5 THEN v_d
+                                WHEN 6 THEN v_f WHEN 7 THEN v_g ELSE v_h END,
+                       pg_temp.cobro(v_p[v_i], (SELECT total FROM pedidos WHERE id = v_p[v_i])));
+    IF v_txt NOT LIKE 'PASA%' THEN
+      RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = format('ENSAYO FALLÓ · el cobro %s no entró: %s', v_i, v_txt);
+    END IF;
+  END LOOP;
+
+  -- ------------------------------------------------------------------- SN ---
+  v_txt := pg_temp.r(v_e, pg_temp.cerrar(v_a, 'confirmada', '{"vistos": []}'));
+  IF v_txt !~ '^22023 Actualizá la app para cerrar la rendición' THEN
+    v_fallas := v_fallas || ('SN · el cierre sin número no pide actualizar: ' || v_txt);
+  END IF;
+  v_txt := pg_temp.r(v_e, pg_temp.cerrar(v_a, 'confirmada', '{"vistos": [], "efectivo_contado": null}'));
+  IF v_txt !~ '^22023 Actualizá la app para cerrar la rendición' THEN
+    v_fallas := v_fallas || ('SN · el cierre con el número en null no pide actualizar: ' || v_txt);
+  END IF;
+  v_txt := pg_temp.r(v_e, pg_temp.cerrar(v_a, 'confirmada', '{"vistos": [], "efectivo_contado": "10000"}'));
+  IF v_txt !~ '^22023 El efectivo contado viene con un formato' THEN
+    v_fallas := v_fallas || ('SN · el número como texto: ' || v_txt);
+  END IF;
+  v_txt := pg_temp.r(v_e, pg_temp.cerrar(v_a, 'confirmada', pg_temp.contado(-1)));
+  IF v_txt !~ '^22023 El efectivo contado no puede ser negativo' THEN
+    v_fallas := v_fallas || ('SN · el número negativo: ' || v_txt);
+  END IF;
+  v_txt := pg_temp.r(v_e, pg_temp.cerrar(v_a, 'confirmada', pg_temp.contado(10000.005)));
+  IF v_txt !~ '^22023 El efectivo contado va al centavo' THEN
+    v_fallas := v_fallas || ('SN · el medio centavo: ' || v_txt);
+  END IF;
+  IF EXISTS (SELECT 1 FROM rendiciones_control WHERE transportista_id = v_a) THEN
+    v_fallas := v_fallas || text 'SN · un cierre rechazado dejó la fila de control';
+  END IF;
+  -- M1 · sin el «Actualizá la app», el cierre sin número dice otra cosa (o entra).
+  BEGIN
+    PERFORM pg_temp.mutar('public.confirmar_rendicion(date,uuid,text,jsonb,text)',
+                          'IF jsonb_typeof(COALESCE(p_gastos_rendicion->''efectivo_contado'', ''null'')) = ''null'' THEN',
+                          'IF false THEN');
+    v_txt := pg_temp.r(v_e, pg_temp.cerrar(v_a, 'confirmada', '{"vistos": []}'));
+    IF v_txt ~ '^22023 Actualizá la app para cerrar la rendición' THEN v_txt := 'PASA igual: ' || v_txt; END IF;
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = v_txt;
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt LIKE 'PASA igual%' OR v_txt LIKE 'el mutante%' THEN v_fallas := v_fallas || ('M1 · SN no muerde: ' || v_txt); END IF;
+
+  -- ------------------------------------------------------------------- C0 ---
+  v_txt := pg_temp.r(v_e, pg_temp.cerrar(v_a, 'disconformidad', pg_temp.contado(10000)));
+  IF v_txt !~ '^22023 Con \$ 10\.000,00 contados y \$ 10\.000,00 a entregar la rendición queda confirmada' THEN
+    v_fallas := v_fallas || ('C0 · una disconformidad sin diferencia entró: ' || v_txt);
+  END IF;
+  v_txt := pg_temp.r(v_e, pg_temp.cerrar(v_a, 'confirmada', pg_temp.contado(10000)));
+  IF v_txt NOT LIKE 'PASA%' OR pg_temp.estado(v_a) IS DISTINCT FROM 'confirmada/10000.00' THEN
+    v_fallas := v_fallas || format('C0 · la de A no quedó confirmada con lo contado (%s; %s)', v_txt, pg_temp.estado(v_a));
+  END IF;
+
+  -- ------------------------------------------------------------------- CF ---
+  v_txt := pg_temp.r(v_e, pg_temp.cerrar(v_a, 'confirmada', pg_temp.contado(10000)));
+  IF v_txt !~ '^42501 Esta rendición ya está confirmada: para corregirla, reabrila' THEN
+    v_fallas := v_fallas || ('CF · «Editar cierre» corrigió una confirmada: ' || v_txt);
+  END IF;
+  -- M4 · sin el freno de la confirmada, «Editar cierre» la corrige.
+  BEGIN
+    PERFORM pg_temp.mutar('public.confirmar_rendicion(date,uuid,text,jsonb,text)',
+                          'AND rc.sucursal_id = v_sucursal_id AND rc.estado = ''confirmada'') THEN',
+                          'AND false) THEN');
+    v_txt := pg_temp.r(v_e, pg_temp.cerrar(v_a, 'confirmada', pg_temp.contado(10000)));
+    IF v_txt ~ '^42501 Esta rendición ya está confirmada' THEN v_txt := 'PASA igual: ' || v_txt; END IF;
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = v_txt;
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt LIKE 'PASA igual%' OR v_txt LIKE 'el mutante%' THEN v_fallas := v_fallas || ('M4 · CF no muerde: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_ad, format('SELECT public.guardar_gasto(%L::jsonb)::text',
+             jsonb_build_object('fecha', v_hoy, 'rubro_id', (SELECT r.id FROM public.gasto_rubros r WHERE r.nombre = 'Peajes y estacionamiento' AND r.activo),
+                                'monto_total', 300, 'comprobante', 'ninguno', 'origen_pago', 'rendicion',
+                                'rendicion_transportista_id', v_a, 'rendicion_fecha', v_hoy)));
+  IF v_txt LIKE 'PASA%' THEN v_fallas := v_fallas || ('CF · un gasto entró en una rendición confirmada: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_ad, format('SELECT public.actualizar_forma_pago_pago(%s, ''transferencia'')::text',
+             (SELECT min(id) FROM pagos WHERE pedido_id = v_p[2])));
+  IF v_txt LIKE 'PASA%' THEN v_fallas := v_fallas || ('CF · se cambió la forma de un cobro de una confirmada: ' || v_txt); END IF;
+  IF pg_temp.a_entregar(v_a) <> 10000 THEN
+    v_fallas := v_fallas || format('CF · el efectivo a entregar de la confirmada se movió: %s', pg_temp.a_entregar(v_a));
+  END IF;
+  -- Se reabre, se corrige y se vuelve a cerrar con lo contado.
+  v_txt := pg_temp.r(v_e, format('SELECT public.desmarcar_rendicion_controlada(public._tablero_hoy(), %L::uuid)::text', v_a));
+  IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('CF · E no reabrió la de A: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_ad, format('SELECT public.actualizar_forma_pago_pago(%s, ''transferencia'')::text',
+             (SELECT min(id) FROM pagos WHERE pedido_id = v_p[2])));
+  IF v_txt NOT LIKE 'PASA%' OR pg_temp.a_entregar(v_a) <> 5000 THEN
+    v_fallas := v_fallas || format('CF · reabierta, AD no pasó el cobro a transferencia (%s; a entregar %s)', v_txt, pg_temp.a_entregar(v_a));
+  END IF;
+  v_txt := pg_temp.r(v_e, pg_temp.cerrar(v_a, 'confirmada', pg_temp.contado(10000)));
+  IF v_txt !~ '^22023 Con \$ 10\.000,00 contados y \$ 5\.000,00 a entregar la rendición queda en disconformidad' THEN
+    v_fallas := v_fallas || ('CF · con un sobrante se confirmó: ' || v_txt);
+  END IF;
+  v_txt := pg_temp.r(v_e, pg_temp.cerrar(v_a, 'disconformidad', pg_temp.contado(10000)));
+  IF v_txt NOT LIKE 'PASA%' OR pg_temp.estado(v_a) IS DISTINCT FROM 'disconformidad/10000.00' THEN
+    v_fallas := v_fallas || format('CF · la de A no quedó en disconformidad (%s; %s)', v_txt, pg_temp.estado(v_a));
+  END IF;
+  v_txt := pg_temp.r(v_ad, pg_temp.resolver(v_a, jsonb_build_array(
+             jsonb_build_object('causal', 'sobrante', 'monto', 5000, 'observacion', 'era transferencia'))));
+  IF v_txt NOT LIKE 'PASA%' OR pg_temp.estado(v_a) IS DISTINCT FROM 'resuelta/10000.00' THEN
+    v_fallas := v_fallas || format('CF · el sobrante de A no se asentó (%s; %s)', v_txt, pg_temp.estado(v_a));
+  END IF;
+
+  -- ------------------------------------------------------------------- FI ---
+  -- M3 · con «confirmada» siempre, lo contado de menos no deja la rendición en disconformidad.
+  BEGIN
+    PERFORM pg_temp.mutar('public.confirmar_rendicion(date,uuid,text,jsonb,text)',
+                          '    WHEN v_dif = 0 THEN ''confirmada''', '    WHEN true THEN ''confirmada''');
+    v_txt := pg_temp.r(v_e, pg_temp.cerrar(v_b, 'disconformidad', pg_temp.contado(95000)));
+    IF v_txt LIKE 'PASA%' THEN v_txt := 'PASA igual: ' || v_txt; END IF;
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = v_txt;
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt LIKE 'PASA igual%' OR v_txt LIKE 'el mutante%' THEN v_fallas := v_fallas || ('M3 · FI no muerde: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_e, pg_temp.cerrar(v_b, 'confirmada', pg_temp.contado(95000)));
+  IF v_txt !~ '^22023 Con \$ 95\.000,00 contados y \$ 100\.000,00 a entregar la rendición queda en disconformidad' THEN
+    v_fallas := v_fallas || ('FI · se confirmó con un faltante: ' || v_txt);
+  END IF;
+  v_txt := pg_temp.r(v_e, pg_temp.cerrar(v_b, 'disconformidad', pg_temp.contado(95000)));
+  IF v_txt NOT LIKE 'PASA%' OR pg_temp.estado(v_b) IS DISTINCT FROM 'disconformidad/95000.00' THEN
+    v_fallas := v_fallas || format('FI · la de B no quedó en disconformidad con lo contado (%s; %s)', v_txt, pg_temp.estado(v_b));
+  END IF;
+  v_txt := pg_temp.r(v_ad, pg_temp.resolver(v_b, jsonb_build_array(
+             jsonb_build_object('causal', 'empleado', 'monto', 8000, 'empleado_id', v_emp_n, 'observacion', NULL))));
+  IF v_txt !~ '^22023 Hay que repartir exactamente \$ 5\.000,00 \(a entregar \$ 100\.000,00, contado \$ 95\.000,00\) y lo cargado suma \$ 8\.000,00' THEN
+    v_fallas := v_fallas || ('FI · imputar 8000 de una diferencia de 5000: ' || v_txt);
+  END IF;
+  v_j := jsonb_build_array(
+           jsonb_build_object('causal', 'empleado', 'monto', 3000, 'empleado_id', v_emp_n, 'observacion', NULL),
+           jsonb_build_object('causal', 'robo_perdida', 'monto', 2000, 'observacion', '  '));
+  v_txt := pg_temp.r(v_ad, pg_temp.resolver(v_b, v_j));
+  IF v_txt !~ '^22023 Lo que no se imputa a nadie' THEN
+    v_fallas := v_fallas || ('FI · lo no imputado sin nota: ' || v_txt);
+  END IF;
+  -- M7 · sin la nota obligatoria, lo no imputado entra sin nota.
+  BEGIN
+    PERFORM pg_temp.mutar('public.resolver_rendicion(date,uuid,text,jsonb)',
+                          'WHERE l->>''causal'' IN (''robo_perdida'', ''sobrante'')',
+                          'WHERE false AND l->>''causal'' IN (''robo_perdida'', ''sobrante'')');
+    v_txt := pg_temp.r(v_ad, pg_temp.resolver(v_b, v_j));
+    IF v_txt !~ '^PASA' THEN v_txt := 'PASA igual: ' || v_txt; END IF;
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = v_txt;
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt LIKE 'PASA igual%' OR v_txt LIKE 'el mutante%' THEN v_fallas := v_fallas || ('M7 · FI no muerde: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_ad, pg_temp.resolver(v_b, jsonb_build_array(
+             jsonb_build_object('causal', 'sobrante', 'monto', 5000, 'observacion', 'no'))));
+  IF v_txt !~ '^22023 Faltan \$ 5\.000,00: no hay sobrante' THEN
+    v_fallas := v_fallas || ('FI · un sobrante cuando falta plata: ' || v_txt);
+  END IF;
+  v_txt := pg_temp.r(v_ad, pg_temp.resolver(v_b, jsonb_build_array(
+             jsonb_build_object('causal', 'empleado', 'monto', 3000, 'empleado_id', v_emp_n, 'observacion', NULL),
+             jsonb_build_object('causal', 'robo_perdida', 'monto', 2000, 'observacion', 'no apareció'))));
+  IF v_txt NOT LIKE 'PASA%' OR pg_temp.estado(v_b) IS DISTINCT FROM 'resuelta/95000.00' THEN
+    v_fallas := v_fallas || format('FI · no se resolvió la de B (%s; %s)', v_txt, pg_temp.estado(v_b));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM empleado_movimientos m
+                  WHERE m.empleado_id = v_emp_n AND m.tipo = 'faltante' AND m.monto = -3000
+                    AND m.rendicion_transportista_id = v_b AND m.rendicion_fecha = v_hoy)
+     OR NOT EXISTS (SELECT 1 FROM rendicion_faltantes f JOIN gastos g ON g.id = f.gasto_id
+                     JOIN gasto_rubros r ON r.id = g.rubro_id
+                     WHERE f.rendicion_transportista_id = v_b AND f.causal = 'robo_perdida' AND f.anulada_at IS NULL
+                       AND g.monto_total = 2000 AND g.anulado_at IS NULL AND r.clave = 'faltantes_caja'
+                       AND f.observacion = 'no apareció')
+     OR pg_temp.a_entregar(v_b) <> 95000 THEN
+    v_fallas := v_fallas || format('FI · la deuda de N, el gasto de «Faltantes de caja» o el a entregar (%s, 95000)', pg_temp.a_entregar(v_b));
+  END IF;
+
+  -- ------------------------------------------------------------------- TP ---
+  v_txt := pg_temp.r(v_e, pg_temp.cerrar(v_c, 'disconformidad', pg_temp.contado(900)));
+  IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('TP · la de C no quedó en disconformidad: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_ad, pg_temp.resolver(v_c, jsonb_build_array(
+             jsonb_build_object('causal', 'robo_perdida', 'monto', 100.01, 'observacion', 'tope'))));
+  IF v_txt !~ '^22023 Hay que repartir exactamente \$ 100,00 .* suma \$ 100,01' THEN
+    v_fallas := v_fallas || ('TP · un centavo de más: ' || v_txt);
+  END IF;
+  v_txt := pg_temp.r(v_ad, pg_temp.resolver(v_c, jsonb_build_array(
+             jsonb_build_object('causal', 'robo_perdida', 'monto', 99.99, 'observacion', 'tope'))));
+  IF v_txt !~ '^22023 Hay que repartir exactamente \$ 100,00 .* suma \$ 99,99' THEN
+    v_fallas := v_fallas || ('TP · un centavo de menos: ' || v_txt);
+  END IF;
+  -- M2 · con «no más que la diferencia», un centavo de menos entra.
+  BEGIN
+    PERFORM pg_temp.mutar('public.resolver_rendicion(date,uuid,text,jsonb)',
+                          '    IF v_suma <> abs(v_dif) THEN', '    IF v_suma > abs(v_dif) THEN');
+    v_txt := pg_temp.r(v_ad, pg_temp.resolver(v_c, jsonb_build_array(
+               jsonb_build_object('causal', 'robo_perdida', 'monto', 99.99, 'observacion', 'tope'))));
+    IF v_txt !~ '^PASA' THEN v_txt := 'PASA igual: ' || v_txt; END IF;
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = v_txt;
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt LIKE 'PASA igual%' OR v_txt LIKE 'el mutante%' THEN v_fallas := v_fallas || ('M2 · TP no muerde: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_ad, pg_temp.resolver(v_c, jsonb_build_array(
+             jsonb_build_object('causal', 'robo_perdida', 'monto', 100, 'observacion', 'tope'))));
+  IF v_txt NOT LIKE 'PASA%' OR pg_temp.estado(v_c) IS DISTINCT FROM 'resuelta/900.00' THEN
+    v_fallas := v_fallas || format('TP · la diferencia exacta no entró (%s; %s)', v_txt, pg_temp.estado(v_c));
+  END IF;
+
+  -- ------------------------------------------------------------------- SO ---
+  v_txt := pg_temp.r(v_e, pg_temp.cerrar(v_d, 'disconformidad', pg_temp.contado(100500)));
+  IF v_txt NOT LIKE 'PASA%' OR pg_temp.estado(v_d) IS DISTINCT FROM 'disconformidad/100500.00' THEN
+    v_fallas := v_fallas || format('SO · la de D no quedó en disconformidad (%s; %s)', v_txt, pg_temp.estado(v_d));
+  END IF;
+  v_txt := pg_temp.r(v_ad, pg_temp.resolver(v_d, jsonb_build_array(
+             jsonb_build_object('causal', 'empleado', 'monto', 500, 'empleado_id', v_emp_n, 'observacion', NULL))));
+  IF v_txt !~ '^22023 Sobran \$ 500,00: no hay faltante que imputar' THEN
+    v_fallas := v_fallas || ('SO · un sobrante imputado a una persona: ' || v_txt);
+  END IF;
+  v_txt := pg_temp.r(v_ad, pg_temp.resolver(v_d, jsonb_build_array(
+             jsonb_build_object('causal', 'sobrante', 'monto', 500, 'observacion', NULL))));
+  IF v_txt !~ '^22023 Lo que no se imputa a nadie' THEN
+    v_fallas := v_fallas || ('SO · el sobrante sin nota: ' || v_txt);
+  END IF;
+  v_txt := pg_temp.r(v_ad, pg_temp.resolver(v_d, jsonb_build_array(
+             jsonb_build_object('causal', 'sobrante', 'monto', 500, 'observacion', 'apareció de más'))));
+  IF v_txt NOT LIKE 'PASA%' OR pg_temp.estado(v_d) IS DISTINCT FROM 'resuelta/100500.00'
+     OR NOT EXISTS (SELECT 1 FROM rendicion_faltantes f
+                     WHERE f.rendicion_transportista_id = v_d AND f.causal = 'sobrante' AND f.monto = 500
+                       AND f.gasto_id IS NULL AND f.movimiento_id IS NULL AND f.empleado_id IS NULL
+                       AND f.observacion = 'apareció de más' AND f.anulada_at IS NULL)
+     OR pg_temp.a_entregar(v_d) <> 100000 THEN
+    v_fallas := v_fallas || format('SO · el sobrante de D no se asentó como tal (%s; %s; a entregar %s)', v_txt,
+                                   pg_temp.estado(v_d), pg_temp.a_entregar(v_d));
+  END IF;
+  -- Sumable por mes: el sobrante de A ($ 5.000) y el de D ($ 500); lo no imputado, B ($ 2.000) y C ($ 100).
+  SELECT sum(f.monto) INTO v_num FROM rendicion_faltantes f
+   WHERE f.causal = 'sobrante' AND f.anulada_at IS NULL
+     AND f.rendicion_transportista_id IN (v_a, v_b, v_c, v_d, v_f, v_g, v_h)
+     AND date_trunc('month', f.rendicion_fecha) = date_trunc('month', v_hoy);
+  IF v_num IS DISTINCT FROM 5500 THEN v_fallas := v_fallas || format('SO · el sobrante del mes da %s (5500)', v_num); END IF;
+  SELECT sum(f.monto) INTO v_num FROM rendicion_faltantes f
+   WHERE f.causal = 'robo_perdida' AND f.anulada_at IS NULL
+     AND f.rendicion_transportista_id IN (v_a, v_b, v_c, v_d, v_f, v_g, v_h)
+     AND date_trunc('month', f.rendicion_fecha) = date_trunc('month', v_hoy);
+  IF v_num IS DISTINCT FROM 2100 THEN v_fallas := v_fallas || format('SO · lo no imputado del mes da %s (2100)', v_num); END IF;
+  v_txt := pg_temp.aud();
+  IF v_txt IS DISTINCT FROM v_aud0 THEN
+    v_fallas := v_fallas || format('SO · la auditoría con el sobrante vivo: %s (antes %s)', v_txt, v_aud0);
+  END IF;
+  -- M6 · FALT-A sin la excepción del sobrante ve la línea viva sin gasto.
+  BEGIN
+    PERFORM pg_temp.mutar('public.auditoria_integridad()', 'AND f.causal <> ''sobrante''', 'AND true', 2);
+    v_txt := pg_temp.aud();
+    IF v_txt IS NOT DISTINCT FROM v_aud0 THEN v_txt := 'PASA igual: ' || COALESCE(v_txt, '(sin violaciones)'); END IF;
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = COALESCE(v_txt, '(sin violaciones)');
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt LIKE 'PASA igual%' OR v_txt LIKE 'el mutante%' THEN v_fallas := v_fallas || ('M6 · SO no muerde: ' || v_txt); END IF;
+
+  -- ------------------------------------------------------------------- DH ---
+  -- M5 · con el ELSE de antes, deshacer el sobrante no anda (no tiene gasto que anular).
+  BEGIN
+    PERFORM pg_temp.mutar('public.deshacer_resolucion_rendicion(date,uuid,text)',
+                          '    ELSIF v_f.gasto_id IS NOT NULL THEN', '    ELSE');
+    v_txt := pg_temp.r(v_ad, format('SELECT public.deshacer_resolucion_rendicion(public._tablero_hoy(), %L::uuid, ''mutante'')::text', v_d));
+    IF v_txt LIKE 'PASA%' THEN v_txt := 'PASA igual: ' || v_txt; END IF;
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = v_txt;
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt LIKE 'PASA igual%' OR v_txt LIKE 'el mutante%' THEN v_fallas := v_fallas || ('M5 · DH no muerde: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_ad, format('SELECT public.deshacer_resolucion_rendicion(public._tablero_hoy(), %L::uuid, ''se contó mal'')::text', v_d));
+  IF v_txt NOT LIKE 'PASA%' OR pg_temp.estado(v_d) IS DISTINCT FROM 'disconformidad/100500.00'
+     OR EXISTS (SELECT 1 FROM rendicion_faltantes WHERE rendicion_transportista_id = v_d AND anulada_at IS NULL)
+     OR NOT EXISTS (SELECT 1 FROM rendicion_faltantes WHERE rendicion_transportista_id = v_d AND causal = 'sobrante'
+                     AND motivo_anulacion = 'se contó mal') THEN
+    v_fallas := v_fallas || format('DH · deshacer el sobrante de D (%s; %s)', v_txt, pg_temp.estado(v_d));
+  END IF;
+  v_txt := pg_temp.r(v_ad, format('SELECT public.deshacer_resolucion_rendicion(public._tablero_hoy(), %L::uuid, ''se imputó mal'')::text', v_b));
+  IF v_txt NOT LIKE 'PASA%' OR pg_temp.estado(v_b) IS DISTINCT FROM 'disconformidad/95000.00'
+     OR EXISTS (SELECT 1 FROM rendicion_faltantes WHERE rendicion_transportista_id = v_b AND anulada_at IS NULL)
+     OR EXISTS (SELECT 1 FROM gastos g JOIN rendicion_faltantes f ON f.gasto_id = g.id
+                 WHERE f.rendicion_transportista_id = v_b AND g.anulado_at IS NULL)
+     OR COALESCE((SELECT sum(m.monto) FROM empleado_movimientos m
+                   WHERE m.empleado_id = v_emp_n AND m.rendicion_transportista_id = v_b), 0) <> 0
+     OR pg_temp.a_entregar(v_b) <> 100000 THEN
+    v_fallas := v_fallas || format('DH · deshacer lo de B (%s; %s; a entregar %s)', v_txt, pg_temp.estado(v_b), pg_temp.a_entregar(v_b));
+  END IF;
+  v_txt := pg_temp.r(v_ad, pg_temp.resolver(v_d, jsonb_build_array(
+             jsonb_build_object('causal', 'sobrante', 'monto', 500, 'observacion', 'apareció de más'))));
+  IF v_txt NOT LIKE 'PASA%' OR pg_temp.estado(v_d) IS DISTINCT FROM 'resuelta/100500.00' THEN
+    v_fallas := v_fallas || format('DH · la de D no se volvió a resolver (%s; %s)', v_txt, pg_temp.estado(v_d));
+  END IF;
+
+  -- ------------------------------------------------------------------- EC ---
+  v_txt := pg_temp.r(v_e, pg_temp.cerrar(v_f, 'disconformidad', pg_temp.contado(48000)));
+  IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('EC · la de F no quedó en disconformidad: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_ad, pg_temp.cerrar(v_f, 'disconformidad', jsonb_build_object('vistos', '[]'::jsonb,
+             'efectivo_contado', 48000,
+             'guardar', jsonb_build_array(jsonb_build_object('fecha', v_hoy, 'rubro_id', v_comb, 'monto_total', 2000,
+                                                             'comprobante', 'ninguno')))));
+  IF v_txt NOT LIKE 'PASA%' OR pg_temp.estado(v_f) IS DISTINCT FROM 'disconformidad/48000.00'
+     OR pg_temp.a_entregar(v_f) <> 48000 THEN
+    v_fallas := v_fallas || format('EC · «Editar cierre» de AD con el gasto (%s; %s; a entregar %s)', v_txt,
+                                   pg_temp.estado(v_f), pg_temp.a_entregar(v_f));
+  END IF;
+  v_txt := pg_temp.r(v_ad, pg_temp.cerrar(v_f, 'confirmada', pg_temp.contado(48000)));
+  IF v_txt !~ '^42501 .*se cierra resolviéndola' THEN
+    v_fallas := v_fallas || ('EC · una disconformidad pasó a confirmada desde el cierre: ' || v_txt);
+  END IF;
+  v_txt := pg_temp.r(v_ad, pg_temp.resolver(v_f, jsonb_build_array(
+             jsonb_build_object('causal', 'robo_perdida', 'monto', 100, 'observacion', 'nada'))));
+  IF v_txt !~ '^22023 Hay que repartir exactamente \$ 0,00' THEN
+    v_fallas := v_fallas || ('EC · se repartió una diferencia que no hay: ' || v_txt);
+  END IF;
+  v_txt := pg_temp.r(v_ad, pg_temp.resolver(v_f, '[]'::jsonb));
+  IF v_txt NOT LIKE 'PASA%' OR pg_temp.estado(v_f) IS DISTINCT FROM 'resuelta/48000.00' THEN
+    v_fallas := v_fallas || format('EC · sin diferencia no se resolvió con la nota (%s; %s)', v_txt, pg_temp.estado(v_f));
+  END IF;
+
+  -- ------------------------------------------------------------------- OL ---
+  -- Disconformidades de antes de la migración: la fila sin el número.
+  INSERT INTO rendiciones_control (fecha, transportista_id, sucursal_id, estado, observaciones, controlada_at, controlada_por)
+  VALUES (v_hoy, v_g, 1, 'disconformidad', 'de antes', now(), v_e), (v_hoy, v_h, 1, 'disconformidad', 'de antes', now(), v_e);
+  v_txt := pg_temp.r(v_ad, pg_temp.resolver(v_g, jsonb_build_array(
+             jsonb_build_object('causal', 'empleado', 'monto', 300, 'empleado_id', v_emp_n, 'observacion', NULL))));
+  IF v_txt NOT LIKE 'PASA%' OR pg_temp.estado(v_g) IS DISTINCT FROM 'resuelta/sin número' THEN
+    v_fallas := v_fallas || format('OL · la de G no se resolvió como siempre (%s; %s)', v_txt, pg_temp.estado(v_g));
+  END IF;
+  v_txt := pg_temp.r(v_ad, pg_temp.resolver(v_h, jsonb_build_array(
+             jsonb_build_object('causal', 'robo_perdida', 'monto', 1500, 'observacion', 'mucho'))));
+  IF v_txt !~ 'supera lo que había para entregar' THEN
+    v_fallas := v_fallas || ('OL · el tope de siempre: ' || v_txt);
+  END IF;
+  v_txt := pg_temp.r(v_ad, pg_temp.resolver(v_h, jsonb_build_array(
+             jsonb_build_object('causal', 'sobrante', 'monto', 100, 'observacion', 'sin número'))));
+  IF v_txt !~ '^22023 El sobrante de caja se asienta en una rendición cerrada con el efectivo contado' THEN
+    v_fallas := v_fallas || ('OL · un sobrante sin número: ' || v_txt);
+  END IF;
+  v_txt := pg_temp.r(v_ad, pg_temp.resolver(v_h, '[]'::jsonb));
+  IF v_txt NOT LIKE 'PASA%' OR pg_temp.estado(v_h) IS DISTINCT FROM 'resuelta/sin número' THEN
+    v_fallas := v_fallas || format('OL · la de H no se resolvió con la nota (%s; %s)', v_txt, pg_temp.estado(v_h));
+  END IF;
+
+  -- ------------------------------------------------------------------- RS ---
+  v_txt := pg_temp.r(v_ad, format('SELECT efectivo_contado::text FROM public.obtener_resumen_rendiciones(public._tablero_hoy(), public._tablero_hoy(), %L::uuid)', v_b));
+  IF v_txt IS DISTINCT FROM 'PASA 95000.00' THEN v_fallas := v_fallas || ('RS · el resumen de B: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_ad, format('SELECT COALESCE(efectivo_contado::text, ''nada'') FROM public.obtener_resumen_rendiciones(public._tablero_hoy(), public._tablero_hoy(), %L::uuid)', v_g));
+  IF v_txt IS DISTINCT FROM 'PASA nada' THEN v_fallas := v_fallas || ('RS · el resumen de G: ' || v_txt); END IF;
+
+  v_txt := pg_temp.aud();
+  IF v_txt IS DISTINCT FROM v_aud0 THEN
+    v_fallas := v_fallas || format('AUD · al final: %s (antes %s)', v_txt, v_aud0);
+  END IF;
+
+  IF cardinality(v_fallas) > 0 THEN
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = 'ENSAYO FALLÓ · ' || array_to_string(v_fallas, ' | ');
+  END IF;
+  RAISE EXCEPTION USING ERRCODE = 'ZZ0OK',
+    MESSAGE = format('ENSAYO OK · SN C0 CF FI TP SO DH EC OL RS AUD M1 M2 M3 M4 M5 M6 M7 (hoy %s)', v_hoy);
+ EXCEPTION
+   WHEN SQLSTATE 'ZZ0OK' OR SQLSTATE 'ZZ0FA' THEN RAISE;
+   WHEN OTHERS THEN
+     RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = 'ENSAYO FALLÓ (error inesperado): ' || SQLERRM;
+ END;
+END
+$ensayo$;

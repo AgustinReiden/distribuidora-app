@@ -6,6 +6,7 @@ import {
   empleadoSugerido,
   empleadosParaFaltante,
   gastosDeResolucion,
+  motivoRepartoInexacto,
   quedaAEntregar,
   textoFaltante,
   totalImputado,
@@ -44,6 +45,7 @@ describe('textos', () => {
       empleado: 'A cargo del empleado',
       robo_perdida: 'Robo o pérdida',
       gasto_no_cargado: 'Gasto que no se cargó',
+      sobrante: 'Sobrante de caja',
     })
     expect(MENSAJE_SIN_EMPLEADOS).toBe('Para cargársela a alguien, primero dalo de alta en Personal')
     expect(MENSAJE_SUPERA).toBe('Lo imputado supera lo que había para entregar')
@@ -138,5 +140,31 @@ describe('textoFaltante', () => {
 
   it('ignora una observación en blanco', () => {
     expect(textoFaltante(faltante({ observacion: '   ' }))).toBe('A cargo de Marcos Delgado · ' + formatPrecio(2000))
+  })
+})
+
+// Ola 3 (#1730, punto 5 del dueño): lo que se reparte suma exactamente la diferencia.
+describe('motivoRepartoInexacto', () => {
+  const normal = (s: string | null): string | null => (s === null ? null : s.replace(/\s/g, ' '))
+
+  it('exacto no tiene motivo, con faltante o con sobrante', () => {
+    expect(motivoRepartoInexacto(5000, [{ monto: 3000 }, { monto: 2000 }])).toBeNull()
+    expect(motivoRepartoInexacto(-500, [{ monto: 500 }])).toBeNull()
+    expect(motivoRepartoInexacto(0, [])).toBeNull()
+  })
+
+  it('de más o de menos dice cuánto hay que repartir y cuánto suma', () => {
+    expect(normal(motivoRepartoInexacto(5000, [{ monto: 8000 }])))
+      .toBe('Hay que repartir exactamente $ 5.000,00 y lo cargado suma $ 8.000,00.')
+    expect(normal(motivoRepartoInexacto(100, [{ monto: 99.99 }])))
+      .toBe('Hay que repartir exactamente $ 100,00 y lo cargado suma $ 99,99.')
+    expect(motivoRepartoInexacto(100, [{ monto: 100.01 }])).not.toBeNull()
+  })
+
+  it('el sobrante se lee como texto', () => {
+    expect(textoFaltante({
+      id: 1, transportista_id: 't', fecha: '2026-12-01', causal: 'sobrante', monto: 500, observacion: 'vuelto',
+      empleado: null, gasto_id: null, rubro_nombre: null, creado_por_nombre: null, created_at: '2026-12-01T10:00:00Z',
+    }).replace(/\s/g, ' ')).toBe('Sobrante de caja · $ 500,00 · vuelto')
   })
 })

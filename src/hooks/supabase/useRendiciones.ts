@@ -129,6 +129,8 @@ export function useRendiciones(): UseRendicionesReturn {
         // Rend-B7 (T5): opacas; se devuelven tal cual al cerrar o resolver.
         huella_pagos_personal: typeof r.huella_pagos_personal === 'string' ? r.huella_pagos_personal : undefined,
         huella_faltantes: typeof r.huella_faltantes === 'string' ? r.huella_faltantes : undefined,
+        // Ola 3 (#1730): lo contado al cerrar; null en un cierre de antes.
+        efectivo_contado: r.efectivo_contado === null || r.efectivo_contado === undefined ? null : Number(r.efectivo_contado),
         gastos: gastosPorRendicion.get(claveRendicion(r.transportista_id as string, r.fecha as string)) ?? [],
         faltantes: faltantesPorRendicion.get(claveRendicion(r.transportista_id as string, r.fecha as string)) ?? [],
         estado: ((r.estado as string) || 'pendiente') as EstadoRendicion,

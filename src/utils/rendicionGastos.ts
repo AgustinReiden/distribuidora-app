@@ -31,6 +31,28 @@ export function efectivoAEntregar(
   return round2(efectivoCobrado - gastos - pagosPersonal - faltantesEmpleados)
 }
 
+/**
+ * Ola 3 (#1730, decisiones del dueño 01/12): la diferencia de una rendición es el efectivo a entregar
+ * menos lo que se contó. Positiva: falta plata; negativa: sobra. Al centavo.
+ */
+export function diferenciaContado(aEntregar: number, contado: number): number {
+  return round2(aEntregar - contado)
+}
+
+/**
+ * El estado del cierre sale del número, no de quien cierra: con diferencia 0 queda confirmada, si no, en
+ * disconformidad. Una que ya estaba en disconformidad («Editar cierre» del admin) sigue así hasta
+ * resolverla. Es la misma regla de `confirmar_rendicion`.
+ */
+export function estadoPorContado(
+  aEntregar: number,
+  contado: number,
+  yaEnDisconformidad = false,
+): 'confirmada' | 'disconformidad' {
+  if (yaEnDisconformidad) return 'disconformidad'
+  return diferenciaContado(aEntregar, contado) === 0 ? 'confirmada' : 'disconformidad'
+}
+
 export function payloadDeGasto(g: Gasto & { km_tablero?: number | null }): GuardarGastoPayload {
   return {
     id: g.id,
@@ -101,9 +123,12 @@ export function cambiosDelCierre(
   cobrosVisto?: CobrosVistos,
   // Rend-B7 (T5): las huellas de los pagos al personal y los faltantes que dio el resumen.
   huellas?: { pagos?: string; faltantes?: string },
+  // Ola 3 (#1730): el efectivo contado; sin él el server no cierra («Actualizá la app»).
+  efectivoContado?: number,
 ): CambiosGastosRendicion {
   return {
     vistos,
+    ...(efectivoContado !== undefined ? { efectivo_contado: efectivoContado } : {}),
     pagos_personal_visto: pagosPersonalVisto,
     faltantes_visto: faltantesVisto,
     ...(cobrosVisto ? { cobros_visto: cobrosVisto } : {}),

@@ -446,6 +446,11 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
                   ` + ${formatPrecio(faltantesVistos.cobradosContraFaltantes)} que pagaron clientes contra faltantes de choferes`}
               </p>
             )}
+            {resumen.efectivo_contado != null && (
+              <p className="text-xs text-gray-600 dark:text-gray-300 mt-0.5">
+                {`Contado al cerrar: ${formatPrecio(resumen.efectivo_contado)}`}
+              </p>
+            )}
             {efectivoAEntregarResumen < 0 && (
               <p role="alert" className="text-xs text-red-600 mt-0.5">
                 {resumen.total_faltantes_empleados > 0
@@ -630,7 +635,9 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
               )
             ) : (
               <>
-                {resumen.estado === 'confirmada' && (
+                {/* Ola 3 (#1730, decisión del dueño 01/12): una confirmada no se corrige por abajo: se reabre
+                    y se vuelve a cerrar con el efectivo contado. */}
+                {resumen.estado === 'confirmada' ? (
                   <Button
                     onClick={() => onReabrir(resumen)}
                     variant="secondary"
@@ -638,14 +645,15 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
                   >
                     Reabrir control
                   </Button>
+                ) : (
+                  <Button
+                    onClick={() => onCerrar(resumen)}
+                    variant="primary"
+                    size="md"
+                  >
+                    Cerrar rendición
+                  </Button>
                 )}
-                <Button
-                  onClick={() => onCerrar(resumen)}
-                  variant="primary"
-                  size="md"
-                >
-                  {resumen.estado === 'pendiente' ? 'Cerrar rendición' : 'Editar cierre'}
-                </Button>
               </>
             )}
 
@@ -1296,6 +1304,7 @@ export default function VistaRendiciones(): React.ReactElement {
               resolverResumen.total_pagos_personal,
               resolverResumen.total_faltantes_empleados,
             )}
+            efectivoContado={resolverResumen.efectivo_contado ?? null}
             gastos={resolverResumen.gastos}
             totalPagosPersonal={resolverResumen.total_pagos_personal}
             cobrosVistos={cobrosVistosDe(resolverResumen)}

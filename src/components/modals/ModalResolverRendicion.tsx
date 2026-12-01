@@ -7,6 +7,10 @@
  *      deuda de un empleado, robo o pérdida (gasto «Faltantes de caja») o un gasto que no se
  *      cargó (el mismo «Registrar gasto» del cierre, en borrador). Lo imputado baja el efectivo
  *      a entregar, y no puede dejarlo en negativo.
+ *      Ola 3 (#1730, decisiones del dueño 01/12): si el cierre cargó el efectivo contado, lo que se
+ *      reparte suma EXACTAMENTE la diferencia (a entregar − contado). Si falta: empleados, gastos que
+ *      no se cargaron y lo que no se imputa a nadie («Faltantes de caja», con nota). Si sobra: el
+ *      sobrante de caja, con nota. Sin el número (una disconformidad de antes), como siempre.
  *   3. Al submit se llama `resolver_rendicion` (RPC) con `{lineas, vistos, pagos_personal_visto}`:
  *      todo va en una transacción. Los gastos y los pagos al personal que vio el modal al abrirse
  *      se congelan: el server rechaza la resolución si alguno cambió mientras tanto.
@@ -24,10 +28,14 @@ import { noCerrarConBuscadorAbierto } from '../../utils/escapeConBuscador'
 import { gastosVistos } from '../../utils/rendicionGastos'
 import { MENSAJE_MONTO_ILEGIBLE, parseMonto } from '../../utils/personal'
 import { InputMonto } from '../ui/InputMonto'
+import { diferenciaContado } from '../../utils/rendicionGastos'
 import {
+  EJEMPLO_REPARTO,
   ETIQUETA_CAUSAL,
+  MENSAJE_NOTA_SIN_IMPUTAR,
   MENSAJE_SIN_EMPLEADOS,
   MENSAJE_SUPERA,
+  motivoRepartoInexacto,
   empleadoSugerido,
   empleadosParaFaltante,
   quedaAEntregar,
@@ -54,6 +62,11 @@ export interface ModalResolverRendicionProps {
   observacionesPrevias: string | null
   /** El efectivo a entregar de hoy: de ahí sale lo que se imputa. */
   aEntregar: number
+  /**
+   * Ola 3 (#1730): el efectivo que se contó al cerrar. Con él se reparte exactamente la diferencia;
+   * `null` o sin dato (una disconformidad de antes), como siempre: el tope es el efectivo a entregar.
+   */
+  efectivoContado?: number | null
   /** Los gastos vivos de la rendición y lo pagado al personal: se congelan al abrir. */
   gastos: GastoDeRendicion[]
   totalPagosPersonal: number
@@ -95,14 +108,17 @@ export const modalResolverRendicionSchema = z
   .object({
     observaciones: z.string().trim().min(1, MENSAJE_SIN_TEXTO),
     aEntregar: z.number(),
+    /** Ola 3 (#1730): la diferencia a repartir exactamente (a entregar − contado); null sin el número. */
+    diferencia: z.number().nullable(),
     lineas: z.array(
       z.object({
-        causal: z.enum(['empleado', 'robo_perdida', 'gasto_no_cargado'], { message: MENSAJE_SIN_CAUSAL }),
+        causal: z.enum(['empleado', 'robo_perdida', 'gasto_no_cargado', 'sobrante'], { message: MENSAJE_SIN_CAUSAL }),
         // Nullable a propósito: un monto que falta no tiene que tapar el aviso de lo que falta antes
         // (el empleado, el gasto). Con `z.number()` acá, zod se saltea el refine y sale el del monto.
         monto: z.number().nullable(),
         empleadoId: z.number().nullable(),
         tieneGasto: z.boolean(),
+        tieneNota: z.boolean(),
       }).superRefine((l, ctx) => {
         if (l.causal === 'empleado' && l.empleadoId === null) {
           ctx.addIssue({ code: 'custom', message: MENSAJE_SIN_EMPLEADO, path: ['empleadoId'] })
@@ -118,8 +134,18 @@ export const modalResolverRendicionSchema = z
     ),
   })
   .superRefine((f, ctx) => {
-    const queda = quedaAEntregar(f.aEntregar, f.lineas.map(l => ({ monto: l.monto ?? 0 })))
-    if (queda < 0) ctx.addIssue({ code: 'custom', message: MENSAJE_SUPERA, path: ['queda'] })
+    const leidas = f.lineas.map(l => ({ monto: l.monto ?? 0 }))
+    if (f.diferencia === null) {
+      const queda = quedaAEntregar(f.aEntregar, leidas)
+      if (queda < 0) ctx.addIssue({ code: 'custom', message: MENSAJE_SUPERA, path: ['queda'] })
+      return
+    }
+    // Con el número: lo no imputado lleva nota, y lo cargado suma exactamente la diferencia.
+    if (f.lineas.some(l => (l.causal === 'robo_perdida' || l.causal === 'sobrante') && !l.tieneNota)) {
+      ctx.addIssue({ code: 'custom', message: MENSAJE_NOTA_SIN_IMPUTAR, path: ['lineas'] })
+    }
+    const motivo = motivoRepartoInexacto(f.diferencia, leidas)
+    if (motivo) ctx.addIssue({ code: 'custom', message: motivo, path: ['queda'] })
   })
 
 function formatFechaCorta(fechaISO: string): string {
@@ -144,6 +170,7 @@ const ModalResolverRendicion = memo(function ModalResolverRendicion({
   transportistaNombre,
   observacionesPrevias,
   aEntregar,
+  efectivoContado = null,
   gastos,
   totalPagosPersonal,
   cobrosVistos,
@@ -155,6 +182,11 @@ const ModalResolverRendicion = memo(function ModalResolverRendicion({
   guardando
 }: ModalResolverRendicionProps) {
   const [observaciones, setObservaciones] = useState<string>('')
+  // Ola 3 (#1730): con el número, la diferencia a repartir; si sobra, la línea del sobrante es una sola
+  // y su monto es el sobrante: se escribe sólo la nota.
+  const diferencia = efectivoContado === null ? null : diferenciaContado(aEntregar, efectivoContado)
+  const sobra = diferencia !== null && diferencia < 0
+  const [notaSobrante, setNotaSobrante] = useState('')
   // Lo que mostró el modal al abrirse, congelado: si se leyera el de un refetch con el modal abierto,
   // el server no tendría nada que comparar (como el cierre).
   const [vistos] = useState<GastoVisto[]>(() => gastosVistos(gastos))
@@ -188,17 +220,22 @@ const ModalResolverRendicion = memo(function ModalResolverRendicion({
   const validacion = modalResolverRendicionSchema.safeParse({
     observaciones,
     aEntregar,
-    lineas: lineas.map((l, i) => ({
-      causal: l.causal,
-      monto: montos[i],
-      empleadoId: l.empleadoId,
-      tieneGasto: l.gasto !== null,
-    })),
+    diferencia,
+    lineas: sobra
+      ? [{ causal: 'sobrante', monto: -(diferencia as number), empleadoId: null, tieneGasto: false, tieneNota: notaSobrante.trim() !== '' }]
+      : lineas.map((l, i) => ({
+        causal: l.causal,
+        monto: montos[i],
+        empleadoId: l.empleadoId,
+        tieneGasto: l.gasto !== null,
+        tieneNota: l.observacion.trim() !== '',
+      })),
   })
   // El texto y el tope tienen su propio lugar en pantalla; el resto se dice debajo de las líneas.
   const aviso = validacion.success
     ? null
     : validacion.error.issues.find(i => i.path[0] !== 'observaciones' && i.path[0] !== 'queda')?.message ?? null
+  const motivoReparto = diferencia === null || sobra ? null : motivoRepartoInexacto(diferencia, leidos)
 
   const editada = editor ? lineas.find(l => l.clave === editor.clave) ?? null : null
 
@@ -228,7 +265,9 @@ const ModalResolverRendicion = memo(function ModalResolverRendicion({
 
   const handleSubmit = async (): Promise<void> => {
     if (!validacion.success) return
-    const resueltas = lineas.map((l, i): LineaResolucion => {
+    const resueltas = sobra
+      ? [{ causal: 'sobrante', monto: -(diferencia as number), observacion: notaSobrante.trim() } as LineaResolucion]
+      : lineas.map((l, i): LineaResolucion => {
       const monto = montos[i] as number
       const observacion = l.observacion.trim() || null
       if (l.causal === 'empleado') return { causal: 'empleado', monto, empleado_id: l.empleadoId as number, observacion }
@@ -266,7 +305,48 @@ const ModalResolverRendicion = memo(function ModalResolverRendicion({
           </div>
         )}
 
+        {/* Ola 3 (#1730): con el efectivo contado, lo que hay que repartir. */}
+        {diferencia !== null && (
+          <div className="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-3 text-sm space-y-1">
+            <p className="text-gray-700 dark:text-gray-300">
+              {`A entregar ${formatPrecio(aEntregar)} · contado ${formatPrecio(efectivoContado ?? 0)}`}
+            </p>
+            <p className="font-semibold text-gray-800 dark:text-white">
+              {diferencia === 0
+                ? 'No hay diferencia: no se reparte nada.'
+                : diferencia > 0
+                  ? `Faltan ${formatPrecio(diferencia)}: repartilos exactamente.`
+                  : `Sobran ${formatPrecio(-diferencia)}: se asientan como sobrante de caja.`}
+            </p>
+            {diferencia > 0 && (
+              <p className="text-xs text-gray-500 dark:text-gray-400">
+                {`A cargo de alguien, un gasto que no se cargó, o «${ETIQUETA_CAUSAL.robo_perdida}» (va a Faltantes de caja, con una nota). ${EJEMPLO_REPARTO}`}
+              </p>
+            )}
+          </div>
+        )}
+
+        {sobra && (
+          <div>
+            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1" htmlFor="resolver-nota-sobrante">
+              {`Nota del sobrante de ${formatPrecio(-(diferencia as number))}`} <span className="text-red-500">*</span>
+            </label>
+            <input
+              id="resolver-nota-sobrante"
+              type="text"
+              value={notaSobrante}
+              onChange={e => setNotaSobrante(e.target.value)}
+              placeholder="Ej: el chofer cobró de más un vuelto"
+              className={CLASE_INPUT}
+            />
+            {!notaSobrante.trim() && (
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">{MENSAJE_NOTA_SIN_IMPUTAR}</p>
+            )}
+          </div>
+        )}
+
         {/* Diferencia */}
+        {!sobra && diferencia !== 0 && (
         <div>
           <div className="flex items-center justify-between mb-1">
             <span className="text-sm font-medium text-gray-700 dark:text-gray-300">Diferencia</span>
@@ -283,7 +363,7 @@ const ModalResolverRendicion = memo(function ModalResolverRendicion({
             </Button>
           </div>
           <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">
-            Opcional: cargá la plata que faltó y a dónde va.
+            {diferencia === null ? 'Opcional: cargá la plata que faltó y a dónde va.' : 'Cargá la plata que faltó y a dónde va.'}
           </p>
 
           {lineas.length > 0 && (
@@ -361,7 +441,9 @@ const ModalResolverRendicion = memo(function ModalResolverRendicion({
                           )}
                         </div>
                         <div>
-                          <label className="block text-xs text-gray-500 mb-1" htmlFor={`${l.clave}-obs`}>Observación (opcional)</label>
+                          <label className="block text-xs text-gray-500 mb-1" htmlFor={`${l.clave}-obs`}>
+                            {diferencia !== null && l.causal === 'robo_perdida' ? 'Nota (obligatoria)' : 'Observación (opcional)'}
+                          </label>
                           <input
                             id={`${l.clave}-obs`}
                             type="text"
@@ -423,7 +505,7 @@ const ModalResolverRendicion = memo(function ModalResolverRendicion({
             <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">{aviso}</p>
           )}
 
-          {lineas.length > 0 && (
+          {diferencia === null && lineas.length > 0 && (
             <div className="mt-2 text-sm">
               <p className="text-gray-700 dark:text-gray-300">
                 {`A entregar ${formatPrecio(aEntregar)} · imputado ${formatPrecio(imputado)} · queda ${formatPrecio(queda)}`}
@@ -433,7 +515,18 @@ const ModalResolverRendicion = memo(function ModalResolverRendicion({
               )}
             </div>
           )}
+          {diferencia !== null && (
+            <div className="mt-2 text-sm">
+              <p className="text-gray-700 dark:text-gray-300">
+                {`A repartir ${formatPrecio(diferencia)} · cargado ${formatPrecio(imputado)}`}
+              </p>
+              {motivoReparto && (
+                <p role="alert" className="text-xs text-red-600">{motivoReparto}</p>
+              )}
+            </div>
+          )}
         </div>
+        )}
 
         <div>
           <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1" htmlFor="resolver-observaciones">

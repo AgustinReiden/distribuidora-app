@@ -2,8 +2,10 @@
  * Modal para cerrar/confirmar una rendición diaria.
  *
  * Flujo:
- *   1. Admin/encargado elige estado final: "confirmada" o "disconformidad".
- *   2. Opcionalmente agrega observaciones (texto libre).
+ *   1. Admin/encargado carga el EFECTIVO CONTADO (ola 3, #1730). La diferencia contra el efectivo a
+ *      entregar sale sola, y el estado también: sin diferencia queda confirmada; con diferencia, en
+ *      disconformidad (la resuelve un admin). No se elige.
+ *   2. Agrega observaciones (obligatorias si queda en disconformidad).
  *   3. Revisa los gastos pagados con la plata del día: suma, edita o quita. Cada uno se carga
  *      con el mismo «Registrar gasto» de la vista Gastos, con la plata fija en esta rendición.
  *      El modal trabaja en borrador: no escribe nada hasta confirmar.
@@ -16,13 +18,18 @@ import { useState, memo, useRef, Suspense } from 'react'
 import { Plus, Pencil, Trash2, CheckCircle2, AlertTriangle, FileText } from 'lucide-react'
 import ModalBase from './ModalBase'
 import { Button } from '../ui/Button'
+import NumberInput from '../ui/NumberInput'
+import { AvisoCamposEnRojo } from '../ui/AvisoCamposEnRojo'
+import { RegistroIlegiblesContext, useRegistroIlegibles } from '../../hooks/useRegistroIlegibles'
 import { formatPrecio } from '../../utils/formatters'
 import { lazyWithReload } from '../../utils/lazyWithReload'
 import { etiquetaComprobante, puedeTocarGasto } from '../../utils/gastos'
 import { gastosDeResolucion } from '../../utils/faltantesRendicion'
 import {
   cambiosDelCierre,
+  diferenciaContado,
   efectivoAEntregar,
+  estadoPorContado,
   gastosVistos,
   itemsDelCierre,
   totalDelCierre,
@@ -118,7 +125,9 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
   guardando,
   corregirDisconformidad = false
 }: ModalCerrarRendicionProps) {
-  const [estado, setEstado] = useState<'confirmada' | 'disconformidad'>(corregirDisconformidad ? 'disconformidad' : 'confirmada')
+  // Ola 3 (#1730): lo que contó quien recibe la plata. Vacío hasta que lo cargue: sin él no se cierra.
+  const [contado, setContado] = useState<number | null>(null)
+  const ilegibles = useRegistroIlegibles()
   const [observaciones, setObservaciones] = useState<string>(observacionesPrevias || '')
   // Los gastos que mostró el modal al abrirse, con su `updated_at`: el server rechaza el cierre si
   // alguno se cargó, se quitó o se editó mientras tanto.
@@ -149,10 +158,14 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
   const diferencia = totalCobrado - totalEntregado
   const { cantidad: cantidadGastos, total: totalGastos } = totalDelCierre(items)
   const aEntregar = efectivoAEntregar(totalEfectivo, totalGastos, totalPagosPersonal, totalFaltantesEmpleados)
+  // El estado sale del número (la misma regla del server): no lo elige quien cierra.
+  const diferenciaCaja = contado === null ? null : diferenciaContado(aEntregar, contado)
+  const estado: 'confirmada' | 'disconformidad' =
+    contado === null ? (corregirDisconformidad ? 'disconformidad' : 'confirmada')
+      : estadoPorContado(aEntregar, contado, corregirDisconformidad)
   // Los gastos que nacieron de resolver la rendición se ven, pero no se editan ni se quitan sueltos:
   // lo que quedó mal se arregla con «Deshacer resolución».
   const gastosDeLaResolucion = gastosDeResolucion(faltantes)
-  const conResolucion = faltantes.length > 0
 
   const itemEditado = editor?.clave ? items.find(i => i.clave === editor.clave) ?? null : null
 
@@ -191,15 +204,17 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
   }
 
   const handleSubmit = async (): Promise<void> => {
+    if (contado === null || ilegibles.hay) return
     await onConfirmar(
       estado,
       observaciones.trim() || null,
-      cambiosDelCierre(items, vistos, pagosPersonalVisto, faltantesVisto, cobrosVisto, huellas)
+      cambiosDelCierre(items, vistos, pagosPersonalVisto, faltantesVisto, cobrosVisto, huellas, contado)
     )
   }
 
   return (
     <ModalBase title={corregirDisconformidad ? 'Corregir el cierre' : 'Cerrar rendición'} onClose={onClose} maxWidth="max-w-2xl">
+      <RegistroIlegiblesContext.Provider value={ilegibles.registro}>
       <div className="p-4 space-y-4">
         {/* Contexto: fecha + transportista */}
         <div className="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-3">
@@ -269,57 +284,57 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
           )}
         </div>
 
-        {/* Estado final. Al corregir una disconformidad no se elige: sigue en disconformidad. */}
-        {corregirDisconformidad ? (
-          <p className="text-sm text-gray-600 dark:text-gray-400">
-            La rendición sigue en disconformidad: se corrigen sus gastos y se cierra al resolverla.
-          </p>
-        ) : (
+        {/* Ola 3 (#1730): el efectivo contado. La diferencia y el estado salen de este número. */}
         <div>
-          <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-            Resultado de la rendición
+          {corregirDisconformidad && (
+            <p className="text-sm text-gray-600 dark:text-gray-400 mb-2">
+              La rendición sigue en disconformidad: se corrigen sus gastos y el efectivo contado, y se cierra al resolverla.
+            </p>
+          )}
+          <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1" htmlFor="cierre-contado">
+            Efectivo contado <span className="text-red-500">*</span>
           </label>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => setEstado('confirmada')}
-              className={`flex items-center gap-2 px-4 py-3 rounded-lg border-2 transition-colors ${
+          <NumberInput
+            id="cierre-contado"
+            value={contado}
+            onChange={setContado}
+            commitOnChange
+            motivoVacio="Poné cuánto efectivo contaste"
+            className="w-full sm:w-56 px-3 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600 dark:text-white text-sm"
+            aria-describedby="cierre-contado-ayuda"
+          />
+          <p id="cierre-contado-ayuda" className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+            Contá la plata que te entregan y escribí cuánto hay. Ejemplo: a entregar $ 100.000 y contás $ 95.000: faltan $ 5.000 y queda en disconformidad.
+          </p>
+          {diferenciaCaja !== null && !ilegibles.hay && (
+            <div
+              role="status"
+              className={`mt-2 flex items-start gap-2 rounded-lg p-2 text-sm ${
                 estado === 'confirmada'
-                  ? 'bg-emerald-50 border-emerald-500 dark:bg-emerald-900/20 dark:border-emerald-600'
-                  : 'bg-white border-gray-200 hover:bg-gray-50 dark:bg-gray-700 dark:border-gray-600'
+                  ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-900/20 dark:text-emerald-300'
+                  : 'bg-red-50 text-red-800 dark:bg-red-900/20 dark:text-red-300'
               }`}
             >
-              <CheckCircle2 className={`w-5 h-5 ${estado === 'confirmada' ? 'text-emerald-600' : 'text-gray-400'}`} />
-              <div className="text-left">
-                <p className={`font-medium ${estado === 'confirmada' ? 'text-emerald-700 dark:text-emerald-300' : 'text-gray-700 dark:text-gray-300'}`}>
-                  Confirmar
-                </p>
-                <p className="text-xs text-gray-500">Todo cuadra</p>
-              </div>
-            </button>
-            <button
-              type="button"
-              onClick={() => setEstado('disconformidad')}
-              disabled={conResolucion}
-              className={`flex items-center gap-2 px-4 py-3 rounded-lg border-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
-                estado === 'disconformidad'
-                  ? 'bg-red-50 border-red-500 dark:bg-red-900/20 dark:border-red-600'
-                  : 'bg-white border-gray-200 hover:bg-gray-50 dark:bg-gray-700 dark:border-gray-600'
-              }`}
-            >
-              <AlertTriangle className={`w-5 h-5 ${estado === 'disconformidad' ? 'text-red-600' : 'text-gray-400'}`} />
-              <div className="text-left">
-                <p className={`font-medium ${estado === 'disconformidad' ? 'text-red-700 dark:text-red-300' : 'text-gray-700 dark:text-gray-300'}`}>
-                  Disconformidad
-                </p>
-                <p className="text-xs text-gray-500">{conResolucion
-                    ? (quien.esAdmin ? 'Deshacé la resolución primero' : 'Un admin tiene que deshacer la resolución primero')
-                    : 'Hay algo para revisar'}</p>
-              </div>
-            </button>
-          </div>
+              {estado === 'confirmada'
+                ? <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+                : <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />}
+              <p>
+                {diferenciaCaja === 0
+                  ? 'Cuadra: no hay diferencia.'
+                  : diferenciaCaja > 0
+                    ? `Faltan ${formatPrecio(diferenciaCaja)} (a entregar ${formatPrecio(aEntregar)}, contado ${formatPrecio(contado ?? 0)}).`
+                    : `Sobran ${formatPrecio(-diferenciaCaja)} (a entregar ${formatPrecio(aEntregar)}, contado ${formatPrecio(contado ?? 0)}).`}
+                {' '}
+                {corregirDisconformidad
+                  ? 'Sigue en disconformidad: se cierra cuando un admin la resuelve.'
+                  : estado === 'confirmada'
+                    ? 'La rendición queda confirmada.'
+                    : 'La rendición queda en disconformidad y la resuelve un admin.'}
+              </p>
+            </div>
+          )}
+          <AvisoCamposEnRojo className="mt-2" />
         </div>
-        )}
 
         {/* Observaciones */}
         <div>
@@ -446,6 +461,8 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
         </Suspense>
       )}
 
+      </RegistroIlegiblesContext.Provider>
+
       {/* Footer */}
       <div className="flex items-center justify-end gap-2 p-4 border-t bg-gray-50 dark:bg-gray-800 dark:border-gray-700">
         <Button variant="ghost" size="md" onClick={onClose} disabled={guardando}>
@@ -455,7 +472,7 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
           variant={estado === 'confirmada' ? 'success' : 'danger'}
           size="md"
           onClick={handleSubmit}
-          disabled={guardando || (estado === 'disconformidad' && !observaciones.trim())}
+          disabled={guardando || contado === null || ilegibles.hay || (estado === 'disconformidad' && !observaciones.trim())}
           loading={guardando}
         >
           {corregirDisconformidad ? 'Guardar la corrección' : estado === 'confirmada' ? 'Confirmar rendición' : 'Marcar disconformidad'}

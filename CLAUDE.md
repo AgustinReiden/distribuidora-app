@@ -612,6 +612,14 @@ suelta en `sucursales`.
   deja tocar uno con una línea viva. El efectivo a entregar resta los dos.
   `total_pagos_personal` es sólo `tipo = 'pago'`: una suma nueva de movimientos por rendición
   elige sus tipos. Se deshace todo junto (`deshacer_resolucion_rendicion`), nunca un pedazo.
+  **El efectivo se cuenta al cerrar** (#1730, decisiones del dueño 01/12): `confirmar_rendicion` pide
+  `efectivo_contado` en `p_gastos_rendicion` (sin él: «Actualizá la app») y lo guarda en
+  `rendiciones_control`; el estado sale de la diferencia (`_rendicion_efectivo_a_entregar` − contado),
+  no de quien cierra, y una confirmada no se edita: se reabre. Con el número, `resolver_rendicion`
+  reparte **exactamente** la diferencia: si falta, empleados, gastos no cargados y lo no imputado
+  (`robo_perdida`, gasto de «Faltantes de caja» con nota); si sobra, una línea `sobrante` con nota, sin
+  gasto. Se suman por mes desde `rendicion_faltantes`. Una disconformidad sin número (de antes) se
+  resuelve como siempre.
 - **En el personal, el empleado se toma antes que la rendición y que el gasto** (GTO-E, ola 2 de
   #1603): los empleados por id, después la rendición, después la fila. Así lo hacen
   `registrar_movimiento_empleado`, `liquidar_empleado`, `resolver_rendicion`, `_guardar_gasto` y

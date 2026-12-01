@@ -1619,6 +1619,11 @@ export interface ResumenRendicionDiaria {
    */
   huella_pagos_personal?: string;
   huella_faltantes?: string;
+  /**
+   * Ola 3 (#1730): el efectivo que contó quien recibió la plata al cerrar. `null` en un cierre de antes
+   * (o sin cierre): esa disconformidad se resuelve como siempre.
+   */
+  efectivo_contado?: number | null;
   /** Esos gastos, uno por uno (`obtener_gastos_rendiciones`). */
   gastos: GastoDeRendicion[];
   /** Las líneas vivas de la diferencia imputada (`obtener_faltantes_rendiciones`). */
