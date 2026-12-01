@@ -31,6 +31,9 @@
 --   · Punto 3: un cierre SIN el efectivo contado (un PWA de antes) se rechaza con «Actualizá la app
 --     para cerrar la rendición». La firma no cambia: el número viaja en p_gastos_rendicion
 --     (efectivo_contado), así no hay dos sobrecargas (PGRST203).
+--   · Un efectivo a entregar negativo (los gastos de la rendición superan lo cobrado en efectivo) no se
+--     entrega: la diferencia se mide contra 0, como se cerraba hasta ahora (a entregar −$ 500 y $ 0
+--     contados: confirmada). Queda como pregunta al dueño en el PR.
 --   · Punto 4: las disconformidades que ya existen sin número (2 en prod el 01/12) se resuelven como
 --     hoy: resolver_rendicion con efectivo_contado NULL sigue el camino de siempre (el tope es el
 --     efectivo a entregar y las líneas son opcionales).
@@ -217,7 +220,8 @@ BEGIN
     '  --      estaba en disconformidad («Editar cierre» del admin) sigue en disconformidad hasta resolverla.\n'
     '  --      El estado que manda el front tiene que ser el mismo: si no, vio otro número.\n'
     '  v_a_entregar := public._rendicion_efectivo_a_entregar(v_sucursal_id, p_transportista_id, p_fecha);\n'
-    '  v_dif := round(v_a_entregar - v_contado, 2);\n'
+    '  -- Un efectivo a entregar negativo (los gastos superan lo cobrado) no se entrega: cuenta como 0.\n'
+    '  v_dif := round(GREATEST(v_a_entregar, 0) - v_contado, 2);\n'
     '  v_estado_num := CASE\n'
     '    WHEN EXISTS (SELECT 1 FROM rendiciones_control rc\n'
     '                  WHERE rc.fecha = p_fecha AND rc.transportista_id = p_transportista_id\n'
@@ -287,7 +291,7 @@ BEGIN
     '    END IF;\n'
     '  ELSE\n'
     '    v_a_entregar := public._rendicion_efectivo_a_entregar(v_sucursal_id, p_transportista_id, p_fecha);\n'
-    '    v_dif := round(v_a_entregar - v_contado, 2);\n'
+    '    v_dif := round(GREATEST(v_a_entregar, 0) - v_contado, 2);\n'
     '    IF v_dif > 0 AND EXISTS (SELECT 1 FROM jsonb_array_elements(v_lineas) l WHERE l->>''causal'' = ''sobrante'') THEN\n'
     '      RAISE EXCEPTION ''Faltan %: no hay sobrante que asentar (a entregar %, contado %)'',\n'
     '        public._plata_texto(v_dif), public._plata_texto(v_a_entregar), public._plata_texto(v_contado) USING ERRCODE = ''22023'';\n'

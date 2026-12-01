@@ -202,6 +202,9 @@ describe('diferenciaContado y estadoPorContado', () => {
     expect(diferenciaContado(100000, 95000)).toBe(5000)
     expect(diferenciaContado(100000, 100500)).toBe(-500)
     expect(diferenciaContado(0.3, 0.1)).toBe(0.2)
+    // Los gastos superan lo cobrado: no se entrega nada, y con $ 0 contados cuadra.
+    expect(diferenciaContado(-500, 0)).toBe(0)
+    expect(diferenciaContado(-500, 100)).toBe(-100)
   })
 
   it('sin diferencia, confirmada; con diferencia, disconformidad; una disconformidad sigue así', () => {

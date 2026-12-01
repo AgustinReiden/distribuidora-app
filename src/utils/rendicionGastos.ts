@@ -33,10 +33,13 @@ export function efectivoAEntregar(
 
 /**
  * Ola 3 (#1730, decisiones del dueño 01/12): la diferencia de una rendición es el efectivo a entregar
- * menos lo que se contó. Positiva: falta plata; negativa: sobra. Al centavo.
+ * menos lo que se contó (un a entregar negativo cuenta como 0). Positiva: falta plata; negativa: sobra.
+ * Al centavo.
  */
 export function diferenciaContado(aEntregar: number, contado: number): number {
-  return round2(aEntregar - contado)
+  // Un a entregar negativo (los gastos superan lo cobrado en efectivo) no se entrega: cuenta como 0,
+  // como en `confirmar_rendicion`.
+  return round2(Math.max(aEntregar, 0) - contado)
 }
 
 /**

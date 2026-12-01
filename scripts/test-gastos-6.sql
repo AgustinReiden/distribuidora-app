@@ -59,7 +59,7 @@ BEGIN
                     WHERE g.id IN (SELECT (x #>> '{}')::bigint
                                      FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p_cierre->'quitar') = 'array'
                                                                     THEN p_cierre->'quitar' ELSE '[]'::jsonb END) x)), 0);
-  v := CASE WHEN p_estado = 'confirmada' THEN v ELSE GREATEST(v, 0) + 1 END;
+  v := CASE WHEN p_estado = 'confirmada' THEN GREATEST(v, 0) ELSE GREATEST(v, 0) + 1 END;
   IF p_cierre->>'clave' IS NOT NULL THEN
     INSERT INTO pg_temp.ec_contado_por_clave VALUES (p_cierre->>'clave', v) ON CONFLICT DO NOTHING;
   END IF;
@@ -649,7 +649,7 @@ BEGIN
     v_fallas := v_fallas || pg_temp.falla('8 sin texto', v_a1, v_t, pg_temp.rr(d4, v_tr, pg_temp.rs(d4, v_tr, '[]'), '   '), 'Escribí cómo se resolvió');
     v_fallas := v_fallas || pg_temp.falla('8 monto 0', v_a1, v_t, pg_temp.rr(d4, v_tr, pg_temp.rs(d4, v_tr, jsonb_build_array(pg_temp.lr(0)))), 'Cada línea lleva un monto mayor a 0');
     v_fallas := v_fallas || pg_temp.falla('8 monto negativo', v_a1, v_t, pg_temp.rr(d4, v_tr, pg_temp.rs(d4, v_tr, jsonb_build_array(pg_temp.le(e1, -5)))), 'Cada línea lleva un monto mayor a 0');
-    v_fallas := v_fallas || pg_temp.falla('8 causal', v_a1, v_t, pg_temp.rr(d4, v_tr, pg_temp.rs(d4, v_tr, '[{"causal":"sobrante","monto":10}]')), 'La resolución viene con un formato inválido');
+    v_fallas := v_fallas || pg_temp.falla('8 causal', v_a1, v_t, pg_temp.rr(d4, v_tr, pg_temp.rs(d4, v_tr, '[{"causal":"otra_cosa","monto":10}]')), 'La resolución viene con un formato inválido');
     v_fallas := v_fallas || pg_temp.falla('8 monto texto', v_a1, v_t, pg_temp.rr(d4, v_tr, pg_temp.rs(d4, v_tr, '[{"causal":"robo_perdida","monto":"10"}]')), 'La resolución viene con un formato inválido');
     v_fallas := v_fallas || pg_temp.falla('8 sin lineas', v_a1, v_t, pg_temp.rr(d4, v_tr, '{"vistos":[],"pagos_personal_visto":0}'), 'La resolución viene con un formato inválido');
     v_fallas := v_fallas || pg_temp.falla('8 sin empleado', v_a1, v_t, pg_temp.rr(d4, v_tr, pg_temp.rs(d4, v_tr, '[{"causal":"empleado","monto":10,"empleado_id":null}]')), 'Elegí a qué empleado se le carga el faltante');

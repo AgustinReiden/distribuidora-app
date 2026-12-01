@@ -143,7 +143,7 @@ BEGIN
                     WHERE g.id IN (SELECT (x #>> '{}')::bigint
                                      FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p_cierre->'quitar') = 'array'
                                                                     THEN p_cierre->'quitar' ELSE '[]'::jsonb END) x)), 0);
-  v := CASE WHEN p_estado = 'confirmada' THEN v ELSE GREATEST(v, 0) + 1 END;
+  v := CASE WHEN p_estado = 'confirmada' THEN GREATEST(v, 0) ELSE GREATEST(v, 0) + 1 END;
   IF p_cierre->>'clave' IS NOT NULL THEN
     INSERT INTO pg_temp.ec_contado_por_clave VALUES (p_cierre->>'clave', v) ON CONFLICT DO NOTHING;
   END IF;

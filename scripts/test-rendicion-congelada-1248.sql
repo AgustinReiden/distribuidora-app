@@ -102,7 +102,7 @@ BEGIN
                     WHERE g.id IN (SELECT (x #>> '{}')::bigint
                                      FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p_cierre->'quitar') = 'array'
                                                                     THEN p_cierre->'quitar' ELSE '[]'::jsonb END) x)), 0);
-  v := CASE WHEN p_estado = 'confirmada' THEN v ELSE GREATEST(v, 0) + 1 END;
+  v := CASE WHEN p_estado = 'confirmada' THEN GREATEST(v, 0) ELSE GREATEST(v, 0) + 1 END;
   IF p_cierre->>'clave' IS NOT NULL THEN
     INSERT INTO pg_temp.ec_contado_por_clave VALUES (p_cierre->>'clave', v) ON CONFLICT DO NOTHING;
   END IF;
@@ -339,9 +339,13 @@ BEGIN
   -- Reabrir descarta la foto: se ve lo vivo, y el total del dia sigue en 170. Desde la T4 (#1710)
   -- todo sigue siendo del chofer: el cobro es de quien lo cobró (pagos.cobrado_por) y no pasa al
   -- admin porque la boleta se cancele (antes, lo que quedaba suelto era de quien lo cargó).
+  -- Ola 3 (#1730): una confirmada no se vuelve a cerrar por abajo: se reabre («Reabrir control») y se
+  -- cierra de nuevo, en disconformidad.
+  j := pg_temp.t_rpc(a, format('SELECT ''{}''::jsonb FROM (SELECT public.desmarcar_rendicion_controlada(%L::date, %L::uuid)) x', v_x, tr));
   j := pg_temp.t_rpc(a, format('SELECT to_jsonb(pg_temp.ec_cierre(p_fecha => %L::date, p_transportista_id => %L::uuid, p_estado => ''disconformidad'', p_observaciones => ''ensayo 1248'', p_gastos_rendicion => ''{"vistos":[],"guardar":[],"quitar":[]}''::jsonb))', v_x, tr));
   f := pg_temp.t_si(f, NOT EXISTS (SELECT 1 FROM public.rendicion_pagos_confirmados WHERE rendicion_id = v_rc),
                     'reabrir no descarto la foto');
+  SELECT id INTO v_rc FROM public.rendiciones_control WHERE fecha = v_x AND transportista_id = tr AND sucursal_id = s;
   f := pg_temp.t_si(f, pg_temp.t_num(pg_temp.t_detalle(a, v_x, tr), 'total') = 170
                        AND pg_temp.t_num(pg_temp.t_detalle(a, v_x, a), 'total') = 0,
                     format('reabierta, lo vivo no es 170 del chofer y 0 del admin: %s / %s',

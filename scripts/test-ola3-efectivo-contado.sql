@@ -6,7 +6,7 @@
 -- Sin la migración falla (SN: el cierre sin número entra); con ella, ENSAYO OK. Usa el día
 -- argentino (`_tablero_hoy()`), nunca CURRENT_DATE.
 --
--- Gente: A, B, C, D, F, G, H choferes de la 1; N chofer con ficha de empleado; E encargado; AD admin.
+-- Gente: A, B, C, D, F, G, H, K choferes de la 1; N chofer con ficha de empleado; E encargado; AD admin.
 --
 --   SN · Cierre sin número (decisión del dueño 01/12, punto 3): A cobró $ 10.000 en efectivo (dos de
 --        $ 5.000). E cierra sin efectivo_contado (un PWA de antes): «Actualizá la app para cerrar la
@@ -38,6 +38,8 @@
 --   OL · Disconformidades de antes, sin número (punto 4): G ($ 1.000) se resuelve como siempre con
 --        $ 300 a N (menos que la diferencia). H ($ 1.000): $ 1.500 supera lo que había, un sobrante
 --        se rechaza (no hay número) y sin líneas, con la nota, entra.
+--   NG · A entregar negativo: K cobró $ 1.000 y E le carga $ 1.500 de combustible al cerrar con $ 0
+--        contados: confirmada (no hay nada que entregar; no es un sobrante).
 --   RS · obtener_resumen_rendiciones da el contado (B: $ 95.000; G: nada).
 --   AUD· FALT-*, REND-* y PAGO-* de auditoria_integridad() como estaban antes del ensayo.
 --
@@ -62,6 +64,7 @@ DECLARE
   v_f      uuid := gen_random_uuid();
   v_g      uuid := gen_random_uuid();
   v_h      uuid := gen_random_uuid();
+  v_k      uuid := gen_random_uuid();
   v_n      uuid := gen_random_uuid();
   v_e      uuid := gen_random_uuid();
   v_ad     uuid := gen_random_uuid();
@@ -86,7 +89,7 @@ BEGIN
          jsonb_build_object('nombre', v_tag || ' ' || u.que), now(), now()
     FROM (VALUES (v_a, 'transportista', 'A'), (v_b, 'transportista', 'B'), (v_c, 'transportista', 'C'),
                  (v_d, 'transportista', 'D'), (v_f, 'transportista', 'F'), (v_g, 'transportista', 'G'),
-                 (v_h, 'transportista', 'H'), (v_n, 'transportista', 'N'), (v_e, 'encargado', 'E'),
+                 (v_h, 'transportista', 'H'), (v_k, 'transportista', 'K'), (v_n, 'transportista', 'N'), (v_e, 'encargado', 'E'),
                  (v_ad, 'admin', 'AD')) AS u(id, rol, que);
 
   INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id)
@@ -95,15 +98,15 @@ BEGIN
   VALUES (1, v_tag || ' N', 'transportista', v_ad, v_n) RETURNING id INTO v_emp_n;
 
   -- Boletas asignadas, de hoy: p[1], p[2] de A ($ 5.000 c/u); p[3] de B ($ 100.000); p[4] de C
-  -- ($ 1.000); p[5] de D ($ 100.000); p[6] de F ($ 50.000); p[7] de G ($ 1.000); p[8] de H ($ 1.000).
-  FOR v_i IN 1..8 LOOP
+  -- ($ 1.000); p[5] de D ($ 100.000); p[6] de F ($ 50.000); p[7] de G, p[8] de H y p[9] de K ($ 1.000).
+  FOR v_i IN 1..9 LOOP
     INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por,
                          sucursal_id, transportista_id)
     VALUES (v_cli, v_hoy, 'asignado',
             CASE v_i WHEN 1 THEN 5000 WHEN 2 THEN 5000 WHEN 3 THEN 100000 WHEN 5 THEN 100000 WHEN 6 THEN 50000 ELSE 1000 END,
             0, 'pendiente', 'app', v_e, v_e, 1,
             CASE v_i WHEN 1 THEN v_a WHEN 2 THEN v_a WHEN 3 THEN v_b WHEN 4 THEN v_c WHEN 5 THEN v_d
-                     WHEN 6 THEN v_f WHEN 7 THEN v_g ELSE v_h END)
+                     WHEN 6 THEN v_f WHEN 7 THEN v_g WHEN 8 THEN v_h ELSE v_k END)
     RETURNING id INTO v_id;
     v_p := v_p || v_id;
   END LOOP;
@@ -195,9 +198,9 @@ BEGIN
   v_aud0 := pg_temp.aud();
 
   -- Los cobros, cada chofer el suyo.
-  FOR v_i IN 1..8 LOOP
+  FOR v_i IN 1..9 LOOP
     v_txt := pg_temp.r(CASE v_i WHEN 1 THEN v_a WHEN 2 THEN v_a WHEN 3 THEN v_b WHEN 4 THEN v_c WHEN 5 THEN v_d
-                                WHEN 6 THEN v_f WHEN 7 THEN v_g ELSE v_h END,
+                                WHEN 6 THEN v_f WHEN 7 THEN v_g WHEN 8 THEN v_h ELSE v_k END,
                        pg_temp.cobro(v_p[v_i], (SELECT total FROM pedidos WHERE id = v_p[v_i])));
     IF v_txt NOT LIKE 'PASA%' THEN
       RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = format('ENSAYO FALLÓ · el cobro %s no entró: %s', v_i, v_txt);
@@ -536,6 +539,16 @@ BEGIN
     v_fallas := v_fallas || format('OL · la de H no se resolvió con la nota (%s; %s)', v_txt, pg_temp.estado(v_h));
   END IF;
 
+  -- ------------------------------------------------------------------- NG ---
+  v_txt := pg_temp.r(v_e, pg_temp.cerrar(v_k, 'confirmada', jsonb_build_object('vistos', '[]'::jsonb,
+             'efectivo_contado', 0,
+             'guardar', jsonb_build_array(jsonb_build_object('fecha', v_hoy, 'rubro_id', v_comb, 'monto_total', 1500,
+                                                             'comprobante', 'ninguno')))));
+  IF v_txt NOT LIKE 'PASA%' OR pg_temp.estado(v_k) IS DISTINCT FROM 'confirmada/0.00' OR pg_temp.a_entregar(v_k) <> -500 THEN
+    v_fallas := v_fallas || format('NG · con a entregar negativo y $ 0 contados (%s; %s; a entregar %s)', v_txt,
+                                   pg_temp.estado(v_k), pg_temp.a_entregar(v_k));
+  END IF;
+
   -- ------------------------------------------------------------------- RS ---
   v_txt := pg_temp.r(v_ad, format('SELECT efectivo_contado::text FROM public.obtener_resumen_rendiciones(public._tablero_hoy(), public._tablero_hoy(), %L::uuid)', v_b));
   IF v_txt IS DISTINCT FROM 'PASA 95000.00' THEN v_fallas := v_fallas || ('RS · el resumen de B: ' || v_txt); END IF;
@@ -551,7 +564,7 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = 'ENSAYO FALLÓ · ' || array_to_string(v_fallas, ' | ');
   END IF;
   RAISE EXCEPTION USING ERRCODE = 'ZZ0OK',
-    MESSAGE = format('ENSAYO OK · SN C0 CF FI TP SO DH EC OL RS AUD M1 M2 M3 M4 M5 M6 M7 (hoy %s)', v_hoy);
+    MESSAGE = format('ENSAYO OK · SN C0 CF FI TP SO DH EC OL NG RS AUD M1 M2 M3 M4 M5 M6 M7 (hoy %s)', v_hoy);
  EXCEPTION
    WHEN SQLSTATE 'ZZ0OK' OR SQLSTATE 'ZZ0FA' THEN RAISE;
    WHEN OTHERS THEN
