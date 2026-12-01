@@ -162,7 +162,7 @@ const PEDIDO_ENTREGADO_PAGADO_FC: PedidoDB = {
       es_bonificacion: true,
       precio_unitario: 0,
       subtotal: 0,
-      descripcion_regalo: 'Regalo por volumen · 1 bolsón cada 10',
+      descripcion_regalo: '5 bolsones por volumen',
       origen_precio: 'bonificacion',
     }),
   ],

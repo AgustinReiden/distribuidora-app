@@ -18,6 +18,7 @@ import { Button } from '../ui/Button'
 import type { PedidoDB, PedidoItemDB, MotivoSalvedad, RegistrarSalvedadInput, RegistrarSalvedadResult } from '../../types'
 import { RegistroIlegiblesContext, useRegistroIlegibles } from '../../hooks/useRegistroIlegibles'
 import { AvisoCamposEnRojo } from '../ui/AvisoCamposEnRojo'
+import { nombreDeLaLinea } from '../../utils/nombreLineaRegalo'
 
 interface MotivoOption {
   value: MotivoSalvedad;
@@ -43,8 +44,7 @@ const MOTIVOS_REGALO: MotivoOption[] = MOTIVOS_SALVEDAD.filter(m => m.value !== 
 
 const esRegaloItem = (item: PedidoItemDB): boolean => item.es_bonificacion === true
 
-const nombreItem = (item: PedidoItemDB): string =>
-  (esRegaloItem(item) && item.descripcion_regalo) || item.producto?.nombre || 'Producto'
+const nombreItem = (item: PedidoItemDB): string => nombreDeLaLinea(item)
 
 interface ItemSalvedad {
   item: PedidoItemDB;

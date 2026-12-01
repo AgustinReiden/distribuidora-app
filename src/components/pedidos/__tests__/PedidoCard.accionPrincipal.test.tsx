@@ -458,7 +458,7 @@ describe('PedidoCard — el detalle se abre con el chevron', () => {
     for (const nombre of [
       'Manaos Cola 2,25 L', 'Manaos Naranja 2,25 L', 'Agua mineral sin gas 2 L', 'Yerba mate Cruz de Malta 1 kg',
       'Aceite de girasol 900 ml', 'Fideos tirabuzón 500 g', 'Azúcar Concepción 1 kg', 'Vinagre de alcohol 500 ml',
-      'Regalo por volumen · 1 bolsón cada 10',
+      'bolsones Harina 000 x 1 kg',
     ]) expect(region.getByText(nombre)).toBeInTheDocument()
   })
 })
