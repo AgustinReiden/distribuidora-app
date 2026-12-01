@@ -729,7 +729,7 @@ export interface UsePagosReturnExtended {
    * cliente (RPC `desimputar_pago`, sólo admin, mig 479). Idempotente: con el pago ya suelto
    * contesta `yaEstabaSuelto`.
    */
-  desimputarPago: (pagoId: string, pedidoId: string) => Promise<{ yaEstabaSuelto: boolean; saldoAFavor: number }>;
+  desimputarPago: (pagoId: string, pedidoId: string) => Promise<{ yaEstabaSuelto: boolean; saldoAFavor: number; adelantoDevuelto?: boolean }>;
   actualizarFormaPagoDePago: (pagoId: string, nuevaFormaPago: string) => Promise<void>;
   obtenerResumenCuenta: (clienteId: string) => Promise<ResumenCuenta | null>;
 }

@@ -202,6 +202,20 @@ describe('lineasReparticionCreditoNC', () => {
   it('sin nada que contar, no hay líneas', () => {
     expect(lineasReparticionCreditoNC({ aplicadoPedido: 0, aplicadoOtras: 0, disponible: 0 })).toEqual([])
   })
+
+  // #1721 (decisión del dueño 30/11): la nota devuelve primero el adelanto de su boleta.
+  it('el adelanto devuelto va primero, con la plata en el formato de la app', () => {
+    const rep = reparticionCreditoNC({ total: 1000, credito_aplicado_pedido: 1000, credito_disponible: 0, adelanto_devuelto: '1000.00' })
+    expect(rep.adelantoDevuelto).toBe(1000)
+    const lineas = lineasReparticionCreditoNC(rep)
+    expect(lineas[0]).toMatch(/^\$\s*1\.000.* del adelanto vuelven a la cuenta del empleado$/)
+    expect(lineas[1]).toMatch(/^Se aplicaron .*1\.000.* a este pedido$/)
+  })
+
+  it('sin adelanto devuelto (o de un server anterior) no lo menciona', () => {
+    expect(reparticionCreditoNC({ total: 500, adelanto_devuelto: 0 })).not.toHaveProperty('adelantoDevuelto')
+    expect(lineasReparticionCreditoNC(reparticionCreditoNC({ total: 500 })).join(' ')).not.toMatch(/adelanto/)
+  })
 })
 
 // B16 (decisión del dueño del 16/11): `fecha` es la de imputación (la de la boleta)

@@ -3,7 +3,7 @@
  *
  * El crédito es una fila de `pagos` sin pedido: una nota de crédito de venta
  * (mig 276) o un pago a cuenta / anticipo. La imputación automática (FIFO) lo
- * aplica a los pedidos más viejos; esto es para cuando el encargado quiere
+ * aplica a los pedidos más viejos; esto es para cuando el admin quiere (#1728: sólo él)
  * elegir a cuál. La RPC `imputar_credito_a_pedido` imputa LEAST(crédito,
  * faltante, monto) y deja el resto a favor.
  *

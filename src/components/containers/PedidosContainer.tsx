@@ -13,7 +13,7 @@ import { alicuotaIvaVenta } from '../../utils/alicuotaIvaVenta'
 import { preventistaIdsDelAlta } from '../../utils/asignacionClienteAlAlta'
 import { catalogoDebeRelerse } from '../../utils/catalogoDeVenta'
 import { formularioAltaAlAbrir } from '../../utils/formularioAltaAlAbrir'
-import { avisoCobroAltaRecortado, mensajeSaldoAFavorAlta, saldoMostradoAlta } from '../../utils/saldoAFavor'
+import { avisoCobroAltaRecortado, mensajeCancelarConCobro, mensajeSaldoAFavorAlta, saldoMostradoAlta } from '../../utils/saldoAFavor'
 import { construirOrigenPrecioItems, type OrigenPrecioItem } from '../../utils/origenPrecio'
 import AvisosPedidos from '../pedidos/AvisosPedidos'
 import { filasPedidosExcel, resumenPagosExcel } from '../../utils/pedidosExcel'
@@ -46,7 +46,7 @@ import {
   MENSAJE_CLIENTE_NO_HABILITADO_VB,
   MENSAJE_VB_NO_SE_EDITA,
 } from '../../utils/valeBlanco'
-import { puedeVerDeudaCliente, puedeCrearNotaCreditoVenta } from '../../lib/permisos'
+import { puedeVerDeudaCliente, puedeCrearNotaCreditoVenta, puedeImputarCreditoAMano } from '../../lib/permisos'
 import { useRequestIdEstable } from '../../hooks/useRequestIdEstable'
 import { mensajeOrigenPendiente, registrarOrigenPrecios } from '../../utils/origenPrecioPendiente'
 import { useTrabajoEnCurso } from '../../hooks/useTrabajoEnCurso'
@@ -1169,11 +1169,7 @@ export default function PedidosContainer(): React.ReactElement {
     if (cobrado > 0) {
       setConfirmConfig({
         visible: true, tipo: 'warning', titulo: 'El pedido tiene pagos registrados',
-        mensaje:
-          `Este pedido tiene ${formatPrecio(cobrado)} cobrados. Al cancelarlo, ese cobro no se ` +
-          'devuelve: queda como saldo a favor del cliente y se aplica solo a sus otras boletas ' +
-          'impagas (la más vieja primero). Lo que sobre le queda a favor. ' +
-          'Al confirmar se continúa con la cancelación.',
+        mensaje: mensajeCancelarConCobro(cobrado, pedido.pagos, formatPrecio),
         onConfirm: () => {
           setConfirmConfig({ visible: false })
           setPedidoCancelando(pedido)
@@ -1808,7 +1804,7 @@ export default function PedidosContainer(): React.ReactElement {
     if (!isAdmin) return
     setGuardando(true)
     try {
-      const { yaEstabaSuelto } = await desimputarPago(pagoId, String(pedidoPago.id))
+      const { yaEstabaSuelto, adelantoDevuelto } = await desimputarPago(pagoId, String(pedidoPago.id))
       await refreshPagosPedido(String(pedidoPago.id))
       queryClient.invalidateQueries({ queryKey: ['pedidos'] })
       queryClient.invalidateQueries({ queryKey: ['clientes'] })
@@ -1816,7 +1812,10 @@ export default function PedidosContainer(): React.ReactElement {
       for (const queryKey of [['notas_credito_venta'], ['deudores-mora']]) queryClient.invalidateQueries({ queryKey })
       notify.success(yaEstabaSuelto
         ? 'Ese pago ya estaba fuera de la boleta.'
-        : 'Se quitó de la boleta: vuelve a saldo a favor del cliente.')
+        : adelantoDevuelto
+          // #1721: un adelanto no queda a favor: vuelve a la cuenta del empleado.
+          ? 'Se quitó el adelanto de la boleta: vuelve a la cuenta del empleado y la boleta lo vuelve a deber.'
+          : 'Se quitó de la boleta: vuelve a saldo a favor del cliente.')
     } catch (e) {
       notify.error((e as Error).message)
       void refreshPagosPedido(String(pedidoPago.id))
@@ -3392,6 +3391,7 @@ export default function PedidosContainer(): React.ReactElement {
           <ModalNotaCreditoVenta
             pedido={pedidoParaNotaCredito}
             onClose={() => setPedidoParaNotaCredito(null)}
+            puedeImputar={puedeImputarCreditoAMano(perfil?.rol)}
           />
         </Suspense>
       )}

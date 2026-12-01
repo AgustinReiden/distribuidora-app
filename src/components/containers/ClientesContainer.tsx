@@ -17,6 +17,7 @@ import {
   useProductosQuery,
   useCrearPedidoCambioEnRutaMutation,
   useClienteAdmiteAdelantoQuery,
+  usePedidosParaImputarQuery,
   useUsuariosQuery,
   type RegistrarCambioInput,
 } from '../../hooks/queries'
@@ -29,7 +30,8 @@ import { useQueryClient } from '@tanstack/react-query'
 import { invalidarMora } from '../../hooks/queries/invalidacionesDeuda'
 import { puedeRegistrarPagoCliente, puedeDesactivarCliente, puedeEliminarCliente } from '../../lib/permisos'
 import { preventistaIdsDelAlta } from '../../utils/asignacionClienteAlAlta'
-import type { ClienteDB } from '../../types'
+import type { ClienteDB, Pedido } from '../../types'
+import { pedidosImputables } from '../../utils/imputacionCredito'
 import type { ClienteSaveData } from '../modals/ModalCliente'
 import { cambiaIdentidadDuplicado, SIN_DUPLICADO_RPC } from '../../utils/duplicadoCliente'
 import { asignacionContraLaBase } from '../../utils/zonasPreventista'
@@ -113,6 +115,23 @@ export default function ClientesContainer(): React.ReactElement {
   // El modal de pago ofrece siempre «adelanto de sueldo»: sólo vale si el cliente es
   // la ficha de un empleado, y eso se consulta recién con el modal abierto.
   const { data: clienteEsEmpleado } = useClienteAdmiteAdelantoQuery(clientePago ? clientePago.id : null)
+  // #1721 (decisión del dueño 28/11): el adelanto de sueldo va contra una boleta concreta, nunca
+  // a cuenta. Con la ficha de un empleado el modal ofrece sus boletas pendientes para elegir.
+  const { data: boletasDelEmpleado } = usePedidosParaImputarQuery(
+    clientePago ? String(clientePago.id) : undefined,
+    clienteEsEmpleado === true,
+  )
+  const boletasPago = useMemo<Pedido[]>(() => {
+    if (!clientePago || clienteEsEmpleado !== true) return []
+    return pedidosImputables(boletasDelEmpleado ?? []).map(p => ({
+      id: p.id,
+      cliente_id: clientePago.id,
+      estado_pago: 'pendiente',
+      total: p.total,
+      monto_pagado: p.montoPagado,
+      fecha: p.fecha,
+    }) as unknown as Pedido)
+  }, [clientePago, clienteEsEmpleado, boletasDelEmpleado])
   // Cambio/devolución como parada, desde la ficha del cliente.
   const [cambioCliente, setCambioCliente] = useState<ClienteDB | null>(null)
 
@@ -683,7 +702,7 @@ export default function ClientesContainer(): React.ReactElement {
             saldoPendiente={saldoPendientePago}
             saldoNoDisponible={saldoPagoNoDisponible}
             saldoCargando={saldoPagoCargando}
-            pedidos={[]}
+            pedidos={boletasPago}
             onClose={() => {
               // Una respuesta pendiente de este modal ya no tiene a quién abrirle nada.
               intentoPagoRef.current++

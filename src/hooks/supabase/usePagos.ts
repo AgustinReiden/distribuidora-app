@@ -362,11 +362,13 @@ export function usePagos(): UsePagosReturnExtended {
    * Quita de la boleta un pago que es saldo a favor aplicado (`esSaldoAFavorAplicado`): vuelve a
    * ser crédito suelto del cliente, sin tocar monto, fecha, forma ni `saldo_cuenta` (mig 479).
    * Sólo admin (validado en la RPC). Ese pago no se borra: el DELETE REST lo rechaza el server.
+   * Un adelanto de sueldo no vuelve a saldo a favor (#1721): se le devuelve al empleado
+   * (`adelantoDevuelto`) y la boleta vuelve a deberlo.
    */
   const desimputarPago = async (
     pagoId: string,
     pedidoId: string,
-  ): Promise<{ yaEstabaSuelto: boolean; saldoAFavor: number }> => {
+  ): Promise<{ yaEstabaSuelto: boolean; saldoAFavor: number; adelantoDevuelto: boolean }> => {
     const llamar = async (signal: AbortSignal) => {
       const { data, error } = await supabase.rpc('desimputar_pago', {
         p_pago_id: pagoId,
@@ -378,10 +380,11 @@ export function usePagos(): UsePagosReturnExtended {
     // La RPC es idempotente: con el pago ya suelto contesta `ya_estaba_suelto`. Por eso
     // reintenta ante un fallo de red.
     const data = await escrituraIdempotente(llamar, MENSAJE_DESIMPUTAR_PAGO_SIN_CONFIRMAR, { reintentar: true })
-    const raw = (data ?? {}) as { ya_estaba_suelto?: boolean; saldo_a_favor?: number | string | null }
+    const raw = (data ?? {}) as { ya_estaba_suelto?: boolean; saldo_a_favor?: number | string | null; adelanto_devuelto?: boolean }
     return {
       yaEstabaSuelto: raw.ya_estaba_suelto === true,
       saldoAFavor: Number(raw.saldo_a_favor ?? 0) || 0,
+      adelantoDevuelto: raw.adelanto_devuelto === true,
     }
   }
 

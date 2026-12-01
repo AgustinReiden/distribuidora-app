@@ -332,7 +332,8 @@ BEGIN
       ('public.marcar_pagos_masivo_impl(bigint[],text,date,uuid)',
        'WHERE id = ANY\(p_pedido_ids\)\s+AND sucursal_id = v_sucursal_id\s+ORDER BY id\s+FOR UPDATE;\s+PERFORM 1\s+FROM recorridos.*FOR NO KEY UPDATE;\s+FOR v_pedido IN.*ORDER BY id\s+FOR UPDATE\s+LOOP'),
       ('public.eliminar_pedido_completo(bigint,uuid,text,boolean)',
-       'WHERE pedido_id = p_pedido_id\s+AND sucursal_id = v_sucursal\s+ORDER BY id\s+FOR NO KEY UPDATE;\s+DELETE FROM pedidos'),
+       -- #1721: entre el pre-bloqueo y el DELETE, los adelantos de la boleta vuelven a la cuenta del empleado.
+       'WHERE pedido_id = p_pedido_id\s+AND sucursal_id = v_sucursal\s+ORDER BY id\s+FOR NO KEY UPDATE;\s+(--[^\n]*\s+)*PERFORM public\._adelanto_devolver_a_cuenta\(.*\);\s+DELETE FROM pedidos'),
       ('public.anular_nota_credito_venta(bigint,text)',
        'PERFORM 1 FROM pagos WHERE nota_credito_id = p_nota_credito_id ORDER BY id FOR UPDATE;'),
       ('public.aceptar_movimiento_sucursal(bigint,jsonb)',

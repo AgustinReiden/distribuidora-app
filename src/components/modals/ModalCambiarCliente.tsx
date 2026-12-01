@@ -429,6 +429,12 @@ const ModalCambiarCliente = memo(function ModalCambiarCliente({
           </div>
         </div>
 
+        {partesCobro.adelanto > 0.005 && (
+          <p className="text-sm text-gray-700 dark:text-gray-300" data-testid="cambio-cliente-adelanto">
+            {formatPrecio(partesCobro.adelanto)} de lo pagado son un adelanto de sueldo: no pasa al pedido nuevo ni queda a favor; vuelve a la cuenta del empleado y deja de debérselo.
+          </p>
+        )}
+
         {partesCobro.delCliente > 0.005 && (
           <p className="text-sm text-gray-700 dark:text-gray-300">
             {formatPrecio(partesCobro.delCliente)} de lo pagado vinieron del saldo a favor o de un pago a cuenta del cliente actual: vuelven a él, pagan sus otras boletas impagas (la más vieja primero) y lo que sobre le queda a favor.

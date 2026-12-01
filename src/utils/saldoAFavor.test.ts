@@ -8,6 +8,7 @@ import {
   montoCobroAlta,
   notaCreditoAplicada,
   partesCobroCambioCliente,
+  mensajeCancelarConCobro,
   saldoAFavorAplicado,
   saldoAFavorDelCliente,
   saldoMostradoAlta,
@@ -169,18 +170,18 @@ describe('partesCobroCambioCliente (#1489)', () => {
       { monto: 400, de_saldo_a_favor: true },
       { monto: 200, a_cuenta: true },
       { monto: 100 },
-    ])).toEqual({ delCliente: 600, cobro: 100 })
+    ])).toEqual({ delCliente: 600, cobro: 100, adelanto: 0 })
   })
 
   it('todo del saldo a favor: no hay cobro que decidir', () => {
     expect(partesCobroCambioCliente('400.00', [{ monto: '400.00', de_saldo_a_favor: true, a_cuenta: true }]))
-      .toEqual({ delCliente: 400, cobro: 0 })
+      .toEqual({ delCliente: 400, cobro: 0, adelanto: 0 })
   })
 
   it('sin la lista de pagos todo es cobro, y nunca da negativo', () => {
-    expect(partesCobroCambioCliente(500, undefined)).toEqual({ delCliente: 0, cobro: 500 })
-    expect(partesCobroCambioCliente(100, [{ monto: 300, de_saldo_a_favor: true }])).toEqual({ delCliente: 100, cobro: 0 })
-    expect(partesCobroCambioCliente(null, null)).toEqual({ delCliente: 0, cobro: 0 })
+    expect(partesCobroCambioCliente(500, undefined)).toEqual({ delCliente: 0, cobro: 500, adelanto: 0 })
+    expect(partesCobroCambioCliente(100, [{ monto: 300, de_saldo_a_favor: true }])).toEqual({ delCliente: 100, cobro: 0, adelanto: 0 })
+    expect(partesCobroCambioCliente(null, null)).toEqual({ delCliente: 0, cobro: 0, adelanto: 0 })
   })
 })
 
@@ -322,5 +323,37 @@ describe('esSaldoAFavorAplicado', () => {
     expect(esSaldoAFavorAplicado({ pedido_id: 6478, nota_credito_id: 24 })).toBe(true)
     // Suelto, no está en ninguna boleta: se anula la NC.
     expect(esSaldoAFavorAplicado({ pedido_id: null, nota_credito_id: '1' })).toBe(false)
+  })
+})
+
+describe('el adelanto de sueldo en el cambio de cliente y la cancelación (#1721)', () => {
+  const fmt = (n: number) => `ARS ${n}`
+
+  it('el cambio de cliente lo separa: ni viaja ni queda a favor, aunque tenga la marca a_cuenta', () => {
+    expect(partesCobroCambioCliente(1000, [
+      { monto: 600, forma_pago: 'adelanto_sueldo', a_cuenta: true },
+      { monto: 300, de_saldo_a_favor: true },
+      { monto: 100, forma_pago: 'efectivo' },
+    ])).toEqual({ delCliente: 300, cobro: 100, adelanto: 600 })
+  })
+
+  it('cancelar: el adelanto vuelve a la cuenta del empleado y el resto queda a favor', () => {
+    const m = mensajeCancelarConCobro(1000, [
+      { monto: 600, forma_pago: 'adelanto_sueldo' },
+      { monto: 400, forma_pago: 'efectivo' },
+    ], fmt)
+    expect(m).toContain('ARS 600 son un adelanto de sueldo: vuelve a la cuenta del empleado y deja de debérselo')
+    expect(m).toContain('ARS 400 no se devuelven: queda como saldo a favor del cliente')
+  })
+
+  it('cancelar sólo con adelanto no habla de saldo a favor del cliente', () => {
+    const m = mensajeCancelarConCobro(500, [{ monto: 500, forma_pago: 'adelanto_sueldo' }], fmt)
+    expect(m).not.toContain('saldo a favor del cliente')
+    expect(m).toContain('vuelve a la cuenta del empleado y deja de debérselo')
+  })
+
+  it('cancelar sin adelanto dice lo de siempre', () => {
+    expect(mensajeCancelarConCobro(400, [{ monto: 400, forma_pago: 'efectivo' }], fmt))
+      .toContain('Al cancelarlo, ese cobro no se devuelve: queda como saldo a favor del cliente')
   })
 })

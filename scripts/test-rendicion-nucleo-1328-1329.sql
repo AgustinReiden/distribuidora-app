@@ -440,16 +440,17 @@ BEGIN
   f := pg_temp.t_si(f, (v_sal->>'a_favor')::numeric = 50 AND (v_sal->>'saldo')::numeric = (v_sal->>'cuenta')::numeric,
                     format('el credito imputado se perdio: %s', v_sal));
 
-  -- Un adelanto de sueldo por FIFO se recorta. Desde la mig 430 el adelanto
+  -- Un adelanto de sueldo se recorta. Desde la mig 430 el adelanto
   -- sólo va a la ficha de cliente de un empleado (trigger pagos_cuenta_empleado):
-  -- el cliente del caso es la ficha de un empleado creado acá (se deshace).
+  -- el cliente del caso es la ficha de un empleado creado acá (se deshace). Desde
+  -- #1721 se carga contra la boleta (registrar_pagos_pedido), no por el FIFO.
   c2 := pg_temp.t_cliente(s, 'ZZ ensayo 1328 D1d');
   INSERT INTO public.empleados (sucursal_id, nombre, puesto, cliente_id, creado_por)
   VALUES (s, 'ZZ ensayo 1328 D1d', 'otro', c2, a);
   v_ped2 := pg_temp.t_pedido(c2, a, v_prod, 2);
-  j := pg_temp.t_rpc(a, format('SELECT public.registrar_pago_cliente_fifo(%s, 200, ''adelanto_sueldo'', %L::date, NULL, ''ensayo 1328'', %L::uuid)',
-                               c2, v_x, gen_random_uuid()));
-  f := pg_temp.t_si(f, NOT pg_temp.t_rechazo(j), format('el adelanto FIFO fallo: %s', j));
+  j := pg_temp.t_rpc(a, format('SELECT public.registrar_pagos_pedido(%s, ''[{"monto": 200, "forma_pago": "adelanto_sueldo"}]''::jsonb, %L::date, NULL, NULL, %L::uuid)',
+                               v_ped2, v_x, gen_random_uuid()));
+  f := pg_temp.t_si(f, NOT pg_temp.t_rechazo(j), format('el adelanto a la boleta fallo: %s', j));
   UPDATE public.pedidos SET total = 150 WHERE id = v_ped2;
   v_sal := pg_temp.t_saldo(c2);
   f := pg_temp.t_si(f, (v_sal->>'a_favor')::numeric = 0

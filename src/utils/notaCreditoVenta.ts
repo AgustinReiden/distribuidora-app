@@ -488,6 +488,8 @@ export interface CreditoNCEmitida {
   credito_aplicado_pedido?: number | string | null
   credito_aplicado_otras?: number | string | null
   credito_disponible?: number | string | null
+  /** #1721: lo que la nota le devolvió del adelanto de sueldo de la boleta. */
+  adelanto_devuelto?: number | string | null
 }
 
 export interface ReparticionCreditoNC {
@@ -497,6 +499,11 @@ export interface ReparticionCreditoNC {
   aplicadoOtras: number
   /** Lo que quedó suelto, de saldo a favor. */
   disponible: number
+  /**
+   * #1721 (decisión del dueño 30/11): lo que la nota devolvió del adelanto de sueldo de la
+   * boleta a la cuenta del empleado. Sólo está si es más de 0.
+   */
+  adelantoDevuelto?: number
 }
 
 const aCentavos = (n: unknown): number => {
@@ -510,12 +517,16 @@ export function reparticionCreditoNC(r: CreditoNCEmitida): ReparticionCreditoNC 
   const disponible = r.credito_disponible == null
     ? Math.max(0, aCentavos(aCentavos(r.total) - aplicadoPedido - aplicadoOtras))
     : Math.max(0, aCentavos(r.credito_disponible))
-  return { aplicadoPedido, aplicadoOtras, disponible }
+  const adelanto = Math.max(0, aCentavos(r.adelanto_devuelto))
+  return { aplicadoPedido, aplicadoOtras, disponible, ...(adelanto > 0.005 ? { adelantoDevuelto: adelanto } : {}) }
 }
 
 /** Las líneas que cuentan adónde fue el crédito; sólo las que no son 0. */
 export function lineasReparticionCreditoNC(rep: ReparticionCreditoNC): string[] {
   const lineas: string[] = []
+  if ((rep.adelantoDevuelto ?? 0) > 0.005) {
+    lineas.push(`${formatPrecio(rep.adelantoDevuelto ?? 0)} del adelanto vuelven a la cuenta del empleado`)
+  }
   if (rep.aplicadoPedido > 0.005) lineas.push(`Se aplicaron ${formatPrecio(rep.aplicadoPedido)} a este pedido`)
   if (rep.aplicadoOtras > 0.005) lineas.push(`${formatPrecio(rep.aplicadoOtras)} a otras boletas del cliente`)
   if (rep.disponible > 0.005) lineas.push(`Quedan ${formatPrecio(rep.disponible)} de saldo a favor`)

@@ -8,7 +8,7 @@ import { Button } from '../ui/Button'
 import { useFichaCliente, usePagos } from '../../hooks/supabase'
 import { useAuthData } from '../../contexts/AuthDataContext'
 import { useNotification } from '../../contexts/NotificationContext'
-import { puedeRegistrarPagoCliente, puedeAnularPago, puedeAnularNotaCreditoVenta, puedeVerPreciosLineaPedido } from '../../lib/permisos'
+import { puedeRegistrarPagoCliente, puedeAnularPago, puedeImputarCreditoAMano, puedeAnularNotaCreditoVenta, puedeVerPreciosLineaPedido } from '../../lib/permisos'
 import { formatPrecio as formatCurrency, formatFecha as formatDate } from '../../utils/formatters'
 import { Badge } from '../ui/Badge'
 import { toneDeEstadoPedido, toneDeEstadoPago } from '../../lib/estadoTones'
@@ -74,6 +74,8 @@ export default function ModalFichaCliente({ cliente, onClose, onRegistrarPago, o
   const rol = perfil?.rol
   const puedeRegistrarPago = puedeRegistrarPagoCliente(rol)
   const puedeAnular = puedeAnularPago(rol)
+  // #1728: imputar a mano un saldo a favor es del admin; lo normal es que se impute solo.
+  const puedeImputar = puedeImputarCreditoAMano(rol)
   const [resumenCuenta, setResumenCuenta] = useState<ResumenCuenta | null>(null)
   // La RPC del resumen falló (COB-F-6): se muestra "no disponible", nunca un saldo
   // recalculado en el front, que cuenta los vales blancos como deuda.
@@ -129,8 +131,9 @@ export default function ModalFichaCliente({ cliente, onClose, onRegistrarPago, o
     try {
       const quitar = esSaldoAFavorAplicado(pago)
       let yaEstabaSuelto = false
+      let adelantoDevuelto: boolean | undefined = false
       if (quitar) {
-        ;({ yaEstabaSuelto } = await desimputarPago(String(pago.id), String(pago.pedido_id)))
+        ;({ yaEstabaSuelto, adelantoDevuelto } = await desimputarPago(String(pago.id), String(pago.pedido_id)))
       } else {
         await eliminarPago(String(pago.id))
       }
@@ -151,7 +154,9 @@ export default function ModalFichaCliente({ cliente, onClose, onRegistrarPago, o
         ? 'Pago anulado. Se ajustó el saldo del cliente.'
         : yaEstabaSuelto
           ? 'Ese pago ya estaba fuera de la boleta.'
-          : 'Se quitó de la boleta: vuelve a saldo a favor del cliente.')
+          : adelantoDevuelto
+            ? 'Se quitó el adelanto de la boleta: vuelve a la cuenta del empleado y la boleta lo vuelve a deber.'
+            : 'Se quitó de la boleta: vuelve a saldo a favor del cliente.')
       setAnulandoId(null)
     } catch (err) {
       // El pago pudo haber dejado de existir (0 filas, 1559-b13): la lista tiene que mostrarlo.
@@ -651,9 +656,9 @@ export default function ModalFichaCliente({ cliente, onClose, onRegistrarPago, o
                         {pago.nota_credito_id && (
                           <span className="text-xs text-teal-700 dark:text-teal-400">NC #{pago.nota_credito_id}</span>
                         )}
-                        {/* Crédito a favor (sin pedido): se puede imputar a un
-                            pedido elegido en vez de esperar al FIFO. */}
-                        {puedeRegistrarPago && !pago.pedido_id && Number(pago.monto) > TOLERANCIA_CENTAVOS && (
+                        {/* Crédito a favor (sin pedido): el admin lo puede imputar a un
+                            pedido elegido en vez de esperar al FIFO (#1728). */}
+                        {puedeImputar && !pago.pedido_id && Number(pago.monto) > TOLERANCIA_CENTAVOS && (
                           <Button
                             onClick={() => setCreditoAImputar({
                               pagoId: String(pago.id),
@@ -684,7 +689,13 @@ export default function ModalFichaCliente({ cliente, onClose, onRegistrarPago, o
                       <div className="mt-3 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg">
                         <p className="text-sm text-red-700 dark:text-red-300 mb-2 flex items-start gap-2">
                           <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
-                          {esSaldoAFavorAplicado(pago) ? (
+                          {esSaldoAFavorAplicado(pago) && pago.forma_pago === 'adelanto_sueldo' ? (
+                            <span>
+                              {/* #1721: un adelanto no queda a favor: vuelve a la cuenta del empleado. */}
+                              ¿Quitar este adelanto de sueldo de <strong>{formatCurrency(pago.monto)}</strong> de la boleta #{pago.pedido_id}?{' '}
+                              Vuelve a la cuenta del empleado (deja de debérselo) y la boleta lo vuelve a deber.
+                            </span>
+                          ) : esSaldoAFavorAplicado(pago) ? (
                             <span>
                               ¿Quitar este pago de <strong>{formatCurrency(pago.monto)}</strong> de la boleta #{pago.pedido_id}?{' '}
                               Vuelve a saldo a favor del cliente y el saldo no cambia. Ojo: el próximo pedido o pago a
@@ -732,7 +743,7 @@ export default function ModalFichaCliente({ cliente, onClose, onRegistrarPago, o
               puedeAnular={puedeAnularNotaCreditoVenta(rol)}
               pagos={pagos}
               pagosNoDisponibles={errorPagos}
-              onImputar={puedeRegistrarPago && !errorPagos ? setCreditoAImputar : undefined}
+              onImputar={puedeImputar && !errorPagos ? setCreditoAImputar : undefined}
               // FRT-1 (#1544): anular una NC cambia pagos, saldo y el estado de pago de las
               // boletas de la ficha: se refresca todo, no sólo pagos y resumen.
               onCambio={refrescarTrasImputar}
