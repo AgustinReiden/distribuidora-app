@@ -49,6 +49,13 @@ describe('labelPeriodoPedidos', () => {
     });
   });
 
+  it('1 de un mes anterior sin hasta (llega hasta hoy) → "desde el 1 de <mes>", no "de <mes>"', () => {
+    expect(labelPeriodoPedidos('2026-04-01', null, NOW)).toEqual({
+      verbo: 'Pedidos',
+      periodo: 'desde el 1 de abril',
+    });
+  });
+
   it('mes pasado completo → "de <mes>"', () => {
     expect(labelPeriodoPedidos('2026-04-01', '2026-04-30', NOW)).toEqual({
       verbo: 'Pedidos',
