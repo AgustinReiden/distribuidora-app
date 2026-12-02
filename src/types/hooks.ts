@@ -377,6 +377,11 @@ export interface PagoDB {
   pago_origen_id?: string | null;
   /** De qué caja es el cobro (T4): lo pone el server al cobrar y no sigue a la boleta. */
   cobrado_por?: string | null;
+  /**
+   * #1699: lo que entró de más (+) o de menos (−) respecto de `monto` por el redondeo del cobro en el
+   * reparto (sólo efectivo). El saldo del cliente usa `monto`; la caja de quien cobró, monto + redondeo.
+   */
+  redondeo?: number | null;
 }
 
 // =============================================================================

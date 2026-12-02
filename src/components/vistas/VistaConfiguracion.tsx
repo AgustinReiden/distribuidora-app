@@ -95,6 +95,15 @@ export interface VistaConfiguracionProps {
   guardandoDiasAvisoTransferencia?: boolean;
   onGuardarDiasAvisoTransferencia?: (dias: number) => void;
   /**
+   * #1699: la diferencia en efectivo entre lo que paga el cliente y lo que debe que no deja saldo (de
+   * $ 0 a $ 10.000, semilla $ 70). Sin `onGuardarMargenRedondeoCobro` no se muestra.
+   */
+  margenRedondeoCobro?: number;
+  /** Solo el admin lo cambia (la RPC rechaza al resto); el encargado lo ve. */
+  puedeEditarMargenRedondeoCobro?: boolean;
+  guardandoMargenRedondeoCobro?: boolean;
+  onGuardarMargenRedondeoCobro?: (margen: number) => void;
+  /**
    * Múltiplo al que el aumento masivo redondea los precios (#1561, CAT-8).
    * Sin `onGuardarMultiploRedondeo` no se muestra.
    */
@@ -744,6 +753,107 @@ function FormDiasAvisoTransferencia({
  * fijo en el front; ahora es de la política de cada sucursal. Solo lo cambia el
  * admin, como el aumento masivo.
  */
+/** El margen de redondeo del cobro: de $ 0 (sin redondeo) a $ 10.000, al centavo. */
+const MARGEN_REDONDEO_COBRO_MAXIMO = 10000;
+function errorDeMargenRedondeoCobro(valor: number): string | null {
+  if (!Number.isFinite(valor) || valor < 0 || valor > MARGEN_REDONDEO_COBRO_MAXIMO
+      || Math.abs(valor * 100 - Math.round(valor * 100)) > 1e-9) {
+    return 'El margen va de $ 0 a $ 10.000, con hasta dos decimales';
+  }
+  return null;
+}
+
+/**
+ * #1699 (pedido del dueño del 25/11): la diferencia que el chofer redondea al cobrar en el reparto.
+ * El cliente debe $ 3.571 y paga $ 3.580: con un margen de $ 70, rinde $ 3.580 y al cliente no le
+ * queda saldo. Es de la política de cada sucursal; solo lo cambia el admin.
+ */
+function FormMargenRedondeoCobro({
+  margen,
+  puedeEditar,
+  guardando,
+  onGuardar,
+}: {
+  margen: number;
+  puedeEditar: boolean;
+  guardando: boolean;
+  onGuardar: (margen: number) => void;
+}) {
+  const [valor, setValor] = useState(numeroConMiles(margen));
+  useEffect(() => { setValor(numeroConMiles(margen)); }, [margen]);
+  useTrabajoEnCurso(leerPlataTipeada(valor) !== margen, 'configuración: margen de redondeo del cobro sin guardar');
+
+  // Es plata (#1560): «1.000» es mil.
+  const n = leerPlataTipeada(valor);
+  const error = valor.trim() === '' ? 'Ingresá un margen (0 = sin redondeo)' : errorDeMargenRedondeoCobro(n);
+  const cambio = !error && n !== margen;
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (error || !puedeEditar) return;
+    onGuardar(n);
+  }
+
+  return (
+    <form
+      onSubmit={handleSubmit}
+      className="bg-white dark:bg-gray-800 border border-stone-200/80 dark:border-gray-700 rounded-xl p-5 space-y-4 shadow-warm"
+    >
+      <div>
+        <h2 className="text-sm font-semibold text-stone-900 dark:text-white flex items-center gap-2">
+          <Percent className="w-4 h-4 text-stone-500" aria-hidden="true" />
+          Redondeo del cobro en el reparto
+        </h2>
+        <p className="text-xs text-stone-500 dark:text-stone-400 mt-1">
+          Si el cliente paga en efectivo un poco más o un poco menos de lo que debe, hasta este monto, la
+          diferencia no le deja saldo ni a favor ni en contra, y el chofer rinde lo que cobró. Ejemplo: debe
+          $ 3.571 y paga $ 3.580. Con 0 no se redondea. Por defecto, $ 70.
+        </p>
+        {!puedeEditar && (
+          <p className="text-xs text-stone-500 dark:text-stone-400 mt-2">
+            Solo un admin puede cambiarlo.
+          </p>
+        )}
+      </div>
+
+      <div>
+        <label htmlFor="margen-redondeo-cobro" className="block text-sm font-medium text-stone-900 dark:text-white">
+          Margen
+        </label>
+        <div className="mt-2 flex items-center gap-2">
+          <span className="text-stone-500 dark:text-stone-400">$</span>
+          <CampoNumero
+            id="margen-redondeo-cobro"
+            motivo={error}
+            value={valor}
+            onChange={setValor}
+            disabled={!puedeEditar}
+            aria-invalid={!!error}
+            className="w-28 px-3 py-2 rounded-lg border border-stone-300 dark:border-gray-600 dark:bg-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+          />
+        </div>
+      </div>
+
+      <div className="flex items-center gap-3">
+        <Button
+          type="submit"
+          variant="primary"
+          size="md"
+          disabled={guardando || !cambio || !!error || !puedeEditar}
+          loading={guardando}
+        >
+          Guardar
+        </Button>
+        {!cambio && !error && (
+          <span className="text-xs text-stone-500 dark:text-stone-400">
+            Vigente: {formatCurrency(margen)}
+          </span>
+        )}
+      </div>
+    </form>
+  );
+}
+
 function FormMultiploRedondeo({
   multiplo,
   puedeEditar,
@@ -1197,6 +1307,10 @@ export default function VistaConfiguracion({
   puedeEditarDiasAvisoTransferencia = false,
   guardandoDiasAvisoTransferencia = false,
   onGuardarDiasAvisoTransferencia,
+  margenRedondeoCobro = 70,
+  puedeEditarMargenRedondeoCobro = false,
+  guardandoMargenRedondeoCobro = false,
+  onGuardarMargenRedondeoCobro,
   multiploRedondeoPrecio = MULTIPLO_REDONDEO_PRECIO,
   puedeEditarMultiploRedondeo = false,
   guardandoMultiploRedondeo = false,
@@ -1514,6 +1628,15 @@ export default function VistaConfiguracion({
           puedeEditar={puedeEditarDiasAvisoTransferencia}
           guardando={guardandoDiasAvisoTransferencia}
           onGuardar={onGuardarDiasAvisoTransferencia}
+        />
+      )}
+
+      {onGuardarMargenRedondeoCobro && (
+        <FormMargenRedondeoCobro
+          margen={margenRedondeoCobro}
+          puedeEditar={puedeEditarMargenRedondeoCobro}
+          guardando={guardandoMargenRedondeoCobro}
+          onGuardar={onGuardarMargenRedondeoCobro}
         />
       )}
 

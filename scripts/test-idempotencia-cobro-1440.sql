@@ -187,8 +187,9 @@ BEGIN
   SELECT count(*) INTO v_n FROM pg_proc f
    WHERE f.pronamespace = 'public'::regnamespace AND f.proname <> 'pago_solicitud_abrir'
      AND f.prosrc ~ 'pago_solicitud_abrir\(';
-  IF v_n <> 7 THEN
-    v_fallas := v_fallas || format('E1 pago_solicitud_abrir tiene %s llamadores, no los 7 que se leyeron', v_n);
+  -- #1699: cobrar_en_reparto es el octavo.
+  IF v_n <> 8 THEN
+    v_fallas := v_fallas || format('E1 pago_solicitud_abrir tiene %s llamadores, no los 8 que se leyeron', v_n);
   END IF;
 
   -- C1 · las ramas y el índice de #1399

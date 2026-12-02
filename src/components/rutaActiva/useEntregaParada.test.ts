@@ -320,3 +320,33 @@ describe('useEntregaParada — pago dividido en una sola llamada (COB-F-3)', () 
   })
 })
 
+describe('useEntregaParada — el cobro en el reparto (#1699)', () => {
+  function setupReparto() {
+    const onMarcarEntregado = vi.fn()
+    const onEntregarSinCobrar = vi.fn().mockResolvedValue(undefined)
+    const { result } = renderHook(() =>
+      useEntregaParada({ onMarcarEntregado, onRegistrarPago: vi.fn(), onEntregarSinCobrar }),
+    )
+    return { onMarcarEntregado, onEntregarSinCobrar, result }
+  }
+
+  it('la boleta de la parada queda paga (con el redondeo): sigue como un cobro y la entrega se confirma', async () => {
+    const { onMarcarEntregado, onEntregarSinCobrar, result } = setupReparto()
+    act(() => result.current.marcarEntregado(pedido({ total: 3571 } as Partial<PedidoConCliente>)))
+    await act(async () => { await result.current.confirmarCobroReparto(3571) })
+    expect(onEntregarSinCobrar).not.toHaveBeenCalled()
+    expect(onMarcarEntregado.mock.calls[0][0]).toMatchObject({ estado_pago: 'pagado', monto_pagado: 3571 })
+    expect(result.current.pedidoParaCobrar).toBeNull()
+  })
+
+  it('la contraboleta: cobró sólo la boleta anterior y la de hoy se entrega a cuenta corriente', async () => {
+    const { onMarcarEntregado, onEntregarSinCobrar, result } = setupReparto()
+    act(() => result.current.marcarEntregado(pedido({ total: 500 } as Partial<PedidoConCliente>)))
+    await act(async () => { await result.current.confirmarCobroReparto(0) })
+    expect(onMarcarEntregado).not.toHaveBeenCalled()
+    expect(onEntregarSinCobrar).toHaveBeenCalledTimes(1)
+    expect(onEntregarSinCobrar.mock.calls[0][0]).toMatchObject({ id: '4625' })
+    expect(result.current.pedidoParaCobrar).toBeNull()
+  })
+})
+

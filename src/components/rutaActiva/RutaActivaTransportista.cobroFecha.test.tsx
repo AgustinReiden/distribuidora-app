@@ -82,17 +82,24 @@ vi.mock('../modals/ModalRegistrarPago', () => ({
     return <div>Modal de cobro</div>
   },
 }))
+// #1699: el chofer cobra con ModalCobroReparto, que siempre cobra con la fecha de hoy.
+vi.mock('../modals/ModalCobroReparto', () => ({
+  default: (props: Record<string, unknown>) => {
+    propsModal.ultimas = props
+    return <div>Modal de cobro en el reparto</div>
+  },
+}))
 
 import RutaActivaTransportista from './RutaActivaTransportista'
 
-async function montar() {
+async function montar(modal = 'Modal de cobro') {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={queryClient}>
       <RutaActivaTransportista onMarcarEntregado={vi.fn()} userId="chofer-1" />
     </QueryClientProvider>,
   )
-  await screen.findByText('Modal de cobro')
+  await screen.findByText(modal)
 }
 
 beforeEach(() => {
@@ -106,9 +113,12 @@ describe('RutaActivaTransportista — la fecha del cobro según el rol (cobros-B
     expect(propsModal.ultimas?.isAdmin).toBe(true)
   })
 
-  it('el chofer cobra con la fecha de hoy', async () => {
+  it('el chofer cobra con la fecha de hoy: el cobro en el reparto no ofrece fecha (#1699)', async () => {
     auth.isAdmin = false
-    await montar()
-    expect(propsModal.ultimas?.isAdmin).toBe(false)
+    await montar('Modal de cobro en el reparto')
+    expect(screen.queryByText('Modal de cobro')).toBeNull()
+    expect(propsModal.ultimas?.pedidoId).toBe('4625')
+    expect(propsModal.ultimas?.clienteId).toBe('1')
+    expect(propsModal.ultimas).not.toHaveProperty('isAdmin')
   })
 })

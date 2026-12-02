@@ -29,6 +29,7 @@ import SheetParada, { type LinkRutaMaps } from './SheetParada';
 import BannerManiobra from './BannerManiobra';
 import ModalSalvedadItem from '../modals/ModalSalvedadItem';
 import ModalRegistrarPago from '../modals/ModalRegistrarPago';
+import ModalCobroReparto from '../modals/ModalCobroReparto';
 import ModalNoEntrega from '../modals/ModalNoEntrega';
 import { supabase } from '../../hooks/supabase/base';
 import { useQueryClient } from '@tanstack/react-query';
@@ -597,7 +598,25 @@ export default function RutaActivaTransportista({
           onClose={entrega.cerrarSalvedad}
         />
       )}
-      {entrega.pedidoParaCobrar && entrega.pedidoParaCobrar.cliente && (
+      {/* #1699: el chofer cobra con el saldo del cliente a la vista, las boletas anteriores, de más y
+          con el redondeo (cobrar_en_reparto, siempre con la fecha de hoy). Un admin que reparte
+          sigue con ModalRegistrarPago, que le deja elegir la fecha del cobro (cobros-B3). */}
+      {entrega.pedidoParaCobrar && entrega.pedidoParaCobrar.cliente && !isAdmin && (
+        <ModalCobroReparto
+          clienteId={String(entrega.pedidoParaCobrar.cliente.id)}
+          clienteNombre={
+            entrega.pedidoParaCobrar.cliente.nombre_fantasia
+            || entrega.pedidoParaCobrar.cliente.razon_social
+            || `Pedido #${entrega.pedidoParaCobrar.id}`
+          }
+          pedidoId={String(entrega.pedidoParaCobrar.id)}
+          faltaPedido={entrega.saldoParaCobrar}
+          onClose={entrega.cerrarModalPago}
+          onCobrado={(r) => { void entrega.confirmarCobroReparto(r.canceladoPorBoleta[String(entrega.pedidoParaCobrar?.id)] ?? 0); }}
+          onEntregarSinCobrar={onEntregarSinCobrar ? entrega.entregarSinCobrar : undefined}
+        />
+      )}
+      {entrega.pedidoParaCobrar && entrega.pedidoParaCobrar.cliente && isAdmin && (
         <ModalRegistrarPago
           cliente={entrega.pedidoParaCobrar.cliente}
           saldoPendiente={entrega.saldoParaCobrar}

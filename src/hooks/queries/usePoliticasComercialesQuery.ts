@@ -92,6 +92,12 @@ export interface PoliticasComerciales {
    * default 3). Reservado: lo da `politica_comercial_reservada()`. Sólo lo edita el admin.
    */
   diasAvisoTransferencia: number
+  /**
+   * #1699: la diferencia en $ entre lo que el cliente paga en efectivo y lo que debe que no deja
+   * saldo ni a favor ni en contra (de 0 a 10.000, default 70; 0 = sin redondeo). De vender: el chofer
+   * lo ve al cobrar en el reparto. Sólo lo edita el admin.
+   */
+  margenRedondeoCobro: number
 }
 
 const CACHE_KEY = 'politicas_comerciales'
@@ -119,6 +125,7 @@ export const POLITICAS_POR_DEFECTO: PoliticasComerciales = {
   multiploRedondeoPrecio: MULTIPLO_REDONDEO_PRECIO,
   comisionPctSimulacion: 2,
   diasAvisoTransferencia: DIAS_AVISO_TRANSFERENCIA_POR_DEFECTO,
+  margenRedondeoCobro: 70,
 }
 
 function modoValido(modo: unknown): ModoMinimoPedido {
@@ -132,7 +139,7 @@ function modoValido(modo: unknown): ModoMinimoPedido {
  * haría fallar la consulta entera.
  */
 export const POLITICA_COLUMNAS_PARA_VENDER =
-  'monto_minimo_pedido, modo_minimo_pedido, monto_envio_gratis, cargo_envio_pedido, dias_alerta_vencimiento, dias_critico_vencimiento, mostrar_sin_stock, dias_atras_fecha_pedido, multiplo_redondeo_precio'
+  'monto_minimo_pedido, modo_minimo_pedido, monto_envio_gratis, cargo_envio_pedido, dias_alerta_vencimiento, dias_critico_vencimiento, mostrar_sin_stock, dias_atras_fecha_pedido, multiplo_redondeo_precio, margen_redondeo_cobro'
 
 /** Lo que sólo ven admin y encargado: lo da la RPC `politica_comercial_reservada()`. */
 export const POLITICA_COLUMNAS_RESERVADAS =
@@ -208,6 +215,8 @@ async function fetchPoliticas(sucursalId: number | null): Promise<PoliticasComer
     comisionPctSimulacion: Number(data?.comision_pct_simulacion ?? 2),
     // Un server de antes de la migración (o quien no es de la oficina) no lo trae: 3.
     diasAvisoTransferencia: Number(data?.dias_aviso_transferencia ?? DIAS_AVISO_TRANSFERENCIA_POR_DEFECTO) || DIAS_AVISO_TRANSFERENCIA_POR_DEFECTO,
+    // `??`: 0 es un valor (sin redondeo). Sin fila, la semilla de la columna.
+    margenRedondeoCobro: Number(data?.margen_redondeo_cobro ?? 70),
   }
 
   // Sin expiración a propósito: un valor viejo es infinitamente mejor que
@@ -680,6 +689,25 @@ export function useActualizarDiasAvisoTransferenciaMutation() {
       queryClient.invalidateQueries({ queryKey: politicasComercialesKeys.all(currentSucursalId) })
       // La lista de transferencias a verificar (useTransferenciasAVerificarQuery) calcula el aviso con X.
       queryClient.invalidateQueries({ queryKey: ['transferencias-a-verificar', currentSucursalId] })
+    },
+  })
+}
+
+/**
+ * #1699: el margen de redondeo del cobro en la sucursal activa. Sólo admin (lo hace cumplir la RPC).
+ */
+export function useActualizarMargenRedondeoCobroMutation() {
+  const queryClient = useQueryClient()
+  const { currentSucursalId } = useSucursal()
+
+  return useMutation({
+    mutationFn: async (margen: number) => {
+      const { data, error } = await supabase.rpc('actualizar_margen_redondeo_cobro', { p_margen: margen })
+      if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar que el margen de redondeo se haya guardado. Revisá antes de reintentar.')
+      return typeof data === 'number' ? data : margen
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: politicasComercialesKeys.all(currentSucursalId) })
     },
   })
 }

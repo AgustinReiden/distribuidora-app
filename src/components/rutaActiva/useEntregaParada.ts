@@ -108,6 +108,12 @@ export interface UseEntregaParadaReturn {
   limpiarErrorCobranza: () => void;
   confirmarPago: (data: DatosPago) => Promise<Pago & { monto: number }>;
   confirmarPagoDividido: (data: DatosPagoDividido) => Promise<Pago & { monto: number }>;
+  /**
+   * El cobro en el reparto entró (#1699, `cobrar_en_reparto`): `canceladoEnEsta` es lo que canceló
+   * la boleta de esta parada (0 si el chofer cobró sólo boletas anteriores). Si la deja paga, sigue
+   * como un cobro (confirmar la entrega); si no, la entrega a cuenta corriente.
+   */
+  confirmarCobroReparto: (canceladoEnEsta: number) => Promise<void>;
   cerrarModalPago: () => void;
   entregarSinCobrar: () => Promise<void>;
   abrirSalvedad: (pedidoId: string, item: PedidoItemDB & { producto?: ProductoDB }) => void;
@@ -237,6 +243,27 @@ export function useEntregaParada({
     montoCobradoRef.current = new Map();
   };
 
+  const confirmarCobroReparto = async (canceladoEnEsta: number): Promise<void> => {
+    const pedido = pedidoParaCobrar;
+    if (!pedido) return;
+    const vivo = paradas?.find(p => String(p.id) === String(pedido.id));
+    const pagado = Math.max(
+      (Number(pedido.monto_pagado) || 0) + (Number(canceladoEnEsta) || 0),
+      Number(vivo?.monto_pagado) || 0,
+    );
+    if (pagado >= (Number(pedido.total) || 0) - 0.01 || !onEntregarSinCobrar) {
+      pagoExitosoRef.current = true;
+      montoCobradoRef.current = new Map([['cobro-reparto', Number(canceladoEnEsta) || 0]]);
+      cerrarModalPago();
+      return;
+    }
+    // La boleta de esta parada sigue debiendo (el cliente pagó boletas anteriores, la
+    // «contraboleta», o pagó una parte): se entrega a cuenta corriente, como «Entregar sin cobrar».
+    pagoExitosoRef.current = false;
+    setPedidoParaCobrar(null);
+    await onEntregarSinCobrar(pedido as PedidoDB);
+  };
+
   // Entregar a cuenta corriente (sin cobrar). Si falla, propaga para que el
   // modal quede abierto y se pueda reintentar.
   const entregarSinCobrar = async (): Promise<void> => {
@@ -319,6 +346,7 @@ export function useEntregaParada({
     limpiarErrorCobranza,
     confirmarPago,
     confirmarPagoDividido,
+    confirmarCobroReparto,
     cerrarModalPago,
     entregarSinCobrar,
     abrirSalvedad,

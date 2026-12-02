@@ -645,6 +645,14 @@ export default function ModalFichaCliente({ cliente, onClose, onRegistrarPago, o
                           {pago.referencia && ` • Ref: ${pago.referencia}`}
                         </p>
                         {pago.notas && <p className="text-sm text-gray-400 mt-1">{pago.notas}</p>}
+                        {/* #1699: el redondeo del cobro en el reparto. La boleta queda saldada por el
+                            monto; lo que entró en la caja fue monto + redondeo. */}
+                        {Number(pago.redondeo) !== 0 && pago.redondeo != null && (
+                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                            Redondeo: entró {formatCurrency(Number(pago.monto) + Number(pago.redondeo))}{' '}
+                            ({Number(pago.redondeo) > 0 ? 'pagó' : 'se le redondearon'} {formatCurrency(Math.abs(Number(pago.redondeo)))}{Number(pago.redondeo) > 0 ? ' de más' : ''})
+                          </p>
+                        )}
                       </div>
                       <div className="flex items-start gap-3">
                         <div className="text-right text-sm text-gray-500">

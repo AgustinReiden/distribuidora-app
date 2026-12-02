@@ -274,7 +274,7 @@ suelta en `sucursales`.
   aparecer.
 - **Las RPCs de pago son wrappers**: la lógica vive en `<nombre>_impl` (mig 167, por la
   idempotencia). Si editás la RPC y no el `_impl`, no cambia nada y no falla nada. Son las
-  cuatro de la 167 y `registrar_pagos_pedido` (405b). El replay es de la misma solicitud:
+  cuatro de la 167, `registrar_pagos_pedido` (405b) y `cobrar_en_reparto` (#1699). El replay es de la misma solicitud:
   `pago_solicitud_abrir` rechaza (22023) una clave guardada por otra operación o por otro
   usuario (#1440), así que un wrapper nuevo le pasa su propio nombre. Y la misma solicitud es
   el mismo cobro (1559-b14): el wrapper le pasa en `p_contenido` el destino, los montos y las
@@ -292,6 +292,15 @@ suelta en `sucursales`.
     lo cierra en la tabla;
   - el cliente es el de la boleta, no un parámetro;
   - la fecha nunca es futura, y otra que hoy la carga sólo el admin.
+  **El cobro en el reparto** (`cobrar_en_reparto`, #1699) es el otro camino del chofer: el que lleva
+  hoy una boleta de un cliente (y la oficina) cobra varias boletas abiertas de ese cliente de una
+  vez, también de otro reparto, y de más; lo que sobra queda a favor (a cuenta, de su caja) y paga
+  por FIFO las otras boletas. **El redondeo vive en el cobro, `pagos.redondeo`**: lo que entró de
+  más (+) o de menos (−) respecto de `monto`, sólo en efectivo y hasta
+  `politicas_comerciales.margen_redondeo_cobro` (lo cambia el admin; semilla $ 70). El saldo del
+  cliente, `monto_pagado` y CC-A usan `monto`; la caja de quien cobró es `monto + redondeo`, y la
+  suma `_rendicion_pagos`. Un lector nuevo de la plata de una caja sale de `_rendicion_pagos`,
+  nunca de `pagos.monto` pelado, y un camino nuevo que escriba `redondeo` es sólo ese RPC.
   Un camino nuevo que inserte pagos lockea la boleta (`FOR UPDATE`) antes de mirar cuánto
   falta, y `recalcular_monto_pagado_pedido` también la lockea antes de sumar (#1247): en
   READ COMMITTED el subselect del `SET` no ve el pago de la transacción que esperó. **Las

@@ -18,6 +18,7 @@ import {
   useActualizarMultiploRedondeoPrecioMutation,
   useActualizarComisionPctSimulacionMutation,
   useActualizarDiasAvisoTransferenciaMutation,
+  useActualizarMargenRedondeoCobroMutation,
   useImpactoMinimoQuery,
 } from '../../hooks/queries/usePoliticasComercialesQuery'
 import { useNotification } from '../../contexts/NotificationContext'
@@ -52,6 +53,7 @@ export default function ConfiguracionContainer() {
   const actualizarAlertasCombos = useActualizarAlertasCombosMutation()
   const actualizarDiasAtrasFechaPedido = useActualizarDiasAtrasFechaPedidoMutation()
   const actualizarDiasAvisoTransferencia = useActualizarDiasAvisoTransferenciaMutation()
+  const actualizarMargenRedondeoCobro = useActualizarMargenRedondeoCobroMutation()
   const actualizarMultiploRedondeo = useActualizarMultiploRedondeoPrecioMutation()
   const actualizarPctSimulacion = useActualizarComisionPctSimulacionMutation()
 
@@ -174,6 +176,17 @@ export default function ConfiguracionContainer() {
     }
   }, [actualizarDiasAvisoTransferencia, notify])
 
+  const handleGuardarMargenRedondeoCobro = useCallback(async (margen: number) => {
+    try {
+      await actualizarMargenRedondeoCobro.mutateAsync(margen)
+      notify.success(margen > 0
+        ? `Al cobrar, una diferencia en efectivo de hasta $ ${margen} no deja saldo`
+        : 'Al cobrar no se redondea')
+    } catch (err) {
+      notify.error(err instanceof Error ? err.message : 'No se pudo guardar la configuración')
+    }
+  }, [actualizarMargenRedondeoCobro, notify])
+
   const handleGuardarMultiploRedondeo = useCallback(async (multiplo: number) => {
     try {
       await actualizarMultiploRedondeo.mutateAsync(multiplo)
@@ -239,6 +252,10 @@ export default function ConfiguracionContainer() {
         puedeEditarDiasAvisoTransferencia={isAdmin}
         guardandoDiasAvisoTransferencia={actualizarDiasAvisoTransferencia.isPending}
         onGuardarDiasAvisoTransferencia={handleGuardarDiasAvisoTransferencia}
+        margenRedondeoCobro={politicas.margenRedondeoCobro}
+        puedeEditarMargenRedondeoCobro={isAdmin}
+        guardandoMargenRedondeoCobro={actualizarMargenRedondeoCobro.isPending}
+        onGuardarMargenRedondeoCobro={handleGuardarMargenRedondeoCobro}
         multiploRedondeoPrecio={politicas.multiploRedondeoPrecio}
         puedeEditarMultiploRedondeo={isAdmin}
         guardandoMultiploRedondeo={actualizarMultiploRedondeo.isPending}
