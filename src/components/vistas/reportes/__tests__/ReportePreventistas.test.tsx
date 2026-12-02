@@ -154,22 +154,34 @@ describe('ReportePreventistas › criterio de las columnas (REP-5) y formato (RE
   });
 });
 
-describe('ReportePreventistas › lo pagado con adelanto de sueldo (#1727)', () => {
-  // El ejemplo del issue: $ 100.000 a clientes y $ 10.000 a un empleado pagado con adelanto.
-  const conAdelanto = [
-    { id: 'u1', nombre: 'Christian', email: 'chris@x.com', totalVentas: 110000, cantidadPedidos: 5, totalPagado: 100000, totalPendiente: 0, ventasAdelanto: 10000, pedidosSoloAdelanto: 1 },
+describe('ReportePreventistas › venta a empleados (#1727)', () => {
+  // $ 100.000 a clientes y $ 10.000 a un empleado (1 boleta).
+  const conEmpleados = [
+    { id: 'u1', nombre: 'Christian', email: 'chris@x.com', totalVentas: 110000, cantidadPedidos: 5, totalPagado: 100000, totalPendiente: 0, ventasEmpleados: 10000, pedidosEmpleados: 1 },
   ];
 
-  it('por defecto lo cuenta; «Sacarlo» muestra la venta sin eso, con un pedido menos', async () => {
-    renderReporte({ reportePreventistas: conAdelanto as never });
-    const select = screen.getByLabelText('Lo pagado con adelanto de sueldo');
+  it('el filtro es el estado de afuera: avisa el cambio y muestra lo que le pasan', async () => {
+    const onEmpleados = vi.fn();
+    const { rerender } = renderReporte({ reportePreventistas: conEmpleados as never, empleados: 'incluir', onEmpleados });
+    const select = screen.getByLabelText('Venta a empleados');
     expect(select).toHaveValue('incluir');
     expect(screen.getByText('TOTAL').closest('tr')).toHaveTextContent('$110.000');
 
     await userEvent.selectOptions(select, 'sacar');
+    expect(onEmpleados).toHaveBeenCalledWith('sacar');
+
+    rerender(
+      <ReportePreventistas reportePreventistas={conEmpleados as never} loading={false} formatPrecio={formatPrecio}
+        empleados="sacar" onEmpleados={onEmpleados} />
+    );
     const total = screen.getByText('TOTAL').closest('tr');
     expect(total).toHaveTextContent('$100.000');
     expect(total).toHaveTextContent('4');
-    expect(total).not.toHaveTextContent('$110.000');
+  });
+
+  it('sin el manejador no muestra el filtro y cuenta la venta a empleados', () => {
+    renderReporte({ reportePreventistas: conEmpleados as never });
+    expect(screen.queryByLabelText('Venta a empleados')).not.toBeInTheDocument();
+    expect(screen.getByText('TOTAL').closest('tr')).toHaveTextContent('$110.000');
   });
 });

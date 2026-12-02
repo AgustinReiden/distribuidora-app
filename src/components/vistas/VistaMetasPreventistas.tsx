@@ -15,6 +15,7 @@
 import { memo, useState } from 'react';
 import { Loader2, ChevronRight, Target, Users, UserPlus, TrendingUp, Pencil, Trash2 } from 'lucide-react';
 import { formatPrecio } from '../../utils/formatters';
+import { textoVentaEmpleadosMetas } from '../../utils/ventaEmpleados';
 import { hoyArgentinaLocal } from '../../utils/fechaLocal';
 import BarraProgresoMeta from '../metas/BarraProgresoMeta';
 import { Button } from '../ui/Button';
@@ -36,8 +37,11 @@ const FilaPreventista = memo(function FilaPreventista({
   onEditarMeta,
   onEliminarMeta,
   eliminando,
+  empleadosCuentaMetas,
 }: {
   p: RendimientoPreventista;
+  /** #1727: si la venta a empleados cuenta para las metas (el texto de su línea). */
+  empleadosCuentaMetas?: boolean;
   onEditarMeta: VistaMetasPreventistasProps['onEditarMeta'];
   onEliminarMeta: VistaMetasPreventistasProps['onEliminarMeta'];
   eliminando?: boolean;
@@ -161,6 +165,15 @@ const FilaPreventista = memo(function FilaPreventista({
                   ))}
                   {p.por_categoria.length === 0 && <li className="text-gray-400">Sin ventas en el período</li>}
                 </ul>
+                {/* #1727: la venta a empleados va aparte, con lo que dice la configuración. */}
+                {(p.venta_empleados ?? 0) !== 0 && (
+                  <p className="text-xs text-gray-600 dark:text-gray-300 mt-2">
+                    Venta a clientes {formatPrecio(p.venta - (p.venta_empleados ?? 0))}
+                    <br />
+                    Venta a empleados {formatPrecio(p.venta_empleados ?? 0)}
+                    <span className="text-gray-500 dark:text-gray-400"> · {textoVentaEmpleadosMetas(empleadosCuentaMetas)}</span>
+                  </p>
+                )}
                 <p className="text-xs text-gray-500 dark:text-gray-400 mt-2">
                   Margen comercial del período: {formatPrecio(p.margen_comercial)}
                 </p>
@@ -286,6 +299,7 @@ const VistaMetasPreventistas = memo(function VistaMetasPreventistas({
                   onEditarMeta={onEditarMeta}
                   onEliminarMeta={onEliminarMeta}
                   eliminando={eliminando}
+                  empleadosCuentaMetas={resultado?.venta_empleados_cuenta_metas}
                 />
               ))}
             </tbody>

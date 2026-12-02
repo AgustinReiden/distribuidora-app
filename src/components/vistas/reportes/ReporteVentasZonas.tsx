@@ -18,8 +18,8 @@ export interface ReporteVentasZonasProps {
   hasta: string;
   preventistaId: string | null;
   formatPrecio: (precio: number) => string;
-  /** #1727: sin lo pagado con adelanto de sueldo (por defecto lo incluye). */
-  sinAdelantos?: boolean;
+  /** #1727: sin la venta a empleados (por defecto la incluye). */
+  sinEmpleados?: boolean;
 }
 
 export function ReporteVentasZonas({
@@ -27,9 +27,9 @@ export function ReporteVentasZonas({
   hasta,
   preventistaId,
   formatPrecio,
-  sinAdelantos = false,
+  sinEmpleados = false,
 }: ReporteVentasZonasProps): React.ReactElement {
-  const { data, isLoading, error } = useVentasPorClienteQuery(desde, hasta, preventistaId, sinAdelantos);
+  const { data, isLoading, error } = useVentasPorClienteQuery(desde, hasta, preventistaId, sinEmpleados);
   const [exportando, setExportando] = useState(false);
 
   // Mismo contenido que la hoja "Por zona" del export de "Por Cliente": es el

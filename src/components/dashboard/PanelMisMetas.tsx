@@ -2,6 +2,8 @@ import { memo } from 'react';
 import { Target } from 'lucide-react';
 import BarraProgresoMeta from '../metas/BarraProgresoMeta';
 import type { AvanceMetasResultado } from '../../hooks/queries';
+import { formatPrecio } from '../../utils/formatters';
+import { textoVentaEmpleadosMetas } from '../../utils/ventaEmpleados';
 
 export interface PanelMisMetasProps {
   avance: AvanceMetasResultado;
@@ -51,6 +53,23 @@ const PanelMisMetas = memo(function PanelMisMetas({ avance }: PanelMisMetasProps
       <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">
         Se cuentan los pedidos entregados del mes, sin bonificaciones.
       </p>
+
+      {/* #1727: la venta a empleados va aparte, con lo que dice la configuración. */}
+      {avance.venta_mes && avance.venta_mes.empleados !== 0 && (
+        <dl className="text-xs mb-3 space-y-0.5">
+          <div className="flex justify-between gap-2">
+            <dt className="text-gray-600 dark:text-gray-300">Venta a clientes</dt>
+            <dd className="tabular-nums text-gray-800 dark:text-gray-100">{formatPrecio(avance.venta_mes.clientes)}</dd>
+          </div>
+          <div className="flex justify-between gap-2">
+            <dt className="text-gray-600 dark:text-gray-300">
+              Venta a empleados
+              <span className="text-gray-500 dark:text-gray-400"> · {textoVentaEmpleadosMetas(avance.venta_mes.empleados_cuenta_metas)}</span>
+            </dt>
+            <dd className="tabular-nums text-gray-800 dark:text-gray-100">{formatPrecio(avance.venta_mes.empleados)}</dd>
+          </div>
+        </dl>
+      )}
 
       <div className="divide-y dark:divide-gray-700">
         {metas.map(meta => (

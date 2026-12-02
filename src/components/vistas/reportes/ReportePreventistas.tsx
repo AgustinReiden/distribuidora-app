@@ -7,15 +7,14 @@ import LoadingSpinner from '../../layout/LoadingSpinner';
 import { Button } from '../../ui/Button';
 import QueryErrorState from '../../layout/QueryErrorState';
 import type { ReportePreventista } from '../../../types';
-import { SelectorAdelantos } from './SelectorAdelantos';
+import { SelectorEmpleados } from './SelectorEmpleados';
 import {
-  AYUDA_FILTRO_ADELANTOS,
-  FILTRO_ADELANTOS_DEFAULT,
-  filasPreventistasSegunAdelantos,
-  sacaAdelantos,
-  totalAdelantos,
-  type FiltroAdelantos,
-} from '../../../utils/ventaSinAdelantos';
+  AYUDA_FILTRO_EMPLEADOS,
+  FILTRO_EMPLEADOS_DEFAULT,
+  filasPreventistasSegunEmpleados,
+  sacaEmpleados,
+  type FiltroEmpleados,
+} from '../../../utils/ventaEmpleados';
 
 /** REP-5: el criterio de las columnas, en pantalla y en el Excel. */
 const NOTA_CRITERIO =
@@ -31,6 +30,10 @@ export interface ReportePreventistasProps {
   /** Sólo para el nombre del archivo: '' = sin filtro de fecha. */
   desde?: string;
   hasta?: string;
+  /** #1727: la venta a empleados. Es el mismo estado que el de «Por Cliente» y «Por Zona». */
+  empleados?: FiltroEmpleados;
+  /** Sin él, el filtro no se muestra y la venta la incluye. */
+  onEmpleados?: (value: FiltroEmpleados) => void;
 }
 
 export function ReportePreventistas({
@@ -40,13 +43,12 @@ export function ReportePreventistas({
   onReintentar,
   formatPrecio,
   desde = '',
-  hasta = ''
+  hasta = '',
+  empleados = FILTRO_EMPLEADOS_DEFAULT,
+  onEmpleados
 }: ReportePreventistasProps): React.ReactElement {
   const [exportando, setExportando] = useState(false);
-  // #1727: por defecto lo pagado con adelanto de sueldo es venta (decisión del dueño 28/11).
-  const [adelantos, setAdelantos] = useState<FiltroAdelantos>(FILTRO_ADELANTOS_DEFAULT);
-  const reportePreventistas = filasPreventistasSegunAdelantos(filasDelServer, adelantos);
-  const adelantoTotal = totalAdelantos(filasDelServer, (p) => p.ventasAdelanto);
+  const reportePreventistas = filasPreventistasSegunEmpleados(filasDelServer, empleados);
 
   const totales = {
     ventas: reportePreventistas.reduce((s, p) => s + p.totalVentas, 0),
@@ -96,16 +98,12 @@ export function ReportePreventistas({
             name: 'Criterio',
             data: [
               { Nota: NOTA_CRITERIO },
-              {
-                Nota: sacaAdelantos(adelantos)
-                  ? 'Sin lo pagado con adelanto de sueldo (#1727): de cada boleta sale la parte pagada así.'
-                  : 'Incluye lo pagado con adelanto de sueldo, que es venta (#1727).'
-              }
+              { Nota: sacaEmpleados(empleados) ? 'Sin la venta a empleados (#1727).' : 'Incluye la venta a empleados (#1727).' }
             ],
             columnWidths: [110]
           }
         ],
-        `ventas-por-preventista-${periodo}${sacaAdelantos(adelantos) ? '-sin-adelantos' : ''}`
+        `ventas-por-preventista-${periodo}${sacaEmpleados(empleados) ? '-sin-empleados' : ''}`
       );
     } finally {
       setExportando(false);
@@ -128,7 +126,7 @@ export function ReportePreventistas({
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <SelectorAdelantos id="preventistas-adelantos" value={adelantos} onChange={setAdelantos} />
+        {onEmpleados ? <SelectorEmpleados id="preventistas-empleados" value={empleados} onChange={onEmpleados} /> : <span />}
         <Button
           onClick={exportar}
           disabled={exportando}
@@ -190,14 +188,7 @@ export function ReportePreventistas({
       </table>
       </div>
       <p className="text-xs text-gray-500 dark:text-gray-400">{NOTA_CRITERIO}</p>
-      <p className="text-xs text-gray-500 dark:text-gray-400">
-        {AYUDA_FILTRO_ADELANTOS}{' '}
-        {adelantoTotal > 0
-          ? (sacaAdelantos(adelantos)
-              ? `Se sacaron ${formatPrecio(adelantoTotal)}.`
-              : `En el período son ${formatPrecio(adelantoTotal)}.`)
-          : 'En el período no hay ventas pagadas con adelanto.'}
-      </p>
+      {onEmpleados && <p className="text-xs text-gray-500 dark:text-gray-400">{AYUDA_FILTRO_EMPLEADOS}</p>}
     </div>
   );
 }

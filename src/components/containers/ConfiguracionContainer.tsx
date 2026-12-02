@@ -18,6 +18,7 @@ import {
   useActualizarMultiploRedondeoPrecioMutation,
   useActualizarComisionPctSimulacionMutation,
   useActualizarDiasAvisoTransferenciaMutation,
+  useActualizarVentaEmpleadosCuentaMetasMutation,
   useImpactoMinimoQuery,
 } from '../../hooks/queries/usePoliticasComercialesQuery'
 import { useNotification } from '../../contexts/NotificationContext'
@@ -52,6 +53,7 @@ export default function ConfiguracionContainer() {
   const actualizarAlertasCombos = useActualizarAlertasCombosMutation()
   const actualizarDiasAtrasFechaPedido = useActualizarDiasAtrasFechaPedidoMutation()
   const actualizarDiasAvisoTransferencia = useActualizarDiasAvisoTransferenciaMutation()
+  const actualizarVentaEmpleadosMetas = useActualizarVentaEmpleadosCuentaMetasMutation()
   const actualizarMultiploRedondeo = useActualizarMultiploRedondeoPrecioMutation()
   const actualizarPctSimulacion = useActualizarComisionPctSimulacionMutation()
 
@@ -174,6 +176,15 @@ export default function ConfiguracionContainer() {
     }
   }, [actualizarDiasAvisoTransferencia, notify])
 
+  const handleGuardarVentaEmpleadosMetas = useCallback(async (cuenta: boolean) => {
+    try {
+      await actualizarVentaEmpleadosMetas.mutateAsync(cuenta)
+      notify.success(cuenta ? 'La venta a empleados cuenta para las metas' : 'La venta a empleados no cuenta para las metas')
+    } catch (err) {
+      notify.error(err instanceof Error ? err.message : 'No se pudo guardar la configuración')
+    }
+  }, [actualizarVentaEmpleadosMetas, notify])
+
   const handleGuardarMultiploRedondeo = useCallback(async (multiplo: number) => {
     try {
       await actualizarMultiploRedondeo.mutateAsync(multiplo)
@@ -239,6 +250,10 @@ export default function ConfiguracionContainer() {
         puedeEditarDiasAvisoTransferencia={isAdmin}
         guardandoDiasAvisoTransferencia={actualizarDiasAvisoTransferencia.isPending}
         onGuardarDiasAvisoTransferencia={handleGuardarDiasAvisoTransferencia}
+        ventaEmpleadosCuentaMetas={politicas.ventaEmpleadosCuentaMetas}
+        puedeEditarVentaEmpleadosCuentaMetas={isAdmin}
+        guardandoVentaEmpleadosCuentaMetas={actualizarVentaEmpleadosMetas.isPending}
+        onGuardarVentaEmpleadosCuentaMetas={handleGuardarVentaEmpleadosMetas}
         multiploRedondeoPrecio={politicas.multiploRedondeoPrecio}
         puedeEditarMultiploRedondeo={isAdmin}
         guardandoMultiploRedondeo={actualizarMultiploRedondeo.isPending}

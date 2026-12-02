@@ -10,8 +10,8 @@ import { useVentasPorClienteQuery } from '../../../hooks/queries/useVentasPorCli
 import { formatCurrencyCompact } from '../../../utils/formatters';
 import { presetsVentas, type PeriodoPreset } from '../../../utils/periodosReporte';
 import type { FiltrosVentasValue } from './filtrosVentasState';
-import { SelectorAdelantos } from './SelectorAdelantos';
-import { AYUDA_FILTRO_ADELANTOS, FILTRO_ADELANTOS_DEFAULT, sacaAdelantos } from '../../../utils/ventaSinAdelantos';
+import { SelectorEmpleados } from './SelectorEmpleados';
+import { AYUDA_FILTRO_EMPLEADOS, FILTRO_EMPLEADOS_DEFAULT } from '../../../utils/ventaEmpleados';
 
 export interface FiltrosVentasProps {
   value: FiltrosVentasValue;
@@ -25,8 +25,9 @@ export function FiltrosVentas({ value, onChange }: FiltrosVentasProps): React.Re
   // Con preventistaId = null a propósito: es la lista completa de quien vendió
   // en el período, y no se achica al elegir a alguien. Con el filtro en "Todos"
   // comparte la query key con el reporte, así que no agrega un viaje.
-  const adelantos = value.adelantos ?? FILTRO_ADELANTOS_DEFAULT;
-  const { data } = useVentasPorClienteQuery(value.desde, value.hasta, null, sacaAdelantos(adelantos));
+  // #1727: la lista se pide siempre con la venta a empleados (el default): elegir «Sacarla» no achica
+  // el desplegable ni cambia lo que dice de cada vendedor.
+  const { data } = useVentasPorClienteQuery(value.desde, value.hasta, null);
   const vendedores = data?.vendedores ?? [];
   const presets: PeriodoPreset[] = presetsVentas();
 
@@ -101,10 +102,10 @@ export function FiltrosVentas({ value, onChange }: FiltrosVentasProps): React.Re
           </select>
         </div>
 
-        <SelectorAdelantos
-          id="ventas-adelantos"
-          value={adelantos}
-          onChange={(a) => onChange({ ...value, adelantos: a })}
+        <SelectorEmpleados
+          id="ventas-empleados"
+          value={value.empleados ?? FILTRO_EMPLEADOS_DEFAULT}
+          onChange={(e) => onChange({ ...value, empleados: e })}
         />
 
         {value.presetId === 'custom' && (
@@ -149,7 +150,7 @@ export function FiltrosVentas({ value, onChange }: FiltrosVentasProps): React.Re
         Venta = pedidos <strong>entregados</strong>, por fecha del pedido, atribuidos a quien lo
         cargó. No cuenta cancelados ni cambios/devoluciones.
       </p>
-      <p className="text-xs text-gray-500 dark:text-gray-400">{AYUDA_FILTRO_ADELANTOS}</p>
+      <p className="text-xs text-gray-500 dark:text-gray-400">{AYUDA_FILTRO_EMPLEADOS}</p>
     </div>
   );
 }
