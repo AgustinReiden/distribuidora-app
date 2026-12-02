@@ -151,6 +151,12 @@ export interface ModalPagoPedidoProps {
   quienesCobran?: PersonaQueCobra[]
   /** El id de quien carga (para no repetirlo en «Quién cobró»). */
   yoId?: string | null
+  /**
+   * El cliente de la boleta es la ficha de un empleado y quien cobra es admin o encargado: el cobro
+   * ofrece «Adelanto de sueldo» (#1721, como el cobro desde la ficha del cliente). Lo cobra
+   * `registrar_pagos_pedido`, que vuelve a mirar el rol y el empleado.
+   */
+  admiteAdelantoSueldo?: boolean
   onClose: () => void
   guardando: boolean
 }
@@ -168,6 +174,8 @@ interface LineaPago {
 // es un toque en vez de cambiar la forma y confirmar.
 const FORMAS_PAGO_OPCIONES: Array<{ value: string; label: string }> =
   FORMAS_PAGO_SELECCIONABLES.map(m => ({ value: m.value, label: m.label }))
+
+const FORMA_ADELANTO_SUELDO = { value: 'adelanto_sueldo', label: 'Adelanto de sueldo' }
 
 const ModalPagoPedido = memo(function ModalPagoPedido({
   pedido,
@@ -189,9 +197,15 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
   permitirRetiro = false,
   quienesCobran,
   yoId,
+  admiteAdelantoSueldo = false,
   onClose,
   guardando,
 }: ModalPagoPedidoProps) {
+  // El cobro nuevo ofrece el adelanto sólo con la ficha de un empleado; editar la forma de un
+  // pago ya hecho sigue con las formas comunes.
+  const formasCobroNuevo = admiteAdelantoSueldo
+    ? [...FORMAS_PAGO_OPCIONES, FORMA_ADELANTO_SUELDO]
+    : FORMAS_PAGO_OPCIONES
   // B20: los campos de número en rojo frenan el guardado.
   const ilegibles = useRegistroIlegibles()
   const yaPagado = useMemo(
@@ -807,9 +821,10 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
                     <select
                       value={linea.formaPago}
                       onChange={e => handleLineaChange(index, { formaPago: e.target.value })}
+                      aria-label="Forma de pago"
                       className="flex-1 px-2 py-2 text-sm border rounded-lg dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                     >
-                      {FORMAS_PAGO_OPCIONES.map(o => (
+                      {formasCobroNuevo.map(o => (
                         <option key={o.value} value={o.value}>{o.label}</option>
                       ))}
                     </select>
@@ -842,6 +857,11 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
                   </div>
                 ))}
               </div>
+              {lineas.some(l => l.formaPago === FORMA_ADELANTO_SUELDO.value) && (
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-2" data-testid="aviso-adelanto-sueldo">
+                  El adelanto de sueldo cancela la boleta y se le descuenta al empleado: no es dinero, no entra a rendiciones ni a caja.
+                </p>
+              )}
               <div className={`mt-2 text-right text-sm ${excedeSaldo ? 'text-red-600 dark:text-red-400' : 'text-gray-500 dark:text-gray-400'}`}>
                 Total a registrar:{' '}
                 <span className={`font-bold ${excedeSaldo ? 'text-red-600 dark:text-red-400' : 'text-gray-800 dark:text-white'}`}>

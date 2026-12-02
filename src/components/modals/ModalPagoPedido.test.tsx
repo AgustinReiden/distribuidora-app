@@ -149,6 +149,38 @@ describe('ModalPagoPedido — botón de entrega del chofer', () => {
   })
 })
 
+// #1721: el cobro de la boleta de un empleado ofrece el adelanto de sueldo, como la ficha.
+describe('ModalPagoPedido — adelanto de sueldo', () => {
+  const renderCobro = (admiteAdelantoSueldo: boolean, onConfirmar = vi.fn()) => render(
+    <ModalPagoPedido
+      pedido={pedido}
+      pagosPrevios={[]}
+      onConfirmar={onConfirmar}
+      admiteAdelantoSueldo={admiteAdelantoSueldo}
+      onClose={vi.fn()}
+      guardando={false}
+    />,
+  )
+
+  it('sin la ficha de un empleado no se ofrece', () => {
+    renderCobro(false)
+    expect(screen.queryByRole('option', { name: /adelanto de sueldo/i })).toBeNull()
+  })
+
+  it('con la ficha de un empleado se ofrece, avisa que no es dinero y viaja como adelanto', async () => {
+    const onConfirmar = vi.fn().mockResolvedValue(undefined)
+    renderCobro(true, onConfirmar)
+    await waitFor(() => expect(inputMonto().value).toBe('21.600'))
+
+    fireEvent.change(screen.getByRole('combobox', { name: /forma de pago/i }), { target: { value: 'adelanto_sueldo' } })
+    expect(screen.getByTestId('aviso-adelanto-sueldo').textContent).toMatch(/no entra a rendiciones ni a caja/i)
+
+    fireEvent.click(screen.getByRole('button', { name: /^registrar pago$/i }))
+    await waitFor(() => expect(onConfirmar).toHaveBeenCalledTimes(1))
+    expect(onConfirmar.mock.calls[0][0].pagos).toEqual([{ formaPago: 'adelanto_sueldo', monto: 21600 }])
+  })
+})
+
 describe('ModalPagoPedido — quién lo repartió (#1204)', () => {
   it('un pedido sin chofer no se entrega sin elegirlo', () => {
     renderModal([], false, { pedirChofer: true })

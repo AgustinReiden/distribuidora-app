@@ -27,6 +27,7 @@ import { CODIGO_PEDIDO_EDITADO_POR_OTRO, esRechazoDeCombo, RechazoDeNegocioError
 import { cargoEnvioPedido, reglaMinimoDe, type DecisionEnvio } from '../../utils/montoMinimo'
 import { usePoliticasComercialesQuery } from '../../hooks/queries/usePoliticasComercialesQuery'
 import { useNombresCombosQuery } from '../../hooks/queries/useCombosQuery'
+import { useClienteAdmiteAdelantoQuery } from '../../hooks/queries/usePersonalQuery'
 import { explicarErrorDeSesion } from '../../utils/sesionVencida'
 import { esPedidoDeBaja } from '../../utils/pedidoDeBaja'
 import { preventistaPuedeEditar } from '../../utils/permisosPedido'
@@ -606,6 +607,11 @@ export default function PedidosContainer(): React.ReactElement {
   // Estado de "entrega con pago pendiente" (declarado aca para poder
   // resetearlo en useResetOnSucursalChange junto al resto de modales).
   const [pedidoEntregaConPago, setPedidoEntregaConPago] = useState<PedidoDB | null>(null)
+  // #1721: el cobro de la boleta de un empleado ofrece «Adelanto de sueldo», como la ficha del
+  // cliente. Lo carga sólo admin o encargado (la RPC rechaza al resto) y no en la entrega del chofer.
+  const { data: clientePagoEsEmpleado } = useClienteAdmiteAdelantoQuery(
+    pedidoPago && !pedidoEntregaConPago && (isAdmin || isEncargado) ? pedidoPago.cliente_id : null,
+  )
 
   // Cerrar todos los modales al cambiar de sucursal: evita que queden con
   // datos de la sucursal anterior (hooks legacy con estado local que no se
@@ -3277,6 +3283,7 @@ export default function PedidosContainer(): React.ReactElement {
             permitirRetiro={isAdmin || isEncargado}
             quienesCobran={isAdmin ? quienesCobran : undefined}
             yoId={user?.id ?? null}
+            admiteAdelantoSueldo={clientePagoEsEmpleado === true && !pedidoEntregaConPago && (isAdmin || isEncargado)}
             onClose={() => {
               setModalPagoPedidoOpen(false)
               setPedidoPago(null)
