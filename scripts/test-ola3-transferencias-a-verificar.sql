@@ -1,4 +1,4 @@
--- Ensayo de la migración NNN_ola3_transferencias_a_verificar (parte «transferencias» de #1730, ola 3
+-- Ensayo de la migración 566_ola3_transferencias_a_verificar (parte «transferencias» de #1730, ola 3
 -- de #1690): todo cobro por transferencia nace a verificar, la oficina marca «Entró» / «No entró» y el
 -- admin decide quién debe la que no entró (decisiones del dueño del 30/11, 01/12 y 02/12: R1 a R15).
 --
