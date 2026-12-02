@@ -16,6 +16,7 @@ import { CampoNumero } from '../ui/CampoNumero';
 import { useTrabajoEnCurso } from '../../hooks/useTrabajoEnCurso';
 import { DIAS_ATRAS_FECHA_PEDIDO_MAXIMO, DIAS_ATRAS_FECHA_PEDIDO_POR_DEFECTO } from '../../utils/fechaPedido';
 import { errorDeMultiploRedondeo, MULTIPLO_REDONDEO_PRECIO } from '../../utils/precios';
+import { DIAS_AVISO_TRANSFERENCIA_POR_DEFECTO, errorDeDiasAvisoTransferencia } from '../../utils/transferenciasAVerificar';
 import { MONTO_MINIMO_TECHO, type ModoMinimoPedido, type ReglaMinimoPedido } from '../../utils/montoMinimo';
 
 export interface VistaConfiguracionProps {
@@ -84,6 +85,15 @@ export interface VistaConfiguracionProps {
   puedeEditarDiasAtrasFechaPedido?: boolean;
   guardandoDiasAtrasFechaPedido?: boolean;
   onGuardarDiasAtrasFechaPedido?: (dias: number) => void;
+  /**
+   * Ola 3 (#1730): los días sin verificar después de los que avisa una transferencia (X, de 1 a 60).
+   * Sin `onGuardarDiasAvisoTransferencia` no se muestra. Reservado: lo ven admin y encargado.
+   */
+  diasAvisoTransferencia?: number;
+  /** Solo el admin los cambia (la RPC rechaza al resto); el encargado los ve. */
+  puedeEditarDiasAvisoTransferencia?: boolean;
+  guardandoDiasAvisoTransferencia?: boolean;
+  onGuardarDiasAvisoTransferencia?: (dias: number) => void;
   /**
    * Múltiplo al que el aumento masivo redondea los precios (#1561, CAT-8).
    * Sin `onGuardarMultiploRedondeo` no se muestra.
@@ -640,6 +650,96 @@ function FormDiasAtrasFechaPedido({
 }
 
 /**
+ * Ola 3 (#1730, decisión del dueño 30/11): a los cuántos días sin verificar avisa una transferencia.
+ * Es un parámetro de la política de cada sucursal; solo lo cambia el admin.
+ */
+function FormDiasAvisoTransferencia({
+  dias,
+  puedeEditar,
+  guardando,
+  onGuardar,
+}: {
+  dias: number;
+  puedeEditar: boolean;
+  guardando: boolean;
+  onGuardar: (dias: number) => void;
+}) {
+  const [valor, setValor] = useState(String(dias));
+  useEffect(() => { setValor(String(dias)); }, [dias]);
+  useTrabajoEnCurso(leerEntero(valor) !== dias, 'configuración: días del aviso de transferencias sin guardar');
+
+  const n = valor.trim() === '' ? null : leerEntero(valor);
+  const motivo = errorDeDiasAvisoTransferencia(n ?? null);
+  const cambio = motivo === null && n !== dias;
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (motivo !== null || n === null || !puedeEditar) return;
+    onGuardar(n);
+  }
+
+  return (
+    <form
+      onSubmit={handleSubmit}
+      className="bg-white dark:bg-gray-800 border border-stone-200/80 dark:border-gray-700 rounded-xl p-5 space-y-4 shadow-warm"
+    >
+      <div>
+        <h2 className="text-sm font-semibold text-stone-900 dark:text-white flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 text-stone-500" aria-hidden="true" />
+          Aviso de transferencias sin verificar
+        </h2>
+        <p className="text-xs text-stone-500 dark:text-stone-400 mt-1">
+          Todo cobro por transferencia queda «a verificar» hasta que alguien de la oficina marca si entró
+          al banco (en Rendiciones). Si una lleva estos días o más sin verificar, la lista avisa. De 1 a 60;
+          por defecto, {DIAS_AVISO_TRANSFERENCIA_POR_DEFECTO}.
+        </p>
+        {!puedeEditar && (
+          <p className="text-xs text-stone-500 dark:text-stone-400 mt-2">
+            Solo un admin puede cambiarlos.
+          </p>
+        )}
+      </div>
+
+      <div>
+        <label htmlFor="dias-aviso-transferencia" className="block text-sm font-medium text-stone-900 dark:text-white">
+          Avisar a los
+        </label>
+        <div className="mt-2 flex items-center gap-2">
+          <CampoNumero
+            id="dias-aviso-transferencia"
+            entero
+            motivo={motivo}
+            value={valor}
+            onChange={setValor}
+            disabled={!puedeEditar}
+            aria-invalid={motivo !== null}
+            className="w-28 px-3 py-2 rounded-lg border border-stone-300 dark:border-gray-600 dark:bg-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+          />
+          <span className="text-stone-500 dark:text-stone-400">días sin verificar</span>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-3">
+        <Button
+          type="submit"
+          variant="primary"
+          size="md"
+          disabled={guardando || !cambio || !puedeEditar}
+          loading={guardando}
+        >
+          Guardar
+        </Button>
+        {!cambio && motivo === null && (
+          <span className="text-xs text-stone-500 dark:text-stone-400">
+            Vigente: {dias} {dias === 1 ? 'día' : 'días'}
+          </span>
+        )}
+      </div>
+    </form>
+  );
+}
+
+/**
  * El múltiplo al que el aumento masivo redondea los precios (#1561, CAT-8). Era $10
  * fijo en el front; ahora es de la política de cada sucursal. Solo lo cambia el
  * admin, como el aumento masivo.
@@ -1093,6 +1193,10 @@ export default function VistaConfiguracion({
   puedeEditarDiasAtrasFechaPedido = false,
   guardandoDiasAtrasFechaPedido = false,
   onGuardarDiasAtrasFechaPedido,
+  diasAvisoTransferencia = DIAS_AVISO_TRANSFERENCIA_POR_DEFECTO,
+  puedeEditarDiasAvisoTransferencia = false,
+  guardandoDiasAvisoTransferencia = false,
+  onGuardarDiasAvisoTransferencia,
   multiploRedondeoPrecio = MULTIPLO_REDONDEO_PRECIO,
   puedeEditarMultiploRedondeo = false,
   guardandoMultiploRedondeo = false,
@@ -1401,6 +1505,15 @@ export default function VistaConfiguracion({
           puedeEditar={puedeEditarDiasAtrasFechaPedido}
           guardando={guardandoDiasAtrasFechaPedido}
           onGuardar={onGuardarDiasAtrasFechaPedido}
+        />
+      )}
+
+      {onGuardarDiasAvisoTransferencia && (
+        <FormDiasAvisoTransferencia
+          dias={diasAvisoTransferencia}
+          puedeEditar={puedeEditarDiasAvisoTransferencia}
+          guardando={guardandoDiasAvisoTransferencia}
+          onGuardar={onGuardarDiasAvisoTransferencia}
         />
       )}
 

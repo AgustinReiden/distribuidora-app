@@ -55,6 +55,7 @@ import { faltantesParaMostrar, pendienteDelFaltante, puedeCorregirCobro, quienes
 import CorregirCobro from '../rendiciones/CorregirCobro'
 import CobrarFaltante from '../rendiciones/CobrarFaltante'
 import DiferenciasCajaMes from '../rendiciones/DiferenciasCajaMes'
+import TransferenciasAVerificar from '../rendiciones/TransferenciasAVerificar'
 import type { PersonaQueCobra } from '../rendiciones/CampoQuienCobro'
 import { errorDeSupabase } from '../../utils/errorDeSupabase'
 
@@ -1210,6 +1211,9 @@ export default function VistaRendiciones(): React.ReactElement {
 
       {/* Ola 3 (#1730, decisión del dueño 01/12): las diferencias de caja del mes de «Hasta», sólo de la oficina. */}
       {esOficina && <DiferenciasCajaMes dia={fechaHasta} recarga={resumenes} />}
+
+      {/* Ola 3 (#1730, decisión del dueño 30/11): las transferencias se verifican aparte; la rendición del efectivo no las espera. */}
+      {esOficina && <TransferenciasAVerificar esAdmin={isAdmin} />}
 
       {/* Filtros */}
       <div className="bg-white dark:bg-gray-800 rounded-lg p-4 shadow-sm">
