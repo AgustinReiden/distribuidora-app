@@ -39,7 +39,7 @@
 --   C7 · Reabrir y mover (el camino bueno): E reabre la de A con motivo (queda en rendicion_reaperturas
 --        con los $ 10.000); el server pasa la entrega a ayer y entra. E la vuelve a cerrar con $ 9.000:
 --        queda en disconformidad y lo contado original son los $ 10.000, con el motivo de ESA reapertura.
---   AUD· REND-*, FALT-* y PAGO-* de auditoria_integridad() como estaban antes del ensayo.
+--   AUD· REND-*, FALT-*, PAGO-* y GASTO-A de auditoria_integridad() como estaban antes del ensayo.
 --
 -- Mutantes (cada freno muerde): cada uno cambia una función dentro de un bloque que se deshace.
 --   M1 · sin el freno de la confirmada, el server pasa la entrega de p1 a ayer y la rendición se borra (C1).
@@ -235,7 +235,7 @@ BEGIN
   CREATE OR REPLACE FUNCTION pg_temp.aud() RETURNS text LANGUAGE sql AS $f$
     SELECT string_agg(format('%s=%s', e->>'id', e->>'violaciones'), ', ')
       FROM jsonb_array_elements(public.auditoria_integridad()->'checks') e
-     WHERE (e->>'id' LIKE 'FALT-%' OR e->>'id' LIKE 'REND-%' OR e->>'id' LIKE 'PAGO-%')
+     WHERE (e->>'id' LIKE 'FALT-%' OR e->>'id' LIKE 'REND-%' OR e->>'id' LIKE 'PAGO-%' OR e->>'id' = 'GASTO-A')
        AND (e->>'violaciones')::bigint <> 0;
   $f$;
   v_aud0 := pg_temp.aud();
