@@ -535,14 +535,39 @@ describe('VistaRendiciones — acciones por estado', () => {
 // #1342: reabrir un día controlado es a propósito, y éste es el único camino. Una
 // entrega, una edición o una masiva que lo reabrirían se rechazan en el server.
 describe('VistaRendiciones — reabrir el control (#1342)', () => {
-  it('la confirmada ofrece "Reabrir control"; la pendiente, la disconforme y la resuelta (#1547) no', async () => {
+  it('la confirmada ofrece "Reabrir control"; la pendiente y la resuelta (#1547) no; la disconforme, sólo al admin (#1736)', async () => {
     await renderVista()
     await screen.findAllByText('Pedro Chofer', { selector: 'span' })
 
     expect(within(tarjeta('Pedro Chofer', '2026-10-04')).getByRole('button', { name: 'Reabrir control' })).toBeInTheDocument()
     expect(within(tarjeta('Pedro Chofer', '2026-10-02')).queryByRole('button', { name: 'Reabrir control' })).toBeNull()
     expect(within(tarjeta('Tito Transportista', '2026-10-05')).queryByRole('button', { name: 'Reabrir control' })).toBeNull()
+    // #1736 (decisión del dueño 02/12): el admin reabre una disconformidad, con motivo.
+    expect(within(tarjeta('Tito Transportista', '2026-10-03')).getByRole('button', { name: 'Reabrir control' })).toBeInTheDocument()
+  })
+
+  it('el encargado no ve "Reabrir control" en una disconformidad (#1736)', async () => {
+    roles.isAdmin = false
+    roles.isEncargado = true
+    roles.user = { id: 'u-enc' }
+    resumenes = [DISCONFORME]
+    await renderVista()
+    await screen.findAllByText('Tito Transportista', { selector: 'span' })
     expect(within(tarjeta('Tito Transportista', '2026-10-03')).queryByRole('button', { name: 'Reabrir control' })).toBeNull()
+  })
+
+  it('el admin reabre una disconformidad con motivo (#1736)', async () => {
+    const user = userEvent.setup()
+    resumenes = [DISCONFORME]
+    await renderVista()
+    await screen.findAllByText('Tito Transportista', { selector: 'span' })
+    await user.click(within(tarjeta('Tito Transportista', '2026-10-03')).getByRole('button', { name: 'Reabrir control' }))
+    await user.type(await screen.findByLabelText(/¿Por qué se reabre\?/), 'una entrega era de otro día')
+    await user.click(screen.getByRole('button', { name: 'Reabrir' }))
+    await waitFor(() => expect(llamadas('desmarcar_rendicion_controlada')).toHaveLength(1))
+    expect(llamadas('desmarcar_rendicion_controlada')[0][1]).toEqual({
+      p_fecha: '2026-10-03', p_transportista_id: 'tr-1', p_motivo: 'una entrega era de otro día',
+    })
   })
 
   it('pide confirmar, llama a desmarcar_rendicion_controlada con su día y chofer y refresca', async () => {

@@ -22,7 +22,7 @@
 --       L1 las dos masivas toman la rendición (compartida) antes que los pedidos, y
 --          miran el control después de tomarlos;
 --       L2 el trigger toma la rendición compartida sin esperar (try) y vuelve a mirar
---          el control para lo que llega por REST;
+--          el control, por todos los caminos desde #1736 (_rendicion_frenar_cambio_entrega);
 --       L3 desmarcar_rendicion_controlada toma la rendición antes de borrar el control.
 --
 -- Corre contra prod SIN dejar rastro: un único DO que termina SIEMPRE en RAISE
@@ -327,11 +327,14 @@ BEGIN
     END IF;
   END LOOP;
 
-  -- L2 · el trigger: try de la rendición y control vuelto a mirar, para lo de REST.
-  SELECT prosrc INTO v_src FROM pg_proc WHERE oid = 'public.anular_control_por_cambio_fecha_entrega()'::regprocedure;
-  IF position('pg_try_advisory_xact_lock_shared' in v_src) = 0 OR position('app.pedidos_por_rest' in v_src) = 0
-     OR position('pg_advisory_xact_lock(' in v_src) > 0 THEN
-    v_fallas := v_fallas || text 'L2 el trigger no toma la rendición con try (o la espera) para lo que llega por REST';
+  -- L2 · el trigger: try de la rendición y control vuelto a mirar. Desde #1736 por todos los caminos,
+  -- en _rendicion_frenar_cambio_entrega, que el trigger llama en sus dos ramas.
+  SELECT prosrc INTO v_src FROM pg_proc WHERE oid = 'public._rendicion_frenar_cambio_entrega(uuid,bigint,date)'::regprocedure;
+  IF position('pg_try_advisory_xact_lock_shared' in v_src) = 0
+     OR position('pg_advisory_xact_lock(' in v_src) > 0 OR position('pg_advisory_xact_lock_shared(' in v_src) > 0
+     OR (SELECT (length(prosrc) - length(replace(prosrc, '_rendicion_frenar_cambio_entrega(', ''))) / length('_rendicion_frenar_cambio_entrega(')
+           FROM pg_proc WHERE oid = 'public.anular_control_por_cambio_fecha_entrega()'::regprocedure) <> 2 THEN
+    v_fallas := v_fallas || text 'L2 el trigger no toma la rendición con try (o la espera) en sus dos ramas';
   END IF;
 
   -- L3 · el botón: la rendición antes que el control.

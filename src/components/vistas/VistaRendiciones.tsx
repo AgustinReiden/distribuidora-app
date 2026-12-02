@@ -652,6 +652,15 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
                   >
                     Resolver
                   </Button>
+                  {/* #1736 (decisión del dueño 02/12): el admin también la reabre, con motivo, para corregir
+                      una entrega; después la vuelve a cerrar y a resolver. */}
+                  <Button
+                    onClick={() => onReabrir(resumen)}
+                    variant="secondary"
+                    size="md"
+                  >
+                    Reabrir control
+                  </Button>
                 </>
               ) : (
                 <p className="text-xs text-gray-500 dark:text-gray-400">La resuelve un admin</p>

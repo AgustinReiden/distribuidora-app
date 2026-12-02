@@ -357,7 +357,7 @@ BEGIN
                     format('resolver no tomo la foto nueva: %s', j));
   -- #1547 (REN-4): una resuelta no se desmarca. El admin deshace la resolucion (queda en
   -- disconformidad, sin foto) y la resuelve de nuevo, que toma otra foto. T5 (decisión del dueño del
-  -- 28/11): una disconformidad está cerrada y sale sólo resolviéndola: ni se confirma ni se desmarca.
+  -- 28/11): una disconformidad está cerrada y no se confirma sin resolverla.
   j := pg_temp.t_rpc(a, format('SELECT ''{}''::jsonb FROM (SELECT public.desmarcar_rendicion_controlada(%L::date, %L::uuid, ''ensayo'')) x', v_x, tr));
   f := pg_temp.t_si(f, j ? 'exception' AND (SELECT estado FROM public.rendiciones_control WHERE id = v_rc) = 'resuelta',
                     format('desmarcar una resuelta no se rechazo: %s', j));
@@ -373,10 +373,8 @@ BEGIN
                     'pasar de resuelta a disconformidad no solto la foto (rendicion_control_foto)');
   j := pg_temp.t_confirmar(a, v_x, tr, 'confirmada');
   f := pg_temp.t_si(f, j ? 'exception', format('una disconformidad paso a confirmada sin resolverla: %s', j));
-  j := pg_temp.t_rpc(a, format('SELECT ''{}''::jsonb FROM (SELECT public.desmarcar_rendicion_controlada(%L::date, %L::uuid, ''ensayo'')) x', v_x, tr));
-  f := pg_temp.t_si(f, j->>'exception' LIKE '%no se reabre: se cierra resolviéndola%'
-                       AND (SELECT estado FROM public.rendiciones_control WHERE id = v_rc) = 'disconformidad',
-                    format('desmarcar una disconformidad no se rechazo: %s', j));
+  -- #1736 (decisión del dueño 02/12): el admin podría reabrirla ahora («Reabrir control», con motivo:
+  -- scripts/test-ola3-rendicion-cambio-fecha.sql, DR); acá se resuelve de nuevo.
   j := pg_temp.t_rpc(a, format('SELECT to_jsonb(public.resolver_rendicion(%L::date, %L::uuid, ''ensayo 1248''))', v_x, tr));
   f := pg_temp.t_si(f, (SELECT count(*) FROM public.rendicion_pagos_confirmados WHERE rendicion_id = v_rc) = 3
                        AND (SELECT estado FROM public.rendiciones_control WHERE id = v_rc) = 'resuelta',
