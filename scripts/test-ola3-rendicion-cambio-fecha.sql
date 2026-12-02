@@ -1,4 +1,4 @@
--- Ensayo de la migración NNN_ola3_rendicion_cambio_fecha (#1736, ola 3 de #1690): un cambio de la
+-- Ensayo de la migración 567_ola3_rendicion_cambio_fecha (#1736, ola 3 de #1690): un cambio de la
 -- entrega que tocaría una rendición cerrada se rechaza por cualquier camino (también el del server),
 -- con la rendición tomada y con el motivo según su estado, en vez de borrar el control sin motivo y
 -- sin dejar la reapertura. Lo que la rendición no cuenta (un vale blanco) pasa.
