@@ -4,6 +4,7 @@ import {
   filasPreventistasSegunEmpleados,
   filtroEmpleadosDe,
   sacaEmpleados,
+  textoVentaEmpleadosMetas,
   vendedoresGerencialSegunEmpleados,
 } from './ventaEmpleados'
 
@@ -12,6 +13,13 @@ describe('ventaEmpleados (#1727)', () => {
     expect(FILTRO_EMPLEADOS_DEFAULT).toBe('incluir')
     expect(sacaEmpleados(FILTRO_EMPLEADOS_DEFAULT)).toBe(false)
     expect(sacaEmpleados(undefined)).toBe(false)
+  })
+
+  it('el texto de la línea sale de la configuración; null es «según cada sucursal»', () => {
+    expect(textoVentaEmpleadosMetas(false)).toBe('no cuenta para metas')
+    expect(textoVentaEmpleadosMetas(true)).toBe('cuenta para metas, salvo lo pagado con adelanto')
+    expect(textoVentaEmpleadosMetas(null)).toBe('según la configuración de cada sucursal')
+    expect(textoVentaEmpleadosMetas(undefined)).toBe('no cuenta para metas')
   })
 
   it('filtroEmpleadosDe: sólo «sacar» saca; lo demás es el default', () => {

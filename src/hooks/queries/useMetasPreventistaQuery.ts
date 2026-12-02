@@ -75,7 +75,7 @@ export interface AvanceMetasResultado {
    * #1727: la venta del mes, a clientes y a empleados (como la cuenta Rendimiento), y si la venta a
    * empleados cuenta para las metas (la configuración de la sucursal). Falta en una respuesta de antes.
    */
-  venta_mes?: { clientes: number; empleados: number; empleados_cuenta_metas: boolean }
+  venta_mes?: { clientes: number; empleados: number; empleados_cuenta_metas: boolean | null }
 }
 
 export interface MetaPreventista {
@@ -155,8 +155,11 @@ export interface RendimientoPreventista {
 
 export interface RendimientoResultado {
   periodo: string
-  /** #1727: si la venta a empleados cuenta para las metas (la configuración de las sucursales). */
-  venta_empleados_cuenta_metas?: boolean
+  /**
+   * #1727: si la venta a empleados cuenta para las metas (la configuración de las sucursales); `null`
+   * en la Red si las sucursales están configuradas distinto.
+   */
+  venta_empleados_cuenta_metas?: boolean | null
   preventistas: RendimientoPreventista[]
 }
 

@@ -9,7 +9,7 @@
  *   En el gerencial bajan también el CMV y el margen, y cierran entre sí.
  * - La comisión y las metas no cambian: el filtro sólo separa la venta en los reportes.
  *
- * Qué boletas son lo decide el server (`_clientes_empleados`, mig NNN_ola3_reportes_adelanto):
+ * Qué boletas son lo decide el server (`_clientes_empleados`, migs NNN_a y NNN_b_ola3_venta_empleados):
  * - «Por Preventista» y el gerencial traen lo de empleados aparte y lo resta este módulo.
  * - «Por Cliente» y «Por Zona» lo piden al server (`p_sin_empleados`), porque se reparte por cliente,
  *   zona y mes.
@@ -33,9 +33,11 @@ export const AYUDA_FILTRO_EMPLEADOS =
 /**
  * Lo que dice la línea «Venta a empleados» del avance de metas y de Rendimiento: sale de la
  * configuración de la sucursal (`politicas_comerciales.venta_empleados_cuenta_metas`, decisión del
- * dueño 02/12). Lo pagado con adelanto de sueldo nunca cuenta para las metas.
+ * dueño 02/12). Lo pagado con adelanto de sueldo nunca cuenta para las metas. `null` es la Red con
+ * sucursales configuradas distinto (M4 de la revisión): no se elige una.
  */
 export function textoVentaEmpleadosMetas(cuentaMetas: boolean | null | undefined): string {
+  if (cuentaMetas === null) return 'según la configuración de cada sucursal'
   return cuentaMetas ? 'cuenta para metas, salvo lo pagado con adelanto' : 'no cuenta para metas'
 }
 

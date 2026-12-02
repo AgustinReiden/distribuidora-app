@@ -1,9 +1,10 @@
 -- =========================================================================
--- NNN · OLA 3 · LOS REPORTES DE VENTA POR VENDEDOR, CON O SIN LA VENTA A EMPLEADOS
+-- NNN_b · OLA 3 · VENTA A EMPLEADOS, PARTE 2 DE 2: LOS REPORTES Y LAS METAS
 -- (#1727, parte de #1690)
 --
--- Se aplica en LF, sobre la 567. Ensayo: scripts/test-ola3-reportes-adelanto.sql (sin esta
--- migración falla; con ella, ENSAYO OK).
+-- Se aplica en LF, DESPUÉS de NNN_a_ola3_venta_empleados_base.sql (lo verifica). Ensayos:
+-- scripts/test-ola3-reportes-adelanto.sql y scripts/test-ola3-metas-venta-empleados.sql (sin las dos
+-- migraciones fallan; con ellas, ENSAYO OK).
 --
 -- Decisiones del dueño:
 --   28/11 · lo que compra un empleado ES venta: los reportes de venta por vendedor la cuentan por
@@ -36,9 +37,9 @@
 --      recibe lo de siempre.
 --
 --  5 · Las metas (decisiones del dueño del 02/12): la venta a empleados no cuenta, configurable por
---      sucursal (politicas_comerciales.venta_empleados_cuenta_metas), sin ir hacia atrás
---      (meta_venta_empleados_foto). El preventista la ve en una línea aparte (avance y Rendimiento).
---      Detalle en la sección 5, abajo.
+--      sucursal (politicas_comerciales.venta_empleados_cuenta_metas, de NNN_a), sin ir hacia atrás
+--      (meta_venta_empleados_foto, de NNN_a). El preventista la ve en una línea aparte (avance y
+--      Rendimiento). Detalle en la sección 5, abajo.
 --
 -- Lo que NO hace: la comisión no cambia (la venta a empleados comisiona, salvo lo pagado con adelanto,
 -- que ya no comisionaba). El bot y el tablero del inicio no cambian. No toca cobros.
@@ -49,14 +50,16 @@
 -- ficha (el vínculo de hoy las cuenta). 0 con envío, 0 sin renglones, 0 sin entregar, 0 vales blancos,
 -- 0 notas de crédito vigentes. Ningún adelanto de sueldo en una boleta de un cliente que no es empleado.
 --
--- PREMISAS: el md5 de prosrc de las ocho funciones que cambia (los de prod el 02/12, tras la 567), que
--- los helpers, la tabla de la foto y la columna nueva no existan.
--- LOCKS: al principio y NOWAIT, politicas_comerciales (ACCESS EXCLUSIVE: la columna) y
--- metas_preventista (SHARE ROW EXCLUSIVE: la FK de la foto).
+-- PREMISAS: NNN_a aplicada (la columna, la tabla de la foto y _metas_congelar_venta_empleados), el md5
+-- de prosrc de las ocho funciones que cambia (los de prod el 02/12, tras la 567) y que lo nuevo de acá
+-- no exista.
+-- LOCKS: ninguno de tabla (I1 de la revisión): sólo CREATE OR REPLACE y DROP/CREATE de funciones. El
+-- antes y después (~20 s en prod) corre sin tomar politicas_comerciales ni metas_preventista.
 -- DEPLOY: esta migración va ANTES que el front (el «Sacarla» de Por Cliente y Por Zona manda
 -- p_sin_empleados).
--- Revertir: las tres funciones a su cuerpo de antes (el ledger) y DROP del helper. Para la de
--- clientes, DROP de la firma nueva y CREATE de la vieja, con sus grants.
+-- Revertir: las ocho funciones a su cuerpo de antes (el ledger; las de firma o RETURNS nuevos, DROP y
+-- CREATE con sus grants) y DROP de _clientes_empleados, _venta_empleados_cuenta_metas y
+-- actualizar_venta_empleados_cuenta_metas. Después, si hace falta, revertir NNN_a.
 -- =========================================================================
 
 BEGIN;
@@ -70,10 +73,6 @@ END
 $lf$;
 
 SET LOCAL lock_timeout = '5s';
-
--- DDL de tabla: la columna de politicas_comerciales y la tabla de la foto (con FK a metas_preventista).
-LOCK TABLE public.politicas_comerciales IN ACCESS EXCLUSIVE MODE NOWAIT;
-LOCK TABLE public.metas_preventista IN SHARE ROW EXCLUSIVE MODE NOWAIT;
 
 DO $premisas$
 DECLARE
@@ -93,20 +92,25 @@ BEGIN
   LOOP
     SELECT md5(prosrc) INTO v FROM pg_proc WHERE oid = to_regprocedure(r.f);
     IF v IS DISTINCT FROM r.h THEN
-      RAISE EXCEPTION 'mig NNN · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
+      RAISE EXCEPTION 'mig NNN_b · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
     END IF;
   END LOOP;
 
-  IF to_regclass('public.meta_venta_empleados_foto') IS NOT NULL
-     OR EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.politicas_comerciales'::regclass
-                  AND attname = 'venta_empleados_cuenta_metas' AND NOT attisdropped) THEN
-    RAISE EXCEPTION 'mig NNN · la configuración de las metas ya existe';
+  IF to_regclass('public.meta_venta_empleados_foto') IS NULL
+     OR to_regprocedure('public._metas_congelar_venta_empleados(bigint,boolean)') IS NULL
+     OR NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.politicas_comerciales'::regclass
+                      AND attname = 'venta_empleados_cuenta_metas' AND NOT attisdropped) THEN
+    RAISE EXCEPTION 'mig NNN_b · falta NNN_a_ola3_venta_empleados_base (la columna, la foto o su función): aplicarla antes';
+  END IF;
+  IF to_regprocedure('public.actualizar_venta_empleados_cuenta_metas(boolean)') IS NOT NULL
+     OR to_regprocedure('public._venta_empleados_cuenta_metas(bigint[])') IS NOT NULL THEN
+    RAISE EXCEPTION 'mig NNN_b · ya está aplicada';
   END IF;
   IF to_regprocedure('public._clientes_empleados()') IS NOT NULL THEN
-    RAISE EXCEPTION 'mig NNN · _clientes_empleados ya existe';
+    RAISE EXCEPTION 'mig NNN_b · _clientes_empleados ya existe';
   END IF;
   IF to_regprocedure('public.reporte_ventas_por_cliente(date,date,uuid,bigint,boolean)') IS NOT NULL THEN
-    RAISE EXCEPTION 'mig NNN · reporte_ventas_por_cliente ya tiene la firma nueva';
+    RAISE EXCEPTION 'mig NNN_b · reporte_ventas_por_cliente ya tiene la firma nueva';
   END IF;
 END
 $premisas$;
@@ -165,6 +169,12 @@ BEGIN
 END
 $f$;
 INSERT INTO ra_antes SELECT * FROM pg_temp.ra_fotos();
+-- I3: y lo logrado de todas las metas, con el _metas_logrado de antes. Al final, toda meta con foto
+-- (cerrada o cumplida, NNN_a) tiene que dar lo mismo; las abiertas pueden cambiar (es lo buscado) y se
+-- cuentan.
+INSERT INTO ra_antes
+SELECT 'meta ' || ml.meta_id, to_jsonb(ml.logrado)
+  FROM public._metas_logrado(ARRAY(SELECT m.id FROM public.metas_preventista m)) ml;
 
 -- Parche por ancla: cada ancla tiene que aparecer exactamente las veces que se espera.
 CREATE OR REPLACE FUNCTION pg_temp.ra_parche(p_def text, p_viejo text, p_nuevo text, p_veces int)
@@ -173,7 +183,7 @@ DECLARE
   n int := (length(p_def) - length(replace(p_def, p_viejo, ''))) / length(p_viejo);
 BEGIN
   IF n <> p_veces THEN
-    RAISE EXCEPTION 'mig NNN · un ancla aparece % veces (esperaba %): %', n, p_veces, left(p_viejo, 120);
+    RAISE EXCEPTION 'mig NNN_b · un ancla aparece % veces (esperaba %): %', n, p_veces, left(p_viejo, 120);
   END IF;
   RETURN replace(p_def, p_viejo, p_nuevo);
 END
@@ -356,7 +366,7 @@ COMMENT ON FUNCTION public.reporte_ventas_por_cliente(date, date, uuid, bigint, 
 --
 -- Nada va hacia atrás: la regla rige al leer para las metas abiertas y sin cumplir. Una meta cerrada
 -- (su período terminó) o ya cumplida guarda la regla con que se midió en meta_venta_empleados_foto:
--- esta migración la guarda con la regla de antes (la venta a empleados contaba, salvo el adelanto), y
+-- NNN_a la guarda con la regla de antes (la venta a empleados contaba, salvo el adelanto), y
 -- cambiar la configuración la guarda con el valor anterior antes de cambiarlo. Ejemplo: una meta de
 -- $ 100.000 con $ 95.000 a clientes y $ 10.000 a empleados (en efectivo): cumplida hoy, sigue
 -- cumplida ($ 105.000); la misma meta con $ 85.000 a clientes, abierta, pasa de $ 95.000 a $ 85.000.
@@ -366,40 +376,18 @@ COMMENT ON FUNCTION public.reporte_ventas_por_cliente(date, date, uuid, bigint, 
 -- Lo que ve el preventista: avance_metas_preventista devuelve venta_mes {clientes, empleados,
 -- empleados_cuenta_metas} y rendimiento_preventistas, por vendedor, venta_empleados (dentro de venta)
 -- y venta_empleados_cuenta_metas. El texto «no cuenta para metas» sale de esa configuración.
-ALTER TABLE public.politicas_comerciales
-  ADD COLUMN venta_empleados_cuenta_metas boolean NOT NULL DEFAULT false;
-COMMENT ON COLUMN public.politicas_comerciales.venta_empleados_cuenta_metas IS
-  '#1727 (decisión del dueño 02/12): si la venta a empleados (_clientes_empleados) cuenta para las metas. Por defecto no. Lo pagado con adelanto nunca cuenta (Com-B7). Reservada: la da politica_comercial_reservada() y la cambia el admin (actualizar_venta_empleados_cuenta_metas).';
--- Reservada: authenticated lee la tabla columna por columna y esta no se le concede.
+-- La columna, la tabla de la foto, _metas_congelar_venta_empleados y la foto inicial son de NNN_a.
 
-CREATE TABLE public.meta_venta_empleados_foto (
-  meta_id     bigint PRIMARY KEY REFERENCES public.metas_preventista(id) ON DELETE CASCADE,
-  cuenta      boolean NOT NULL,
-  guardada_en timestamptz NOT NULL DEFAULT now()
-);
-ALTER TABLE public.meta_venta_empleados_foto ENABLE ROW LEVEL SECURITY;
--- Sólo de server: sin policy y sin grants (la lee _metas_logrado).
-REVOKE ALL ON TABLE public.meta_venta_empleados_foto FROM PUBLIC, anon, authenticated;
-COMMENT ON TABLE public.meta_venta_empleados_foto IS
-  '#1727: con qué regla se midió una meta cerrada o cumplida (cuenta = la venta a empleados contaba). Nada va hacia atrás: la guardan esta migración (con la regla de antes) y actualizar_venta_empleados_cuenta_metas (con el valor anterior). Sin fila, la meta sigue la configuración de su sucursal. Tabla de server.';
-
--- La foto con la regla de antes (la venta a empleados contaba): metas cerradas o ya cumplidas, con el
--- _metas_logrado de antes de esta migración.
-INSERT INTO public.meta_venta_empleados_foto (meta_id, cuenta)
-SELECT m.id, true
-  FROM public.metas_preventista m
-  LEFT JOIN public._metas_logrado(ARRAY(SELECT x.id FROM public.metas_preventista x)) ml ON ml.meta_id = m.id
- WHERE m.periodo_fin < public._tablero_hoy()
-    OR COALESCE(ml.logrado, 0) >= m.valor_objetivo;
-
--- La configuración de un conjunto de sucursales: cuenta sólo si cuenta en todas (sin fila, no cuenta).
+-- La configuración de un conjunto de sucursales (sin fila, no cuenta). Si difieren (la Red con una
+-- sucursal en «sí» y otra en «no»), NULL: el front dice «según la configuración de cada sucursal» (M4).
 CREATE FUNCTION public._venta_empleados_cuenta_metas(p_sucursales bigint[])
  RETURNS boolean
  LANGUAGE sql
  STABLE
  SET search_path = public, pg_temp
 AS $function$
-  SELECT COALESCE(bool_and(COALESCE(pc.venta_empleados_cuenta_metas, false)), false)
+  SELECT CASE WHEN count(DISTINCT COALESCE(pc.venta_empleados_cuenta_metas, false)) > 1 THEN NULL
+              ELSE COALESCE(bool_and(COALESCE(pc.venta_empleados_cuenta_metas, false)), false) END
     FROM unnest(p_sucursales) AS s(id)
     LEFT JOIN public.politicas_comerciales pc ON pc.sucursal_id = s.id;
 $function$;
@@ -482,33 +470,13 @@ BEGIN
 END
 $metas$;
 
--- Guarda la regla de hoy en las metas cerradas o cumplidas de una sucursal que no la tienen.
--- La llama actualizar_venta_empleados_cuenta_metas antes de cambiar la configuración.
-CREATE FUNCTION public._metas_congelar_venta_empleados(p_sucursal_id bigint)
- RETURNS integer
- LANGUAGE plpgsql
- SET search_path = public, pg_temp
-AS $function$
-DECLARE
-  v_n integer;
-BEGIN
-  INSERT INTO public.meta_venta_empleados_foto (meta_id, cuenta)
-  SELECT m.id, public._venta_empleados_cuenta_metas(ARRAY[m.sucursal_id])
-    FROM public.metas_preventista m
-    LEFT JOIN public._metas_logrado(ARRAY(SELECT x.id FROM public.metas_preventista x
-                                           WHERE x.sucursal_id = p_sucursal_id
-                                             AND NOT EXISTS (SELECT 1 FROM public.meta_venta_empleados_foto f
-                                                              WHERE f.meta_id = x.id))) ml ON ml.meta_id = m.id
-   WHERE m.sucursal_id = p_sucursal_id
-     AND NOT EXISTS (SELECT 1 FROM public.meta_venta_empleados_foto f WHERE f.meta_id = m.id)
-     AND (m.periodo_fin < public._tablero_hoy() OR COALESCE(ml.logrado, 0) >= m.valor_objetivo);
-  GET DIAGNOSTICS v_n = ROW_COUNT;
-  RETURN v_n;
-END
-$function$;
-REVOKE ALL ON FUNCTION public._metas_congelar_venta_empleados(bigint) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public._metas_congelar_venta_empleados(bigint) TO service_role;
-
+-- M1 (carrera entre este cambio y una entrega): la RPC toma la fila de la política y guarda la foto con
+-- lo que ve al empezar. Una entrega que confirma en el medio (y deja cumplida una meta que antes no lo
+-- estaba) no queda en la foto: esa meta sigue la configuración nueva al leerla. Es el mismo margen que
+-- tiene cualquier meta abierta; no se toman las boletas del vendedor para no frenar las entregas.
+-- D2 y D3 (decisión del coordinador del 02/12): la foto se toma al cambiar la configuración y cubre lo
+-- cerrado o cumplido hasta ese momento. Una meta que cierra después sigue la configuración de su sucursal
+-- al leerla (nadie la congela al cerrar), hasta el próximo cambio, que la guarda con el valor de entonces.
 CREATE FUNCTION public.actualizar_venta_empleados_cuenta_metas(p_cuenta boolean)
 RETURNS boolean
 LANGUAGE plpgsql
@@ -536,7 +504,7 @@ BEGIN
   PERFORM 1 FROM public.politicas_comerciales WHERE sucursal_id = v_sucursal ORDER BY sucursal_id FOR NO KEY UPDATE;
   -- Nada va hacia atrás: antes de cambiar, las metas cerradas o cumplidas guardan la regla de hoy.
   IF public._venta_empleados_cuenta_metas(ARRAY[v_sucursal]) IS DISTINCT FROM p_cuenta THEN
-    PERFORM public._metas_congelar_venta_empleados(v_sucursal);
+    PERFORM public._metas_congelar_venta_empleados(v_sucursal, NOT p_cuenta);
   END IF;
   UPDATE public.politicas_comerciales
      SET venta_empleados_cuenta_metas = p_cuenta,
@@ -580,29 +548,41 @@ BEGIN
   v_def := pg_temp.ra_parche(v_def,
     E'  v_hoy         date := public._tablero_hoy();  -- #1250: el día argentino\n',
     E'  v_hoy         date := public._tablero_hoy();  -- #1250: el día argentino\n'
-    '  v_venta_cli   numeric := 0;\n'
-    '  v_venta_emp   numeric := 0;\n', 1);
+    '  v_suc_venta   bigint[];\n'
+    '  v_venta_mes   jsonb;\n', 1);
+  -- M3: la venta del mes se calcula antes de la salida temprana, así la ve también quien no tiene metas.
   v_def := pg_temp.ra_parche(v_def,
-    E'  RETURN v_result || jsonb_build_object(''productos_sin_marca'', v_sin_marca);\n',
+    E'  IF v_sucursales IS NULL THEN\n    RETURN jsonb_build_object(\n',
     E'  -- #1727: la venta del mes, a clientes y a empleados, como la cuenta Rendimiento (renglones sin\n'
-    '  -- bonificar, menos las notas que restan del desempeño). El texto sale de la configuración.\n'
-    '  SELECT COALESCE(SUM(x.monto) FILTER (WHERE NOT x.interno), 0), COALESCE(SUM(x.monto) FILTER (WHERE x.interno), 0)\n'
-    '    INTO v_venta_cli, v_venta_emp\n'
+    '  -- bonificar, menos las notas que restan del desempeño), en las sucursales del preventista que ve\n'
+    '  -- quien llama (#1074: el admin, las que comparte con él). El texto sale de la configuración.\n'
+    '  SELECT array_agg(us.sucursal_id) INTO v_suc_venta\n'
+    '    FROM usuario_sucursales us\n'
+    '   WHERE us.usuario_id = v_target\n'
+    '     AND (auth.uid() IS NULL OR v_target = auth.uid()\n'
+    '          OR us.sucursal_id IN (SELECT u2.sucursal_id FROM usuario_sucursales u2 WHERE u2.usuario_id = auth.uid()));\n'
+    '  SELECT jsonb_build_object(\n'
+    '           ''clientes'',  COALESCE(SUM(x.monto) FILTER (WHERE NOT x.interno), 0),\n'
+    '           ''empleados'', COALESCE(SUM(x.monto) FILTER (WHERE x.interno), 0),\n'
+    '           ''empleados_cuenta_metas'', public._venta_empleados_cuenta_metas(v_suc_venta))\n'
+    '    INTO v_venta_mes\n'
     '    FROM (SELECT COALESCE(p.cliente_id IN (SELECT public._clientes_empleados()), false) AS interno, pi.subtotal AS monto\n'
     '            FROM pedidos p\n'
     '            JOIN pedido_items pi ON pi.pedido_id = p.id AND pi.es_bonificacion IS NOT TRUE\n'
     '           WHERE p.usuario_id = v_target AND p.estado = ''entregado'' AND p.canal <> ''cambio''\n'
     '             AND p.tipo_factura IS DISTINCT FROM ''VB''\n'
-    '             AND p.sucursal_id = ANY(v_sucursales) AND p.fecha BETWEEN v_mes_desde AND v_mes_hasta\n'
+    '             AND p.sucursal_id = ANY(v_suc_venta) AND p.fecha BETWEEN v_mes_desde AND v_mes_hasta\n'
     '          UNION ALL\n'
     '          SELECT COALESCE(pe.cliente_id IN (SELECT public._clientes_empleados()), false), -n.monto\n'
-    '            FROM public._nc_rendimiento(v_sucursales, v_mes_desde, v_mes_hasta) n\n'
+    '            FROM public._nc_rendimiento(COALESCE(v_suc_venta, ''{}''::bigint[]), v_mes_desde, v_mes_hasta) n\n'
     '            JOIN pedidos pe ON pe.id = n.pedido_id\n'
     '           WHERE n.usuario_id = v_target) x;\n'
     '\n'
-    '  RETURN v_result || jsonb_build_object(''productos_sin_marca'', v_sin_marca,\n'
-    '    ''venta_mes'', jsonb_build_object(''clientes'', v_venta_cli, ''empleados'', v_venta_emp,\n'
-    '      ''empleados_cuenta_metas'', public._venta_empleados_cuenta_metas(v_sucursales)));\n', 1);
+    '  IF v_sucursales IS NULL THEN\n    RETURN jsonb_build_object(\n'
+    '      ''venta_mes'', v_venta_mes,\n', 1);
+  v_def := pg_temp.ra_parche(v_def,
+    E'  RETURN v_result || jsonb_build_object(''productos_sin_marca'', v_sin_marca);\n',
+    E'  RETURN v_result || jsonb_build_object(''productos_sin_marca'', v_sin_marca, ''venta_mes'', v_venta_mes);\n', 1);
   EXECUTE v_def;
 END
 $avance$;
@@ -645,15 +625,33 @@ DO $ensayo$
 DECLARE
   v_n int;
   v_mal text;
+  v_abiertas int;
 BEGIN
   SELECT count(*), min(COALESCE(a.k, d.k)) INTO v_n, v_mal
-    FROM ra_antes a
+    FROM (SELECT * FROM ra_antes WHERE k NOT LIKE 'meta %') a
     FULL JOIN pg_temp.ra_fotos() d ON d.k = a.k
    WHERE a.j IS DISTINCT FROM d.j;
   IF v_n > 0 THEN
-    RAISE EXCEPTION 'mig NNN · % reportes cambian con el filtro en su default (el primero: %)', v_n, v_mal;
+    RAISE EXCEPTION 'mig NNN_b · % reportes cambian con el filtro en su default (el primero: %)', v_n, v_mal;
   END IF;
-  RAISE NOTICE 'mig NNN · % reportes dan lo mismo que antes', (SELECT count(*) FROM ra_antes);
+  RAISE NOTICE 'mig NNN_b · % reportes dan lo mismo que antes', (SELECT count(*) FROM ra_antes WHERE k NOT LIKE 'meta %');
+  -- I3: las metas con foto (cerradas o cumplidas) dan lo mismo; las abiertas que cambian, se cuentan.
+  WITH ahora AS (
+    SELECT 'meta ' || ml.meta_id AS k, to_jsonb(ml.logrado) AS j, ml.meta_id
+      FROM public._metas_logrado(ARRAY(SELECT m.id FROM public.metas_preventista m)) ml
+  )
+  SELECT count(*) FILTER (WHERE f.meta_id IS NOT NULL), min(a.k) FILTER (WHERE f.meta_id IS NOT NULL),
+         count(*) FILTER (WHERE f.meta_id IS NULL)
+    INTO v_n, v_mal, v_abiertas
+    FROM ra_antes a
+    JOIN ahora d ON d.k = a.k
+    LEFT JOIN public.meta_venta_empleados_foto f ON f.meta_id = d.meta_id
+   WHERE a.j IS DISTINCT FROM d.j;
+  IF v_n > 0 THEN
+    RAISE EXCEPTION 'mig NNN_b · % metas cerradas o cumplidas cambian de logrado (la primera: %): fue hacia atrás', v_n, v_mal;
+  END IF;
+  RAISE NOTICE 'mig NNN_b · las % metas con foto dan lo mismo; metas abiertas que cambian de avance: %',
+    (SELECT count(*) FROM public.meta_venta_empleados_foto), v_abiertas;
 END
 $ensayo$;
 

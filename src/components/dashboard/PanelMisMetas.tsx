@@ -33,7 +33,20 @@ function nombreMes(periodo: string): string {
  *    o el preventista desconfía de los dos.
  */
 const PanelMisMetas = memo(function PanelMisMetas({ avance }: PanelMisMetasProps) {
-  if (!avance?.metas?.length) return null;
+  // #1727 (M3): sin metas en el mes, el panel igual muestra la venta a empleados si la hay.
+  const hayVentaEmpleados = !!avance?.venta_mes && avance.venta_mes.empleados !== 0;
+  if (!avance?.metas?.length) {
+    if (!hayVentaEmpleados || !avance?.venta_mes) return null;
+    return (
+      <section className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4">
+        <h2 className="font-semibold dark:text-white flex items-center gap-1.5 mb-2">
+          <Target className="w-4 h-4 text-blue-600" />
+          Mi venta de {nombreMes(avance.periodo)}
+        </h2>
+        <LineasVentaEmpleados ventaMes={avance.venta_mes} />
+      </section>
+    );
+  }
 
   const { resumen, metas, dias_transcurridos, dias_periodo } = avance;
 
@@ -55,21 +68,7 @@ const PanelMisMetas = memo(function PanelMisMetas({ avance }: PanelMisMetasProps
       </p>
 
       {/* #1727: la venta a empleados va aparte, con lo que dice la configuración. */}
-      {avance.venta_mes && avance.venta_mes.empleados !== 0 && (
-        <dl className="text-xs mb-3 space-y-0.5">
-          <div className="flex justify-between gap-2">
-            <dt className="text-gray-600 dark:text-gray-300">Venta a clientes</dt>
-            <dd className="tabular-nums text-gray-800 dark:text-gray-100">{formatPrecio(avance.venta_mes.clientes)}</dd>
-          </div>
-          <div className="flex justify-between gap-2">
-            <dt className="text-gray-600 dark:text-gray-300">
-              Venta a empleados
-              <span className="text-gray-500 dark:text-gray-400"> · {textoVentaEmpleadosMetas(avance.venta_mes.empleados_cuenta_metas)}</span>
-            </dt>
-            <dd className="tabular-nums text-gray-800 dark:text-gray-100">{formatPrecio(avance.venta_mes.empleados)}</dd>
-          </div>
-        </dl>
-      )}
+      {hayVentaEmpleados && avance.venta_mes && <LineasVentaEmpleados ventaMes={avance.venta_mes} />}
 
       <div className="divide-y dark:divide-gray-700">
         {metas.map(meta => (
@@ -86,5 +85,24 @@ const PanelMisMetas = memo(function PanelMisMetas({ avance }: PanelMisMetasProps
     </section>
   );
 });
+
+/** #1727: «Venta a clientes $ X» y «Venta a empleados $ Y · no cuenta para metas». */
+function LineasVentaEmpleados({ ventaMes }: { ventaMes: NonNullable<AvanceMetasResultado['venta_mes']> }) {
+  return (
+    <dl className="text-xs mb-3 space-y-0.5">
+      <div className="flex justify-between gap-2">
+        <dt className="text-gray-600 dark:text-gray-300">Venta a clientes</dt>
+        <dd className="tabular-nums text-gray-800 dark:text-gray-100">{formatPrecio(ventaMes.clientes)}</dd>
+      </div>
+      <div className="flex justify-between gap-2">
+        <dt className="text-gray-600 dark:text-gray-300">
+          Venta a empleados
+          <span className="text-gray-500 dark:text-gray-400"> · {textoVentaEmpleadosMetas(ventaMes.empleados_cuenta_metas)}</span>
+        </dt>
+        <dd className="tabular-nums text-gray-800 dark:text-gray-100">{formatPrecio(ventaMes.empleados)}</dd>
+      </div>
+    </dl>
+  );
+}
 
 export default PanelMisMetas;

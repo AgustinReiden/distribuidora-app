@@ -37,10 +37,23 @@ describe('PanelMisMetas › venta a empleados (#1727)', () => {
     expect(screen.getByText(/Venta a empleados/)).toHaveTextContent('cuenta para metas, salvo lo pagado con adelanto');
   });
 
+  it('M3: sin metas en el mes, igual muestra la venta a empleados', () => {
+    const sinMetas = { ...avance({ clientes: 0, empleados: 400, empleados_cuenta_metas: false }), metas: [] };
+    render(<PanelMisMetas avance={sinMetas} />);
+    expect(screen.getByText(/Venta a empleados/)).toHaveTextContent('no cuenta para metas');
+  });
+
+  it('M4: con sucursales configuradas distinto (null), dice que depende de cada una', () => {
+    render(<PanelMisMetas avance={avance({ clientes: 1000, empleados: 800, empleados_cuenta_metas: null })} />);
+    expect(screen.getByText(/Venta a empleados/)).toHaveTextContent('según la configuración de cada sucursal');
+  });
+
   it('sin venta a empleados (o una respuesta de antes), no agrega nada', () => {
     const { rerender } = render(<PanelMisMetas avance={avance({ clientes: 1000, empleados: 0, empleados_cuenta_metas: false })} />);
     expect(screen.queryByText('Venta a clientes')).not.toBeInTheDocument();
     rerender(<PanelMisMetas avance={avance()} />);
     expect(screen.queryByText('Venta a clientes')).not.toBeInTheDocument();
+    const { container } = render(<PanelMisMetas avance={{ ...avance({ clientes: 10, empleados: 0, empleados_cuenta_metas: false }), metas: [] }} />);
+    expect(container).toBeEmptyDOMElement();
   });
 });

@@ -40,8 +40,8 @@ const FilaPreventista = memo(function FilaPreventista({
   empleadosCuentaMetas,
 }: {
   p: RendimientoPreventista;
-  /** #1727: si la venta a empleados cuenta para las metas (el texto de su línea). */
-  empleadosCuentaMetas?: boolean;
+  /** #1727: si la venta a empleados cuenta para las metas (el texto de su línea); null: distinto por sucursal. */
+  empleadosCuentaMetas?: boolean | null;
   onEditarMeta: VistaMetasPreventistasProps['onEditarMeta'];
   onEliminarMeta: VistaMetasPreventistasProps['onEliminarMeta'];
   eliminando?: boolean;

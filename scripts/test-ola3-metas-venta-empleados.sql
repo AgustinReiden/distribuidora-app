@@ -1,4 +1,4 @@
--- Ensayo de la migración NNN_ola3_reportes_adelanto, parte de las metas (#1727, parte de #1690): la
+-- Ensayo de las migraciones NNN_a_ola3_venta_empleados_base y NNN_b_ola3_venta_empleados_funciones, parte de las metas (#1727, parte de #1690): la
 -- venta a empleados y las metas.
 --
 -- No deja rastro (salvo valores de secuencia): un único DO que termina SIEMPRE en una excepción.
@@ -26,9 +26,15 @@
 -- 4 · La comisión no cambia: B1 + B2 comisionan $ 1.500 de base, B3 (adelanto) $ 0, con «no» y con «sí».
 -- 5 · Lo que ve Ana: avance_metas_preventista.venta_mes = clientes $ 1.000, empleados $ 800, y
 --     empleados_cuenta_metas sigue la configuración; Rendimiento (el admin): venta_empleados $ 800.
+-- 7 · La foto inicial (NNN_a, _metas_congelar_venta_empleados): una meta que terminó ayer y no está
+--     cumplida guarda la regla; una que termina hoy, no (sigue abierta).
+-- 8 · M3: Bea, preventista sin metas en el mes, vende $ 400 a E1: su avance trae venta_mes igual.
+-- 9 · M4: en la Red, con la sucursal 1 en «no» y otra en «sí», Rendimiento no dice ni «sí» ni «no»
+--     (NULL: el front muestra «según la configuración de cada sucursal»).
 -- 6 · Permisos: la RPC es sólo del admin (el encargado y la preventista, 42501; NULL, 22023); la
 --     columna no se lee por REST; politica_comercial_reservada la da al admin; la foto es de server.
--- M · Mutantes de _metas_logrado y de la RPC que tienen que hacer fallar 1 a 5.
+-- M · Mutantes de _metas_logrado, de la RPC, de la foto inicial y del avance que tienen que hacer fallar
+--     1 a 5 y 7 a 9.
 --
 -- Veredicto: 'ENSAYO OK' o 'ENSAYO FALLÓ …' con la lista de fallas, siempre como excepción.
 --
@@ -42,6 +48,7 @@ DECLARE
   v_mes   date := date_trunc('month', public._tablero_hoy())::date;
   v_fin   date := (date_trunc('month', public._tablero_hoy()) + interval '1 month - 1 day')::date;
   v_ana   uuid;
+  v_bea   uuid;
   v_enc   uuid;
   v_c1    bigint;
   v_e1    bigint;
@@ -163,6 +170,35 @@ BEGIN
     x   jsonb;
     v_c numeric;
   BEGIN
+    -- 7 · la foto inicial: lo que hace NNN_a, en un bloque que se deshace (las metas quedan sin foto).
+    BEGIN
+      PERFORM public._metas_congelar_venta_empleados(current_setting('me.s1')::bigint, true);
+      f := f || pg_temp.chk(EXISTS (SELECT 1 FROM public.meta_venta_empleados_foto WHERE meta_id = current_setting('me.ayer')::bigint),
+             '7 la meta que terminó ayer no guardó la regla');
+      f := f || pg_temp.chk(NOT EXISTS (SELECT 1 FROM public.meta_venta_empleados_foto WHERE meta_id = current_setting('me.hoy')::bigint),
+             '7 la meta que termina hoy (abierta, sin cumplir) guardó la regla');
+      f := f || pg_temp.chk((SELECT cuenta FROM public.meta_venta_empleados_foto WHERE meta_id = current_setting('me.c')::bigint),
+             '7 la meta cumplida no guardó la regla de antes («sí»)');
+      RAISE EXCEPTION USING ERRCODE = 'P0097';
+    EXCEPTION WHEN SQLSTATE 'P0097' THEN NULL;
+    END;
+
+    -- 8 · M3: sin metas en el mes, el avance trae la venta igual.
+    j := pg_temp.como('SELECT public.avance_metas_preventista()::text', current_setting('me.bea')::uuid)::jsonb;
+    f := f || pg_temp.chk(jsonb_array_length(j->'metas') = 0 AND (j->'venta_mes'->>'empleados')::numeric = 400
+                          AND (j->'venta_mes'->>'clientes')::numeric = 0,
+           format('8 el avance de Bea, sin metas: %s', j->'venta_mes'));
+
+    -- 9 · M4: la Red con dos configuraciones distintas.
+    INSERT INTO politicas_comerciales (sucursal_id, venta_empleados_cuenta_metas)
+    SELECT s.id, true FROM sucursales s WHERE s.activa AND s.id <> current_setting('me.s1')::bigint
+    ON CONFLICT (sucursal_id) DO UPDATE SET venta_empleados_cuenta_metas = true;
+    j := pg_temp.como('SELECT public.rendimiento_preventistas(NULL, NULL)::text')::jsonb;
+    f := f || pg_temp.chk(j ? 'venta_empleados_cuenta_metas' AND j->'venta_empleados_cuenta_metas' = 'null'::jsonb,
+           format('9 en la Red con configuraciones distintas, Rendimiento dice %s y no null', j->'venta_empleados_cuenta_metas'));
+    UPDATE politicas_comerciales SET venta_empleados_cuenta_metas = false
+     WHERE sucursal_id <> current_setting('me.s1')::bigint;
+
     -- 1 · «no» (el default)
     f := f || pg_temp.chk(pg_temp.logrado('fac') = 1000, format('1 facturación con «no»: %s y no 1000', pg_temp.logrado('fac')));
     f := f || pg_temp.chk(pg_temp.logrado('uni') = 10, format('1 unidades con «no»: %s y no 10', pg_temp.logrado('uni')));
@@ -225,6 +261,8 @@ BEGIN
   -- ---------------------------------------------------------------- datos ---
   PERFORM pg_temp.claims(v_ua, v_s1);
   v_ana := pg_temp.u('preventista', v_s1);
+  v_bea := pg_temp.u('preventista', v_s1);
+  PERFORM set_config('me.bea', v_bea::text, true);
   v_enc := pg_temp.u('encargado', v_s1);
   PERFORM set_config('me.ana', v_ana::text, true);
   INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id) VALUES
@@ -268,11 +306,19 @@ BEGIN
   INSERT INTO metas_preventista (sucursal_id, preventista_id, periodo, periodo_fin, tipo_meta, valor_objetivo, usuario_id)
   VALUES (v_s1, v_ana, (v_mes - interval '1 month')::date, v_mes - 1, 'facturacion', 100, v_ua) RETURNING id INTO v_m;
   PERFORM set_config('me.old', v_m::text, true);
+  -- Para la foto inicial (7): una que terminó ayer y una que termina hoy, lejos de cumplirse.
+  INSERT INTO metas_preventista (sucursal_id, preventista_id, periodo, periodo_fin, tipo_meta, valor_objetivo, usuario_id)
+  VALUES (v_s1, v_ana, v_hoy - 10, v_hoy - 1, 'facturacion', 1000000, v_ua) RETURNING id INTO v_m;
+  PERFORM set_config('me.ayer', v_m::text, true);
+  INSERT INTO metas_preventista (sucursal_id, preventista_id, periodo, periodo_fin, tipo_meta, valor_objetivo, usuario_id)
+  VALUES (v_s1, v_ana, v_hoy - 10, v_hoy, 'facturacion', 1000000, v_ua) RETURNING id INTO v_m;
+  PERFORM set_config('me.hoy', v_m::text, true);
 
   PERFORM pg_temp.boleta(v_ana, v_e3, 200, v_mes - 5);                          -- B0, el mes pasado
   v_b1 := pg_temp.boleta(v_ana, v_c1, 1000, v_hoy);                              -- B1
   v_b2 := pg_temp.boleta(v_ana, v_e1, 500, v_hoy);                               -- B2, efectivo
   v_b3 := pg_temp.boleta(v_ana, v_e2, 300, v_hoy);                               -- B3, con adelanto
+  PERFORM pg_temp.boleta(v_bea, v_e1, 400, v_hoy);                               -- Bea, sin metas
   PERFORM set_config('me.boletas', format('%s,%s,%s', v_b1, v_b2, v_b3), true);
   PERFORM pg_temp.claims(v_ua, v_s1);
   INSERT INTO pagos (cliente_id, pedido_id, monto, forma_pago, fecha, usuario_id, sucursal_id)
@@ -307,7 +353,7 @@ BEGIN
     v_fallas := v_fallas || pg_temp.chk(
       NOT has_table_privilege('authenticated', 'public.meta_venta_empleados_foto', 'SELECT')
       AND NOT has_table_privilege('authenticated', 'public.meta_venta_empleados_foto', 'INSERT')
-      AND NOT has_function_privilege('authenticated', 'public._metas_congelar_venta_empleados(bigint)', 'EXECUTE')
+      AND NOT has_function_privilege('authenticated', 'public._metas_congelar_venta_empleados(bigint,boolean)', 'EXECUTE')
       AND NOT has_function_privilege('authenticated', 'public._venta_empleados_cuenta_metas(bigint[])', 'EXECUTE')
       AND NOT has_function_privilege('anon', 'public.actualizar_venta_empleados_cuenta_metas(boolean)', 'EXECUTE'),
       '6 la foto o sus funciones de server son alcanzables por la API');
@@ -331,9 +377,15 @@ BEGIN
        E'       AND p.id NOT IN (SELECT con_adelanto.pedido_id FROM con_adelanto)\n  ),\n  -- Los renglones',
        E'  ),\n  -- Los renglones'),
       ('cambiar la configuración no guarda la foto', 'public.actualizar_venta_empleados_cuenta_metas(boolean)',
-       $m$PERFORM public._metas_congelar_venta_empleados(v_sucursal);$m$, $m$NULL;$m$),
+       $m$PERFORM public._metas_congelar_venta_empleados(v_sucursal, NOT p_cuenta);$m$, $m$NULL;$m$),
       ('la venta del avance no separa a los empleados', 'public.avance_metas_preventista(uuid,date)',
-       $m$COALESCE(SUM(x.monto) FILTER (WHERE x.interno), 0)$m$, $m$0::numeric$m$)
+       $m$'empleados', COALESCE(SUM(x.monto) FILTER (WHERE x.interno), 0)$m$, $m$'empleados', 0::numeric$m$),
+      ('la foto inicial congela la meta que termina hoy', 'public._metas_congelar_venta_empleados(bigint,boolean)',
+       $m$m.periodo_fin < public._tablero_hoy()$m$, $m$m.periodo_fin <= public._tablero_hoy()$m$),
+      ('el avance sin metas no trae la venta', 'public.avance_metas_preventista(uuid,date)',
+       E'RETURN jsonb_build_object(\n      ''venta_mes'', v_venta_mes,', E'RETURN jsonb_build_object('),
+      ('la Red usa bool_and', 'public._venta_empleados_cuenta_metas(bigint[])',
+       $m$WHEN count(DISTINCT COALESCE(pc.venta_empleados_cuenta_metas, false)) > 1 THEN NULL$m$, $m$WHEN false THEN NULL$m$)
     ) AS m(que, fn, viejo, nuevo)
     LOOP
       v_def := pg_get_functiondef(r.fn::regprocedure);
@@ -354,7 +406,7 @@ BEGIN
   END IF;
 
   IF cardinality(v_fallas) = 0 THEN
-    RAISE EXCEPTION 'ENSAYO OK · metas y venta a empleados (#1727): 1 a 6 y 8 mutantes que muerden';
+    RAISE EXCEPTION 'ENSAYO OK · metas y venta a empleados (#1727): 1 a 9 y 11 mutantes que muerden';
   END IF;
   RAISE EXCEPTION 'ENSAYO FALLÓ · %', array_to_string(v_fallas, ' | ');
 END
