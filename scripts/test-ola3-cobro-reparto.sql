@@ -28,6 +28,11 @@
 --   A9 · Lo de más paga las otras boletas por FIFO: C9 tiene BV ($ 300, de otro chofer) y BH9 ($ 500,
 --        de T); T cobra $ 1.000 eligiendo sólo BH9: BH9 paga, BV paga con el crédito y $ 200 a favor.
 --   A10 · Con margen 0 no hay redondeo: C10 debe $ 3.571 y paga $ 3.580: $ 9 a favor.
+--   T1 · M4: dos transferencias en un cobro se rechazan (la 566 las mezclaría: tres boletas de $ 1.000
+--        y dos de $ 1.500 quedaban en una de $ 2.500 y otra de $ 500), y no entra nada.
+--   T2 · Una transferencia de $ 3.000 por las tres boletas: UNA transferencia a verificar de $ 3.000.
+--   A12 · B5: T elige sólo la boleta anterior ($ 800) y el cliente paga $ 1.300: los $ 500 de más pagan la
+--        boleta de la parada por FIFO, y el server lo devuelve (por_fifo, con lo que le queda: 0).
 --   A11 · $ 3.000 en efectivo y $ 580 por transferencia sobre $ 3.571: la transferencia queda en $ 580
 --        (entera, va primero) y el efectivo en $ 2.991 con redondeo +9.
 --   S1 · El saldo que ve el chofer: cobro_reparto_cliente de C1 a T da debe $ 500, a favor 0, la boleta
@@ -43,6 +48,7 @@
 --   R1 · La foto de la rendición confirmada guarda monto + redondeo: la de T2 (un cobro de $ 3.580 sobre
 --        $ 3.571) queda en $ 3.580.
 --   K1 · Los CHECK: el redondeo en una transferencia, un NaN y la plata negativa se rechazan.
+--   K3 · B1: corregir a transferencia un efectivo con redondeo se rechaza con el motivo (22023).
 --   K2 · Una baja de total que recorta un pago con redondeo −21 a $ 10: el redondeo se acota a −10.
 --   M0 · El margen lo cambia sólo el admin, de 0 a 10.000, sin NaN.
 --   CC · CC-A cierra para todos los clientes del ensayo, y ninguna boleta quedó cobrada de más.
@@ -54,11 +60,14 @@
 --   MM3 · sin el efectivo al final, A11 deja la transferencia en $ 571.
 --   MM4 · sin «lleva hoy una boleta del cliente», T2 cobra (P1).
 --   MM5 · sin «la boleta es de este cliente», P3 pasa.
---   MM6 · sin _monto_de_cobro, el NaN de P5 llega al CHECK de la tabla (otro error).
+--   MM6 · sin _monto_de_cobro, el NaN de P5 llega al CHECK de la tabla (23514).
 --   MM7 · sin el freno de la fecha futura, P4 pasa.
 --   MM8 · sin el trigger que acota, K2 rompe el CHECK.
 --   MM9 · sin las formas en el contenido de la solicitud, el reintento con otras formas de I1 se
 --         toma como el mismo cobro.
+--   MM10 · sin «una transferencia por cobro», T1 pasa y la 566 arma $ 2.500 y $ 500.
+--   MM11 · sin mirar los pagos de lo de más, por_fifo de A12 sale vacío.
+--   MM12 · sin trg_pagos_redondeo_solo_efectivo, K3 da el 23514 crudo.
 
 DO $ensayo$
 DECLARE
@@ -75,6 +84,10 @@ DECLARE
   v_b      bigint[] := '{}';
   v_bv     bigint;
   v_bx     bigint;
+  v_bp     bigint;
+  v_q1     bigint;
+  v_q2     bigint;
+  v_q3     bigint;
   v_caja   numeric;
   v_txt    text;
   v_j      jsonb;
@@ -108,8 +121,8 @@ BEGIN
   INSERT INTO politicas_comerciales (sucursal_id, margen_redondeo_cobro) VALUES (1, 70)
   ON CONFLICT (sucursal_id) DO UPDATE SET margen_redondeo_cobro = 70;
 
-  -- Doce clientes (C1..C12).
-  FOR v_n IN 1 .. 12 LOOP
+  -- Catorce clientes (C1..C14).
+  FOR v_n IN 1 .. 14 LOOP
     INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id)
     VALUES (v_tag || ' C' || v_n, v_tag || ' C' || v_n, 'Calle R1699 ' || v_n, 1) RETURNING id INTO v_id;
     v_c := v_c || v_id;
@@ -288,7 +301,7 @@ BEGIN
   EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
             WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
   END;
-  IF v_txt ~ '^22023' THEN v_fallas := v_fallas || ('MM6 · P5 no muerde: ' || v_txt); END IF;
+  IF v_txt !~ '^23514' THEN v_fallas := v_fallas || ('MM6 · P5 no muerde: ' || v_txt); END IF;
   v_txt := pg_temp.r(v_t, pg_temp.cr(v_c[1], ARRAY[v_bh], pg_temp.ef(0)));
   IF v_txt !~ '^22023' THEN v_fallas := v_fallas || ('P5 · un 0: ' || v_txt); END IF;
   v_txt := pg_temp.r(v_e, pg_temp.cr(v_c[1], ARRAY[v_bh],
@@ -401,6 +414,62 @@ BEGIN
                                    pg_temp.falta(v_bv), pg_temp.a_favor(v_c[9]));
   END IF;
 
+  -- ------------------------- T1 y T2 · una transferencia por cobro (M4) -
+  -- C13: tres boletas de $ 1.000 (de T, de hoy).
+  v_q1 := pg_temp.boleta(v_c[13], 1000, v_t, 'asignado', 0, v_ad);
+  v_q2 := pg_temp.boleta(v_c[13], 1000, v_t, 'asignado', 0, v_ad);
+  v_q3 := pg_temp.boleta(v_c[13], 1000, v_t, 'asignado', 0, v_ad);
+  v_j := jsonb_build_array(jsonb_build_object('monto', 1500, 'forma_pago', 'transferencia'),
+                           jsonb_build_object('monto', 1500, 'forma_pago', 'transferencia'));
+  v_txt := pg_temp.r(v_t, pg_temp.cr(v_c[13], ARRAY[v_q1, v_q2, v_q3], v_j));
+  IF v_txt !~ '^22023 Una sola transferencia por cobro'
+     OR EXISTS (SELECT 1 FROM pagos WHERE cliente_id = v_c[13]) THEN
+    v_fallas := v_fallas || ('T1 · dos transferencias en un cobro: ' || v_txt);
+  END IF;
+  -- MM10 · sin el freno, el cobro pasa y la 566 arma una de $ 2.500 y otra de $ 500.
+  BEGIN
+    PERFORM pg_temp.mutar('public.cobrar_en_reparto_impl(bigint,bigint[],jsonb,date,boolean,text,text,uuid)',
+                          'WHERE f = ''transferencia'') > 1 THEN', 'WHERE f = ''transferencia'') > 9 THEN');
+    v_txt := pg_temp.r(v_t, pg_temp.cr(v_c[13], ARRAY[v_q1, v_q2, v_q3], v_j));
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = v_txt || ' · ' ||
+      (SELECT string_agg(monto::text, ',' ORDER BY monto DESC) FROM transferencias_verificacion WHERE cliente_id = v_c[13]);
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt !~ '^PASA .* · 2500\.00,500\.00$' THEN v_fallas := v_fallas || ('MM10 · T1 no muerde: ' || v_txt); END IF;
+  -- T2 · una sola transferencia de $ 3.000 por las tres boletas: UNA transferencia a verificar de $ 3.000.
+  v_txt := pg_temp.r(v_t, pg_temp.cr(v_c[13], ARRAY[v_q1, v_q2, v_q3],
+             jsonb_build_array(jsonb_build_object('monto', 3000, 'forma_pago', 'transferencia'))));
+  IF v_txt NOT LIKE 'PASA%' OR pg_temp.falta(v_q1) + pg_temp.falta(v_q2) + pg_temp.falta(v_q3) <> 0
+     OR (SELECT string_agg(monto::text, ',') FROM transferencias_verificacion WHERE cliente_id = v_c[13]) IS DISTINCT FROM '3000.00' THEN
+    v_fallas := v_fallas || ('T2 · una transferencia por tres boletas: ' || v_txt);
+  END IF;
+
+  -- -------------------- A12 · lo de más paga la boleta de la parada (B5) -
+  -- C14: la boleta de la parada BP ($ 500, de T) y una anterior BV ($ 800). T elige sólo BV y el cliente
+  -- paga $ 1.300: los $ 500 de más pagan BP por FIFO, y el server lo dice (por_fifo, con lo que le queda).
+  v_bv := pg_temp.boleta(v_c[14], 800, v_t2, 'entregado', 4, v_ad);
+  v_bp := pg_temp.boleta(v_c[14], 500, v_t, 'asignado', 0, v_ad);
+  v_txt := pg_temp.r(v_t, pg_temp.cr(v_c[14], ARRAY[v_bv], pg_temp.ef(1300)));
+  v_j := CASE WHEN v_txt LIKE 'PASA %' THEN substr(v_txt, 6)::jsonb END;
+  IF v_j IS NULL OR pg_temp.falta(v_bp) <> 0 OR pg_temp.falta(v_bv) <> 0
+     OR (v_j->'por_fifo') IS DISTINCT FROM jsonb_build_array(jsonb_build_object('pedido_id', v_bp, 'aplicado', 500.00, 'queda', 0.00))
+     OR (v_j->'boletas'->0->>'queda')::numeric <> 0 THEN
+    v_fallas := v_fallas || ('A12 · lo de más pagó la boleta de la parada: ' || v_txt);
+  END IF;
+  -- MM11 · sin mirar los pagos de lo de más, por_fifo sale vacío.
+  BEGIN
+    PERFORM pg_temp.mutar('public.cobrar_en_reparto_impl(bigint,bigint[],jsonb,date,boolean,text,text,uuid)',
+                          'COALESCE(pg.pago_origen_id, pg.id) = ANY (v_sobra_ids)', 'false');
+    v_bv := pg_temp.boleta(v_c[14], 800, v_t2, 'entregado', 4, v_ad);
+    v_bp := pg_temp.boleta(v_c[14], 500, v_t, 'asignado', 0, v_ad);
+    v_txt := pg_temp.r(v_t, pg_temp.cr(v_c[14], ARRAY[v_bv], pg_temp.ef(1300)));
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = COALESCE(substr(v_txt, 6)::jsonb->>'por_fifo', v_txt);
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt <> '[]' THEN v_fallas := v_fallas || ('MM11 · A12 no muerde: ' || v_txt); END IF;
+
   -- ----------------------------------------------- A10 · margen 0 --------
   UPDATE politicas_comerciales SET margen_redondeo_cobro = 0 WHERE sucursal_id = 1;
   v_b := v_b || pg_temp.boleta(v_c[10], 3571, v_t, 'asignado', 0, v_ad);  -- v_b[10]
@@ -510,6 +579,24 @@ BEGIN
   END;
   IF v_txt NOT LIKE '23514%' THEN v_fallas := v_fallas || ('MM8 · K2 no muerde: ' || v_txt); END IF;
 
+  -- K3 · B1: corregir a transferencia el cobro de A3 (efectivo, monto 3.571, redondeo +9) se rechaza con
+  -- el motivo, no con el 23514 del CHECK.
+  v_id := (SELECT id FROM pagos WHERE pedido_id = v_b[2] AND redondeo = 9);
+  v_txt := pg_temp.r(v_ad, format('SELECT public.actualizar_forma_pago_pago(%s, ''transferencia'')::text', v_id));
+  IF v_txt !~ '^22023 Este cobro tiene redondeo: cancela \$ 3571\.00 pero entraron \$ 3580\.00 en efectivo'
+     OR (SELECT forma_pago FROM pagos WHERE id = v_id) <> 'efectivo' THEN
+    v_fallas := v_fallas || ('K3 · corregir la forma de un cobro con redondeo: ' || v_txt);
+  END IF;
+  -- MM12 · sin el trigger, el mismo cambio da el 23514 crudo del CHECK.
+  BEGIN
+    EXECUTE 'ALTER TABLE public.pagos DISABLE TRIGGER trg_pagos_redondeo_solo_efectivo';
+    v_txt := pg_temp.r(v_ad, format('SELECT public.actualizar_forma_pago_pago(%s, ''transferencia'')::text', v_id));
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = v_txt;
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt !~ '^23514' THEN v_fallas := v_fallas || ('MM12 · K3 no muerde: ' || v_txt); END IF;
+
   -- ------------------------------------------------- M0 · el margen ------
   v_txt := pg_temp.r(v_e, 'SELECT public.actualizar_margen_redondeo_cobro(50)::text');
   IF v_txt NOT LIKE '42501%' THEN v_fallas := v_fallas || ('M0 · el encargado cambia el margen: ' || v_txt); END IF;
@@ -540,7 +627,7 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = 'ENSAYO FALLÓ · ' || array_to_string(v_fallas, ' | ');
   END IF;
   RAISE EXCEPTION USING ERRCODE = 'ZZ0OK',
-    MESSAGE = format('ENSAYO OK · A0-A11 S1 P1-P6 I1 R1 K1 K2 M0 CC MM1-MM9 (hoy %s)', v_hoy);
+    MESSAGE = format('ENSAYO OK · A0-A12 T1 T2 S1 P1-P6 I1 R1 K1-K3 M0 CC MM1-MM12 (hoy %s)', v_hoy);
  END;
 END
 $ensayo$;

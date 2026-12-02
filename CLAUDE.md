@@ -295,7 +295,9 @@ suelta en `sucursales`.
   **El cobro en el reparto** (`cobrar_en_reparto`, #1699) es el otro camino del chofer: el que lleva
   hoy una boleta de un cliente (y la oficina) cobra varias boletas abiertas de ese cliente de una
   vez, también de otro reparto, y de más; lo que sobra queda a favor (a cuenta, de su caja) y paga
-  por FIFO las otras boletas. **El redondeo vive en el cobro, `pagos.redondeo`**: lo que entró de
+  por FIFO las otras boletas. Lleva a lo sumo una transferencia por cobro: la 566 junta en una
+  transferencia a verificar los pagos por transferencia de la misma transacción, y dos se mezclarían.
+  **El redondeo vive en el cobro, `pagos.redondeo`**: lo que entró de
   más (+) o de menos (−) respecto de `monto`, sólo en efectivo y hasta
   `politicas_comerciales.margen_redondeo_cobro` (lo cambia el admin; semilla $ 70). El saldo del
   cliente, `monto_pagado` y CC-A usan `monto`; la caja de quien cobró es `monto + redondeo`, y la

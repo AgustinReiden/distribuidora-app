@@ -612,7 +612,7 @@ export default function RutaActivaTransportista({
           pedidoId={String(entrega.pedidoParaCobrar.id)}
           faltaPedido={entrega.saldoParaCobrar}
           onClose={entrega.cerrarModalPago}
-          onCobrado={(r) => { void entrega.confirmarCobroReparto(r.canceladoPorBoleta[String(entrega.pedidoParaCobrar?.id)] ?? 0); }}
+          onCobrado={(r) => { void entrega.confirmarCobroReparto(r.quedaPorBoleta[String(entrega.pedidoParaCobrar?.id)] ?? null); }}
           onEntregarSinCobrar={onEntregarSinCobrar ? entrega.entregarSinCobrar : undefined}
         />
       )}

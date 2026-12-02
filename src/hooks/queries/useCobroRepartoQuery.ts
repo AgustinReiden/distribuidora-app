@@ -93,13 +93,26 @@ export interface CobrarEnRepartoResult {
   idempotentReplay: boolean
   /** Lo que canceló cada boleta elegida, por id. */
   canceladoPorBoleta: Record<string, number>
+  /**
+   * B5: lo que le queda a cada boleta que tocó el cobro, por id: las elegidas y las que lo de más pagó
+   * por FIFO (también la de la parada, si el chofer no la eligió).
+   */
+  quedaPorBoleta: Record<string, number>
 }
 
 export function leerResultadoCobroReparto(data: unknown): CobrarEnRepartoResult {
   const d = (data ?? {}) as Record<string, unknown>
   const boletas = Array.isArray(d.boletas) ? (d.boletas as Array<Record<string, unknown>>) : []
   const canceladoPorBoleta: Record<string, number> = {}
-  for (const b of boletas) canceladoPorBoleta[String(b.pedido_id)] = Number(b.cancelado ?? 0) || 0
+  const quedaPorBoleta: Record<string, number> = {}
+  for (const b of boletas) {
+    canceladoPorBoleta[String(b.pedido_id)] = Number(b.cancelado ?? 0) || 0
+    if (b.queda != null) quedaPorBoleta[String(b.pedido_id)] = Number(b.queda) || 0
+  }
+  const porFifo = Array.isArray(d.por_fifo) ? (d.por_fifo as Array<Record<string, unknown>>) : []
+  for (const f of porFifo) {
+    if (f.queda != null) quedaPorBoleta[String(f.pedido_id)] = Number(f.queda) || 0
+  }
   return {
     cobrado: Number(d.cobrado ?? 0) || 0,
     debe: Number(d.debe ?? 0) || 0,
@@ -108,6 +121,7 @@ export function leerResultadoCobroReparto(data: unknown): CobrarEnRepartoResult 
     creditoAplicado: Number(d.credito_aplicado ?? 0) || 0,
     idempotentReplay: d.idempotent_replay === true,
     canceladoPorBoleta,
+    quedaPorBoleta,
   }
 }
 

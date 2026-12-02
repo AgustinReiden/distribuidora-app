@@ -112,7 +112,7 @@ BEGIN
   IF EXISTS (SELECT 1 FROM pg_proc WHERE pronamespace = 'public'::regnamespace
                AND proname IN ('cobrar_en_reparto', 'cobrar_en_reparto_impl', 'cobro_reparto_cliente',
                                '_cobro_reparto_quien', 'actualizar_margen_redondeo_cobro',
-                               'pagos_redondeo_acota')) THEN
+                               'pagos_redondeo_acota', 'pagos_redondeo_solo_efectivo')) THEN
     RAISE EXCEPTION 'mig NNN · una función nueva ya existe';
   END IF;
   -- Lo que se usa tal cual.
@@ -217,6 +217,28 @@ CREATE TRIGGER trg_pagos_redondeo_acota
   FOR EACH ROW
   WHEN (NEW.redondeo < 0 AND NEW.monto + NEW.redondeo < 0)
   EXECUTE FUNCTION public.pagos_redondeo_acota();
+
+-- B1 (revisión): corregir a otra forma un cobro en efectivo con redondeo (actualizar_forma_pago_pago,
+-- corregir_cobro_rendicion o cualquier otro camino) se rechaza con el motivo, en vez del 23514 del
+-- CHECK pagos_redondeo_solo_efectivo. Qué hacer con ese redondeo lo decide el dueño (#1747).
+CREATE FUNCTION public.pagos_redondeo_solo_efectivo()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $f$
+BEGIN
+  RAISE EXCEPTION 'Este cobro tiene redondeo: cancela $ % pero entraron $ % en efectivo. No se puede pasar a %: anulalo y cargalo de nuevo con la forma correcta.',
+    to_char(NEW.monto, 'FM999999990.00'), to_char(NEW.monto + NEW.redondeo, 'FM999999990.00'), NEW.forma_pago
+    USING ERRCODE = '22023';
+END
+$f$;
+REVOKE ALL ON FUNCTION public.pagos_redondeo_solo_efectivo() FROM PUBLIC, anon, authenticated;
+
+CREATE TRIGGER trg_pagos_redondeo_solo_efectivo
+  BEFORE UPDATE OF forma_pago ON public.pagos
+  FOR EACH ROW
+  WHEN (NEW.redondeo <> 0 AND NEW.forma_pago IS DISTINCT FROM 'efectivo')
+  EXECUTE FUNCTION public.pagos_redondeo_solo_efectivo();
 
 -- -------------------------------------------------------------------------
 -- 3 · _rendicion_pagos: la plata de un pago vivo es monto + redondeo
@@ -417,6 +439,15 @@ BEGIN
     m_monto := m_monto || v_monto;
     v_cobrado := v_cobrado + v_monto;
   END LOOP;
+  -- M4 (revisión): a lo sumo una transferencia por cobro. La 566 junta en UNA transferencia a
+  -- verificar los pagos por transferencia de la misma transacción, cliente, quien cobró, fecha y
+  -- referencia; dos transferencias repartidas entre varias boletas se mezclarían (tres boletas de
+  -- $ 1.000 pagadas con dos de $ 1.500 quedaban en una de $ 2.500 y otra de $ 500). La segunda
+  -- transferencia va en otro cobro.
+  IF (SELECT count(*) FROM unnest(m_forma) f WHERE f = 'transferencia') > 1 THEN
+    RAISE EXCEPTION 'Una sola transferencia por cobro: si el cliente hizo dos, cargá la segunda en otro cobro'
+      USING ERRCODE = '22023';
+  END IF;
 
   IF p_fecha IS NULL THEN
     RAISE EXCEPTION 'La fecha del pago es obligatoria' USING ERRCODE = '22023';
@@ -452,12 +483,14 @@ BEGIN
   -- El orden global antes de mirar cuánto falta (como registrar_pago_cliente_fifo_impl): las
   -- elegidas y todas las boletas abiertas del cliente, por id (lo que sobre las puede pagar por
   -- FIFO: toma de más, nunca de menos); después sus rutas y los créditos sueltos del cliente.
+  -- B6 (revisión): sólo las del cliente. Una boleta elegida de otro cliente no se toma (se rechaza
+  -- abajo, sin esperar a quien la tenga tomada).
   v_tomadas := ARRAY(
     SELECT id FROM pedidos
      WHERE sucursal_id = v_sucursal_id
+       AND cliente_id = p_cliente_id
        AND (id = ANY (v_ids)
-            OR (cliente_id = p_cliente_id
-                AND COALESCE(estado, '') NOT IN ('cancelado', 'anulado')
+            OR (COALESCE(estado, '') NOT IN ('cancelado', 'anulado')
                 AND total > COALESCE(monto_pagado, 0)))
      ORDER BY id
        FOR UPDATE);
@@ -604,10 +637,24 @@ BEGIN
                'pedido_id', b.id,
                'falta_antes', b.falta,
                'cancelado', COALESCE((SELECT sum(pm) FROM unnest(p_b, p_monto) AS u(pb, pm) WHERE u.pb = b.id), 0),
-               'queda', b.falta - COALESCE((SELECT sum(pm) FROM unnest(p_b, p_monto) AS u(pb, pm) WHERE u.pb = b.id), 0))
+               'queda', (SELECT pd.total - COALESCE(pd.monto_pagado, 0) FROM pedidos pd WHERE pd.id = b.id))
              ORDER BY b.o)
         FROM unnest(b_id, b_falta) WITH ORDINALITY AS b(id, falta, o)
-    )
+    ),
+    -- B5 (revisión): lo que lo de más pagó por FIFO a otras boletas del cliente (también la de la
+    -- parada, si el chofer no la eligió) y lo que les queda: la pantalla decide con esto si la
+    -- entrega quedó paga.
+    'por_fifo', COALESCE((
+      SELECT jsonb_agg(jsonb_build_object(
+               'pedido_id', f.pedido_id,
+               'aplicado', f.aplicado,
+               'queda', (SELECT pd.total - COALESCE(pd.monto_pagado, 0) FROM pedidos pd WHERE pd.id = f.pedido_id))
+             ORDER BY f.pedido_id)
+        FROM (SELECT pg.pedido_id, sum(pg.monto) AS aplicado
+                FROM pagos pg
+               WHERE COALESCE(pg.pago_origen_id, pg.id) = ANY (v_sobra_ids)
+                 AND pg.pedido_id IS NOT NULL
+               GROUP BY pg.pedido_id) f), '[]'::jsonb)
   );
 END
 $f$;

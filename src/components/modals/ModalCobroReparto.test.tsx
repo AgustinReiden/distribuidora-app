@@ -17,7 +17,8 @@ vi.mock('../../hooks/supabase/base', () => ({
   handleSupabaseError: vi.fn(),
 }))
 
-import ModalCobroReparto from './ModalCobroReparto'
+import ModalCobroReparto, { formasDeLaLinea } from './ModalCobroReparto'
+import { leerResultadoCobroReparto } from '../../hooks/queries/useCobroRepartoQuery'
 
 const SALDO = {
   cliente_id: 1,
@@ -119,5 +120,26 @@ describe('ModalCobroReparto (#1699)', () => {
     montar()
     fireEvent.click(await screen.findByRole('checkbox', { name: /#4625/ }))
     expect(screen.getByRole('button', { name: /Cobrar/ })).toBeDisabled()
+  })
+
+  it('M4: una sola transferencia por cobro: la segunda línea no la ofrece', async () => {
+    montar()
+    await screen.findByTestId('saldo-cliente-reparto')
+    fireEvent.click(screen.getByRole('button', { name: /Otra forma de pago/ }))
+    const selects = screen.getAllByRole('combobox', { name: 'Forma de pago' })
+    expect(selects).toHaveLength(2)
+    expect(selects[1]).toHaveValue('transferencia')
+    // La primera (efectivo) ya no puede pasar a transferencia.
+    expect([...(selects[0] as HTMLSelectElement).options].map(o => o.value)).not.toContain('transferencia')
+    expect(formasDeLaLinea([{ formaPago: 'transferencia' }, { formaPago: 'efectivo' }], 1).map(f => f.value)).not.toContain('transferencia')
+    expect(formasDeLaLinea([{ formaPago: 'transferencia' }], 0).map(f => f.value)).toContain('transferencia')
+  })
+
+  it('B5: lo que le queda a cada boleta sale de las elegidas y de las que pagó lo de más por FIFO', () => {
+    const r = leerResultadoCobroReparto({
+      boletas: [{ pedido_id: 100, cancelado: 800, queda: 0 }],
+      por_fifo: [{ pedido_id: 4625, aplicado: 500, queda: 0 }],
+    })
+    expect(r.quedaPorBoleta).toEqual({ '100': 0, '4625': 0 })
   })
 })

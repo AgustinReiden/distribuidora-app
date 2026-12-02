@@ -109,11 +109,12 @@ export interface UseEntregaParadaReturn {
   confirmarPago: (data: DatosPago) => Promise<Pago & { monto: number }>;
   confirmarPagoDividido: (data: DatosPagoDividido) => Promise<Pago & { monto: number }>;
   /**
-   * El cobro en el reparto entró (#1699, `cobrar_en_reparto`): `canceladoEnEsta` es lo que canceló
-   * la boleta de esta parada (0 si el chofer cobró sólo boletas anteriores). Si la deja paga, sigue
-   * como un cobro (confirmar la entrega); si no, la entrega a cuenta corriente.
+   * El cobro en el reparto entró (#1699, `cobrar_en_reparto`): `quedaEnEsta` es lo que el server dice
+   * que le queda a la boleta de esta parada después del cobro (la eligió el chofer, o lo de más la
+   * pagó por FIFO: B5), o `null` si el cobro no la tocó. Si queda paga, sigue como un cobro (confirmar
+   * la entrega); si no, la entrega a cuenta corriente.
    */
-  confirmarCobroReparto: (canceladoEnEsta: number) => Promise<void>;
+  confirmarCobroReparto: (quedaEnEsta: number | null) => Promise<void>;
   cerrarModalPago: () => void;
   entregarSinCobrar: () => Promise<void>;
   abrirSalvedad: (pedidoId: string, item: PedidoItemDB & { producto?: ProductoDB }) => void;
@@ -243,17 +244,19 @@ export function useEntregaParada({
     montoCobradoRef.current = new Map();
   };
 
-  const confirmarCobroReparto = async (canceladoEnEsta: number): Promise<void> => {
+  const confirmarCobroReparto = async (quedaEnEsta: number | null): Promise<void> => {
     const pedido = pedidoParaCobrar;
     if (!pedido) return;
     const vivo = paradas?.find(p => String(p.id) === String(pedido.id));
-    const pagado = Math.max(
-      (Number(pedido.monto_pagado) || 0) + (Number(canceladoEnEsta) || 0),
-      Number(vivo?.monto_pagado) || 0,
-    );
-    if (pagado >= (Number(pedido.total) || 0) - 0.01 || !onEntregarSinCobrar) {
+    const total = Number(pedido.total) || 0;
+    const pagadoAntes = Math.max(Number(pedido.monto_pagado) || 0, Number(vivo?.monto_pagado) || 0);
+    // Lo que dice el server manda: el cobro no tocó la boleta (null) = sigue debiendo lo de antes.
+    const queda = quedaEnEsta == null ? total - pagadoAntes : Number(quedaEnEsta) || 0;
+    // Contra la foto: cerrarModalPago le suma esto a su `monto_pagado`.
+    const canceladoEnEsta = Math.max(total - (Number(pedido.monto_pagado) || 0) - queda, 0);
+    if (queda <= 0.01 || !onEntregarSinCobrar) {
       pagoExitosoRef.current = true;
-      montoCobradoRef.current = new Map([['cobro-reparto', Number(canceladoEnEsta) || 0]]);
+      montoCobradoRef.current = new Map([['cobro-reparto', canceladoEnEsta]]);
       cerrarModalPago();
       return;
     }

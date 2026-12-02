@@ -53,6 +53,16 @@ export interface ModalCobroRepartoProps {
 
 const FORMAS = FORMAS_PAGO_SELECCIONABLES.filter(f => !f.noDineraria)
 
+/**
+ * M4 (revisión de #1699): a lo sumo una transferencia por cobro, como pide el server. La 566 junta en
+ * una sola transferencia a verificar los pagos por transferencia de un mismo cobro: dos se mezclarían.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function formasDeLaLinea(lineas: ReadonlyArray<{ formaPago: string }>, i: number): typeof FORMAS {
+  const otraTransferencia = lineas.some((l, j) => j !== i && l.formaPago === 'transferencia')
+  return otraTransferencia ? FORMAS.filter(f => f.value !== 'transferencia') : FORMAS
+}
+
 export default function ModalCobroReparto({
   clienteId,
   clienteNombre,
@@ -94,7 +104,9 @@ export default function ModalCobroReparto({
   ].join('|')
 
   const guardando = cobrar.isPending || entregando
+  const transferencias = lineas.filter(l => l.formaPago === 'transferencia').length
   const puedeCobrar = !guardando && !ilegibles.hay && boletasElegidas.length > 0 && plan.cobrado > 0 && saldo.isSuccess
+    && transferencias <= 1
 
   const alternar = (id: string): void => {
     setElegidas(prev => {
@@ -228,7 +240,7 @@ export default function ModalCobroReparto({
                   aria-label="Forma de pago"
                   className="flex-1 rounded-lg border px-2 py-2 text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                 >
-                  {FORMAS.map(f => <option key={f.value} value={f.value}>{f.label}</option>)}
+                  {formasDeLaLinea(lineas, i).map(f => <option key={f.value} value={f.value}>{f.label}</option>)}
                 </select>
                 <div className="flex-1">
                   <NumberInput
@@ -257,7 +269,13 @@ export default function ModalCobroReparto({
             {lineas.length < 4 && (
               <button
                 type="button"
-                onClick={() => { setLineas(prev => [...prev, { formaPago: 'transferencia', monto: 0 }]); claves.agregar() }}
+                onClick={() => {
+                  setLineas(prev => [...prev, {
+                    formaPago: prev.some(l => l.formaPago === 'transferencia') ? 'cheque' : 'transferencia',
+                    monto: 0,
+                  }])
+                  claves.agregar()
+                }}
                 className="inline-flex items-center gap-1 text-sm text-blue-600 dark:text-blue-400"
               >
                 <Plus className="h-4 w-4" /> Otra forma de pago
