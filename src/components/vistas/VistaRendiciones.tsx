@@ -471,6 +471,17 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
                 {resumen.contado_corregido_motivo ? ` · ${resumen.contado_corregido_motivo}` : ''}
               </p>
             )}
+            {/* #1736 (decisión del dueño 02/12): cada reapertura, y de una disconformidad la nota del desacuerdo. */}
+            {(resumen.reaperturas ?? []).map((r, i) => (
+              <p key={`${r.reabierta_at}-${i}`} className="text-xs text-amber-700 dark:text-amber-300 mt-0.5">
+                {`Reabierta ${formatDateTime(r.reabierta_at)}: ${r.motivo}`}
+                {r.efectivo_contado != null ? ` · se habían contado ${formatPrecio(r.efectivo_contado)}` : ''}
+                {r.estado_anterior === 'disconformidad'
+                  ? ` · estaba en disconformidad${r.disconformidad_at ? ` desde ${formatDateTime(r.disconformidad_at)}` : ''}`
+                    + `${r.disconformidad_observaciones ? `: «${r.disconformidad_observaciones}»` : ''}`
+                  : ''}
+              </p>
+            ))}
             {efectivoAEntregarResumen < 0 && (
               <p role="alert" className="text-xs text-red-600 mt-0.5">
                 {resumen.total_faltantes_empleados > 0
@@ -651,6 +662,15 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
                     size="md"
                   >
                     Resolver
+                  </Button>
+                  {/* #1736 (decisión del dueño 02/12): el admin también la reabre, con motivo, para corregir
+                      una entrega; después la vuelve a cerrar y a resolver. */}
+                  <Button
+                    onClick={() => onReabrir(resumen)}
+                    variant="secondary"
+                    size="md"
+                  >
+                    Reabrir control
                   </Button>
                 </>
               ) : (

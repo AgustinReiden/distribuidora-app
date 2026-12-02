@@ -135,6 +135,17 @@ export function useRendiciones(): UseRendicionesReturn {
         efectivo_contado_original: r.efectivo_contado_original === null || r.efectivo_contado_original === undefined
           ? null : Number(r.efectivo_contado_original),
         contado_corregido_motivo: (r.contado_corregido_motivo as string) || null,
+        // #1736: un bundle sin la columna (o un día sin reaperturas) da [].
+        reaperturas: Array.isArray(r.reaperturas)
+          ? (r.reaperturas as Record<string, unknown>[]).map((x) => ({
+              reabierta_at: String(x.reabierta_at ?? ''),
+              motivo: String(x.motivo ?? ''),
+              estado_anterior: String(x.estado_anterior ?? ''),
+              efectivo_contado: x.efectivo_contado === null || x.efectivo_contado === undefined ? null : Number(x.efectivo_contado),
+              disconformidad_observaciones: (x.disconformidad_observaciones as string) || null,
+              disconformidad_at: (x.disconformidad_at as string) || null,
+            }))
+          : [],
         gastos: gastosPorRendicion.get(claveRendicion(r.transportista_id as string, r.fecha as string)) ?? [],
         faltantes: faltantesPorRendicion.get(claveRendicion(r.transportista_id as string, r.fecha as string)) ?? [],
         estado: ((r.estado as string) || 'pendiente') as EstadoRendicion,

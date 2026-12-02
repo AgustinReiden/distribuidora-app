@@ -88,9 +88,9 @@
 --        resuelta y dice quién la cerró (AD).
 --   CK · El reintento del cierre con la misma clave: E marca la de R en disconformidad con una clave;
 --        el mismo pedido otra vez (la respuesta se perdió) devuelve el mismo control, no un 42501.
---   DM · Una disconformidad está cerrada y sale sólo resolviéndola (decisión del dueño 28/11): ni E
---        ni AD la reabren con «Reabrir control» (42501), y sigue en disconformidad con su
---        disconformidad_at.
+--   DM · Una disconformidad está cerrada (decisión del dueño 28/11): E no la reabre con «Reabrir
+--        control» (42501), y sigue en disconformidad con su disconformidad_at. Desde #1736 (decisión
+--        del dueño 02/12) el admin sí, con motivo (lo prueba test-ola3-rendicion-cambio-fecha.sql).
 --   CE · «Editar cierre» no cambia quién la cerró: AD corrige el cierre de la disconformidad de R y
 --        controlada_por sigue siendo E.
 --   SD · Anular una salvedad con el día de quien cobró en disconformidad (D8): K3 entregó y cobró
@@ -1223,11 +1223,10 @@ BEGIN
   IF v_txt IS DISTINCT FROM v_h1 THEN
     v_fallas := v_fallas || format('CK · el reintento de E no devolvió el control que entró (%s; el primero %s)', v_txt, v_h1);
   END IF;
-  -- DM: «Reabrir control» no reabre una disconformidad, ni para E ni para AD.
+  -- DM: «Reabrir control» no reabre una disconformidad para E. Desde #1736 (decisión del dueño 02/12) el
+  -- admin sí, con motivo: lo prueba scripts/test-ola3-rendicion-cambio-fecha.sql (DR); acá sigue en pie.
   v_txt := pg_temp.r(v_e, format('SELECT public.desmarcar_rendicion_controlada(public._tablero_hoy(), %L::uuid, ''ensayo'')::text', v_rr));
-  IF v_txt !~ '^42501 .*no se reabre: se cierra resolviéndola' THEN v_fallas := v_fallas || ('DM · E reabrió una disconformidad: ' || v_txt); END IF;
-  v_txt := pg_temp.r(v_ad, format('SELECT public.desmarcar_rendicion_controlada(public._tablero_hoy(), %L::uuid, ''ensayo'')::text', v_rr));
-  IF v_txt !~ '^42501 .*no se reabre: se cierra resolviéndola' THEN v_fallas := v_fallas || ('DM · AD reabrió una disconformidad: ' || v_txt); END IF;
+  IF v_txt !~ '^42501 .*la reabre sólo un admin: si no, se cierra resolviéndola' THEN v_fallas := v_fallas || ('DM · E reabrió una disconformidad: ' || v_txt); END IF;
   IF NOT EXISTS (SELECT 1 FROM rendiciones_control WHERE transportista_id = v_rr AND fecha = v_hoy AND sucursal_id = 1
                     AND estado = 'disconformidad' AND disconformidad_at IS NOT NULL) THEN
     v_fallas := v_fallas || text 'DM · la de R dejó de estar en disconformidad o perdió disconformidad_at';

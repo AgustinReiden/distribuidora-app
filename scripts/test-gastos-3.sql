@@ -62,11 +62,12 @@
 --   8b el chofer perdio la sucursal: "Editar cierre" cambia su gasto viejo, y
 --      uno nuevo falla con 'Ese transportista no es de la sucursal del gasto'
 --   9  reapertura: en disconformidad g1 ya no se edita desde Gastos (D8, T5: cuenta como
---      cerrada) ni se desmarca (sale sólo resolviéndola); resuelta, tampoco; deshecha la
---      resolución, sigue sin desmarcarse. Desmarcada la confirmada, otra vez si, y sus gastos
+--      cerrada) ni la desmarca el encargado (#1736: sólo un admin); resuelta, nadie; deshecha la
+--      resolución, el encargado sigue sin desmarcarla. Desmarcada la confirmada, otra vez si, y sus gastos
 --      siguen restando
 --   9b reapertura por un cambio de entrega (trg_pedidos_anular_control): con
---      la rendicion cerrada g1 no se edita; movida la entrega a otro dia, si
+--      la rendicion cerrada g1 no se edita y la entrega no se mueve (#1736); reabierta
+--      con «Reabrir control» y movida la entrega a otro dia, si
 --   9c edicion entre la lectura y el cierre: el cierre con los vistos de antes
 --      se rechaza sin cambios; y con un updated_at viejo, tambien
 --   10 firmas y permisos: la firma vieja y rendicion_gastos no existen, ninguna
@@ -689,9 +690,10 @@ BEGIN
       v_fallas := v_fallas || pg_temp.falla('9 en disconformidad: editar g1 desde Gastos', v_adm, v_a,
                     pg_temp.gg(v_base || jsonb_build_object('id', g1, 'monto_total', 9100)),
                     'Este gasto es de una rendición cerrada: se cambia');
-      v_fallas := v_fallas || pg_temp.falla('9 en disconformidad: desmarcar', v_adm, v_a,
+      -- #1736 (decisión del dueño 02/12): una disconformidad la reabre sólo un admin; el encargado, no.
+      v_fallas := v_fallas || pg_temp.falla('9 en disconformidad: el encargado desmarca', v_enc, v_a,
                     format('SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid, p_motivo => ''ensayo'')', v_d, v_t),
-                    'no se reabre: se cierra resolviéndola');
+                    'la reabre sólo un admin');
       PERFORM pg_temp.como(v_adm, v_a, format(
                 'SELECT public.resolver_rendicion(p_fecha => %L::date, p_transportista_id => %L::uuid, p_observaciones => %L)',
                 v_d, v_t, 'ensayo gastos 3'));
@@ -706,10 +708,10 @@ BEGIN
       PERFORM pg_temp.como(v_adm, v_a, format(
                 'SELECT public.deshacer_resolucion_rendicion(p_fecha => %L::date, p_transportista_id => %L::uuid, p_motivo => %L)',
                 v_d, v_t, 'ensayo gastos 3'));
-      -- Deshecha la resolución vuelve a la disconformidad, que tampoco se desmarca.
-      v_fallas := v_fallas || pg_temp.falla('9 resolución deshecha: desmarcar', v_adm, v_a,
+      -- Deshecha la resolución vuelve a la disconformidad, que el encargado tampoco desmarca (#1736).
+      v_fallas := v_fallas || pg_temp.falla('9 resolución deshecha: el encargado desmarca', v_enc, v_a,
                     format('SELECT public.desmarcar_rendicion_controlada(p_fecha => %L::date, p_transportista_id => %L::uuid, p_motivo => ''ensayo'')', v_d, v_t),
-                    'no se reabre: se cierra resolviéndola');
+                    'la reabre sólo un admin');
       RAISE EXCEPTION USING ERRCODE = 'P0097';
     EXCEPTION
       WHEN SQLSTATE 'P0097' THEN NULL;
@@ -752,7 +754,18 @@ BEGIN
     v_fallas := v_fallas || pg_temp.falla('9b cerrada: editar g1 desde Gastos', v_adm, v_a,
                   pg_temp.gg(v_base || jsonb_build_object('id', g1, 'monto_total', 9350)),
                   'Este gasto es de una rendición cerrada: se cambia');
-    -- La entrega pasa a otro dia: el trigger borra el control de D.
+    -- La entrega pasa a otro dia: desde #1736 el trigger ya no borra el control cerrado (ni por el
+    -- server): se rechaza y la rendicion sigue confirmada. Se reabre con «Reabrir control».
+    BEGIN
+      UPDATE pedidos SET fecha_entrega = fecha_entrega - interval '1 day' WHERE id = v_ped;
+      v_fallas := v_fallas || text '9b el server movio la entrega de una rendicion cerrada';
+    EXCEPTION WHEN OTHERS THEN
+      IF SQLERRM NOT LIKE '%ya fue controlada%' OR pg_temp.estado_control(v_a, v_d, v_t) <> 'confirmada' THEN
+        v_fallas := v_fallas || format('9b mover la entrega de una cerrada: %s (control %s)', SQLERRM,
+                                       pg_temp.estado_control(v_a, v_d, v_t));
+      END IF;
+    END;
+    PERFORM pg_temp.como(v_adm, v_a, format('SELECT public.desmarcar_rendicion_controlada(%L::date, %L::uuid, ''ensayo 9b'')', v_d, v_t));
     UPDATE pedidos SET fecha_entrega = fecha_entrega - interval '1 day' WHERE id = v_ped;
     PERFORM pg_temp.como(v_adm, v_a, pg_temp.gg(v_base || jsonb_build_object('id', g1, 'monto_total', 9400)));
     v_fallas := v_fallas || pg_temp.chk(pg_temp.estado_control(v_a, v_d, v_t) = 'pendiente'

@@ -9,7 +9,8 @@
 --   2 · Lo que sigue igual:
 --       R6 el encargado no entrega en un día con un control en disconformidad: desde la T5
 --          (D8, decisión del dueño 26/11) cuenta como cerrada, y el control sigue;
---       S1 el server (DEFINER) sigue descartando el control al mover una entrega;
+--       S1 el server (DEFINER) tampoco mueve una entrega de un día controlado (#1736: antes
+--          descartaba el control sin motivo ni reapertura);
 --       M1 las dos masivas rechazan el día controlado y el control sigue;
 --       M2 marcar_entregas_masivo entrega en un día libre.
 --       D1 el botón "Reabrir control" (desmarcar_rendicion_controlada): el encargado
@@ -21,7 +22,7 @@
 --       L1 las dos masivas toman la rendición (compartida) antes que los pedidos, y
 --          miran el control después de tomarlos;
 --       L2 el trigger toma la rendición compartida sin esperar (try) y vuelve a mirar
---          el control para lo que llega por REST;
+--          el control, por todos los caminos desde #1736 (_rendicion_frenar_cambio_entrega);
 --       L3 desmarcar_rendicion_controlada toma la rendición antes de borrar el control.
 --
 -- Corre contra prod SIN dejar rastro: un único DO que termina SIEMPRE en RAISE
@@ -191,11 +192,18 @@ BEGIN
     v_fallas := v_fallas || format('R6 la entrega en un día con una disconformidad entró o la descartó (%s, quedan %s)', v_res, v_n);
   END IF;
 
-  -- S1 · el server mueve la entrega de un día controlado: descarta el control, por diseño.
-  UPDATE pedidos SET fecha_entrega = (v_ds2::text || ' 12:00 America/Argentina/Buenos_Aires')::timestamptz WHERE id = v_peds;
+  -- S1 · el server mueve la entrega de un día controlado: desde #1736 tampoco entra (antes
+  -- descartaba el control sin motivo ni reapertura), y el control sigue.
+  BEGIN
+    UPDATE pedidos SET fecha_entrega = (v_ds2::text || ' 12:00 America/Argentina/Buenos_Aires')::timestamptz WHERE id = v_peds;
+    v_res := 'ok';
+  EXCEPTION WHEN OTHERS THEN v_res := SQLSTATE || ' ' || SQLERRM;
+  END;
   SELECT count(*) INTO v_n FROM rendiciones_control
    WHERE fecha = v_ds AND transportista_id = v_chofer AND sucursal_id = v_suc;
-  IF v_n <> 0 THEN v_fallas := v_fallas || text 'S1 el server ya no descarta el control al mover una entrega'; END IF;
+  IF v_res NOT LIKE '42501%ya fue controlada%' OR v_n <> 1 THEN
+    v_fallas := v_fallas || format('S1 el server movió la entrega de un día controlado (%s, quedan %s)', v_res, v_n);
+  END IF;
 
   -- M1 · las dos masivas, sobre el día controlado.
   UPDATE pedidos SET estado = 'asignado', fecha_entrega = NULL WHERE id = v_ped;
@@ -319,11 +327,14 @@ BEGIN
     END IF;
   END LOOP;
 
-  -- L2 · el trigger: try de la rendición y control vuelto a mirar, para lo de REST.
-  SELECT prosrc INTO v_src FROM pg_proc WHERE oid = 'public.anular_control_por_cambio_fecha_entrega()'::regprocedure;
-  IF position('pg_try_advisory_xact_lock_shared' in v_src) = 0 OR position('app.pedidos_por_rest' in v_src) = 0
-     OR position('pg_advisory_xact_lock(' in v_src) > 0 THEN
-    v_fallas := v_fallas || text 'L2 el trigger no toma la rendición con try (o la espera) para lo que llega por REST';
+  -- L2 · el trigger: try de la rendición y control vuelto a mirar. Desde #1736 por todos los caminos,
+  -- en _rendicion_frenar_cambio_entrega, que el trigger llama en sus dos ramas.
+  SELECT prosrc INTO v_src FROM pg_proc WHERE oid = 'public._rendicion_frenar_cambio_entrega(uuid,bigint,date)'::regprocedure;
+  IF position('pg_try_advisory_xact_lock_shared' in v_src) = 0
+     OR position('pg_advisory_xact_lock(' in v_src) > 0 OR position('pg_advisory_xact_lock_shared(' in v_src) > 0
+     OR (SELECT (length(prosrc) - length(replace(prosrc, '_rendicion_frenar_cambio_entrega(', ''))) / length('_rendicion_frenar_cambio_entrega(')
+           FROM pg_proc WHERE oid = 'public.anular_control_por_cambio_fecha_entrega()'::regprocedure) <> 2 THEN
+    v_fallas := v_fallas || text 'L2 el trigger no toma la rendición con try (o la espera) en sus dos ramas';
   END IF;
 
   -- L3 · el botón: la rendición antes que el control.
