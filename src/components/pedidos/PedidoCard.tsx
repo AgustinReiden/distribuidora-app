@@ -70,6 +70,7 @@ import { entregaMarcada } from '../../utils/entregaMarcada';
 import { puedeVerDeudaCliente, puedeVerPreciosLineaPedido } from '../../lib/permisos';
 import { formatCantidadItem, equivalenteEnUnidades } from '../../utils/unidadesRegalo';
 import { esSalvedadAnulada, salvedadesVigentes, totalRecargoCombos } from '../../utils/salvedades';
+import { nombreDeLaLinea } from '../../utils/nombreLineaRegalo';
 import type { PedidoDB, PedidoGps, MotivoSalvedad, RolUsuario, TipoComprobanteVenta } from '../../types';
 import {
   destinosTipoFactura,
@@ -773,11 +774,10 @@ function PedidoCard({
                   <div className="flex-1">
                     <p className="font-medium text-gray-900 dark:text-white flex items-center gap-1.5 flex-wrap">
                       {item.es_bonificacion && <Gift className="w-4 h-4 text-green-600 dark:text-green-400 flex-shrink-0" aria-hidden="true" />}
-                      {item.es_bonificacion
-                        ? (esSustituido
-                            ? (item.producto?.nombre || 'Regalo sustituido')
-                            : (item.descripcion_regalo || item.producto?.nombre || 'Regalo'))
-                        : (item.producto?.nombre || 'Producto')}
+                      {/* El producto real de la línea (el sabor que se entrega), no
+                          la descripción genérica de la promo: misma fuente que los
+                          impresos (#1716). */}
+                      {nombreDeLaLinea(item)}
                       {item.es_bonificacion && <span className="text-xs bg-green-100 dark:bg-green-800 text-green-700 dark:text-green-300 px-1.5 py-0.5 rounded-full font-medium">REGALO</span>}
                       {item.combo_id != null && (
                         <span
