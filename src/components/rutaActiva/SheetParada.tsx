@@ -21,6 +21,7 @@ import { googleMapsNavUrl, googleMapsSearchUrl } from '../../utils/navegacion';
 import type { PedidoItemDB, ProductoDB } from '../../types';
 import type { PedidoConCliente } from './useEntregaParada';
 import { Button } from '../ui/Button';
+import { nombreDeLaLinea } from '../../utils/nombreLineaRegalo';
 
 export interface LinkRutaMaps {
   url: string;
@@ -191,9 +192,7 @@ function DetalleSoloLectura({ parada, numero, onVolver }: {
               <div key={item.id} className="flex items-center justify-between gap-2 rounded-lg bg-gray-50 p-2 text-sm dark:bg-gray-800">
                 <span className="flex flex-1 items-center gap-1.5 text-gray-700 dark:text-gray-300">
                   {item.es_bonificacion && <Gift className="h-3.5 w-3.5 flex-shrink-0 text-green-700 dark:text-green-400" />}
-                  {item.cantidad}x {item.es_bonificacion && item.descripcion_regalo
-                    ? item.descripcion_regalo
-                    : (item.producto?.nombre || 'Producto')}
+                  {item.cantidad}x {nombreDeLaLinea(item)}
                 </span>
                 {!item.es_bonificacion && (
                   <span className="text-gray-500 dark:text-gray-400">{formatPrecio(item.subtotal || item.precio_unitario * item.cantidad)}</span>
@@ -478,9 +477,7 @@ export default function SheetParada({
                       >
                         <span className="flex flex-1 items-center gap-1.5 text-gray-700 dark:text-gray-300">
                           {item.es_bonificacion && <Gift className="h-3.5 w-3.5 flex-shrink-0 text-green-600" />}
-                          {item.cantidad}x {item.es_bonificacion && item.descripcion_regalo
-                            ? item.descripcion_regalo
-                            : (item.producto?.nombre || 'Producto')}
+                          {item.cantidad}x {nombreDeLaLinea(item)}
                         </span>
                         {!item.es_bonificacion && (
                           <span className="text-gray-500">{formatPrecio(item.subtotal || item.precio_unitario * item.cantidad)}</span>

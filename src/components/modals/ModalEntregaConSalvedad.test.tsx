@@ -88,7 +88,7 @@ const PEDIDO = {
       pedido_id: '42',
       producto_id: '3',
       producto: { nombre: 'Vaso' },
-      descripcion_regalo: 'Vaso de regalo 3x2',
+      descripcion_regalo: '2 vasos de regalo',
       es_bonificacion: true,
       cantidad: 2,
       precio_unitario: 0,
@@ -258,8 +258,8 @@ describe('ModalEntregaConSalvedad — paso de selección', () => {
   it('el regalo se muestra como tal, no como una línea cobrable', () => {
     renderModal()
 
-    // El nombre del regalo es su `descripcion_regalo`, no el del producto.
-    expect(screen.getByText('Vaso de regalo 3x2')).toBeVisible()
+    // El regalo se nombra con el producto real de la línea y la unidad de la promo (#1737).
+    expect(screen.getByText('vasos Vaso')).toBeVisible()
     expect(screen.getByText('REGALO')).toBeVisible()
     expect(screen.getByText(/2 ud\. de regalo - si cae la promo se ajusta solo/i)).toBeVisible()
   })
@@ -290,7 +290,7 @@ describe('ModalEntregaConSalvedad — paso de selección', () => {
   it('un regalo no ofrece "Diferencia de Precio" como motivo', async () => {
     const { user } = renderModal()
 
-    await tildarItem(user, 'Vaso de regalo 3x2')
+    await tildarItem(user, 'vasos Vaso')
 
     const motivos = within(screen.getByRole('combobox')).getAllByRole('option')
     expect(motivos.map(o => o.textContent)).toEqual([
@@ -536,7 +536,7 @@ describe('ModalEntregaConSalvedad — confirmar la entrega', () => {
 
     await tildarItem(user, 'Aceite Girasol 900ml')
     await user.selectOptions(screen.getByRole('combobox'), 'cliente_rechaza')
-    await tildarItem(user, 'Vaso de regalo 3x2')
+    await tildarItem(user, 'vasos Vaso')
     await user.selectOptions(screen.getByRole('combobox'), 'faltante_stock')
     await user.click(screen.getByRole('button', { name: /continuar/i }))
     await user.click(screen.getByRole('button', { name: /confirmar entrega/i }))
@@ -654,7 +654,7 @@ describe('ModalEntregaConSalvedad — confirmar la entrega', () => {
 
     await tildarItem(user, 'Aceite Girasol 900ml')
     await user.selectOptions(screen.getByRole('combobox'), 'cliente_rechaza')
-    await tildarItem(user, 'Vaso de regalo 3x2')
+    await tildarItem(user, 'vasos Vaso')
     await user.selectOptions(screen.getByRole('combobox'), 'faltante_stock')
     await user.click(screen.getByRole('button', { name: /continuar/i }))
     await user.click(screen.getByRole('button', { name: /confirmar entrega/i }))
@@ -682,7 +682,7 @@ describe('ModalEntregaConSalvedad — confirmar la entrega', () => {
 
     await tildarItem(user, 'Aceite Girasol 900ml')
     await user.selectOptions(screen.getByRole('combobox'), 'cliente_rechaza')
-    await tildarItem(user, 'Vaso de regalo 3x2')
+    await tildarItem(user, 'vasos Vaso')
     await user.selectOptions(screen.getByRole('combobox'), 'faltante_stock')
     await user.click(screen.getByRole('button', { name: /continuar/i }))
     await user.click(screen.getByRole('button', { name: /confirmar entrega/i }))
@@ -705,7 +705,7 @@ describe('ModalEntregaConSalvedad — confirmar la entrega', () => {
     const primero = renderModal({ onSave })
     await tildarItem(primero.user, 'Aceite Girasol 900ml')
     await primero.user.selectOptions(screen.getByRole('combobox'), 'cliente_rechaza')
-    await tildarItem(primero.user, 'Vaso de regalo 3x2')
+    await tildarItem(primero.user, 'vasos Vaso')
     await primero.user.selectOptions(screen.getByRole('combobox'), 'faltante_stock')
     await primero.user.click(screen.getByRole('button', { name: /continuar/i }))
     await primero.user.click(screen.getByRole('button', { name: /confirmar entrega/i }))
@@ -808,7 +808,7 @@ describe('ModalEntregaConSalvedad — confirmar la entrega', () => {
       .mockResolvedValue([{ success: false, codigo: 'item_no_encontrado', error: 'no existe' }])
     const { user, onMarcarEntregado, onClose } = renderModal({ onSave })
 
-    await tildarItem(user, 'Vaso de regalo 3x2')
+    await tildarItem(user, 'vasos Vaso')
     await user.selectOptions(screen.getByRole('combobox'), 'faltante_stock')
     await user.click(screen.getByRole('button', { name: /continuar/i }))
     await user.click(screen.getByRole('button', { name: /confirmar entrega/i }))
