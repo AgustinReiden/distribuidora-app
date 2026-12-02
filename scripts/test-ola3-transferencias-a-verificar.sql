@@ -37,7 +37,17 @@
 --   SC · Regla 7b (decisión del dueño 02/12): anular una salvedad no repone el cobro de una transferencia
 --        «No entró · la debe el cliente». R16, en los dos órdenes: con la salvedad anulada antes, al aparecer
 --        la plata vuelve la transferencia entera ($ 2.000: S5 y, por FIFO, S3); con la salvedad anulada
---        después (cliente 8: T1 y T2), anularla no repone otra vez: el cliente queda con $ 2.000 cobrados.
+--        después (cliente 8), anularla no repone otra vez y aplica por FIFO lo que volvió suelto: el mismo
+--        estado final que en el otro orden (las dos pagadas, $ 2.000 cobrados, nada suelto). Y R16 no
+--        inventa plata (cliente 9): un pago borrado por el admin (no una salvedad) no vuelve a favor.
+--   NV · R18 (caso del dueño): una NC de $ 500 sobre una boleta de $ 2.000 cobrada por transferencia no baja el
+--        cobro (nace como su propio crédito): al aparecer la plata la boleta queda pagada y los $ 500 de la NC
+--        siguen a favor; no se suman otra vez.
+--   R17· Manda pagos.cobrado_por tal como se cargó: E cobra para sí una boleta que reparte G; lo que no entró
+--        es de E, no de G.
+--   PT · Cuarta tanda, 2: la pre-toma mide con lo recortado (en el cuerpo: lo de menos sólo se ve con dos
+--        sesiones).
+--   AU · Cuarta tanda, 5: un cambio sólo de cargo_revisar no se audita.
 --   SB · R10: el cargo a G sigue a lo vivo (−$ 1.000 → −$ 700 → −$ 1.000).
 --   R7 · Apareció la plata: sólo AD y con motivo. La de G revierte el cargo; la del cliente 2 vuelve a sus
 --        boletas hasta lo que deben (p7 recibe $ 400 por los $ 600 en efectivo) y el pedazo de B vuelve con
@@ -75,7 +85,9 @@
 --   M28 el ajuste inmediato, no diferido (FA) · M29 sin R14 (BJ) · M30 la reposición sin linaje (R7) ·
 --   M31 sin la segunda lectura del día de rendición (P8) · M32 sin buscar el próximo día abierto (DC) ·
 --   M33 sin aplicar lo que sobra (RQ) · M34 sin la transferencia entera (SC, R16) · M35 anular la salvedad
---   después repone otra vez (SC, R16).
+--   después repone otra vez (SC, R16) · M36 sin el FIFO al anular después (SC, R16) · M37 la transferencia
+--   entera contando lo que se fue por otro camino (R16) · M38 la auditoría sin el WHEN (AU) · M39 sumar la NC
+--   otra vez (NV) · M40 cargarle al transportista de la boleta (R17).
 --   Aparte, scripts/concurrencia/tv-cargo-y-liquidacion.sh: la salvedad contra una liquidación del
 --   mismo empleado (NOWAIT y reintento; sin NOWAIT, deadlock).
 
@@ -160,6 +172,15 @@ DECLARE
   v_y1     bigint;
   v_y2     bigint;
   v_tt     bigint;
+  v_cli9   bigint;
+  v_k1     bigint;
+  v_k2     bigint;
+  v_tk     bigint;
+  v_cli10  bigint;
+  v_n1     bigint;
+  v_tn     bigint;
+  v_pe     bigint;
+  v_te     bigint;
   v_fallas text[] := '{}';
 BEGIN
  BEGIN
@@ -200,6 +221,17 @@ BEGIN
   VALUES (v_cli7, v_hoy, 'asignado', 500, 0, 'pendiente', 'app', v_e, v_e, 1, NULL) RETURNING id INTO v_x2;
   INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id)
   VALUES (v_tag || ' 8', v_tag || ' 8', 'Calle TV 8', 1) RETURNING id INTO v_cli8;
+  INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id)
+  VALUES (v_tag || ' 9', v_tag || ' 9', 'Calle TV 9', 1) RETURNING id INTO v_cli9;
+  INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por, sucursal_id, transportista_id)
+  VALUES (v_cli9, v_hoy, 'asignado', 1000, 0, 'pendiente', 'app', v_e, v_e, 1, NULL) RETURNING id INTO v_k1;
+  INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por, sucursal_id, transportista_id)
+  VALUES (v_cli9, v_hoy, 'asignado', 1000, 0, 'pendiente', 'app', v_e, v_e, 1, NULL) RETURNING id INTO v_k2;
+  INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id)
+  VALUES (v_tag || ' 10', v_tag || ' 10', 'Calle TV 10', 1) RETURNING id INTO v_cli10;
+  -- R17: una boleta que reparte G y cobra E (la oficina).
+  INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por, sucursal_id, transportista_id)
+  VALUES (v_cli, v_hoy, 'asignado', 1000, 0, 'pendiente', 'app', v_e, v_e, 1, v_g) RETURNING id INTO v_pe;
   INSERT INTO productos (nombre, precio, stock, costo_promedio, sucursal_id)
   VALUES (v_tag || ' producto', 100, 100000, 1, 1) RETURNING id INTO v_prod;
   INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id)
@@ -401,6 +433,12 @@ BEGIN
   CREATE OR REPLACE FUNCTION pg_temp.suelto(p_cli bigint) RETURNS text LANGUAGE sql VOLATILE AS $f$
     SELECT COALESCE(sum(monto)::numeric(14,2)::text, '0') FROM pagos WHERE cliente_id = p_cli AND pedido_id IS NULL;
   $f$;
+  -- La marca de R10 sobre una transferencia, y su ajuste al confirmar (que la limpia).
+  CREATE OR REPLACE FUNCTION pg_temp.marca_revisar(p_t bigint) RETURNS void LANGUAGE plpgsql AS $f$
+  BEGIN
+    UPDATE transferencias_verificacion SET cargo_revisar = true WHERE id = p_t;
+    PERFORM pg_temp.confirmar();
+  END $f$;
   CREATE OR REPLACE FUNCTION pg_temp.total_pagos(p_cli bigint) RETURNS text LANGUAGE plpgsql VOLATILE AS $f$
   BEGIN
     RETURN COALESCE((SELECT sum(monto)::numeric(14,2)::text FROM pagos WHERE cliente_id = p_cli), '0');
@@ -436,6 +474,7 @@ BEGIN
   v_s8 := pg_temp.boleta(v_ad, v_cli3, v_prod, 10, 100, v_jj);
   v_y1 := pg_temp.boleta(v_ad, v_cli8, v_prod, 10, 100, v_g);
   v_y2 := pg_temp.boleta(v_ad, v_cli8, v_prod, 10, 100, v_g);
+  v_n1 := pg_temp.boleta(v_ad, v_cli10, v_prod, 20, 100, v_g);
 
   -- ------------------------------------------------------------------- NA ---
   v_txt := pg_temp.r(v_a, pg_temp.cobro(v_p[1], 20000, 'transferencia'));
@@ -835,7 +874,7 @@ BEGIN
   -- los otros $ 1.000 (lo que la salvedad había borrado) van por FIFO a S3, que volvió a deber. Sin doble cobro.
   v_sql := format('SELECT pg_temp.r(%L, %L) || ''|'' || pg_temp.pagado(%s) || ''|'' || pg_temp.pagado(%s) || ''|'' || pg_temp.total_pagos(%s)',
                   v_ad, format('SELECT public.deshacer_no_entro_transferencia(%s, ''apareció'')->>''estado''', v_ts3), v_s3, v_s5, v_cli5);
-  v_mu := pg_temp.bajo_mutante('public.deshacer_no_entro_transferencia(bigint,text)', 'v_resto := round(v_t.monto', 'v_resto := 0 * round(v_t.monto', v_sql);
+  v_mu := pg_temp.bajo_mutante('public.deshacer_no_entro_transferencia(bigint,text)', 'v_resto := v_recortado;', 'v_resto := 0;', v_sql);
   v_real := pg_temp.correr(v_sql);
   IF v_real <> 'PASA entro|1000.00/pagado|1000.00/pagado|2000.00' THEN
     v_fallas := v_fallas || ('R16 · (salvedad anulada antes) no volvió la transferencia entera: ' || v_real);
@@ -858,11 +897,97 @@ BEGIN
   v_sql := format('SELECT pg_temp.r(%L, %L) || ''|'' || pg_temp.pagado(%s) || ''|'' || pg_temp.total_pagos(%s)',
                   v_ad, format('SELECT (public.anular_salvedad(%s, ''ensayo TV'')->>''success'')', v_salv), v_y1, v_cli8);
   v_mu := pg_temp.bajo_mutante('public.anular_salvedad(bigint,text,text)', 'OR (tv.decision_revertida = ''cliente''', 'OR (false', v_sql);
+  v_txt := pg_temp.bajo_mutante('public.anular_salvedad(bigint,text,text)',
+                                'PERFORM public._aplicar_credito_pagos(v_tv_cliente, v_sucursal, v_tv_sueltos);', 'NULL;', v_sql);
   v_real := pg_temp.correr(v_sql);
-  IF v_real <> 'PASA true|0.00/pendiente|2000.00' THEN
-    v_fallas := v_fallas || ('R16 · anular la salvedad después repuso otra vez: ' || v_real);
+  -- El mismo estado final que con la salvedad anulada antes (S3/S5): las dos pagadas, $ 2.000 cobrados, nada suelto.
+  IF v_real <> 'PASA true|1000.00/pagado|2000.00' OR pg_temp.suelto(v_cli8) <> '0' THEN
+    v_fallas := v_fallas || format('R16 · anular la salvedad después no da lo mismo que antes (%s; suelto %s)', v_real, pg_temp.suelto(v_cli8));
   END IF;
   IF v_mu IS NOT DISTINCT FROM v_real OR v_mu LIKE 'NO SE ARMÓ%' THEN v_fallas := v_fallas || ('M35 · R16 (doble cobro) no muerde: ' || v_mu); END IF;
+  IF v_txt IS NOT DISTINCT FROM v_real OR v_txt LIKE 'NO SE ARMÓ%' THEN v_fallas := v_fallas || ('M36 · R16 (el orden) no muerde: ' || v_txt); END IF;
+
+  -- R16 no inventa plata (cuarta tanda, 1): AD cobra K1 y K2 del cliente 9 juntas ($ 2.000) y después borra el
+  -- pago de K1 por un error de carga (no es una salvedad). «La debe el cliente» y apareció la plata: K2
+  -- recibe $ 1.000 y no aparecen $ 1.000 a favor que nunca existieron.
+  v_txt := pg_temp.r(v_ad, format('SELECT public.marcar_pagos_masivo(ARRAY[%s, %s]::bigint[], ''transferencia'', public._tablero_hoy())::text',
+                                  v_k1, v_k2));
+  v_tk := pg_temp.tr_de(v_k2);
+  v_txt := pg_temp.r(v_ad, format('DELETE FROM pagos WHERE pedido_id = %s RETURNING id::text', v_k1));
+  IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('R16 · el admin no borró el pago de K1: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_ad, pg_temp.marcar(v_tk, 'no_entro', 'cliente'));
+  v_sql := format('SELECT pg_temp.r(%L, %L) || ''|'' || pg_temp.pagado(%s) || ''|'' || pg_temp.pagado(%s) || ''|'' || pg_temp.total_pagos(%s)', v_ad,
+                  format('SELECT public.deshacer_no_entro_transferencia(%s, ''apareció'')->>''estado''', v_tk), v_k2, v_k1, v_cli9);
+  v_mu := pg_temp.bajo_mutante('public.deshacer_no_entro_transferencia(bigint,text)', 'v_resto := v_recortado;',
+                               'v_resto := round(v_t.monto - COALESCE((SELECT sum((e->>''monto'')::numeric) FROM jsonb_array_elements(v_t.pagos_anulados) e), 0), 2);',
+                               v_sql);
+  v_real := pg_temp.correr(v_sql);
+  IF v_real <> 'PASA entro|1000.00/pagado|0.00/pendiente|1000.00' THEN v_fallas := v_fallas || ('R16 · inventó plata: ' || v_real); END IF;
+  IF v_mu IS NOT DISTINCT FROM v_real OR v_mu LIKE 'NO SE ARMÓ%' THEN v_fallas := v_fallas || ('M37 · R16 (sólo lo recortado) no muerde: ' || v_mu); END IF;
+
+  -- R18 (caso del dueño, 02/12): AD cobra N1 ($ 2.000) por transferencia; una NC de $ 500 sobre N1. La NC no
+  -- baja el cobro: nace como su propio crédito (a favor, FIFO; acá no hay otras boletas). «La debe el
+  -- cliente» y apareció la plata: N1 queda pagada con los $ 2.000 y los $ 500 de la NC siguen a favor. Sumar
+  -- la NC otra vez la contaría dos veces.
+  v_txt := pg_temp.r(v_ad, format('SELECT public.registrar_pagos_pedido(%s, %L::jsonb, public._tablero_hoy(), NULL, ''ref N1'')::text', v_n1,
+                                  '[{"monto": 2000, "forma_pago": "transferencia"}]'));
+  v_tn := pg_temp.tr_de(v_n1);
+  v_txt := pg_temp.r(v_ad, format('SELECT (public.crear_nota_credito_venta(%s, %s, %L::jsonb, ''producto_vencido'', ''ensayo TV'', NULL)->>''success'')',
+                                  v_n1, v_cli10,
+                                  jsonb_build_array(jsonb_build_object('pedido_item_id', (SELECT min(id) FROM pedido_items WHERE pedido_id = v_n1),
+                                                                       'cantidad', 5))));
+  IF v_txt <> 'PASA true' OR pg_temp.suelto(v_cli10) <> '500.00' OR pg_temp.vivo(v_tn) <> 2000 THEN
+    v_fallas := v_fallas || format('R18 · la NC de N1 (%s; suelto %s; vivo %s)', v_txt, pg_temp.suelto(v_cli10), pg_temp.vivo(v_tn));
+  END IF;
+  v_txt := pg_temp.r(v_ad, pg_temp.marcar(v_tn, 'no_entro', 'cliente'));
+  v_sql := format('SELECT pg_temp.r(%L, %L) || ''|'' || pg_temp.pagado(%s) || ''|'' || pg_temp.suelto(%s)', v_ad,
+                  format('SELECT public.deshacer_no_entro_transferencia(%s, ''apareció'')->>''estado''', v_tn), v_n1, v_cli10);
+  v_mu := pg_temp.bajo_mutante('public.deshacer_no_entro_transferencia(bigint,text)', 'v_resto := v_recortado;',
+                               'v_resto := v_recortado + COALESCE((SELECT sum(n.total) FROM notas_credito_venta n '
+                               || 'WHERE n.pedido_id = ANY (COALESCE(v_pedidos, ''{}'')) AND NOT n.anulada), 0);', v_sql);
+  v_real := pg_temp.correr(v_sql);
+  IF v_real <> 'PASA entro|2000.00/pagado|500.00' THEN v_fallas := v_fallas || ('R18 · la NC y «Apareció la plata»: ' || v_real); END IF;
+  IF v_mu IS NOT DISTINCT FROM v_real OR v_mu LIKE 'NO SE ARMÓ%' THEN v_fallas := v_fallas || ('M39 · R18 (la NC dos veces) no muerde: ' || v_mu); END IF;
+
+  -- R17 (02/12): manda pagos.cobrado_por tal como se cargó. E cobra para sí una boleta que reparte G: lo que no
+  -- entró es de E (sin ficha: se rechaza nombrándolo), no de G.
+  v_txt := pg_temp.r(v_e, pg_temp.cobro_de(v_pe, 1000, 'ref PE'));
+  v_te := pg_temp.tr_de(v_pe);
+  v_sql := format('SELECT pg_temp.r(%L, %L)', v_ad, pg_temp.marcar(v_te, 'no_entro', 'chofer'));
+  v_mu := pg_temp.bajo_mutante('public.marcar_transferencia(bigint,text,text,text)',
+                               'v_deudor := public._transferencia_quien_debe(v_t.cobrado_por, v_t.registrado_por);',
+                               'v_deudor := COALESCE((SELECT pd.transportista_id FROM pedidos pd JOIN pagos pg ON pg.pedido_id = pd.id '
+                               || 'JOIN transferencia_pagos tp ON tp.pago_id = pg.id WHERE tp.transferencia_id = p_id LIMIT 1), v_t.cobrado_por);',
+                               v_sql);
+  v_real := pg_temp.correr(v_sql);
+  IF v_real !~ ('^22023 Quien cobró \(' || v_tag || ' E\) no tiene ficha de empleado activa') THEN
+    v_fallas := v_fallas || ('R17 · lo que cobró E para sí se le carga a otro: ' || v_real);
+  END IF;
+  IF v_mu IS NOT DISTINCT FROM v_real OR v_mu LIKE 'NO SE ARMÓ%' THEN v_fallas := v_fallas || ('M40 · R17 no muerde: ' || v_mu); END IF;
+
+  -- Cuarta tanda, 2: la pre-toma de «Apareció la plata» mide con lo recortado (se mira en el cuerpo: lo que
+  -- toma de menos sólo se ve con dos sesiones).
+  v_txt := (SELECT prosrc FROM pg_proc WHERE oid = 'public.deshacer_no_entro_transferencia(bigint,text)'::regprocedure);
+  IF position('+ v_recortado' IN v_txt) = 0 OR position('+ v_recortado' IN v_txt) > position('FROM pedidos pd WHERE pd.id = ANY (v_pedidos)' IN v_txt) THEN
+    v_fallas := v_fallas || 'PT · la pre-toma no cuenta lo recortado'::text;
+  END IF;
+
+  -- Cuarta tanda, 5: un cambio sólo de cargo_revisar no se audita.
+  v_i := (SELECT count(*) FROM audit_logs WHERE tabla = 'transferencias_verificacion' AND registro_id = v_t1::text);
+  BEGIN
+    DROP TRIGGER audit_transferencias_verificacion_upd ON public.transferencias_verificacion;
+    CREATE TRIGGER audit_transferencias_verificacion_upd AFTER UPDATE ON public.transferencias_verificacion
+      FOR EACH ROW EXECUTE FUNCTION public.audit_log_changes();
+    PERFORM pg_temp.marca_revisar(v_t1);
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU',
+      MESSAGE = ((SELECT count(*) FROM audit_logs WHERE tabla = 'transferencias_verificacion' AND registro_id = v_t1::text) - v_i)::text;
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_mu := SQLERRM;
+            WHEN OTHERS THEN v_mu := 'NO SE ARMÓ ' || SQLERRM;
+  END;
+  PERFORM pg_temp.marca_revisar(v_t1);
+  v_real := ((SELECT count(*) FROM audit_logs WHERE tabla = 'transferencias_verificacion' AND registro_id = v_t1::text) - v_i)::text;
+  IF v_real <> '0' THEN v_fallas := v_fallas || ('AU · la marca de R10 se audita: ' || v_real); END IF;
+  IF v_mu IS NOT DISTINCT FROM v_real OR v_mu LIKE 'NO SE ARMÓ%' THEN v_fallas := v_fallas || ('M38 · AU no muerde: ' || v_mu); END IF;
 
   -- ------------------------------------------------------------------- SB ---
   -- R10: G cobra S2 ($ 1.000) y AD se la carga a G (−$ 1.000). Una salvedad de 3 u. baja lo cobrado a $ 700
@@ -1172,7 +1297,7 @@ BEGIN
   END IF;
   RAISE EXCEPTION USING ERRCODE = 'ZZ0OK',
     MESSAGE = format('ENSAYO OK · NA GR PZ RC LI AV EN NE D5 CH CR FP RV MB R8 R9 SA SC SB R7 P6 P7 AC P9 P8 AUD '
-                     || 'MP FA BJ DA DC RQ GE R16 M1-M35 (hoy %s)', v_hoy);
+                     || 'MP FA BJ DA DC RQ GE R16 NV R17 PT AU M1-M40 (hoy %s)', v_hoy);
  EXCEPTION
    WHEN SQLSTATE 'ZZ0OK' OR SQLSTATE 'ZZ0FA' THEN RAISE;
    WHEN OTHERS THEN

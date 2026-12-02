@@ -54,8 +54,14 @@
 --   R11· Cada cobro de una boleta se verifica solo (no se juntan dos de la misma boleta).
 --   R14 (02/12): a un empleado dado de baja el cargo no se le mueve; queda en cargo_sin_ajustar.
 --   R15 (02/12): al deshacer «la debe el cliente», lo que sobra se aplica a sus boletas abiertas (FIFO).
---   R16 (02/12): vuelve la transferencia entera, también lo que una salvedad recortó; anular después esa
---        salvedad no lo repone otra vez (repuesta_hasta_pago_id).
+--   R16 (02/12): vuelve la transferencia entera, también lo que una salvedad recortó (sólo eso:
+--        _transferencia_recortado); anular después esa salvedad no lo repone otra vez
+--        (repuesta_hasta_pago_id) y aplica por FIFO lo suelto que volvió: el estado final no depende del orden.
+--   R17 (02/12): R13 se queda así: manda pagos.cobrado_por tal como se cargó (si la oficina se puso a sí
+--        misma, es de ese encargado; si es un admin, sólo el cliente), nunca el transportista de la boleta.
+--   R18 (02/12): lo que una NC de venta le bajó a un pago de la transferencia vuelve como R16. En este
+--        sistema la NC no baja ningún cobro por transferencia (nace como su propio crédito y va a favor por
+--        FIFO; sólo devuelve adelantos de sueldo): no hay nada que sumar, y sumarla la contaría dos veces.
 --
 -- Decisión del dueño del 02/12 (la regla 7b): anular una salvedad que había recortado un cobro de una
 -- transferencia «No entró · la debe el cliente» no repone ese cobro (anular_salvedad, 7b).
@@ -120,6 +126,7 @@ BEGIN
      OR to_regprocedure('public._transferencia_dia_abierto(bigint,uuid,date)') IS NOT NULL
      OR to_regprocedure('public._transferencia_quien_debe(uuid,uuid)') IS NOT NULL
      OR to_regprocedure('public._transferencia_cargo_al_confirmar()') IS NOT NULL
+     OR to_regprocedure('public._transferencia_recortado(bigint)') IS NOT NULL
      OR to_regprocedure('public._transferencia_movimiento_no_se_toca()') IS NOT NULL
      OR to_regprocedure('public.transferencias_a_verificar(boolean)') IS NOT NULL
      OR to_regprocedure('public.marcar_transferencia(bigint,text,text,text)') IS NOT NULL
@@ -234,8 +241,13 @@ ALTER TABLE public.transferencia_movimientos ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.transferencia_movimientos FROM PUBLIC, anon, authenticated;
 
 CREATE TRIGGER audit_transferencias_verificacion
-  AFTER INSERT OR DELETE OR UPDATE ON public.transferencias_verificacion
+  AFTER INSERT OR DELETE ON public.transferencias_verificacion
   FOR EACH ROW EXECUTE FUNCTION public.audit_log_changes();
+-- La marca de R10 (cargo_revisar) es interna: un cambio sólo de ella no se audita.
+CREATE TRIGGER audit_transferencias_verificacion_upd
+  AFTER UPDATE ON public.transferencias_verificacion
+  FOR EACH ROW WHEN ((to_jsonb(OLD) - 'cargo_revisar') IS DISTINCT FROM (to_jsonb(NEW) - 'cargo_revisar'))
+  EXECUTE FUNCTION public.audit_log_changes();
 
 -- -------------------------------------------------------------------------
 -- 3 · El corte: sólo nace a verificar un pago creado después de esta migración (R4). Una transferencia
@@ -456,7 +468,7 @@ BEGIN
   BEGIN
     PERFORM 1 FROM empleados e WHERE e.id = v_empleado FOR KEY SHARE NOWAIT;
   EXCEPTION WHEN lock_not_available THEN
-    RAISE EXCEPTION 'Se está liquidando el sueldo de quien cobró esta transferencia: volvé a intentar en un momento'
+    RAISE EXCEPTION 'La ficha de quien cobró esta transferencia la está cambiando otra operación (una liquidación, un movimiento u otra transferencia): volvé a intentar en un momento'
       USING ERRCODE = '40001';
   END;
   INSERT INTO empleado_movimientos (empleado_id, fecha, tipo, monto, observacion, creado_por)
@@ -896,6 +908,28 @@ $f$;
 REVOKE ALL ON FUNCTION public._transferencia_dia_abierto(bigint, uuid, date) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public._transferencia_dia_abierto(bigint, uuid, date) TO service_role;
 
+-- R16: lo que las salvedades recortaron de los pagos de esta transferencia y no se repuso (cobro_recortado,
+-- con su «repuesto» si se anularon). El pago recortado es de la transferencia si es una de sus raíces o un
+-- pedazo de una (por el pago vivo o por las marcas guardadas del recorte).
+CREATE FUNCTION public._transferencia_recortado(p_transferencia_id bigint)
+ RETURNS numeric
+ LANGUAGE sql
+ STABLE
+ SET search_path = public, pg_temp
+AS $f$
+  SELECT COALESCE(sum((x->>'monto')::numeric - COALESCE((x->>'repuesto')::numeric, 0)), 0)
+    FROM salvedades_items s
+    CROSS JOIN LATERAL jsonb_array_elements(COALESCE(s.cobro_recortado, '[]'::jsonb)) x
+   WHERE x->>'forma_pago' = 'transferencia'
+     AND EXISTS (SELECT 1 FROM transferencia_pagos tp
+                  WHERE tp.transferencia_id = p_transferencia_id
+                    AND tp.pago_id IN ((x->>'pago_id')::bigint,
+                                       (SELECT pg.pago_origen_id FROM pagos pg WHERE pg.id = (x->>'pago_id')::bigint),
+                                       (x->'marcas'->>'pago_origen_id')::bigint));
+$f$;
+REVOKE ALL ON FUNCTION public._transferencia_recortado(bigint) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public._transferencia_recortado(bigint) TO service_role;
+
 CREATE FUNCTION public.deshacer_no_entro_transferencia(p_id bigint, p_motivo text)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -925,6 +959,7 @@ DECLARE
   v_r           bigint;
   v_soltados    bigint[] := '{}';
   v_hasta       bigint;
+  v_recortado   numeric := 0;
 BEGIN
   IF v_sucursal_id IS NULL THEN
     RAISE EXCEPTION 'Sucursal no seleccionada';
@@ -956,12 +991,15 @@ BEGIN
     -- como la cancelación y la NC (#1512).
     SELECT array_agg(DISTINCT (e->>'pedido_id')::bigint ORDER BY (e->>'pedido_id')::bigint) INTO v_pedidos
       FROM jsonb_array_elements(v_t.pagos_anulados) e WHERE e->>'pedido_id' IS NOT NULL;
+    v_recortado := public._transferencia_recortado(p_id);
     v_pedidos := ARRAY(
       SELECT DISTINCT x FROM unnest(
         COALESCE(v_pedidos, '{}')
         || public._credito_ventana(
              v_t.cliente_id, v_sucursal_id,
+             -- Toda la plata que se aplica después: lo anulado, lo recortado (R16) y los sueltos.
              COALESCE((SELECT sum((e->>'monto')::numeric) FROM jsonb_array_elements(v_t.pagos_anulados) e), 0)
+               + v_recortado
                + COALESCE((SELECT sum(pg.monto) FROM pagos pg
                             WHERE pg.cliente_id = v_t.cliente_id AND pg.sucursal_id = v_sucursal_id AND pg.pedido_id IS NULL), 0),
              NULL,
@@ -1073,11 +1111,11 @@ BEGIN
   -- R16 (decisión del dueño 02/12): vuelve la transferencia ENTERA, también lo que una salvedad recortó o
   -- borró antes de decidir (no estaba en pagos_anulados): queda suelto a favor del cliente y va por FIFO.
   -- Ejemplo: $ 2.000 pagaban A y B; una salvedad total de A borró su cobro; al aparecer la plata B recibe
-  -- $ 1.000 y los otros $ 1.000 van por FIFO a las boletas abiertas del cliente.
-  v_resto := round(v_t.monto
-                   - COALESCE((SELECT sum((e->>'monto')::numeric) FROM jsonb_array_elements(v_t.pagos_anulados) e), 0)
-                   - COALESCE((SELECT sum(v.monto) FROM public._transferencia_pagos_vivos(p_id) v
-                                WHERE v.pago_id <= v_hasta), 0), 2);
+  -- $ 1.000 y los otros $ 1.000 van por FIFO a las boletas abiertas del cliente. SÓLO lo que recortaron las
+  -- salvedades: un pago que se fue por otro camino (el admin lo borró, un excedente, un adelanto) no se
+  -- inventa. R18 (02/12): una NC de venta no baja el cobro (nace como su propio crédito, a favor por
+  -- FIFO): ya está a favor y no se suma otra vez.
+  v_resto := v_recortado;
   IF v_resto > 0 THEN
     INSERT INTO pagos (cliente_id, pedido_id, monto, forma_pago, fecha, referencia, notas, usuario_id,
                        sucursal_id, a_cuenta, cobrado_por)
@@ -1140,7 +1178,41 @@ BEGIN
     '                           OR (tv.decision_revertida = ''cliente''\n'
     '                               AND (r_rec.e->>''pago_id'')::bigint <= tv.repuesta_hasta_pago_id))) THEN\n'
     '      v_rep := 0;\n'
+    '      -- R16 (1592-b5: no depende del orden): si la transferencia ya volvió (Apareció la plata), lo que\n'
+    '      -- volvió suelto se aplica abajo por FIFO, como si la salvedad se hubiera anulado antes.\n'
+    '      v_tv_fifo := v_tv_fifo || ARRAY(SELECT tp.transferencia_id FROM transferencia_pagos tp\n'
+    '                     JOIN transferencias_verificacion tv ON tv.id = tp.transferencia_id\n'
+    '                    WHERE tp.pago_id = COALESCE((SELECT pg.pago_origen_id FROM pagos pg WHERE pg.id = (r_rec.e->>''pago_id'')::bigint),\n'
+    '                                                (r_rec.e->''marcas''->>''pago_origen_id'')::bigint,\n'
+    '                                                (r_rec.e->>''pago_id'')::bigint)\n'
+    '                      AND tv.decision_revertida = ''cliente'');\n'
     '    END IF;\n', 1);
+  v_def := pg_temp.tv_parche(v_def,
+    E'  IF jsonb_array_length(v_resultado) > 0 THEN\n    UPDATE salvedades_items SET cobro_recortado = v_resultado\n',
+    E'  -- Ola 3 (#1730, R16): lo suelto de las transferencias que ya volvieron, por FIFO a las boletas del cliente\n'
+    '  -- (la de esta salvedad incluida). Las boletas ya están tomadas (_edicion_bloquea_boletas, arriba: su\n'
+    '  -- ventana cuenta los sueltos del cliente); faltan las rutas y los créditos, por id.\n'
+    '  IF cardinality(v_tv_fifo) > 0 THEN\n'
+    '    SELECT pd.cliente_id INTO v_tv_cliente FROM pedidos pd WHERE pd.id = v_salvedad.pedido_id;\n'
+    '    v_tv_sueltos := ARRAY(SELECT DISTINCT v.pago_id FROM unnest(v_tv_fifo) t(id)\n'
+    '                           CROSS JOIN LATERAL public._transferencia_pagos_vivos(t.id) v\n'
+    '                          WHERE v.pedido_id IS NULL ORDER BY 1);\n'
+    '    IF cardinality(v_tv_sueltos) > 0 THEN\n'
+    '      PERFORM public._credito_bloquea_rutas_y_creditos(\n'
+    '        ARRAY(SELECT pd.id FROM pedidos pd WHERE pd.cliente_id = v_tv_cliente AND pd.sucursal_id = v_sucursal\n'
+    '               AND pd.estado <> ''cancelado'' AND pd.total > COALESCE(pd.monto_pagado, 0) ORDER BY pd.id),\n'
+    '        v_tv_cliente, v_sucursal, NULL);\n'
+    '      PERFORM public._aplicar_credito_pagos(v_tv_cliente, v_sucursal, v_tv_sueltos);\n'
+    '    END IF;\n'
+    '  END IF;\n\n'
+    '  IF jsonb_array_length(v_resultado) > 0 THEN\n    UPDATE salvedades_items SET cobro_recortado = v_resultado\n', 1);
+  v_def := pg_temp.tv_parche(v_def,
+    E'  v_rep           NUMERIC;\n',
+    E'  v_rep           NUMERIC;\n'
+    '  -- Ola 3 (#1730): las transferencias que ya volvieron y lo suelto que dejaron.\n'
+    '  v_tv_fifo       bigint[] := ''{}'';\n'
+    '  v_tv_cliente    bigint;\n'
+    '  v_tv_sueltos    bigint[];\n', 1);
   v_def := pg_temp.tv_parche(v_def,
     E'    ELSIF v_rep > 0 AND r_rec.e->>''accion'' = ''nuevo'' THEN\n',
     E'    ELSIF v_rep > 0 AND r_rec.e->>''accion'' = ''nuevo'' THEN\n'
@@ -1242,7 +1314,8 @@ BEGIN
     ('public._transferencia_movimiento_no_se_toca()', true),
     ('public._transferencia_dia_abierto(bigint,uuid,date)', false),
     ('public._transferencia_quien_debe(uuid,uuid)', false),
-    ('public._transferencia_cargo_al_confirmar()', true)
+    ('public._transferencia_cargo_al_confirmar()', true),
+    ('public._transferencia_recortado(bigint)', false)
   ) AS t(f, definer) LOOP
     IF (SELECT prosecdef FROM pg_proc WHERE oid = r.f::regprocedure) IS DISTINCT FROM r.definer
        OR NOT EXISTS (SELECT 1 FROM pg_proc p, unnest(p.proconfig) c
@@ -1265,7 +1338,8 @@ BEGIN
     ('public._transferencia_movimiento_no_se_toca()', false),
     ('public._transferencia_dia_abierto(bigint,uuid,date)', false),
     ('public._transferencia_quien_debe(uuid,uuid)', false),
-    ('public._transferencia_cargo_al_confirmar()', false)
+    ('public._transferencia_cargo_al_confirmar()', false),
+    ('public._transferencia_recortado(bigint)', false)
   ) AS t(f, auth) LOOP
     IF has_function_privilege('authenticated', r.f::regprocedure, 'EXECUTE') IS DISTINCT FROM r.auth
        OR has_function_privilege('anon', r.f::regprocedure, 'EXECUTE') THEN

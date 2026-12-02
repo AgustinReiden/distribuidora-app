@@ -638,15 +638,16 @@ suelta en `sucursales`.
   La oficina marca «Entró» / «No entró» (`marcar_transferencia`; un encargado no marca lo que cobró
   él), y si no entró **el admin** decide cada vez quién la debe: `'cliente'` borra sus pagos vivos (la
   boleta vuelve a deber; foto en `pagos_anulados`) y `'chofer'` le carga a quien cobró (con ficha
-  activa) un `ajuste` negativo en Personal, no un faltante de la rendición, que ya cerró y cuadra exacto. «Quien cobró» es `pagos.cobrado_por` (la caja
-  del cobro: si la oficina cargó el de un chofer, el chofer), y si es un admin sólo la debe el cliente.
+  activa) un `ajuste` negativo en Personal, no un faltante de la rendición, que ya cerró y cuadra exacto. «Quien cobró» es `pagos.cobrado_por` tal como
+  se cargó (la caja del cobro: el chofer que cargó la oficina, o la oficina si se puso a sí misma; nunca el
+  transportista de la boleta), y si es un admin sólo la debe el cliente.
   Ese cargo sigue a lo vivo al confirmar (`trg_pagos_zz_transferencia_cargo` marca `cargo_revisar` y un
   constraint trigger diferido de la transferencia ajusta lo que cambió; nada a un dado de baja, queda en
   `cargo_sin_ajustar`), Personal no revierte esos
   movimientos, y el ajuste pide el empleado NOWAIT (con una liquidación en curso, 40001 y reintento). Si
   aparece la plata, el admin lo deshace con motivo (`deshacer_no_entro_transferencia`): vuelve la
-  transferencia entera, con su linaje, y lo que sobra va por FIFO; anular después una salvedad no la
-  repone otra vez. El aviso es a los `politicas_comerciales.dias_aviso_transferencia` días (reservado).
+  transferencia entera (lo vivo más lo que recortaron las salvedades, nada más), con su linaje, y lo que
+  sobra va por FIFO; anular después una salvedad no la repone otra vez y aplica lo suelto por FIFO. El aviso es a los `politicas_comerciales.dias_aviso_transferencia` días (reservado).
 - **En el personal, el empleado se toma antes que la rendición y que el gasto** (GTO-E, ola 2 de
   #1603): los empleados por id, después la rendición, después la fila. Así lo hacen
   `registrar_movimiento_empleado`, `liquidar_empleado`, `resolver_rendicion`, `_guardar_gasto` y
