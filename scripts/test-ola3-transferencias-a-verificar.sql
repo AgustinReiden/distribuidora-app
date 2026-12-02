@@ -47,6 +47,8 @@
 --        es de E, no de G.
 --   PT · Cuarta tanda, 2: la pre-toma mide con lo recortado (en el cuerpo: lo de menos sólo se ve con dos
 --        sesiones).
+--   OL · Ajuste final: anular_salvedad toma las rutas y los créditos de R16 después de las boletas y antes de
+--        los productos (en el cuerpo).
 --   AU · Cuarta tanda, 5: un cambio sólo de cargo_revisar no se audita.
 --   SB · R10: el cargo a G sigue a lo vivo (−$ 1.000 → −$ 700 → −$ 1.000).
 --   R7 · Apareció la plata: sólo AD y con motivo. La de G revierte el cargo; la del cliente 2 vuelve a sus
@@ -972,6 +974,15 @@ BEGIN
     v_fallas := v_fallas || 'PT · la pre-toma no cuenta lo recortado'::text;
   END IF;
 
+  -- Ajuste final: en anular_salvedad, las rutas y los créditos (R16) se toman después de las boletas y antes de
+  -- los productos, como la cancelación y la NC (se mira en el cuerpo: el 40P01 sólo se ve con dos sesiones).
+  v_txt := (SELECT prosrc FROM pg_proc WHERE oid = 'public.anular_salvedad(bigint,text,text)'::regprocedure);
+  IF NOT (position('PERFORM public._edicion_bloquea_boletas' IN v_txt) > 0
+          AND position('PERFORM public._edicion_bloquea_boletas' IN v_txt) < position('public._credito_bloquea_rutas_y_creditos' IN v_txt)
+          AND position('public._credito_bloquea_rutas_y_creditos' IN v_txt) < position('PERFORM 1 FROM productos' IN v_txt)) THEN
+    v_fallas := v_fallas || 'OL · anular_salvedad no toma las rutas y los créditos antes de los productos'::text;
+  END IF;
+
   -- Cuarta tanda, 5: un cambio sólo de cargo_revisar no se audita.
   v_i := (SELECT count(*) FROM audit_logs WHERE tabla = 'transferencias_verificacion' AND registro_id = v_t1::text);
   BEGIN
@@ -1297,7 +1308,7 @@ BEGIN
   END IF;
   RAISE EXCEPTION USING ERRCODE = 'ZZ0OK',
     MESSAGE = format('ENSAYO OK · NA GR PZ RC LI AV EN NE D5 CH CR FP RV MB R8 R9 SA SC SB R7 P6 P7 AC P9 P8 AUD '
-                     || 'MP FA BJ DA DC RQ GE R16 NV R17 PT AU M1-M40 (hoy %s)', v_hoy);
+                     || 'MP FA BJ DA DC RQ GE R16 NV R17 PT OL AU M1-M40 (hoy %s)', v_hoy);
  EXCEPTION
    WHEN SQLSTATE 'ZZ0OK' OR SQLSTATE 'ZZ0FA' THEN RAISE;
    WHEN OTHERS THEN

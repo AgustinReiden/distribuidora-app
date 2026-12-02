@@ -1190,18 +1190,16 @@ BEGIN
   v_def := pg_temp.tv_parche(v_def,
     E'  IF jsonb_array_length(v_resultado) > 0 THEN\n    UPDATE salvedades_items SET cobro_recortado = v_resultado\n',
     E'  -- Ola 3 (#1730, R16): lo suelto de las transferencias que ya volvieron, por FIFO a las boletas del cliente\n'
-    '  -- (la de esta salvedad incluida). Las boletas ya están tomadas (_edicion_bloquea_boletas, arriba: su\n'
-    '  -- ventana cuenta los sueltos del cliente); faltan las rutas y los créditos, por id.\n'
+    '  -- (la de esta salvedad incluida). Aplica TODO lo suelto de esas transferencias, no sólo lo que nace de\n'
+    '  -- esta anulación: es una excepción buscada a la regla de la 489 («cada operación aplica sólo el crédito\n'
+    '  -- que nace en ella»), para que el resultado no dependa del orden (R16, como 1592-b5). Las boletas, las\n'
+    '  -- rutas y los créditos ya están tomados (arriba, después de _edicion_bloquea_boletas y antes de los\n'
+    '  -- productos, como la cancelación y la NC).\n'
     '  IF cardinality(v_tv_fifo) > 0 THEN\n'
-    '    SELECT pd.cliente_id INTO v_tv_cliente FROM pedidos pd WHERE pd.id = v_salvedad.pedido_id;\n'
     '    v_tv_sueltos := ARRAY(SELECT DISTINCT v.pago_id FROM unnest(v_tv_fifo) t(id)\n'
     '                           CROSS JOIN LATERAL public._transferencia_pagos_vivos(t.id) v\n'
     '                          WHERE v.pedido_id IS NULL ORDER BY 1);\n'
     '    IF cardinality(v_tv_sueltos) > 0 THEN\n'
-    '      PERFORM public._credito_bloquea_rutas_y_creditos(\n'
-    '        ARRAY(SELECT pd.id FROM pedidos pd WHERE pd.cliente_id = v_tv_cliente AND pd.sucursal_id = v_sucursal\n'
-    '               AND pd.estado <> ''cancelado'' AND pd.total > COALESCE(pd.monto_pagado, 0) ORDER BY pd.id),\n'
-    '        v_tv_cliente, v_sucursal, NULL);\n'
     '      PERFORM public._aplicar_credito_pagos(v_tv_cliente, v_sucursal, v_tv_sueltos);\n'
     '    END IF;\n'
     '  END IF;\n\n'
@@ -1213,6 +1211,29 @@ BEGIN
     '  v_tv_fifo       bigint[] := ''{}'';\n'
     '  v_tv_cliente    bigint;\n'
     '  v_tv_sueltos    bigint[];\n', 1);
+  -- Las rutas y los créditos del cliente, si tiene sueltos de una transferencia que ya volvió: después de
+  -- las boletas y antes de los productos (el orden de la cancelación y la NC). Sin eso, nada cambia.
+  v_def := pg_temp.tv_parche(v_def,
+    E'  PERFORM public._edicion_bloquea_boletas(v_salvedad.pedido_id, v_sucursal);\n'
+    '  PERFORM 1 FROM pedidos\n'
+    '   WHERE id = v_salvedad.pedido_id AND sucursal_id = v_sucursal\n'
+    '     FOR UPDATE;\n',
+    E'  PERFORM public._edicion_bloquea_boletas(v_salvedad.pedido_id, v_sucursal);\n'
+    '  PERFORM 1 FROM pedidos\n'
+    '   WHERE id = v_salvedad.pedido_id AND sucursal_id = v_sucursal\n'
+    '     FOR UPDATE;\n'
+    '  -- Ola 3 (#1730, R16): si el cliente tiene sueltos de una transferencia que ya volvió («Apareció la\n'
+    '  -- plata»), esta anulación puede aplicarlos por FIFO (abajo): sus rutas y sus créditos se toman acá,\n'
+    '  -- antes de los productos, como la cancelación y la NC (si no, 40P01 contra una cancelación del cliente).\n'
+    '  SELECT pd.cliente_id INTO v_tv_cliente FROM pedidos pd WHERE pd.id = v_salvedad.pedido_id;\n'
+    '  IF EXISTS (SELECT 1 FROM transferencias_verificacion tv\n'
+    '              WHERE tv.cliente_id = v_tv_cliente AND tv.sucursal_id = v_sucursal AND tv.decision_revertida = ''cliente''\n'
+    '                AND EXISTS (SELECT 1 FROM public._transferencia_pagos_vivos(tv.id) v WHERE v.pedido_id IS NULL)) THEN\n'
+    '    PERFORM public._credito_bloquea_rutas_y_creditos(\n'
+    '      ARRAY(SELECT pd.id FROM pedidos pd WHERE pd.cliente_id = v_tv_cliente AND pd.sucursal_id = v_sucursal\n'
+    '             AND pd.estado <> ''cancelado'' AND pd.total > COALESCE(pd.monto_pagado, 0) ORDER BY pd.id),\n'
+    '      v_tv_cliente, v_sucursal, NULL);\n'
+    '  END IF;\n', 1);
   v_def := pg_temp.tv_parche(v_def,
     E'    ELSIF v_rep > 0 AND r_rec.e->>''accion'' = ''nuevo'' THEN\n',
     E'    ELSIF v_rep > 0 AND r_rec.e->>''accion'' = ''nuevo'' THEN\n'
