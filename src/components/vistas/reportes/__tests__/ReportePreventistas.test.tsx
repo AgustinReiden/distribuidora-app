@@ -153,3 +153,23 @@ describe('ReportePreventistas › criterio de las columnas (REP-5) y formato (RE
     expect(hojas[0].formatos).toMatchObject({ 'Total ventas': 'moneda', Pedidos: 'entero', Pagado: 'moneda', Pendiente: 'moneda' });
   });
 });
+
+describe('ReportePreventistas › lo pagado con adelanto de sueldo (#1727)', () => {
+  // El ejemplo del issue: $ 100.000 a clientes y $ 10.000 a un empleado pagado con adelanto.
+  const conAdelanto = [
+    { id: 'u1', nombre: 'Christian', email: 'chris@x.com', totalVentas: 110000, cantidadPedidos: 5, totalPagado: 100000, totalPendiente: 0, ventasAdelanto: 10000, pedidosSoloAdelanto: 1 },
+  ];
+
+  it('por defecto lo cuenta; «Sacarlo» muestra la venta sin eso, con un pedido menos', async () => {
+    renderReporte({ reportePreventistas: conAdelanto as never });
+    const select = screen.getByLabelText('Lo pagado con adelanto de sueldo');
+    expect(select).toHaveValue('incluir');
+    expect(screen.getByText('TOTAL').closest('tr')).toHaveTextContent('$110.000');
+
+    await userEvent.selectOptions(select, 'sacar');
+    const total = screen.getByText('TOTAL').closest('tr');
+    expect(total).toHaveTextContent('$100.000');
+    expect(total).toHaveTextContent('4');
+    expect(total).not.toHaveTextContent('$110.000');
+  });
+});

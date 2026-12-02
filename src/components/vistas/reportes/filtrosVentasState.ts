@@ -6,6 +6,7 @@
  * únicamente componentes.
  */
 import { presetsVentas } from '../../../utils/periodosReporte';
+import { FILTRO_ADELANTOS_DEFAULT, type FiltroAdelantos } from '../../../utils/ventaSinAdelantos';
 
 /**
  * Qué hacer con las líneas de combo en las estadísticas por producto (#1193):
@@ -25,10 +26,15 @@ export interface FiltrosVentasValue {
   preventistaId: string | null;
   /** id de un preset de `presetsVentas`, o 'custom'. */
   presetId: string;
+  /** #1727: lo pagado con adelanto de sueldo. Sin valor, el default (incluirlo). */
+  adelantos?: FiltroAdelantos;
 }
 
 /** Estado inicial: el año en curso, todos los preventistas. */
 export function filtrosVentasIniciales(hoy: Date = new Date()): FiltrosVentasValue {
   const [anio] = presetsVentas(hoy);
-  return { desde: anio.desde, hasta: anio.hasta, preventistaId: null, presetId: anio.id };
+  return {
+    desde: anio.desde, hasta: anio.hasta, preventistaId: null, presetId: anio.id,
+    adelantos: FILTRO_ADELANTOS_DEFAULT,
+  };
 }

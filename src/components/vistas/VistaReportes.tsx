@@ -425,6 +425,7 @@ export default function VistaReportes({
             hasta={filtrosVentas.hasta}
             preventistaId={filtrosVentas.preventistaId}
             formatPrecio={formatPrecio}
+            sinAdelantos={filtrosVentas.adelantos === 'sacar'}
             onVerCliente={onVerFichaClienteId}
           />
         )}
@@ -435,6 +436,7 @@ export default function VistaReportes({
             hasta={filtrosVentas.hasta}
             preventistaId={filtrosVentas.preventistaId}
             formatPrecio={formatPrecio}
+            sinAdelantos={filtrosVentas.adelantos === 'sacar'}
           />
         )}
 

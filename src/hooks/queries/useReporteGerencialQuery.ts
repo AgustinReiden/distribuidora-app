@@ -84,6 +84,8 @@ export interface ReporteKpis {
    *  NO es venta: queda fuera de `venta`, CMV, márgenes y rankings; va como línea propia.
    *  Opcional: una respuesta de antes de esa migración (o cacheada) no lo trae. */
   consumo_interno?: { monto: number; pedidos: number }
+  /** #1727: lo pagado con adelanto de sueldo, DENTRO de `venta` (es venta). `pedidos_solo`: pagados enteros así. */
+  adelantos?: { venta: number; pedidos: number; pedidos_solo: number }
 }
 
 /** Resultado del RPC posicion_fiscal (mig 121). Estimación de gestión. */
@@ -309,6 +311,10 @@ export interface ReporteVendedor {
   comision_simulada_venta?: number
   /** Venta de líneas sin costo, fuera de `margen_comercial` (1562-b6). */
   venta_sin_costo?: number
+  /** #1727: la parte de `venta` pagada con adelanto de sueldo (está dentro de `venta`). */
+  venta_adelanto?: number
+  /** #1727: boletas pagadas enteras con adelanto de sueldo (están dentro de `pedidos`). */
+  pedidos_solo_adelanto?: number
 }
 
 export interface ReporteCategoria {

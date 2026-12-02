@@ -7,6 +7,15 @@ import LoadingSpinner from '../../layout/LoadingSpinner';
 import { Button } from '../../ui/Button';
 import QueryErrorState from '../../layout/QueryErrorState';
 import type { ReportePreventista } from '../../../types';
+import { SelectorAdelantos } from './SelectorAdelantos';
+import {
+  AYUDA_FILTRO_ADELANTOS,
+  FILTRO_ADELANTOS_DEFAULT,
+  filasPreventistasSegunAdelantos,
+  sacaAdelantos,
+  totalAdelantos,
+  type FiltroAdelantos,
+} from '../../../utils/ventaSinAdelantos';
 
 /** REP-5: el criterio de las columnas, en pantalla y en el Excel. */
 const NOTA_CRITERIO =
@@ -25,7 +34,7 @@ export interface ReportePreventistasProps {
 }
 
 export function ReportePreventistas({
-  reportePreventistas,
+  reportePreventistas: filasDelServer,
   loading,
   error = false,
   onReintentar,
@@ -34,6 +43,10 @@ export function ReportePreventistas({
   hasta = ''
 }: ReportePreventistasProps): React.ReactElement {
   const [exportando, setExportando] = useState(false);
+  // #1727: por defecto lo pagado con adelanto de sueldo es venta (decisión del dueño 28/11).
+  const [adelantos, setAdelantos] = useState<FiltroAdelantos>(FILTRO_ADELANTOS_DEFAULT);
+  const reportePreventistas = filasPreventistasSegunAdelantos(filasDelServer, adelantos);
+  const adelantoTotal = totalAdelantos(filasDelServer, (p) => p.ventasAdelanto);
 
   const totales = {
     ventas: reportePreventistas.reduce((s, p) => s + p.totalVentas, 0),
@@ -81,11 +94,18 @@ export function ReportePreventistas({
           },
           {
             name: 'Criterio',
-            data: [{ Nota: NOTA_CRITERIO }],
+            data: [
+              { Nota: NOTA_CRITERIO },
+              {
+                Nota: sacaAdelantos(adelantos)
+                  ? 'Sin lo pagado con adelanto de sueldo (#1727): de cada boleta sale la parte pagada así.'
+                  : 'Incluye lo pagado con adelanto de sueldo, que es venta (#1727).'
+              }
+            ],
             columnWidths: [110]
           }
         ],
-        `ventas-por-preventista-${periodo}`
+        `ventas-por-preventista-${periodo}${sacaAdelantos(adelantos) ? '-sin-adelantos' : ''}`
       );
     } finally {
       setExportando(false);
@@ -96,7 +116,7 @@ export function ReportePreventistas({
 
   if (error && reportePreventistas.length === 0) return <QueryErrorState onRetry={onReintentar} />;
 
-  if (reportePreventistas.length === 0) {
+  if (filasDelServer.length === 0) {
     return (
       <div className="text-center py-12 text-gray-500 dark:text-gray-400 bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-lg shadow-sm">
         <TrendingUp className="w-12 h-12 mx-auto mb-3 opacity-50" />
@@ -107,7 +127,8 @@ export function ReportePreventistas({
 
   return (
     <div className="space-y-3">
-      <div className="flex justify-end">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <SelectorAdelantos id="preventistas-adelantos" value={adelantos} onChange={setAdelantos} />
         <Button
           onClick={exportar}
           disabled={exportando}
@@ -169,6 +190,14 @@ export function ReportePreventistas({
       </table>
       </div>
       <p className="text-xs text-gray-500 dark:text-gray-400">{NOTA_CRITERIO}</p>
+      <p className="text-xs text-gray-500 dark:text-gray-400">
+        {AYUDA_FILTRO_ADELANTOS}{' '}
+        {adelantoTotal > 0
+          ? (sacaAdelantos(adelantos)
+              ? `Se sacaron ${formatPrecio(adelantoTotal)}.`
+              : `En el período son ${formatPrecio(adelantoTotal)}.`)
+          : 'En el período no hay ventas pagadas con adelanto.'}
+      </p>
     </div>
   );
 }

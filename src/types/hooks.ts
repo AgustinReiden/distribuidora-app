@@ -535,6 +535,10 @@ export interface ReportePreventista {
   cantidadPedidos: number;
   totalPagado: number;
   totalPendiente: number;
+  /** #1727: la parte de `totalVentas` pagada con adelanto de sueldo (está dentro de la venta). */
+  ventasAdelanto?: number;
+  /** #1727: boletas pagadas enteras con adelanto de sueldo (están dentro de `cantidadPedidos`). */
+  pedidosSoloAdelanto?: number;
 }
 
 export type FiltroPeriodo = 'hoy' | 'semana' | 'mes' | 'anio' | 'personalizado' | 'historico';

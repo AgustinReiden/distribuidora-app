@@ -500,6 +500,12 @@ suelta en `sucursales`.
   y Rentabilidad siguen por boleta. Lo que le toca al VENDEDOR resta sólo las notas cuyo motivo le
   descuenta (ver «Los motivos de una nota de crédito de venta»): la comisión, las metas y Rendimiento,
   cada uno con su foto. Un ranking nuevo de venta resta `_ventas_nc` igual.
+  **Lo pagado con adelanto de sueldo es venta y se cuenta por defecto** (#1727, decisión del dueño del
+  28/11). «Por Preventista», «Por Cliente», «Por Zona» y los vendedores del gerencial tienen el filtro
+  «Lo pagado con adelanto de sueldo: Sacarlo», que saca de cada boleta la parte pagada así, con la regla
+  de la comisión (pagos vivos más el `adelanto_devuelto` de todas sus notas, sobre el total menos sus
+  notas vigentes): `_ventas_adelanto`, y en el front `src/utils/ventaSinAdelantos.ts`. Un reporte de
+  venta por vendedor que quiera el filtro sale de ahí; las metas siguen sacando la boleta entera.
   **El Dashboard y la ficha del cliente también son netos** (REP-1, tanda 6; decisión del dueño del
   24/11): «Venta entregada», los clientes más activos y el «Total comprado» restan las notas vigentes de
   boletas que son venta (`src/utils/notasCreditoVentaMetrica.ts`, mismo corte que `_ventas_nc`; la plata es

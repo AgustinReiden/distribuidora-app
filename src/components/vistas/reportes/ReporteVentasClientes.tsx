@@ -24,6 +24,8 @@ export interface ReporteVentasClientesProps {
   hasta: string;
   preventistaId: string | null;
   formatPrecio: (precio: number) => string;
+  /** #1727: sin lo pagado con adelanto de sueldo (por defecto lo incluye). */
+  sinAdelantos?: boolean;
   onVerCliente?: (clienteId: string) => void;
 }
 
@@ -32,9 +34,10 @@ export function ReporteVentasClientes({
   hasta,
   preventistaId,
   formatPrecio,
+  sinAdelantos = false,
   onVerCliente,
 }: ReporteVentasClientesProps): React.ReactElement {
-  const { data, isLoading, error } = useVentasPorClienteQuery(desde, hasta, preventistaId);
+  const { data, isLoading, error } = useVentasPorClienteQuery(desde, hasta, preventistaId, sinAdelantos);
   const [verMeses, setVerMeses] = useState(false);
   const [exportando, setExportando] = useState(false);
 
