@@ -311,6 +311,8 @@ suelta en `sucursales`.
   de la misma sucursal) y PAGO-A/PAGO-B de `auditoria_integridad()`. **La rendición confirmada se congela**
   (#1248): al cerrarla, `trg_rendiciones_control_foto` guarda sus pagos en
   `rendicion_pagos_confirmados`, y un día cerrado se lee de esa foto. Reabrirla la descarta.
+  Un cambio de entrega que toca una rendición cerrada se rechaza por todo camino, también el del server: se
+  reabre antes con «Reabrir control» y su motivo (#1736, `anular_control_por_cambio_fecha_entrega`).
   Por eso reimputar ya no mueve la plata de una rendición cerrada a otro chofer. Una RPC
   nueva que lea los pagos de una rendición sale de `_rendicion_pagos`, no de `pagos` directo,
   o vuelve a leer lo vivo. Un pago vivo que cae en un día cerrado de su chofer va al día
