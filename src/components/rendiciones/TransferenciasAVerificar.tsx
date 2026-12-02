@@ -21,6 +21,7 @@ import {
 import {
   accionesTransferencia,
   textoAvisoTransferencias,
+  textoCargoSinAjustar,
   textoDias,
   textoEstadoTransferencia,
   type QuienDebe,
@@ -144,6 +145,9 @@ export default function TransferenciasAVerificar({ esAdmin }: TransferenciasAVer
                   {t.marcadaPorNombre ? ` · ${t.marcadaPorNombre}` : ''}
                   {t.observacion ? ` · ${t.observacion}` : ''}
                 </p>
+                {textoCargoSinAjustar(t.cargoSinAjustar, formatPrecio) && (
+                  <p className="text-xs text-amber-700 dark:text-amber-300">{textoCargoSinAjustar(t.cargoSinAjustar, formatPrecio)}</p>
+                )}
                 {t.cobradoPorMi && !esAdmin && t.estado === 'a_verificar' && (
                   <p className="text-xs text-gray-500 dark:text-gray-400">La cobraste vos: la marca otro encargado o un admin.</p>
                 )}

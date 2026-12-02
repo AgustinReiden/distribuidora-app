@@ -5,6 +5,7 @@ import {
   explicacionQuienDebe,
   leerListaTransferencias,
   textoAvisoTransferencias,
+  textoCargoSinAjustar,
   textoDias,
   textoEstadoTransferencia,
 } from './transferenciasAVerificar'
@@ -63,6 +64,14 @@ describe('textos', () => {
   it('qué pasa con cada elección (ejemplo del dueño: $ 20.000)', () => {
     expect(explicacionQuienDebe('cliente', 20000, 'Juan', plata)).toBe('Se anula el cobro de $ 20000 y la boleta vuelve a deber ese monto.')
     expect(explicacionQuienDebe('chofer', 20000, 'Juan', plata)).toContain('Se le carga $ 20000 a Juan')
+  })
+})
+
+describe('textoCargoSinAjustar (R14)', () => {
+  it('sólo con una diferencia', () => {
+    expect(textoCargoSinAjustar(null, plata)).toBeNull()
+    expect(textoCargoSinAjustar(0, plata)).toBeNull()
+    expect(textoCargoSinAjustar(-300, plata)).toBe('No se ajustó el cargo: quien la debe está dado de baja (lo cobrado cambió en $ -300).')
   })
 })
 

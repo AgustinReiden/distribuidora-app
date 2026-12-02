@@ -31,6 +31,8 @@ export interface TransferenciaAVerificar {
   decision: QuienDebe | null
   /** R7: el «No entró» que se deshizo porque apareció la plata (la transferencia quedó «Entró»). */
   decisionRevertida: QuienDebe | null
+  /** R14: lo que el cargo no siguió porque quien la debe está dado de baja (null: al día). */
+  cargoSinAjustar: number | null
   observacion: string | null
   clienteNombre: string
   cobradoPorNombre: string
@@ -87,6 +89,7 @@ export function leerListaTransferencias(data: unknown): ListaTransferencias {
       estado: estadoDe(i.estado),
       decision: decisionDe(i.decision),
       decisionRevertida: decisionDe(i.decision_revertida),
+      cargoSinAjustar: i.cargo_sin_ajustar === null || i.cargo_sin_ajustar === undefined ? null : numero(i.cargo_sin_ajustar),
       observacion: texto(i.observacion),
       clienteNombre: texto(i.cliente_nombre) ?? 'Cliente sin nombre',
       cobradoPorNombre: texto(i.cobrado_por_nombre) ?? 'Sin usuario',
@@ -95,6 +98,15 @@ export function leerListaTransferencias(data: unknown): ListaTransferencias {
       marcadaPorNombre: texto(i.marcada_por_nombre),
     })),
   }
+}
+
+/**
+ * R14 (decisión del dueño 02/12): a un empleado dado de baja el cargo no se le ajusta. El aviso para el
+ * admin, con lo que no siguió (negativo: lo cobrado bajó; positivo: subió).
+ */
+export function textoCargoSinAjustar(diferencia: number | null, formato: (n: number) => string): string | null {
+  if (diferencia === null || diferencia === 0) return null
+  return `No se ajustó el cargo: quien la debe está dado de baja (lo cobrado cambió en ${formato(diferencia)}).`
 }
 
 /** «Hace 3 días», «Hoy», «Ayer». */
