@@ -21,7 +21,8 @@
 #      $ 1.500 de B2 (sobran $ 500 para B1), con una pausa de 3 s metida después de la pre-toma. Las dos toman
 #      B1 y B2 juntas, por id: la segunda espera, no hay 40P01 y nada queda cobrado de más.
 # Controles negativos (cada uno sobre una copia de cobrar_en_reparto_impl que se restituye enseguida):
-#   P0  P1 SIN el FOR UPDATE de las boletas: S2 ya no espera a mirar cuánto falta y B queda cobrada dos veces.
+#   P0  P1 SIN el FOR UPDATE de las boletas ni la toma de sus rutas: S2 ya no espera a mirar cuánto falta y B queda
+#       cobrada dos veces.
 #   P3-0 P3 SIN el filtro por cliente de la toma: S2 espera a X y cae por lock_timeout.
 #   P6-0 P6 tomando SÓLO las boletas elegidas: S1 tiene B1 y quiere B2, S2 tiene B2 y quiere B1: 40P01.
 # Si un control no da lo suyo, el guion no está probando nada. Sale con 1 si algún escenario no da lo esperado. Al
@@ -31,9 +32,9 @@ C="${CONTENEDOR:?Falta CONTENEDOR (una base descartable de docker con la migraci
 SLEEP="${SLEEP:-6}"
 TMP="${TMPDIR:-/tmp}"
 psqlc() { docker exec -i "$C" psql -U postgres -h localhost -d postgres -X -q -At -v ON_ERROR_STOP=1 "$@"; }
-IMPL="public.cobrar_en_reparto_impl(bigint,bigint[],jsonb,date,boolean,text,text,uuid)"
+IMPL="public.cobrar_en_reparto_impl(bigint,bigint[],jsonb,date,text,text,uuid)"
 
-psqlc -c "SELECT to_regprocedure('public.cobrar_en_reparto(bigint,bigint[],jsonb,date,boolean,text,text,uuid,uuid)') IS NOT NULL" | grep -q t \
+psqlc -c "SELECT to_regprocedure('public.cobrar_en_reparto(bigint,bigint[],jsonb,date,text,text,uuid,uuid)') IS NOT NULL" | grep -q t \
   || { echo "la base no tiene la migración del cobro en el reparto"; exit 2; }
 
 T=$(psqlc -c "SELECT gen_random_uuid()")
@@ -46,6 +47,8 @@ VALUES ('$T', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenti
         '{"rol":"admin","sucursal_id":1}', '{"nombre":"ZZ r1699 admin"}', now(), now());
 INSERT INTO politicas_comerciales (sucursal_id, margen_redondeo_cobro) VALUES (1, 70)
 ON CONFLICT (sucursal_id) DO NOTHING;
+-- P4: el recorrido de hoy de T (cada boleta del guion va a él).
+INSERT INTO recorridos (transportista_id, fecha, estado, sucursal_id) VALUES ('$T', public._tablero_hoy(), 'en_curso', 1);
 SQL
 PROD=$(psqlc -c "INSERT INTO productos (nombre, precio, stock, costo_promedio, sucursal_id)
                  VALUES ('ZZ r1699 prod ' || gen_random_uuid(), 100, 100000, 60, 1) RETURNING id")
@@ -56,11 +59,15 @@ cliente() {
                  VALUES ('ZZ r1699 $1', 'ZZ r1699 $1', 'Calle r1699', 1) RETURNING id")
   echo "$id"
 }
-# $1 cliente, $2 total, $3 días atrás
+# $1 cliente, $2 total, $3 días atrás: asignada a T y en su recorrido de hoy (la lleva hoy, P4).
 boleta() {
-  psqlc -c "INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por,
+  local id
+  id=$(psqlc -c "INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por,
                                  sucursal_id, transportista_id)
-            VALUES ($1, public._tablero_hoy() - $3, 'asignado', $2, 0, 'pendiente', 'app', '$AD', '$AD', 1, '$T') RETURNING id"
+            VALUES ($1, public._tablero_hoy() - $3, 'asignado', $2, 0, 'pendiente', 'app', '$AD', '$AD', 1, '$T') RETURNING id")
+  psqlc -c "INSERT INTO recorrido_pedidos (recorrido_id, pedido_id, orden_entrega, sucursal_id)
+            SELECT id, $id, 1, 1 FROM recorridos WHERE transportista_id = '$T' AND fecha = public._tablero_hoy() LIMIT 1" >/dev/null
+  echo "$id"
 }
 # $1 cliente, $2 boleta o NULL (a cuenta), $3 monto: un cobro en efectivo de T, como postgres.
 pago() {
@@ -68,7 +75,7 @@ pago() {
             VALUES ($1, $2, $3, 'efectivo', public._tablero_hoy(), '$AD', 1, '$T', $2 IS NULL) RETURNING id" >/dev/null
 }
 cobro() {
-  echo "public.cobrar_en_reparto($1, ARRAY[$2]::bigint[], '[{\"monto\": $3, \"forma_pago\": \"efectivo\"}]'::jsonb, public._tablero_hoy(), true, NULL, NULL, gen_random_uuid())->>'cobrado'"
+  echo "public.cobrar_en_reparto($1, ARRAY[$2]::bigint[], '[{\"monto\": $3, \"forma_pago\": \"efectivo\"}]'::jsonb, public._tablero_hoy(), NULL, NULL, gen_random_uuid())->>'cobrado'"
 }
 # Lo que no tiene que pasar nunca: boletas del cliente cobradas de más, y CC-A abierto (1 si cierra).
 invariantes() {
@@ -170,7 +177,8 @@ escenario P2-fifo-y-cobro "$(cobro "$CL" "$B1" 1500)" "$(cobro "$CL" "$B2" 500)"
           (SELECT count(*) FROM pedidos WHERE cliente_id = $CL AND monto_pagado > total)" "500.00/0/0"
 
 # P0 · control: sin el FOR UPDATE de las boletas, B se cobra dos veces.
-if mutar "$TOMA_FOR_UPDATE" "'ORDER BY id);'"; then
+# (Sin la toma de las rutas tampoco: con las boletas en el recorrido de T, la ruta tomada ya serializa.)
+if mutar "$TOMA_FOR_UPDATE" "'ORDER BY id);'" "$PAUSA_ANCLA" "''"; then
   CL=$(cliente P0); B=$(boleta "$CL" 1000 0)
   escenario P0-control-sin-lock "$(cobro "$CL" "$B" 1000)" "$(cobro "$CL" "$B" 1000)" \
     "SELECT monto_pagado FROM pedidos WHERE id = $B" "2000.00"
@@ -238,11 +246,17 @@ SET session_replication_role = replica;
 CREATE TEMP TABLE zz_r1699 AS SELECT id FROM clientes WHERE razon_social LIKE 'ZZ r1699 %';
 DELETE FROM pagos WHERE cliente_id IN (SELECT id FROM zz_r1699);
 DELETE FROM pedido_items WHERE pedido_id IN (SELECT id FROM pedidos WHERE cliente_id IN (SELECT id FROM zz_r1699));
+DELETE FROM recorrido_pedidos WHERE pedido_id IN (SELECT id FROM pedidos WHERE cliente_id IN (SELECT id FROM zz_r1699));
+DELETE FROM pedido_historial WHERE pedido_id IN (SELECT id FROM pedidos WHERE cliente_id IN (SELECT id FROM zz_r1699));
+DELETE FROM pedido_cancelacion_foto WHERE pedido_id IN (SELECT id FROM pedidos WHERE cliente_id IN (SELECT id FROM zz_r1699));
+DELETE FROM recorridos WHERE transportista_id = '$T';
 DELETE FROM stock_historico WHERE producto_id = $PROD;
 DELETE FROM pedidos WHERE cliente_id IN (SELECT id FROM zz_r1699);
 DELETE FROM clientes WHERE id IN (SELECT id FROM zz_r1699);
 DELETE FROM productos WHERE id = $PROD;
 DELETE FROM pagos_solicitudes WHERE usuario_id IN ('$T', '$AD');
+-- La auditoría de lo que tocó el guion (si quedara, apuntaría a perfiles borrados).
+DELETE FROM audit_logs WHERE usuario_id IN ('$T', '$AD');
 DELETE FROM usuario_sucursales WHERE usuario_id IN ('$T', '$AD');
 DELETE FROM perfiles WHERE id IN ('$T', '$AD');
 DELETE FROM auth.users WHERE id IN ('$T', '$AD');

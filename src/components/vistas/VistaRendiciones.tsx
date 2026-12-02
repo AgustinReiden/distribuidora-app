@@ -56,6 +56,7 @@ import CorregirCobro from '../rendiciones/CorregirCobro'
 import CobrarFaltante from '../rendiciones/CobrarFaltante'
 import DiferenciasCajaMes from '../rendiciones/DiferenciasCajaMes'
 import TransferenciasAVerificar from '../rendiciones/TransferenciasAVerificar'
+import RedondeosDeRendicion from '../rendiciones/RedondeosDeRendicion'
 import type { PersonaQueCobra } from '../rendiciones/CampoQuienCobro'
 import { errorDeSupabase } from '../../utils/errorDeSupabase'
 
@@ -482,6 +483,8 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
                   : ''}
               </p>
             ))}
+            {/* #1699 (P1): el detalle de los redondeos del día. */}
+            <RedondeosDeRendicion redondeos={resumen.redondeos} className="mt-0.5" />
             {efectivoAEntregarResumen < 0 && (
               <p role="alert" className="text-xs text-red-600 mt-0.5">
                 {resumen.total_faltantes_empleados > 0
@@ -1355,6 +1358,7 @@ export default function VistaRendiciones(): React.ReactElement {
             guardando={guardando}
             corregirDisconformidad={cerrarResumen.estado === 'disconformidad'}
             efectivoContadoPrevio={cerrarResumen.efectivo_contado ?? null}
+            redondeos={cerrarResumen.redondeos ?? null}
           />
         </Suspense>
       )}

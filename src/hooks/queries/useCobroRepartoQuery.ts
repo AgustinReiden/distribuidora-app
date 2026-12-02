@@ -29,8 +29,13 @@ export interface SaldoClienteReparto {
   margenRedondeo: number
   /** Lo que les falta a sus boletas abiertas. */
   debe: number
+  /** De eso, lo de boletas que no se cobran en el reparto (PA: todavía no salieron). */
+  debeNoCobrable: number
   /** Lo que tiene a favor (pagos sueltos). */
   aFavor: number
+  /** De eso, lo que el cobro usa antes de redondear de menos (PB): lo que no es de una nota de crédito. */
+  aFavorUsable: number
+  /** Las boletas que se cobran en el reparto (PA), de la más vieja a la más nueva. */
   boletas: BoletaAbiertaReparto[]
 }
 
@@ -48,7 +53,9 @@ export function leerSaldoClienteReparto(data: unknown): SaldoClienteReparto {
     clienteId: String(d.cliente_id ?? ''),
     margenRedondeo: Number(d.margen_redondeo ?? 0) || 0,
     debe: Number(d.debe ?? 0) || 0,
+    debeNoCobrable: Number(d.debe_no_cobrable ?? 0) || 0,
     aFavor: Number(d.a_favor ?? 0) || 0,
+    aFavorUsable: Number(d.a_favor_usable ?? 0) || 0,
     boletas: boletas.map(b => ({
       id: String(b.id),
       fecha: String(b.fecha ?? ''),
@@ -79,7 +86,6 @@ export interface CobrarEnRepartoInput {
   pedidoIds: string[]
   pagos: Array<{ formaPago: string; monto: number }>
   fecha: string
-  redondear: boolean
   notas?: string | null
   clientRequestId: string
 }
@@ -89,7 +95,8 @@ export interface CobrarEnRepartoResult {
   debe: number
   redondeo: number
   aFavor: number
-  creditoAplicado: number
+  /** PB: el saldo a favor del cliente que se usó antes de redondear de menos. */
+  creditoUsado: number
   idempotentReplay: boolean
   /** Lo que canceló cada boleta elegida, por id. */
   canceladoPorBoleta: Record<string, number>
@@ -118,7 +125,7 @@ export function leerResultadoCobroReparto(data: unknown): CobrarEnRepartoResult 
     debe: Number(d.debe ?? 0) || 0,
     redondeo: Number(d.redondeo ?? 0) || 0,
     aFavor: Number(d.a_favor ?? 0) || 0,
-    creditoAplicado: Number(d.credito_aplicado ?? 0) || 0,
+    creditoUsado: Number(d.credito_usado ?? 0) || 0,
     idempotentReplay: d.idempotent_replay === true,
     canceladoPorBoleta,
     quedaPorBoleta,
@@ -134,7 +141,6 @@ export function useCobrarEnRepartoMutation() {
         p_pedido_ids: input.pedidoIds.map(Number),
         p_metodos: input.pagos.map(p => ({ forma_pago: p.formaPago, monto: p.monto })),
         p_fecha: input.fecha,
-        p_redondear: input.redondear,
         p_notas: input.notas || null,
         p_client_request_id: input.clientRequestId,
       })

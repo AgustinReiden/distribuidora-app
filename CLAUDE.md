@@ -292,17 +292,27 @@ suelta en `sucursales`.
     lo cierra en la tabla;
   - el cliente es el de la boleta, no un parámetro;
   - la fecha nunca es futura, y otra que hoy la carga sólo el admin.
-  **El cobro en el reparto** (`cobrar_en_reparto`, #1699) es el otro camino del chofer: el que lleva
-  hoy una boleta de un cliente (y la oficina) cobra varias boletas abiertas de ese cliente de una
-  vez, también de otro reparto, y de más; lo que sobra queda a favor (a cuenta, de su caja) y paga
-  por FIFO las otras boletas. Lleva a lo sumo una transferencia por cobro: la 566 junta en una
-  transferencia a verificar los pagos por transferencia de la misma transacción, y dos se mezclarían.
-  **El redondeo vive en el cobro, `pagos.redondeo`**: lo que entró de
-  más (+) o de menos (−) respecto de `monto`, sólo en efectivo y hasta
-  `politicas_comerciales.margen_redondeo_cobro` (lo cambia el admin; semilla $ 70). El saldo del
-  cliente, `monto_pagado` y CC-A usan `monto`; la caja de quien cobró es `monto + redondeo`, y la
-  suma `_rendicion_pagos`. Un lector nuevo de la plata de una caja sale de `_rendicion_pagos`,
-  nunca de `pagos.monto` pelado, y un camino nuevo que escriba `redondeo` es sólo ese RPC.
+  **El cobro en el reparto** (`cobrar_en_reparto`, #1699; decisiones del dueño del 02/12) es el otro
+  camino de quien reparte: el que lleva hoy una boleta del cliente en su recorrido del día argentino (o
+  se la entregó hoy), y la oficina, cobran de una vez boletas del cliente aunque sean de otro reparto,
+  pero sólo entregadas o que salieron hoy: una pendiente o en preparación no se cobra ahí ni la alcanza
+  lo de más (`_aplicar_credito_pagos` no mira el estado, y por eso este cobro no lo usa). Lo de más
+  paga por fecha las otras boletas cobrables y el resto queda a favor (a cuenta, de su caja). Lleva a
+  lo sumo una transferencia por cobro: la 566 junta en una transferencia a verificar los pagos por
+  transferencia de la misma transacción, y dos se mezclarían.
+  **El redondeo vive en el cobro, `pagos.redondeo`**: lo que entró de más (+) o de menos (−) respecto de
+  `monto`, sólo en efectivo y hasta `politicas_comerciales.margen_redondeo_cobro` (lo cambia el admin;
+  semilla $ 70). Se aplica siempre que entra en el margen y es lo último: de más, sólo si no queda
+  deuda cobrable; de menos, después de usar el saldo a favor del cliente. El saldo del cliente,
+  `monto_pagado` y CC-A usan `monto`; la caja de quien cobró es `monto + redondeo`, la suma
+  `_rendicion_pagos`, la foto la guarda y la rendición muestra el detalle (`_rendicion_redondeos`). Un
+  lector nuevo de la plata de una caja sale de `_rendicion_pagos`, nunca de `pagos.monto` pelado. Sólo
+  un cobro de boleta que no es a cuenta lleva redondeo (CHECK): un cobro redondeado que deja su boleta
+  (cancelación, desimputar, cambio de cliente) pasa a valer lo que entró, `monto + redondeo`
+  (`trg_pagos_a_redondeo_al_soltar`). Una baja de total guarda en `cobro_recortado` el redondeo que le
+  saca al cobro y `anular_salvedad` lo repone. Un camino nuevo que recorte o reponga un cobro hace lo
+  mismo. Para deshacer un redondeo con la caja abierta, la oficina anula el cobro y lo carga de nuevo a
+  nombre de quien cobró.
   Un camino nuevo que inserte pagos lockea la boleta (`FOR UPDATE`) antes de mirar cuánto
   falta, y `recalcular_monto_pagado_pedido` también la lockea antes de sumar (#1247): en
   READ COMMITTED el subselect del `SET` no ve el pago de la transacción que esperó. **Las
