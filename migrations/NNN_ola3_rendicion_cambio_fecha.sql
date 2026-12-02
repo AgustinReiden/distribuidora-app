@@ -41,17 +41,24 @@
 --      resolución (anula los faltantes y sus gastos y la deja en disconformidad) y reabrirla. El
 --      encargado sigue sin reabrir una disconformidad. La guarda de los faltantes vivos queda como
 --      estaba: con una línea viva no se reabre (FALT-*).
+--  5 · Decisión del dueño (02/12): al reabrir una disconformidad, la nota del desacuerdo
+--      (observaciones) y disconformidad_at quedan con la reapertura (rendicion_reaperturas, dos columnas
+--      nuevas, nulas en las demás), y obtener_resumen_rendiciones devuelve las reaperturas de cada día
+--      (reaperturas, jsonb: cuándo, motivo, estado de antes, lo contado y la nota del desacuerdo; sin
+--      quién, sin datos de clientes) para que la tarjeta de la rendición las muestre. Cambia su RETURNS
+--      TABLE: DROP y CREATE, como la 565; un bundle viejo no lee la columna nueva.
 --
 -- En prod (02/12): 382 rendiciones cerradas, 2 en disconformidad, 0 reaperturas; audit_logs registra 2
 -- borrados de rendiciones_control, los dos del 31/10 (antes de la 443) por el camino de REST, que hoy
 -- ya rechaza; por el camino del server, ninguno. 0 pedidos sin entregar con fecha de entrega en un día
 -- cerrado.
 --
--- PREMISAS: el md5 de prosrc de las tres funciones (los de prod el 02/12, tras la 566), el trigger y
--- que el helper no exista.
+-- PREMISAS: el md5 de prosrc de las cuatro funciones (los de prod el 02/12, tras la 566), el trigger,
+-- que el helper no exista y que las columnas nuevas tampoco.
 -- LOCKS: ningún orden nuevo (el try no espera).
--- Revertir: las tres funciones a su cuerpo de antes (están en el ledger: el trigger y el BEFORE de la
--- 562, desmarcar de la 565) y DROP del helper.
+-- Revertir: las cuatro funciones a su cuerpo de antes (están en el ledger: el trigger y el BEFORE de la
+-- 562, desmarcar y el resumen de la 565), DROP del helper y de las dos columnas.
+-- LOCKS: además, ACCESS EXCLUSIVE sobre rendicion_reaperturas (el ALTER), con lock_timeout.
 -- =========================================================================
 
 BEGIN;
@@ -74,7 +81,8 @@ BEGIN
   FOR r IN SELECT * FROM (VALUES
     ('public.anular_control_por_cambio_fecha_entrega()', 'f4719cc67a508c2073fa7dd2f2ca2a19'),
     ('public.pedidos_proteger_columnas()',               'c960f2e5517ce4d6ebef5c3be74b2977'),
-    ('public.desmarcar_rendicion_controlada(date,uuid,text)', '8cb8fe7784c544f5eccdc95bce237a1d')
+    ('public.desmarcar_rendicion_controlada(date,uuid,text)', '8cb8fe7784c544f5eccdc95bce237a1d'),
+    ('public.obtener_resumen_rendiciones(date,date,uuid)', 'bbac6f798f6fd191154783dbf0d3fc88')
   ) AS t(f, h)
   LOOP
     SELECT md5(prosrc) INTO v FROM pg_proc WHERE oid = to_regprocedure(r.f);
@@ -82,6 +90,11 @@ BEGIN
       RAISE EXCEPTION 'mig NNN · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
     END IF;
   END LOOP;
+
+  IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'rendicion_reaperturas'
+               AND column_name IN ('disconformidad_observaciones', 'disconformidad_at')) THEN
+    RAISE EXCEPTION 'mig NNN · las columnas de la disconformidad en rendicion_reaperturas ya existen';
+  END IF;
 
   IF to_regprocedure('public._rendicion_frenar_cambio_entrega(uuid,bigint,date)') IS NOT NULL THEN
     RAISE EXCEPTION 'mig NNN · _rendicion_frenar_cambio_entrega ya existe';
@@ -258,6 +271,20 @@ END
 $espejo$;
 
 -- -------------------------------------------------------------------------
+-- 5 · las columnas (antes de desmarcar, que las llena). Tabla sólo de server: sin grants nuevos.
+-- -------------------------------------------------------------------------
+LOCK TABLE public.rendicion_reaperturas IN ACCESS EXCLUSIVE MODE;
+ALTER TABLE public.rendicion_reaperturas
+  ADD COLUMN disconformidad_observaciones text,
+  ADD COLUMN disconformidad_at timestamptz,
+  ADD CONSTRAINT rendicion_reaperturas_disconformidad
+    CHECK (estado_anterior = 'disconformidad' OR (disconformidad_observaciones IS NULL AND disconformidad_at IS NULL));
+COMMENT ON COLUMN public.rendicion_reaperturas.disconformidad_observaciones IS
+  '#1736 (decisión del dueño 02/12): la nota del desacuerdo de la disconformidad que se reabrió (NULL en las demás).';
+COMMENT ON COLUMN public.rendicion_reaperturas.disconformidad_at IS
+  '#1736 (decisión del dueño 02/12): cuándo quedó en disconformidad la que se reabrió (NULL en las demás).';
+
+-- -------------------------------------------------------------------------
 -- 4 · D2: el admin reabre una disconformidad
 -- -------------------------------------------------------------------------
 DO $desmarcar$
@@ -269,8 +296,48 @@ BEGIN
     '    RAISE EXCEPTION ''Una rendición en disconformidad no se reabre: se cierra resolviéndola (imputá la diferencia a alguien o dejala como saldo con una nota de por qué)''',
     E'                AND rc.sucursal_id = v_sucursal_id AND rc.estado = ''disconformidad'') AND NOT es_admin() THEN\n    -- #1736 (decisión del dueño 02/12): el admin sí, sin límite de días y con motivo (abajo).\n'
     '    RAISE EXCEPTION ''Una rendición en disconformidad la reabre sólo un admin: si no, se cierra resolviéndola (imputá la diferencia a alguien o dejala como saldo con una nota de por qué)''', 1);
+  -- 5 · la nota del desacuerdo y su momento quedan con la reapertura (sólo de una disconformidad).
+  v_def := pg_temp.cf_parche(v_def,
+    E'controlada_por, reabierta_por, motivo)\n',
+    E'controlada_por, reabierta_por, motivo,\n'
+    '                                     disconformidad_observaciones, disconformidad_at)\n', 1);
+  v_def := pg_temp.cf_parche(v_def,
+    E'auth.uid(), btrim(p_motivo)\n',
+    E'auth.uid(), btrim(p_motivo),\n'
+    '         CASE WHEN rc.estado = ''disconformidad'' THEN rc.observaciones END,\n'
+    '         CASE WHEN rc.estado = ''disconformidad'' THEN rc.disconformidad_at END\n', 1);
   EXECUTE v_def;
 END
 $desmarcar$;
+
+-- -------------------------------------------------------------------------
+-- 5 · las reaperturas en el resumen de la rendición
+-- -------------------------------------------------------------------------
+DO $resumen$
+DECLARE
+  v_def text := pg_get_functiondef('public.obtener_resumen_rendiciones(date,date,uuid)'::regprocedure);
+BEGIN
+  v_def := pg_temp.cf_parche(v_def,
+    'efectivo_contado_original numeric, contado_corregido_motivo text)',
+    'efectivo_contado_original numeric, contado_corregido_motivo text, reaperturas jsonb)', 1);
+  v_def := pg_temp.cf_parche(v_def,
+    E'    rc.contado_corregido_motivo::text AS contado_corregido_motivo\n',
+    E'    rc.contado_corregido_motivo::text AS contado_corregido_motivo,\n'
+    '    -- #1736 (decisión del dueño 02/12): las reaperturas del día, con la nota del desacuerdo si era una\n'
+    '    -- disconformidad. Sin quién la reabrió ni datos de clientes (el chofer también lo ve).\n'
+    '    (SELECT jsonb_agg(jsonb_build_object(''reabierta_at'', r.reabierta_at, ''motivo'', r.motivo,\n'
+    '                                         ''estado_anterior'', r.estado_anterior,\n'
+    '                                         ''efectivo_contado'', r.efectivo_contado,\n'
+    '                                         ''disconformidad_observaciones'', r.disconformidad_observaciones,\n'
+    '                                         ''disconformidad_at'', r.disconformidad_at) ORDER BY r.id)\n'
+    '       FROM rendicion_reaperturas r\n'
+    '      WHERE r.sucursal_id = v_sucursal_id AND r.transportista_id = fa.t_id AND r.fecha = fa.f) AS reaperturas\n', 1);
+  v_def := pg_temp.cf_parche(v_def, 'CREATE OR REPLACE FUNCTION', 'CREATE FUNCTION', 1);
+  DROP FUNCTION public.obtener_resumen_rendiciones(date, date, uuid);
+  EXECUTE v_def;
+END
+$resumen$;
+REVOKE ALL ON FUNCTION public.obtener_resumen_rendiciones(date, date, uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.obtener_resumen_rendiciones(date, date, uuid) TO authenticated, service_role;
 
 COMMIT;

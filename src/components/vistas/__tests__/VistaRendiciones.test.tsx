@@ -167,7 +167,7 @@ vi.mock('../../modals/ModalFichaCliente', () => ({
 }))
 
 import VistaRendiciones from '../VistaRendiciones'
-import { diaArgentino, fechaLocalISO, formatPrecio } from '../../../utils/formatters'
+import { diaArgentino, fechaLocalISO, formatDateTime, formatPrecio } from '../../../utils/formatters'
 
 function fila(overrides: Record<string, unknown>) {
   return {
@@ -1394,6 +1394,25 @@ describe('VistaRendiciones — faltantes de la rendición (gastos 6)', () => {
     const t = tarjeta('Tito Transportista', '2026-10-05')
     expect(within(t).getByText(norm(`Contado al cerrar: ${formatPrecio(95000)} · faltan ${formatPrecio(5000)}`))).toBeInTheDocument()
     expect(within(t).getByText(norm(`Corregido: se habían contado ${formatPrecio(90000)} · se volvió a contar`))).toBeInTheDocument()
+  })
+
+  // #1736 (decisión del dueño 02/12): al reabrir una disconformidad queda la nota del desacuerdo, y se ve.
+  it('muestra cada reapertura, y de una disconformidad la nota del desacuerdo', async () => {
+    resumenes = [fila({ estado: 'pendiente', total_efectivo: 1000, reaperturas: [
+      { reabierta_at: '2026-10-06T15:00:00Z', motivo: 'una entrega era de otro día', estado_anterior: 'disconformidad',
+        efectivo_contado: 900, disconformidad_observaciones: 'faltan 100', disconformidad_at: '2026-10-05T23:00:00Z' },
+      { reabierta_at: '2026-10-07T15:00:00Z', motivo: 'faltaba un cobro', estado_anterior: 'confirmada',
+        efectivo_contado: 1000, disconformidad_observaciones: null, disconformidad_at: null },
+    ] })]
+    await renderVista()
+    await screen.findByText('Tito Transportista', { selector: 'span' })
+
+    const t = tarjeta('Tito Transportista', '2026-10-05')
+    expect(within(t).getByText(norm(`Reabierta ${formatDateTime('2026-10-06T15:00:00Z')}: una entrega era de otro día`
+      + ` · se habían contado ${formatPrecio(900)} · estaba en disconformidad desde ${formatDateTime('2026-10-05T23:00:00Z')}: «faltan 100»`)))
+      .toBeInTheDocument()
+    expect(within(t).getByText(norm(`Reabierta ${formatDateTime('2026-10-07T15:00:00Z')}: faltaba un cobro · se habían contado ${formatPrecio(1000)}`)))
+      .toBeInTheDocument()
   })
 
   it('un gasto de la resolución lleva su marca, y uno común no', async () => {

@@ -1579,6 +1579,16 @@ export interface UseReportesFinancierosReturn {
  */
 export type EstadoRendicion = 'pendiente' | 'confirmada' | 'disconformidad' | 'resuelta';
 
+/** #1736: una reapertura de la rendición («Reabrir control»), como la devuelve obtener_resumen_rendiciones. */
+export interface ReaperturaRendicion {
+  reabierta_at: string;
+  motivo: string;
+  estado_anterior: string;
+  efectivo_contado: number | null;
+  disconformidad_observaciones: string | null;
+  disconformidad_at: string | null;
+}
+
 export interface ResumenRendicionDiaria {
   fecha: string;
   transportista_id: string;
@@ -1629,6 +1639,11 @@ export interface ResumenRendicionDiaria {
   /** Ola 3 (#1730): si el admin corrigió lo contado, lo que se contó primero y el motivo (también lo ve el chofer). */
   efectivo_contado_original?: number | null;
   contado_corregido_motivo?: string | null;
+  /**
+   * #1736 (decisión del dueño 02/12): cada «Reabrir control» del día, en orden. De una disconformidad,
+   * con la nota del desacuerdo y cuándo se marcó.
+   */
+  reaperturas?: ReaperturaRendicion[];
   /** Esos gastos, uno por uno (`obtener_gastos_rendiciones`). */
   gastos: GastoDeRendicion[];
   /** Las líneas vivas de la diferencia imputada (`obtener_faltantes_rendiciones`). */

@@ -27,7 +27,9 @@
 --        sobre la resuelta se rechaza (también al admin); AD deshace la resolución (el faltante de
 --        $ 100 se anula y queda en disconformidad); E no la reabre («la reabre sólo un admin»); AD sin
 --        motivo, tampoco; AD con motivo, sí: queda en rendicion_reaperturas como disconformidad con los
---        $ 900, sin faltantes vivos. El server pasa la entrega a ayer y entra; E la vuelve a cerrar.
+--        $ 900, sin faltantes vivos, y con la nota del desacuerdo y su momento (decisión del dueño 02/12),
+--        que el resumen de la rendición devuelve. El server pasa la entrega a ayer y entra; E la vuelve
+--        a cerrar.
 --   CD · Disconformidad: D cobró $ 1.000 y se contaron $ 900. El server le pasa la entrega a ayer:
 --        «se cierra resolviéndola, o un admin la reabre».
 --   C10· Lo que la rendición no cuenta pasa (como _rendicion_entregas): V tiene la rendición
@@ -52,6 +54,7 @@
 --   M8 · el server no frenaba con la disconformidad antes del freno nuevo: sin esa rama, se borra (CD).
 --   M9 · sin la excepción del admin, AD no reabre la disconformidad (DR).
 --   M10· con la excepción para todos, E reabre la disconformidad (DR).
+--   M11· sin guardar la nota del desacuerdo, la reapertura no la tiene (DR).
 -- La carrera en sí (40001 con un cierre en curso) pide dos sesiones: la mide el arnés de concurrencia.
 
 DO $ensayo$
@@ -74,6 +77,8 @@ DECLARE
   v_p8     bigint;
   v_vb     bigint;
   v_sql    text;
+  v_obs    text;
+  v_disc_at timestamptz;
   v_txt    text;
   v_aud0   text;
   v_dia    text := to_char(public._tablero_hoy(), 'DD/MM/YYYY');
@@ -348,6 +353,21 @@ BEGIN
     IF v_txt !~ '^22023 Escribí por qué se reabre' THEN
       v_fallas := v_fallas || ('DR · AD reabrió la disconformidad sin motivo: ' || v_txt);
     END IF;
+    -- La nota del desacuerdo y su momento, para comparar con lo que queda en la reapertura.
+    SELECT observaciones, disconformidad_at INTO v_obs, v_disc_at
+      FROM rendiciones_control WHERE transportista_id = v_r AND fecha = v_hoy AND sucursal_id = 1;
+    -- M11 · sin guardar la nota, la reapertura no la tiene.
+    BEGIN
+      PERFORM pg_temp.mutar('public.desmarcar_rendicion_controlada(date,uuid,text)',
+                            'CASE WHEN rc.estado = ''disconformidad'' THEN rc.observaciones END', 'NULL', 1);
+      v_txt := pg_temp.r(v_ad, v_sql);
+      RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = CASE
+        WHEN v_txt LIKE 'PASA%' AND (SELECT disconformidad_observaciones FROM rendicion_reaperturas WHERE transportista_id = v_r) IS NULL
+        THEN 'muerde' ELSE 'no muerde: ' || v_txt END;
+    EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+              WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+    END;
+    IF v_txt <> 'muerde' THEN v_fallas := v_fallas || ('M11 · DR ' || v_txt); END IF;
     -- M9 · sin la excepción del admin, AD no la reabre.
     v_txt := pg_temp.mutante('public.desmarcar_rendicion_controlada(date,uuid,text)',
                              'rc.estado = ''disconformidad'') AND NOT es_admin() THEN', 'rc.estado = ''disconformidad'') THEN', 1,
@@ -360,6 +380,20 @@ BEGIN
        OR EXISTS (SELECT 1 FROM rendicion_faltantes WHERE rendicion_transportista_id = v_r AND anulada_at IS NULL) THEN
       v_fallas := v_fallas || format('DR · AD no reabrió la disconformidad como se esperaba (%s; %s; %s)', v_txt, pg_temp.estado(v_r),
                                      (SELECT string_agg(estado_anterior || '/' || efectivo_contado, ',') FROM rendicion_reaperturas WHERE transportista_id = v_r));
+    END IF;
+    -- Decisión del dueño (02/12): la nota del desacuerdo y su momento quedan con la reapertura, y el
+    -- resumen de la rendición la muestra.
+    IF v_obs IS NULL OR v_disc_at IS NULL
+       OR (SELECT disconformidad_observaciones IS DISTINCT FROM v_obs OR disconformidad_at IS DISTINCT FROM v_disc_at
+             FROM rendicion_reaperturas WHERE transportista_id = v_r) THEN
+      v_fallas := v_fallas || format('DR · la reapertura no guardó la nota del desacuerdo (%s / %s; esperado %s / %s)',
+                                     (SELECT disconformidad_observaciones FROM rendicion_reaperturas WHERE transportista_id = v_r),
+                                     (SELECT disconformidad_at FROM rendicion_reaperturas WHERE transportista_id = v_r), v_obs, v_disc_at);
+    END IF;
+    v_txt := pg_temp.r(v_ad, format('SELECT (reaperturas->0->>''disconformidad_observaciones'') || ''|'' || (reaperturas->0->>''motivo'') '
+                                    || 'FROM public.obtener_resumen_rendiciones(public._tablero_hoy(), public._tablero_hoy(), %L::uuid)', v_r));
+    IF v_txt IS DISTINCT FROM 'PASA ' || v_obs || '|corregir una entrega' THEN
+      v_fallas := v_fallas || ('DR · el resumen no trae la reapertura con la nota: ' || v_txt);
     END IF;
     v_txt := pg_temp.r(NULL, pg_temp.a_ayer(v_p5));
     IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('DR · reabierta, el server no movió la entrega: ' || v_txt); END IF;
@@ -466,7 +500,7 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = 'ENSAYO FALLÓ · ' || array_to_string(v_fallas, ' | ');
   END IF;
   RAISE EXCEPTION USING ERRCODE = 'ZZ0OK',
-    MESSAGE = format('ENSAYO OK · C0 C1 C1b C2 C3 C4 C5 C9 DR CD C10c C10b C10 CL C7 AUD M1 M2 M3 M4 M5 M6 M7 M8 M9 M10 (hoy %s)', v_hoy);
+    MESSAGE = format('ENSAYO OK · C0 C1 C1b C2 C3 C4 C5 C9 DR CD C10c C10b C10 CL C7 AUD M1 M2 M3 M4 M5 M6 M7 M8 M9 M10 M11 (hoy %s)', v_hoy);
  EXCEPTION
    WHEN SQLSTATE 'ZZ0OK' OR SQLSTATE 'ZZ0FA' THEN RAISE;
    WHEN OTHERS THEN
