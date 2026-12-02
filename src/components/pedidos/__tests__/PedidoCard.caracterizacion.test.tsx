@@ -767,13 +767,29 @@ describe('PedidoCard — detalle expandido ("Ver detalle")', () => {
     seVe('$ 58.000,00')
   })
 
-  it('el regalo se lista con su descripcion, la marca REGALO y $0', async () => {
+  it('el regalo se lista con el producto real (el sabor), la marca REGALO y $0 (#1737)', async () => {
     renderCard(fixture(ENTREGADO_FC), 'admin')
     await expandir()
-    seVe('Regalo por volumen · 1 bolsón cada 10')
+    seVe('bolsones Harina 000 x 1 kg')
+    noSeVe('5 bolsones por volumen')
     seVe('REGALO')
     seVe('x50')
     seVe('$0')
+  })
+
+  it('el regalo de una promo muestra el sabor que se entrega, no la descripcion genérica (#1737)', async () => {
+    const base = fixture(ENTREGADO_FC)
+    const pedido: PedidoDB = {
+      ...base,
+      items: base.items?.map(i => (i.es_bonificacion
+        ? { ...i, descripcion_regalo: '2 botellas Placer 1,5L', producto: { ...i.producto, nombre: 'PLACER MULTIFRUTA 1,5 LT' } as typeof i.producto }
+        : i)),
+    }
+    renderCard(pedido, 'admin')
+    await expandir()
+    seVe('botellas PLACER MULTIFRUTA 1,5 LT')
+    seVe('REGALO')
+    noSeVe('2 botellas Placer 1,5L')
   })
 
   it('un regalo sustituido muestra el producto actual y la marca "Sustituido"', async () => {
