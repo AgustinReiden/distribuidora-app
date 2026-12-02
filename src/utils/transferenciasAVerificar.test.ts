@@ -54,6 +54,7 @@ describe('textos', () => {
   it('el estado en palabras', () => {
     expect(textoEstadoTransferencia({ estado: 'a_verificar', decision: null })).toBe('A verificar')
     expect(textoEstadoTransferencia({ estado: 'entro', decision: null })).toBe('Entró')
+    expect(textoEstadoTransferencia({ estado: 'entro', decision: null, decisionRevertida: 'chofer' })).toBe('Entró (apareció la plata después del «No entró»)')
     expect(textoEstadoTransferencia({ estado: 'no_entro', decision: null })).toBe('No entró · falta que decida un admin')
     expect(textoEstadoTransferencia({ estado: 'no_entro', decision: 'cliente' })).toBe('No entró · la debe el cliente')
     expect(textoEstadoTransferencia({ estado: 'no_entro', decision: 'chofer' })).toBe('No entró · la debe quien cobró')
@@ -66,20 +67,32 @@ describe('textos', () => {
 })
 
 describe('accionesTransferencia', () => {
+  const base = { puedeDeberQuienCobro: true, deshacer: false }
+
   it('a verificar: la oficina marca Entró o No entró; sólo el admin elige quién la debe', () => {
-    expect(accionesTransferencia({ estado: 'a_verificar', decision: null }, false)).toEqual({ entro: true, noEntro: true, eligeQuienDebe: false })
-    expect(accionesTransferencia({ estado: 'a_verificar', decision: null }, true)).toEqual({ entro: true, noEntro: true, eligeQuienDebe: true })
+    expect(accionesTransferencia({ estado: 'a_verificar', decision: null }, false)).toEqual({ ...base, entro: true, noEntro: true, eligeQuienDebe: false })
+    expect(accionesTransferencia({ estado: 'a_verificar', decision: null }, true)).toEqual({ ...base, entro: true, noEntro: true, eligeQuienDebe: true })
   })
 
   it('No entró sin decidir: el encargado ya no puede nada; el admin decide (o la corrige a Entró)', () => {
-    expect(accionesTransferencia({ estado: 'no_entro', decision: null }, false)).toEqual({ entro: false, noEntro: false, eligeQuienDebe: false })
-    expect(accionesTransferencia({ estado: 'no_entro', decision: null }, true)).toEqual({ entro: true, noEntro: true, eligeQuienDebe: true })
+    expect(accionesTransferencia({ estado: 'no_entro', decision: null }, false)).toEqual({ ...base, entro: false, noEntro: false, eligeQuienDebe: false })
+    expect(accionesTransferencia({ estado: 'no_entro', decision: null }, true)).toEqual({ ...base, entro: true, noEntro: true, eligeQuienDebe: true })
   })
 
-  it('lo marcado y decidido no tiene botones', () => {
-    for (const t of [{ estado: 'entro', decision: null }, { estado: 'no_entro', decision: 'cliente' }] as const) {
-      expect(accionesTransferencia(t, true)).toEqual({ entro: false, noEntro: false, eligeQuienDebe: false })
-    }
+  it('lo que entró no tiene botones; un «No entró» decidido lo deshace sólo el admin (R7)', () => {
+    expect(accionesTransferencia({ estado: 'entro', decision: null }, true)).toEqual({ ...base, entro: false, noEntro: false, eligeQuienDebe: false })
+    expect(accionesTransferencia({ estado: 'no_entro', decision: 'cliente' }, true)).toEqual({ ...base, entro: false, noEntro: false, eligeQuienDebe: false, deshacer: true })
+    expect(accionesTransferencia({ estado: 'no_entro', decision: 'chofer' }, false).deshacer).toBe(false)
+  })
+
+  it('R9: el encargado no marca lo que cobró él; el admin sí', () => {
+    const propia = { estado: 'a_verificar', decision: null, cobradoPorMi: true } as const
+    expect(accionesTransferencia(propia, false)).toMatchObject({ entro: false, noEntro: false })
+    expect(accionesTransferencia(propia, true)).toMatchObject({ entro: true, noEntro: true })
+  })
+
+  it('R8: lo que registró un admin no lo puede deber quien cobró', () => {
+    expect(accionesTransferencia({ estado: 'a_verificar', decision: null, cobradoPorAdmin: true }, true).puedeDeberQuienCobro).toBe(false)
   })
 })
 

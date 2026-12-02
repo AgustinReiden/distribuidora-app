@@ -13,18 +13,20 @@ export interface ModalTransferenciaNoEntroProps {
   transferencia: TransferenciaAVerificar
   /** Sólo el admin elige quién la debe. */
   eligeQuienDebe: boolean
+  /** R8: si el cobro lo registró un admin, sólo la puede deber el cliente. */
+  puedeDeberQuienCobro?: boolean
   guardando: boolean
   onConfirmar: (quienDebe: QuienDebe | null, observacion: string) => void
   onClose: () => void
 }
 
-export default function ModalTransferenciaNoEntro({ transferencia: t, eligeQuienDebe, guardando, onConfirmar, onClose }: ModalTransferenciaNoEntroProps) {
+export default function ModalTransferenciaNoEntro({ transferencia: t, eligeQuienDebe, puedeDeberQuienCobro = true, guardando, onConfirmar, onClose }: ModalTransferenciaNoEntroProps) {
   const [quien, setQuien] = useState<QuienDebe | null>(null)
   const [nota, setNota] = useState('')
   const listo = !guardando && (!eligeQuienDebe || quien !== null)
   const opciones: { valor: QuienDebe; titulo: string }[] = [
     { valor: 'cliente', titulo: 'La debe el cliente' },
-    { valor: 'chofer', titulo: `La debe quien cobró (${t.cobradoPorNombre})` },
+    ...(puedeDeberQuienCobro ? [{ valor: 'chofer' as const, titulo: `La debe quien cobró (${t.cobradoPorNombre})` }] : []),
   ]
   return (
     <ModalBase title="La transferencia no entró" onClose={onClose} maxWidth="max-w-md">
@@ -53,6 +55,11 @@ export default function ModalTransferenciaNoEntro({ transferencia: t, eligeQuien
                 </span>
               </label>
             ))}
+            {!puedeDeberQuienCobro && (
+              <p className="text-xs text-gray-500 dark:text-gray-400">
+                La cobró un admin: si no entró, la debe el cliente.
+              </p>
+            )}
           </fieldset>
         ) : (
           <p className="text-gray-600 dark:text-gray-400">

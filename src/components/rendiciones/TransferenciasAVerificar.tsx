@@ -2,7 +2,10 @@
  * «Transferencias a verificar» (ola 3, #1730; decisiones del dueño del 30/11), en Rendiciones, para admin y
  * encargado. Todo cobro por transferencia nace a verificar; la rendición del efectivo cierra sin esperarlas.
  * Acá se marca cada una «Entró» o «No entró», con un aviso cuando alguna lleva X días o más sin verificar
- * (X se configura en /configuracion). Si no entró, el admin decide quién la debe.
+ * (X se configura en /configuracion). Si no entró, el admin decide quién la debe. Decisiones del 01/12: un
+ * encargado no marca lo que cobró él (R9), lo que cobró un admin sólo lo puede deber el cliente (R8) y, si
+ * aparece la plata, el admin deshace el «No entró» con «Apareció la plata» (R7; con «Ver también las ya
+ * marcadas»).
  */
 import { Suspense, useState } from 'react'
 import { AlertTriangle } from 'lucide-react'
@@ -10,7 +13,11 @@ import { Button } from '../ui/Button'
 import { formatPrecio } from '../../utils/formatters'
 import { lazyWithReload } from '../../utils/lazyWithReload'
 import { useNotification } from '../../contexts/NotificationContext'
-import { useMarcarTransferenciaMutation, useTransferenciasAVerificarQuery } from '../../hooks/queries/useTransferenciasAVerificarQuery'
+import {
+  useDeshacerNoEntroMutation,
+  useMarcarTransferenciaMutation,
+  useTransferenciasAVerificarQuery,
+} from '../../hooks/queries/useTransferenciasAVerificarQuery'
 import {
   accionesTransferencia,
   textoAvisoTransferencias,
@@ -21,6 +28,7 @@ import {
 } from '../../utils/transferenciasAVerificar'
 
 const ModalTransferenciaNoEntro = lazyWithReload(() => import('../modals/ModalTransferenciaNoEntro'))
+const ModalTransferenciaAparecio = lazyWithReload(() => import('../modals/ModalTransferenciaAparecio'))
 
 export interface TransferenciasAVerificarProps {
   esAdmin: boolean
@@ -35,8 +43,10 @@ export default function TransferenciasAVerificar({ esAdmin }: TransferenciasAVer
   const [todas, setTodas] = useState(false)
   const [abierta, setAbierta] = useState(false)
   const [noEntro, setNoEntro] = useState<TransferenciaAVerificar | null>(null)
+  const [aparecio, setAparecio] = useState<TransferenciaAVerificar | null>(null)
   const { data, isLoading, error } = useTransferenciasAVerificarQuery(todas)
   const marcar = useMarcarTransferenciaMutation()
+  const deshacer = useDeshacerNoEntroMutation()
 
   const aviso = data ? textoAvisoTransferencias(data.vencidas, data.diasAviso) : null
   const pendientes = data ? data.items.filter(i => i.estado === 'a_verificar' || (i.estado === 'no_entro' && i.decision === null)).length : 0
@@ -61,6 +71,17 @@ export default function TransferenciasAVerificar({ esAdmin }: TransferenciasAVer
             : 'Marcada «No entró»: falta que decida un admin')
       },
       onError: (e: unknown) => notify.error(e instanceof Error ? e.message : 'No se pudo marcar la transferencia'),
+    })
+  }
+
+  const confirmarAparecio = (motivo: string): void => {
+    if (!aparecio) return
+    deshacer.mutate({ id: aparecio.id, motivo }, {
+      onSuccess: () => {
+        setAparecio(null)
+        notify.success('La transferencia pasó a «Entró»')
+      },
+      onError: (e: unknown) => notify.error(e instanceof Error ? e.message : 'No se pudo deshacer'),
     })
   }
 
@@ -123,7 +144,10 @@ export default function TransferenciasAVerificar({ esAdmin }: TransferenciasAVer
                   {t.marcadaPorNombre ? ` · ${t.marcadaPorNombre}` : ''}
                   {t.observacion ? ` · ${t.observacion}` : ''}
                 </p>
-                {(acciones.entro || acciones.noEntro) && (
+                {t.cobradoPorMi && !esAdmin && t.estado === 'a_verificar' && (
+                  <p className="text-xs text-gray-500 dark:text-gray-400">La cobraste vos: la marca otro encargado o un admin.</p>
+                )}
+                {(acciones.entro || acciones.noEntro || acciones.deshacer) && (
                   <div className="mt-2 flex gap-2">
                     {acciones.entro && (
                       <Button size="sm" variant="success" onClick={() => marcarEntro(t)} disabled={marcar.isPending}>
@@ -133,6 +157,11 @@ export default function TransferenciasAVerificar({ esAdmin }: TransferenciasAVer
                     {acciones.noEntro && (
                       <Button size="sm" variant="danger" onClick={() => setNoEntro(t)} disabled={marcar.isPending}>
                         No entró
+                      </Button>
+                    )}
+                    {acciones.deshacer && (
+                      <Button size="sm" variant="secondary" onClick={() => setAparecio(t)} disabled={deshacer.isPending}>
+                        Apareció la plata
                       </Button>
                     )}
                   </div>
@@ -148,9 +177,21 @@ export default function TransferenciasAVerificar({ esAdmin }: TransferenciasAVer
           <ModalTransferenciaNoEntro
             transferencia={noEntro}
             eligeQuienDebe={accionesTransferencia(noEntro, esAdmin).eligeQuienDebe}
+            puedeDeberQuienCobro={accionesTransferencia(noEntro, esAdmin).puedeDeberQuienCobro}
             guardando={marcar.isPending}
             onConfirmar={confirmarNoEntro}
             onClose={() => setNoEntro(null)}
+          />
+        </Suspense>
+      )}
+
+      {aparecio && (
+        <Suspense fallback={null}>
+          <ModalTransferenciaAparecio
+            transferencia={aparecio}
+            guardando={deshacer.isPending}
+            onConfirmar={confirmarAparecio}
+            onClose={() => setAparecio(null)}
           />
         </Suspense>
       )}

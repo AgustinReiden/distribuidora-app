@@ -627,15 +627,21 @@ suelta en `sucursales`.
   dos se ven en el resumen del mes de Rendiciones (`diferencias_caja_mes`, admin y encargado). Una
   disconformidad sin número (de antes) se
   resuelve como siempre.
-- **Un cobro por transferencia nace «a verificar»** (ola 3, #1730; decisiones del dueño del 30/11).
-  Lo pone `trg_pagos_transferencia_a_verificar` en `transferencias_verificacion` (sólo de server): los
-  pagos raíz de una misma transacción, cliente, quien cobró, fecha y referencia son UNA transferencia
-  (`transferencia_pagos`), y sus pedazos van con ella. Un camino nuevo de cobro no hace nada: lo cubre el
-  trigger. La rendición del efectivo no la espera. La oficina marca «Entró» / «No entró»
-  (`marcar_transferencia`), y si no entró **el admin** decide cada vez quién la debe: `'cliente'` borra
-  sus pagos vivos (la boleta vuelve a deber; la foto queda en `pagos_anulados`) y `'chofer'` le carga a
-  quien cobró un `ajuste` negativo en Personal, no un faltante de la rendición (que ya cerró y cuadra
-  exacto). El aviso es a los `politicas_comerciales.dias_aviso_transferencia` días (reservado).
+- **Un cobro por transferencia nace «a verificar»** (ola 3, #1730; decisiones del dueño del 30/11 y
+  01/12). Lo pone `trg_pagos_transferencia_a_verificar` en `transferencias_verificacion` (sólo de server),
+  sólo para pagos posteriores a la migración (`_transferencias_corte_pago_id`): los pagos raíz de una
+  misma transacción, cliente, quien cobró, fecha y referencia son UNA transferencia, salvo dos de la misma
+  boleta, y sus pedazos van con ella. Un camino nuevo de cobro no hace nada: lo cubre el trigger; uno que
+  REPONGA un cobro por transferencia (como `anular_salvedad`) fija `app.transferencia_repone` con el pago
+  de antes, para volver a su transferencia y no nacer como otra. La rendición del efectivo no la espera.
+  La oficina marca «Entró» / «No entró» (`marcar_transferencia`; un encargado no marca lo que registró
+  él), y si no entró **el admin** decide cada vez quién la debe: `'cliente'` borra sus pagos vivos (la
+  boleta vuelve a deber; foto en `pagos_anulados`) y `'chofer'` le carga a quien REGISTRÓ el cobro
+  (`pagos.usuario_id`, con ficha activa; nunca a un admin) un `ajuste` negativo en Personal, no un
+  faltante de la rendición, que ya cerró y cuadra exacto. Ese cargo sigue a lo vivo
+  (`trg_pagos_zz_transferencia_cargo`: una salvedad lo baja, su anulación lo sube). Si aparece la plata,
+  el admin lo deshace con motivo (`deshacer_no_entro_transferencia`). El aviso es a los
+  `politicas_comerciales.dias_aviso_transferencia` días (reservado).
 - **En el personal, el empleado se toma antes que la rendición y que el gasto** (GTO-E, ola 2 de
   #1603): los empleados por id, después la rendición, después la fila. Así lo hacen
   `registrar_movimiento_empleado`, `liquidar_empleado`, `resolver_rendicion`, `_guardar_gasto` y

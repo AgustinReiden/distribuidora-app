@@ -27,6 +27,26 @@ export function useTransferenciasAVerificarQuery(todas: boolean, habilitada = tr
   })
 }
 
+/** R7 (decisión del dueño 01/12): apareció la plata; el admin deshace un «No entró» ya decidido, con motivo. */
+export function useDeshacerNoEntroMutation() {
+  const queryClient = useQueryClient()
+  const { currentSucursalId } = useSucursal()
+  return useMutation({
+    mutationFn: async ({ id, motivo }: { id: number; motivo: string }) => {
+      const { data, error } = await supabase.rpc('deshacer_no_entro_transferencia', { p_id: id, p_motivo: motivo })
+      if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar que se haya deshecho. Revisá antes de reintentar.')
+      return data as Record<string, unknown> | null
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: transferenciasKeys.all(currentSucursalId) })
+      queryClient.invalidateQueries({ queryKey: ['pedidos'] })
+      queryClient.invalidateQueries({ queryKey: ['clientes'] })
+      queryClient.invalidateQueries({ queryKey: ['personal'] })
+      invalidarMora(queryClient)
+    },
+  })
+}
+
 export interface MarcarTransferenciaInput {
   id: number
   resultado: 'entro' | 'no_entro'

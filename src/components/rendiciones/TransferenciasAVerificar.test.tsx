@@ -59,6 +59,37 @@ describe('TransferenciasAVerificar', () => {
       { p_id: 7, p_resultado: 'no_entro', p_decision: null, p_observacion: null }))
   })
 
+  it('el encargado no marca lo que cobró él (R9)', async () => {
+    rpcMock.mockImplementation(async () => ({ data: { ...LISTA, items: [{ ...LISTA.items[0], cobrado_por_mi: true }] }, error: null }))
+    render(conQuery(<TransferenciasAVerificar esAdmin={false} />))
+    fireEvent.click(await screen.findByRole('button', { name: /Transferencias a verificar/ }))
+    expect(await screen.findByText(/La cobraste vos/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Entró' })).toBeNull()
+  })
+
+  it('lo que cobró un admin sólo lo puede deber el cliente (R8)', async () => {
+    rpcMock.mockImplementation(async () => ({ data: { ...LISTA, items: [{ ...LISTA.items[0], cobrado_por_admin: true }] }, error: null }))
+    render(conQuery(<TransferenciasAVerificar esAdmin />))
+    fireEvent.click(await screen.findByRole('button', { name: /Transferencias a verificar/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'No entró' }))
+    expect(await screen.findByRole('radio', { name: /La debe el cliente/ }, { timeout: 5000 })).toBeInTheDocument()
+    expect(screen.queryByRole('radio', { name: /La debe quien cobró/ })).toBeNull()
+  })
+
+  it('el admin deshace un «No entró» decidido con motivo (R7)', async () => {
+    rpcMock.mockImplementation(async (fn: string) => (fn === 'transferencias_a_verificar'
+      ? { data: { ...LISTA, items: [{ ...LISTA.items[0], estado: 'no_entro', decision: 'chofer' }] }, error: null }
+      : { data: { id: 7 }, error: null }))
+    render(conQuery(<TransferenciasAVerificar esAdmin />))
+    fireEvent.click(await screen.findByRole('button', { name: /Transferencias a verificar/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Apareció la plata' }))
+    const pasar = await screen.findByRole('button', { name: 'Pasar a «Entró»' }, { timeout: 5000 })
+    expect(pasar).toBeDisabled()
+    fireEvent.change(screen.getByLabelText(/Por qué/), { target: { value: 'apareció en el banco' } })
+    fireEvent.click(pasar)
+    await waitFor(() => expect(rpcMock).toHaveBeenCalledWith('deshacer_no_entro_transferencia', { p_id: 7, p_motivo: 'apareció en el banco' }))
+  })
+
   it('el admin elige quién la debe antes de confirmar', async () => {
     render(conQuery(<TransferenciasAVerificar esAdmin />))
     fireEvent.click(await screen.findByRole('button', { name: /Transferencias a verificar/ }))

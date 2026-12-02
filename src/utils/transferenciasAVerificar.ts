@@ -6,6 +6,10 @@
  * (el cobro se anula y la boleta vuelve a deber) o quien cobró (se le carga en su cuenta de Personal).
  * El aviso sale cuando una lleva `dias_aviso` días o más sin verificar (politicas_comerciales).
  *
+ * Decisiones del dueño del 01/12: «quien cobró» es quien registró el cobro; si fue un admin, sólo la
+ * puede deber el cliente (R8). Un encargado no marca lo que cobró él (R9). Si después aparece la plata,
+ * el admin deshace el «No entró» ya decidido, con motivo (R7).
+ *
  * Lo de acá es puro: leer la respuesta de `transferencias_a_verificar()`, los textos y qué botones van.
  * Las reglas las hace cumplir `marcar_transferencia` en el server.
  */
@@ -25,9 +29,15 @@ export interface TransferenciaAVerificar {
   referencia: string | null
   estado: EstadoTransferencia
   decision: QuienDebe | null
+  /** R7: el «No entró» que se deshizo porque apareció la plata (la transferencia quedó «Entró»). */
+  decisionRevertida: QuienDebe | null
   observacion: string | null
   clienteNombre: string
   cobradoPorNombre: string
+  /** R8: el cobro lo registró un admin: sólo lo puede deber el cliente. */
+  cobradoPorAdmin: boolean
+  /** R9: el cobro lo registró quien mira. */
+  cobradoPorMi: boolean
   marcadaPorNombre: string | null
 }
 
@@ -76,9 +86,12 @@ export function leerListaTransferencias(data: unknown): ListaTransferencias {
       referencia: texto(i.referencia),
       estado: estadoDe(i.estado),
       decision: decisionDe(i.decision),
+      decisionRevertida: decisionDe(i.decision_revertida),
       observacion: texto(i.observacion),
       clienteNombre: texto(i.cliente_nombre) ?? 'Cliente sin nombre',
       cobradoPorNombre: texto(i.cobrado_por_nombre) ?? 'Sin usuario',
+      cobradoPorAdmin: i.cobrado_por_admin === true,
+      cobradoPorMi: i.cobrado_por_mi === true,
       marcadaPorNombre: texto(i.marcada_por_nombre),
     })),
   }
@@ -100,8 +113,10 @@ export function textoAvisoTransferencias(vencidas: number, diasAviso: number): s
 }
 
 /** Cómo está, en palabras. */
-export function textoEstadoTransferencia(t: Pick<TransferenciaAVerificar, 'estado' | 'decision'>): string {
-  if (t.estado === 'entro') return 'Entró'
+export function textoEstadoTransferencia(
+  t: Pick<TransferenciaAVerificar, 'estado' | 'decision'> & Partial<Pick<TransferenciaAVerificar, 'decisionRevertida'>>,
+): string {
+  if (t.estado === 'entro') return t.decisionRevertida ? 'Entró (apareció la plata después del «No entró»)' : 'Entró'
   if (t.estado === 'a_verificar') return 'A verificar'
   if (t.decision === 'cliente') return 'No entró · la debe el cliente'
   if (t.decision === 'chofer') return 'No entró · la debe quien cobró'
@@ -115,18 +130,26 @@ export interface AccionesTransferencia {
   noEntro: boolean
   /** El admin elige quién la debe al marcar «No entró». */
   eligeQuienDebe: boolean
+  /** R8: «la debe quien cobró» se ofrece sólo si no la registró un admin. */
+  puedeDeberQuienCobro: boolean
+  /** R7: «Apareció la plata»: el admin deshace un «No entró» ya decidido. */
+  deshacer: boolean
 }
 
-/** Qué botones van para esta transferencia y quien mira (decisiones 3 y 5 del dueño). */
-export function accionesTransferencia(
-  t: Pick<TransferenciaAVerificar, 'estado' | 'decision'>,
-  esAdmin: boolean,
-): AccionesTransferencia {
+type ParaAcciones = Pick<TransferenciaAVerificar, 'estado' | 'decision'>
+  & Partial<Pick<TransferenciaAVerificar, 'cobradoPorAdmin' | 'cobradoPorMi'>>
+
+/** Qué botones van para esta transferencia y quien mira (decisiones 3 y 5 del 30/11; R7, R8 y R9 del 01/12). */
+export function accionesTransferencia(t: ParaAcciones, esAdmin: boolean): AccionesTransferencia {
   const pendienteDeDecidir = t.estado === 'no_entro' && t.decision === null
+  // R9: un encargado no marca lo que cobró él.
+  const marca = esAdmin || !t.cobradoPorMi
   return {
-    entro: t.estado === 'a_verificar' || (pendienteDeDecidir && esAdmin),
-    noEntro: t.estado === 'a_verificar' || (pendienteDeDecidir && esAdmin),
+    entro: marca && (t.estado === 'a_verificar' || (pendienteDeDecidir && esAdmin)),
+    noEntro: marca && (t.estado === 'a_verificar' || (pendienteDeDecidir && esAdmin)),
     eligeQuienDebe: esAdmin && (t.estado === 'a_verificar' || pendienteDeDecidir),
+    puedeDeberQuienCobro: !t.cobradoPorAdmin,
+    deshacer: esAdmin && t.estado === 'no_entro' && t.decision !== null,
   }
 }
 
