@@ -20,16 +20,33 @@
 --  3 · La foto inicial: toda meta cerrada o cumplida hoy se midió con la regla de antes (la venta a
 --      empleados contaba, salvo lo pagado con adelanto). Corre con el _metas_logrado de antes (la parte 2
 --      todavía no lo cambió). En prod (02/12): 117 metas cerradas, 0 vigentes.
+--  5 · D1 (decisión del dueño 02/12): una boleta es venta a empleados sólo si su fecha (pedidos.fecha)
+--      cae dentro de un período en que su cliente estaba vinculado a una ficha. Lo de antes sigue siendo
+--      venta a clientes, y vincular o desvincular no cambia nada hacia atrás. La historia está en
+--      empleado_cliente_vinculos (desde inclusive, hasta exclusive: el día en que se desvincula ya no
+--      cuenta; vincular y desvincular el mismo día no deja ningún día). La mantiene un trigger sobre
+--      empleados.cliente_id: vincular abre un período desde hoy (el día argentino), desvincular o
+--      cambiar el cliente lo cierra hoy (y abre el del cliente nuevo). La baja de la ficha no lo cierra
+--      (la venta a un empleado de baja fue interna igual). Si se borra la ficha, el período queda
+--      (empleado_id NULL): lo de antes no cambia.
+--      Carga inicial: el vínculo vigente de cada ficha, desde el día (argentino) del último cambio de
+--      cliente_id a ese cliente en audit_logs; sin auditoría, el de empleados.created_at. En prod
+--      (02/12) las 5 fichas tienen su alta en audit_logs (del 02/11 al 04/11): de las 159 boletas de
+--      esos clientes quedan 15 como venta a empleados (6 con adelanto; las otras 9 con adelanto son de
+--      antes del vínculo: el adelanto se imputó después y lo siguen dejando afuera de metas y comisión).
 --  4 · politicas_comerciales.venta_empleados_cuenta_metas (boolean, false), reservada. Va AL FINAL: el
 --      ACCESS EXCLUSIVE se toma recién ahí y se suelta en el COMMIT, inmediato (default constante: no
 --      reescribe la tabla).
 --
--- PREMISAS: la tabla, la función y la columna no existen; _metas_logrado es el de prod (la foto inicial
+-- PREMISAS: las tablas, las funciones, el trigger y la columna no existen; _metas_logrado es el de prod (la foto inicial
 -- mide con la regla de antes).
--- LOCKS: metas_preventista SHARE ROW EXCLUSIVE (la FK de la foto; frena altas y ediciones de metas
+-- LOCKS: empleados, clientes y metas_preventista SHARE ROW EXCLUSIVE (el trigger y las FK; no frenan
+-- pedidos ni cobros; metas_preventista
 -- mientras se calcula la foto, un instante) y, al final, politicas_comerciales ACCESS EXCLUSIVE (el ALTER).
 -- lock_timeout de 2 s: si una alta de pedido tiene la política tomada, falla y se reintenta.
--- Revertir: ALTER TABLE politicas_comerciales DROP COLUMN venta_empleados_cuenta_metas; DROP FUNCTION
+-- Revertir: DROP TRIGGER trg_empleados_vinculo_cliente ON empleados; DROP FUNCTION
+-- _empleados_vinculo_cliente(); DROP TABLE empleado_cliente_vinculos; ALTER TABLE politicas_comerciales
+-- DROP COLUMN venta_empleados_cuenta_metas; DROP FUNCTION
 -- _metas_congelar_venta_empleados(bigint, boolean); DROP TABLE meta_venta_empleados_foto.
 -- =========================================================================
 
@@ -48,6 +65,8 @@ SET LOCAL lock_timeout = '2s';
 DO $premisas$
 BEGIN
   IF to_regclass('public.meta_venta_empleados_foto') IS NOT NULL
+     OR to_regclass('public.empleado_cliente_vinculos') IS NOT NULL
+     OR to_regprocedure('public._empleados_vinculo_cliente()') IS NOT NULL
      OR to_regprocedure('public._metas_congelar_venta_empleados(bigint,boolean)') IS NOT NULL
      OR EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.politicas_comerciales'::regclass
                   AND attname = 'venta_empleados_cuenta_metas' AND NOT attisdropped) THEN
@@ -115,11 +134,80 @@ BEGIN
 END
 $foto$;
 
+-- 5 · D1: la historia de los vínculos entre fichas y clientes
+CREATE TABLE public.empleado_cliente_vinculos (
+  id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  empleado_id bigint REFERENCES public.empleados(id) ON DELETE SET NULL,
+  cliente_id  bigint NOT NULL REFERENCES public.clientes(id) ON DELETE CASCADE,
+  desde       date NOT NULL,
+  hasta       date,
+  CONSTRAINT empleado_cliente_vinculos_periodo CHECK (hasta IS NULL OR hasta >= desde)
+);
+CREATE INDEX empleado_cliente_vinculos_cliente_idx ON public.empleado_cliente_vinculos (cliente_id);
+-- Un período abierto por ficha (empleados.cliente_id es uno).
+CREATE UNIQUE INDEX empleado_cliente_vinculos_abierto_uidx
+  ON public.empleado_cliente_vinculos (empleado_id) WHERE hasta IS NULL;
+ALTER TABLE public.empleado_cliente_vinculos ENABLE ROW LEVEL SECURITY;
+-- Sólo de server: sin policy y sin grants (la lee _es_venta_a_empleado; la escribe el trigger).
+REVOKE ALL ON TABLE public.empleado_cliente_vinculos FROM PUBLIC, anon, authenticated;
+COMMENT ON TABLE public.empleado_cliente_vinculos IS
+  '#1727 (D1, decisión del dueño 02/12): desde cuándo y hasta cuándo un cliente estuvo vinculado a una ficha de empleado. desde inclusive, hasta exclusive (NULL: vigente). Una boleta es venta a empleados si su fecha cae adentro. La mantiene trg_empleados_vinculo_cliente. Tabla de server.';
+
+CREATE FUNCTION public._empleados_vinculo_cliente()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path = public, pg_temp
+AS $function$
+DECLARE
+  v_hoy date := public._tablero_hoy();  -- #1250: el día argentino
+BEGIN
+  IF TG_OP = 'UPDATE' AND OLD.cliente_id IS NOT DISTINCT FROM NEW.cliente_id THEN
+    RETURN NULL;
+  END IF;
+  -- Desvincular o cambiar el cliente: el período abierto se cierra hoy.
+  IF TG_OP = 'UPDATE' AND OLD.cliente_id IS NOT NULL THEN
+    UPDATE public.empleado_cliente_vinculos
+       SET hasta = GREATEST(desde, v_hoy)
+     WHERE empleado_id = OLD.id AND hasta IS NULL;
+  END IF;
+  -- Vincular: un período nuevo desde hoy.
+  IF NEW.cliente_id IS NOT NULL THEN
+    INSERT INTO public.empleado_cliente_vinculos (empleado_id, cliente_id, desde)
+    VALUES (NEW.id, NEW.cliente_id, v_hoy);
+  END IF;
+  RETURN NULL;
+END
+$function$;
+-- Función de trigger: no necesita EXECUTE para nadie.
+REVOKE ALL ON FUNCTION public._empleados_vinculo_cliente() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public._empleados_vinculo_cliente() TO service_role;
+
+-- La carga inicial: el vínculo vigente de cada ficha, desde su último cambio a ese cliente en
+-- audit_logs (el día argentino); sin auditoría, desde el alta de la ficha.
+INSERT INTO public.empleado_cliente_vinculos (empleado_id, cliente_id, desde)
+SELECT e.id, e.cliente_id,
+       COALESCE((SELECT (a.created_at AT TIME ZONE 'America/Argentina/Buenos_Aires')::date
+                   FROM public.audit_logs a
+                  WHERE a.tabla = 'empleados' AND a.registro_id = e.id::text
+                    AND a.new_data->>'cliente_id' = e.cliente_id::text
+                    AND a.old_data->>'cliente_id' IS DISTINCT FROM a.new_data->>'cliente_id'
+                  ORDER BY a.created_at DESC
+                  LIMIT 1),
+                (e.created_at AT TIME ZONE 'America/Argentina/Buenos_Aires')::date)
+  FROM public.empleados e
+ WHERE e.cliente_id IS NOT NULL
+ ORDER BY e.id;
+
+CREATE TRIGGER trg_empleados_vinculo_cliente
+  AFTER INSERT OR UPDATE OF cliente_id ON public.empleados
+  FOR EACH ROW EXECUTE FUNCTION public._empleados_vinculo_cliente();
+
 -- 4 · la configuración, al final (el ACCESS EXCLUSIVE dura hasta el COMMIT, que viene enseguida)
 ALTER TABLE public.politicas_comerciales
   ADD COLUMN venta_empleados_cuenta_metas boolean NOT NULL DEFAULT false;
 COMMENT ON COLUMN public.politicas_comerciales.venta_empleados_cuenta_metas IS
-  '#1727 (decisión del dueño 02/12): si la venta a empleados (_clientes_empleados) cuenta para las metas. Por defecto no. Lo pagado con adelanto nunca cuenta (Com-B7). Reservada: la da politica_comercial_reservada() y la cambia el admin (actualizar_venta_empleados_cuenta_metas).';
+  '#1727 (decisión del dueño 02/12): si la venta a empleados (_es_venta_a_empleado) cuenta para las metas. Por defecto no. Lo pagado con adelanto nunca cuenta (Com-B7). Reservada: la da politica_comercial_reservada() y la cambia el admin (actualizar_venta_empleados_cuenta_metas).';
 -- Reservada: authenticated lee la tabla columna por columna y esta no se le concede.
 
 COMMIT;

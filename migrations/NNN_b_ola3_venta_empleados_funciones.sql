@@ -15,11 +15,13 @@
 --           (empleados.cliente_id), se haya pagado como se haya pagado. «Sacarla» quita la boleta
 --           ENTERA: su venta y el pedido, y con ella sus notas de crédito (que tienen la fecha de la
 --           boleta, B16): no queda venta negativa ni se resta dos veces.
--- El vínculo es el de hoy, también el de una ficha de baja (la venta fue interna igual).
--- empleados.cliente_id es UNIQUE: un cliente es de una sola ficha.
+-- D1 (decisión del dueño 02/12): cuenta el vínculo de la fecha de la boleta (empleado_cliente_vinculos,
+-- de NNN_a), también el de una ficha de baja; lo de antes de vincular y lo de después de desvincular es
+-- venta a clientes. empleados.cliente_id es UNIQUE: un cliente es de una sola ficha a la vez.
 --
 -- Qué cambia (los números por defecto no cambian: lo prueba el antes y después de abajo):
---  1 · _clientes_empleados(), nueva, de server: los clientes vinculados a una ficha de empleado. Es la
+--  1 · _es_venta_a_empleado(cliente, fecha), nueva, de server: si una boleta de ese cliente en esa fecha
+--      es venta a empleados (D1: la fecha cae en un período de empleado_cliente_vinculos, de NNN_a). Es la
 --      única definición de «venta a empleados».
 --  2 · reporte_ventas_por_preventista suma por vendedor ventasEmpleados (su venta a empleados, neta de
 --      sus notas) y pedidosEmpleados. El front resta (src/utils/ventaEmpleados.ts).
@@ -58,7 +60,7 @@
 -- DEPLOY: esta migración va ANTES que el front (el «Sacarla» de Por Cliente y Por Zona manda
 -- p_sin_empleados).
 -- Revertir: las ocho funciones a su cuerpo de antes (el ledger; las de firma o RETURNS nuevos, DROP y
--- CREATE con sus grants) y DROP de _clientes_empleados, _venta_empleados_cuenta_metas y
+-- CREATE con sus grants) y DROP de _es_venta_a_empleado, _venta_empleados_cuenta_metas y
 -- actualizar_venta_empleados_cuenta_metas. Después, si hace falta, revertir NNN_a.
 -- =========================================================================
 
@@ -106,8 +108,11 @@ BEGIN
      OR to_regprocedure('public._venta_empleados_cuenta_metas(bigint[])') IS NOT NULL THEN
     RAISE EXCEPTION 'mig NNN_b · ya está aplicada';
   END IF;
-  IF to_regprocedure('public._clientes_empleados()') IS NOT NULL THEN
-    RAISE EXCEPTION 'mig NNN_b · _clientes_empleados ya existe';
+  IF to_regclass('public.empleado_cliente_vinculos') IS NULL THEN
+    RAISE EXCEPTION 'mig NNN_b · falta empleado_cliente_vinculos (NNN_a): aplicarla antes';
+  END IF;
+  IF to_regprocedure('public._es_venta_a_empleado(bigint,date)') IS NOT NULL THEN
+    RAISE EXCEPTION 'mig NNN_b · _es_venta_a_empleado ya existe';
   END IF;
   IF to_regprocedure('public.reporte_ventas_por_cliente(date,date,uuid,bigint,boolean)') IS NOT NULL THEN
     RAISE EXCEPTION 'mig NNN_b · reporte_ventas_por_cliente ya tiene la firma nueva';
@@ -192,22 +197,27 @@ $f$;
 -- -------------------------------------------------------------------------
 -- 1 · los clientes que son empleados
 -- -------------------------------------------------------------------------
-CREATE FUNCTION public._clientes_empleados()
- RETURNS SETOF bigint
+-- Sin SET search_path a propósito (INVOKER: hereda el de quien la llama, y así se puede inlinear); los
+-- nombres van con su esquema.
+CREATE FUNCTION public._es_venta_a_empleado(p_cliente_id bigint, p_fecha date)
+ RETURNS boolean
  LANGUAGE sql
  STABLE
- SET search_path = public, pg_temp
 AS $function$
-  -- #1727 (decisión del dueño 02/12): el vínculo de hoy, también el de una ficha de baja.
-  SELECT e.cliente_id FROM empleados e WHERE e.cliente_id IS NOT NULL
+  -- #1727 (D1, decisión del dueño 02/12): la fecha de la boleta cae en un período en que el cliente
+  -- estaba vinculado a una ficha (desde inclusive, hasta exclusive).
+  SELECT EXISTS (SELECT 1 FROM public.empleado_cliente_vinculos v
+                  WHERE v.cliente_id = p_cliente_id
+                    AND p_fecha >= v.desde
+                    AND (v.hasta IS NULL OR p_fecha < v.hasta));
 $function$;
 
--- La llaman los reportes (DEFINER): de server.
-REVOKE ALL ON FUNCTION public._clientes_empleados() FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public._clientes_empleados() TO service_role;
+-- La llaman los reportes y las metas (DEFINER): de server.
+REVOKE ALL ON FUNCTION public._es_venta_a_empleado(bigint, date) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public._es_venta_a_empleado(bigint, date) TO service_role;
 
-COMMENT ON FUNCTION public._clientes_empleados() IS
-  '#1727: los clientes vinculados a una ficha de empleado (empleados.cliente_id, también de baja). Una boleta a uno de ellos es venta a empleados: la venta la cuenta por defecto, y el filtro «Sacarla» de los reportes de venta por vendedor la quita entera, con sus notas de crédito (decisión del dueño 02/12).';
+COMMENT ON FUNCTION public._es_venta_a_empleado(bigint, date) IS
+  '#1727: si una boleta del cliente en esa fecha es venta a empleados (D1: la fecha cae en un período de empleado_cliente_vinculos, también de una ficha de baja). La venta la cuenta por defecto, y el filtro «Sacarla» de los reportes de venta por vendedor la quita entera, con sus notas; no cuenta para las metas salvo la configuración (decisiones del dueño 02/12).';
 
 -- -------------------------------------------------------------------------
 -- 2 · Ventas por preventista
@@ -220,7 +230,7 @@ BEGIN
     E'           COALESCE(p.monto_pagado,0) AS monto_pagado\n    FROM pedidos p\n',
     E'           COALESCE(p.monto_pagado,0) AS monto_pagado,\n'
     '           -- #1727: venta a empleados (el cliente es de una ficha de empleado).\n'
-    '           COALESCE(p.cliente_id IN (SELECT public._clientes_empleados()), false) AS interno\n'
+    '           public._es_venta_a_empleado(p.cliente_id, p.fecha) AS interno\n'
     '    FROM pedidos p\n', 1);
   v_def := pg_temp.ra_parche(v_def,
     E'           SUM(x.pendiente) AS total_pendiente\n',
@@ -260,7 +270,7 @@ BEGIN
     E'  ncl AS (SELECT * FROM public._ventas_nc(v_sucursales, p_desde, p_hasta)),\n'
     '  -- #1727: las boletas del reporte que son venta a empleados (con los estados del reporte). La venta\n'
     '  -- las sigue contando (decisión del dueño 28/11); van aparte para el filtro «Sacarla» del front.\n'
-    '  emp AS (SELECT ped.id AS pedido_id FROM ped WHERE ped.cliente_id IN (SELECT public._clientes_empleados())),\n', 1);
+    '  emp AS (SELECT ped.id AS pedido_id FROM ped WHERE public._es_venta_a_empleado(ped.cliente_id, ped.fecha)),\n', 1);
   -- La boleta de cada renglón (la nota, la de la boleta que acredita), para separar la venta a empleados.
   v_def := pg_temp.ra_parche(v_def,
     E'           p.sucursal_id AS suc_venta\n    FROM ped p\n',
@@ -328,7 +338,7 @@ BEGIN
     E'      AND pe.fecha BETWEEN p_desde AND p_hasta\n      AND pe.sucursal_id = ANY(v_sucursales)\n    UNION ALL\n',
     E'      AND pe.fecha BETWEEN p_desde AND p_hasta\n      AND pe.sucursal_id = ANY(v_sucursales)\n'
     '      -- #1727: «Sacarla» deja afuera la venta a empleados (por defecto la cuenta: decisión del dueño).\n'
-    '      AND NOT (p_sin_empleados AND pe.cliente_id IN (SELECT public._clientes_empleados()))\n'
+    '      AND NOT (p_sin_empleados AND public._es_venta_a_empleado(pe.cliente_id, pe.fecha))\n'
     '    UNION ALL\n', 1);
   v_def := pg_temp.ra_parche(v_def,
     E'      FROM public._ventas_nc(v_sucursales, p_desde, p_hasta) n\n'
@@ -337,7 +347,8 @@ BEGIN
     '     -- #1727: la nota de una boleta a un empleado sale con su boleta.\n'
     '     WHERE NOT (p_sin_empleados\n'
     '                AND n.pedido_id IN (SELECT pe2.id FROM pedidos pe2\n'
-    '                                     WHERE pe2.cliente_id IN (SELECT public._clientes_empleados())))\n'
+    '                                     WHERE pe2.cliente_id IN (SELECT v.cliente_id FROM public.empleado_cliente_vinculos v)\n'
+    '                                       AND public._es_venta_a_empleado(pe2.cliente_id, pe2.fecha)))\n'
     '     GROUP BY n.nota_credito_id, n.cliente_id, n.fecha, n.usuario_id\n', 1);
   v_def := pg_temp.ra_parche(v_def,
     E'Restan las notas de crédito, por la fecha de la nota.''\n',
@@ -359,7 +370,7 @@ COMMENT ON FUNCTION public.reporte_ventas_por_cliente(date, date, uuid, bigint, 
 -- =========================================================================
 -- 5 · LAS METAS Y LA VENTA A EMPLEADOS (decisiones del dueño del 02/12)
 -- =========================================================================
--- La venta a empleados (el cliente es de una ficha, _clientes_empleados) NO cuenta para las metas,
+-- La venta a empleados (_es_venta_a_empleado: el cliente era de una ficha ese día) NO cuenta para las metas,
 -- se haya pagado como se haya pagado: hasta acá sólo quedaba afuera lo pagado con adelanto (Com-B7,
 -- que sigue). Es configurable por sucursal (politicas_comerciales.venta_empleados_cuenta_metas, false
 -- por defecto, reservada, la cambia sólo el admin desde /configuracion). La comisión no cambia.
@@ -432,12 +443,11 @@ BEGIN
     '      LEFT JOIN politicas_comerciales pc ON pc.sucursal_id = mp.sucursal_id\n'
     '     WHERE mp.id = ANY(p_meta_ids)\n'
     '  ),\n'
-    '  -- #1727: los clientes que son empleados (la venta a empleados).\n'
-    '  emp AS MATERIALIZED (SELECT e.id FROM public._clientes_empleados() AS e(id)),\n', 1);
+    '', 1);
   v_def := pg_temp.ra_parche(v_def,
     E'    SELECT p.id, p.cliente_id, p.usuario_id, p.sucursal_id, p.fecha, p.total\n      FROM rango r\n',
     E'    SELECT p.id, p.cliente_id, p.usuario_id, p.sucursal_id, p.fecha, p.total,\n'
-    '           COALESCE(p.cliente_id IN (SELECT emp.id FROM emp), false) AS interno  -- #1727\n'
+    '           public._es_venta_a_empleado(p.cliente_id, p.fecha) AS interno  -- #1727\n'
     '      FROM rango r\n', 1);
   v_def := pg_temp.ra_parche(v_def,
     E'    SELECT ped.id AS pedido_id, ped.usuario_id, ped.sucursal_id, ped.fecha, pi.cantidad, pi.subtotal,\n',
@@ -449,7 +459,7 @@ BEGIN
   v_def := pg_temp.ra_parche(v_def,
     E'       AND n.pedido_id NOT IN (SELECT con_adelanto.pedido_id FROM con_adelanto)\n  ),\n  filas AS (\n',
     E'       AND n.pedido_id NOT IN (SELECT con_adelanto.pedido_id FROM con_adelanto)\n'
-    '       AND (m.cuenta_empleados OR bol.cliente_id IS NULL OR bol.cliente_id NOT IN (SELECT emp.id FROM emp))  -- #1727\n'
+    '       AND (m.cuenta_empleados OR NOT public._es_venta_a_empleado(bol.cliente_id, bol.fecha))  -- #1727\n'
     '  ),\n  filas AS (\n', 1);
   v_def := pg_temp.ra_parche(v_def,
     E'       AND (m.producto_ids IS NULL OR it.producto_id  = ANY(m.producto_ids))\n',
@@ -463,8 +473,9 @@ BEGIN
   v_def := pg_temp.ra_parche(v_def,
     E'     WHERE m.tipo_meta = ''clientes_nuevos''\n     GROUP BY m.id\n',
     E'     WHERE m.tipo_meta = ''clientes_nuevos''\n'
-    '       -- #1727: un empleado no es un cliente nuevo de la meta que no cuenta la venta a empleados.\n'
-    '       AND (m.cuenta_empleados OR pp.cliente_id NOT IN (SELECT emp.id FROM emp))\n'
+    '       -- #1727: un empleado (vinculado el día en que es nuevo) no es un cliente nuevo de la meta que no\n'
+    '       -- cuenta la venta a empleados.\n'
+    '       AND (m.cuenta_empleados OR NOT public._es_venta_a_empleado(pp.cliente_id, pp.fecha))\n'
     '     GROUP BY m.id\n', 1);
   EXECUTE v_def;
 END
@@ -566,14 +577,14 @@ BEGIN
     '           ''empleados'', COALESCE(SUM(x.monto) FILTER (WHERE x.interno), 0),\n'
     '           ''empleados_cuenta_metas'', public._venta_empleados_cuenta_metas(v_suc_venta))\n'
     '    INTO v_venta_mes\n'
-    '    FROM (SELECT COALESCE(p.cliente_id IN (SELECT public._clientes_empleados()), false) AS interno, pi.subtotal AS monto\n'
+    '    FROM (SELECT public._es_venta_a_empleado(p.cliente_id, p.fecha) AS interno, pi.subtotal AS monto\n'
     '            FROM pedidos p\n'
     '            JOIN pedido_items pi ON pi.pedido_id = p.id AND pi.es_bonificacion IS NOT TRUE\n'
     '           WHERE p.usuario_id = v_target AND p.estado = ''entregado'' AND p.canal <> ''cambio''\n'
     '             AND p.tipo_factura IS DISTINCT FROM ''VB''\n'
     '             AND p.sucursal_id = ANY(v_suc_venta) AND p.fecha BETWEEN v_mes_desde AND v_mes_hasta\n'
     '          UNION ALL\n'
-    '          SELECT COALESCE(pe.cliente_id IN (SELECT public._clientes_empleados()), false), -n.monto\n'
+    '          SELECT public._es_venta_a_empleado(pe.cliente_id, pe.fecha), -n.monto\n'
     '            FROM public._nc_rendimiento(COALESCE(v_suc_venta, ''{}''::bigint[]), v_mes_desde, v_mes_hasta) n\n'
     '            JOIN pedidos pe ON pe.id = n.pedido_id\n'
     '           WHERE n.usuario_id = v_target) x;\n'
@@ -594,13 +605,17 @@ BEGIN
   v_def := pg_temp.ra_parche(v_def,
     E'                ELSE public._rubro_rotulo(COALESCE(cat.nombre, prod.categoria)) END AS categoria\n    FROM ped p\n',
     E'                ELSE public._rubro_rotulo(COALESCE(cat.nombre, prod.categoria)) END AS categoria,\n'
-    '           COALESCE(p.cliente_id IN (SELECT public._clientes_empleados()), false) AS interno  -- #1727\n'
+    '           public._es_venta_a_empleado(p.cliente_id, p.fecha) AS interno  -- #1727\n'
     '    FROM ped p\n', 1);
+  -- La fecha de la boleta, para saber si era venta a empleados (D1).
+  v_def := pg_temp.ra_parche(v_def,
+    E'    SELECT id, cliente_id, usuario_id, sucursal_id, total\n    FROM pedidos\n',
+    E'    SELECT id, cliente_id, usuario_id, sucursal_id, total, fecha  -- #1727\n    FROM pedidos\n', 1);
   v_def := pg_temp.ra_parche(v_def,
     E'                ELSE public._rubro_rotulo(COALESCE(cat.nombre, prod.categoria)) END\n'
     '      FROM public._nc_rendimiento(v_sucursales, v_periodo, v_hasta) n\n',
     E'                ELSE public._rubro_rotulo(COALESCE(cat.nombre, prod.categoria)) END,\n'
-    '           COALESCE(pe.cliente_id IN (SELECT public._clientes_empleados()), false)\n'
+    '           public._es_venta_a_empleado(pe.cliente_id, pe.fecha)\n'
     '      FROM public._nc_rendimiento(v_sucursales, v_periodo, v_hasta) n\n'
     '      JOIN pedidos pe ON pe.id = n.pedido_id\n', 1);
   v_def := pg_temp.ra_parche(v_def,

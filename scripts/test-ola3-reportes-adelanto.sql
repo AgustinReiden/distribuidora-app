@@ -29,10 +29,9 @@
 --     con su boleta), C1 $ 100.000, zona Z $ 100.000 con 1 cliente y 1 pedido, P1 $ 100.000 (1) y P2
 --     no aparece; con p_preventista_id = P1, el total es $ 100.000; en la Red, E3 no aparece;
 --     meta.sin_empleados.
--- 5 · _clientes_empleados es de server (service_role sí; authenticated y anon no), fija search_path
---     con pg_temp y tiene comentario; reporte_ventas_por_cliente no tiene la firma vieja (PGRST203), y
+-- 5 · _es_venta_a_empleado es de server (service_role sí; authenticated y anon no) y tiene comentario; reporte_ventas_por_cliente no tiene la firma vieja (PGRST203), y
 --     la nueva tiene sus grants (authenticated y service_role, no anon) y su comentario.
--- M · Mutantes (tienen que hacer fallar 1 a 4): la ficha de baja no cuenta; el gerencial sin la nota
+-- M · Mutantes (tienen que hacer fallar 1 a 4): la venta a empleados no se reconoce nunca; el gerencial sin la nota
 --     de la boleta; el gerencial sólo con entregadas; el margen de empleados sin el CMV; Por Cliente
 --     con las notas de las boletas a empleados; Por Cliente sin sacar las boletas; Por Preventista sin
 --     neto de notas.
@@ -290,6 +289,8 @@ BEGIN
     (v_s2, 'ZZ ra empleado 3', 'deposito', v_e3, v_ua);
   INSERT INTO empleados (sucursal_id, nombre, puesto, cliente_id, creado_por, activo, fecha_baja) VALUES
     (v_s1, 'ZZ ra empleado 2', 'deposito', v_e2, v_ua, false, v_hoy - 1);
+  -- D1: el trigger los vincula desde hoy; las boletas son de hace 3 días, así que el vínculo arranca antes.
+  UPDATE empleado_cliente_vinculos SET desde = v_hoy - 30 WHERE cliente_id IN (v_e1, v_e2, v_e3);
 
   PERFORM pg_temp.boleta(v_p1, v_c1, 100000, v_s1, v_prod);                 -- B1
   PERFORM pg_temp.boleta(v_p1, v_e1, 10000, v_s1, v_prod);                  -- B2
@@ -312,15 +313,13 @@ BEGIN
   -- ================================================== 5 · permisos ===
   BEGIN
     v_fallas := v_fallas || pg_temp.chk(
-      NOT has_function_privilege('authenticated', 'public._clientes_empleados()', 'EXECUTE')
-      AND NOT has_function_privilege('anon', 'public._clientes_empleados()', 'EXECUTE')
-      AND has_function_privilege('service_role', 'public._clientes_empleados()', 'EXECUTE'),
-      '5 _clientes_empleados: authenticated o anon la ejecutan, o service_role no');
+      NOT has_function_privilege('authenticated', 'public._es_venta_a_empleado(bigint,date)', 'EXECUTE')
+      AND NOT has_function_privilege('anon', 'public._es_venta_a_empleado(bigint,date)', 'EXECUTE')
+      AND has_function_privilege('service_role', 'public._es_venta_a_empleado(bigint,date)', 'EXECUTE'),
+      '5 _es_venta_a_empleado: authenticated o anon la ejecutan, o service_role no');
     v_fallas := v_fallas || pg_temp.chk(
-      (SELECT array_to_string(proconfig, ',') FROM pg_proc WHERE oid = 'public._clientes_empleados()'::regprocedure)
-        = 'search_path=public, pg_temp'
-      AND obj_description('public._clientes_empleados()'::regprocedure, 'pg_proc') LIKE '#1727%',
-      '5 _clientes_empleados no fija search_path = public, pg_temp o no tiene comentario');
+      obj_description('public._es_venta_a_empleado(bigint,date)'::regprocedure, 'pg_proc') LIKE '#1727%',
+      '5 _es_venta_a_empleado no tiene comentario');
     v_fallas := v_fallas || pg_temp.chk(
       to_regprocedure('public.reporte_ventas_por_cliente(date,date,uuid,bigint)') IS NULL
       AND has_function_privilege('authenticated', 'public.reporte_ventas_por_cliente(date,date,uuid,bigint,boolean)', 'EXECUTE')
@@ -334,8 +333,8 @@ BEGIN
   -- ============================================================ M · mutantes ===
   IF cardinality(v_fallas) = 0 THEN
     FOR r IN SELECT * FROM (VALUES
-      ('la ficha de baja no cuenta', 'public._clientes_empleados()',
-       $m$WHERE e.cliente_id IS NOT NULL$m$, $m$WHERE e.cliente_id IS NOT NULL AND e.activo$m$),
+      ('la venta a empleados no se reconoce nunca', 'public._es_venta_a_empleado(bigint,date)',
+       $m$SELECT EXISTS$m$, $m$SELECT false AND EXISTS$m$),
       ('el gerencial, sin la nota de la boleta', 'public.reporte_gerencial(bigint,date,date,boolean,boolean)',
        $m$n.sucursal_id, n.pedido_id$m$, $m$n.sucursal_id, NULL::bigint$m$),
       ('el gerencial, sólo con entregadas', 'public.reporte_gerencial(bigint,date,date,boolean,boolean)',
@@ -347,7 +346,7 @@ BEGIN
       ('Por Cliente, con las notas de las boletas a empleados', 'public.reporte_ventas_por_cliente(date,date,uuid,bigint,boolean)',
        $m$AND n.pedido_id IN (SELECT pe2.id$m$, $m$AND false AND n.pedido_id IN (SELECT pe2.id$m$),
       ('Por Cliente, sin sacar las boletas', 'public.reporte_ventas_por_cliente(date,date,uuid,bigint,boolean)',
-       $m$AND NOT (p_sin_empleados AND pe.cliente_id IN$m$, $m$AND NOT (false AND pe.cliente_id IN$m$),
+       $m$AND NOT (p_sin_empleados AND public._es_venta_a_empleado(pe.cliente_id$m$, $m$AND NOT (false AND public._es_venta_a_empleado(pe.cliente_id$m$),
       ('Por Preventista, sin neto de notas', 'public.reporte_ventas_por_preventista(date,date,bigint)',
        $m$THEN -n.monto ELSE 0 END, 0$m$, $m$THEN 0 ELSE 0 END, 0$m$)
     ) AS m(que, fn, viejo, nuevo)

@@ -501,8 +501,10 @@ suelta en `sucursales`.
   descuenta (ver «Los motivos de una nota de crédito de venta»): la comisión, las metas y Rendimiento,
   cada uno con su foto. Un ranking nuevo de venta resta `_ventas_nc` igual.
   **La venta a empleados es venta y se cuenta por defecto** (#1727, decisiones del dueño del 28/11 y
-  del 02/12). Es toda boleta a un cliente vinculado a una ficha de empleado (`empleados.cliente_id`,
-  también de baja), se haya pagado como se haya pagado: `_clientes_empleados()`. «Por Preventista»,
+  del 02/12). Es toda boleta cuya fecha cae en un período en que su cliente estaba vinculado a una
+  ficha de empleado (también de baja), se haya pagado como se haya pagado: `_es_venta_a_empleado(cliente,
+  fecha)`. Lo de antes de vincular y lo de después de desvincular es venta a clientes: la historia está
+  en `empleado_cliente_vinculos`, que mantiene un trigger sobre `empleados.cliente_id` (D1). «Por Preventista»,
   «Por Cliente», «Por Zona» (un solo estado, `filtrosVentas.empleados`) y «Equipo comercial» del
   gerencial tienen el filtro «Venta a empleados: Sacarla», que quita la boleta ENTERA con sus notas; en
   el gerencial bajan juntos la venta, el CMV y el margen (`src/utils/ventaEmpleados.ts`). El filtro no

@@ -31,6 +31,11 @@
 -- 8 · M3: Bea, preventista sin metas en el mes, vende $ 400 a E1: su avance trae venta_mes igual.
 -- 9 · M4: en la Red, con la sucursal 1 en «no» y otra en «sí», Rendimiento no dice ni «sí» ni «no»
 --     (NULL: el front muestra «según la configuración de cada sucursal»).
+-- 10 · D1: la venta a empleados es por la fecha de la boleta y el vínculo de ese día:
+--     10a · E4, vinculado hace 5 días: una boleta de hace 8 días es a clientes; una de hace 3, a empleados.
+--     10b · desvincular a E5 cierra el período hoy: hoy ya es a clientes, ayer era a empleados.
+--     10c · cambiar el cliente de la ficha de E6 a E7: E6 hasta ayer, E7 desde hoy, un solo período abierto.
+--     10d · una meta cerrada de Cora (el mes pasado, $ 300 a X) no cambia cuando X se vincula hoy.
 -- 6 · Permisos: la RPC es sólo del admin (el encargado y la preventista, 42501; NULL, 22023); la
 --     columna no se lee por REST; politica_comercial_reservada la da al admin; la foto es de server.
 -- M · Mutantes de _metas_logrado, de la RPC, de la foto inicial y del avance que tienen que hacer fallar
@@ -54,6 +59,12 @@ DECLARE
   v_e1    bigint;
   v_e2    bigint;
   v_e3    bigint;
+  v_e4    bigint;
+  v_e5    bigint;
+  v_e6    bigint;
+  v_e7    bigint;
+  v_x     bigint;
+  v_cora  uuid;
   v_prod  bigint;
   v_b1    bigint;
   v_b2    bigint;
@@ -183,6 +194,27 @@ BEGIN
     EXCEPTION WHEN SQLSTATE 'P0097' THEN NULL;
     END;
 
+    -- 10 · D1
+    f := f || pg_temp.chk(NOT public._es_venta_a_empleado(current_setting('me.e4')::bigint, public._tablero_hoy() - 8)
+                          AND public._es_venta_a_empleado(current_setting('me.e4')::bigint, public._tablero_hoy() - 3),
+           '10a una boleta de antes de vincular es a empleados, o una de cuando estaba vinculado no');
+    UPDATE empleados SET cliente_id = NULL WHERE cliente_id = current_setting('me.e5')::bigint;
+    f := f || pg_temp.chk(NOT public._es_venta_a_empleado(current_setting('me.e5')::bigint, public._tablero_hoy())
+                          AND public._es_venta_a_empleado(current_setting('me.e5')::bigint, public._tablero_hoy() - 1),
+           '10b desvincular no cierra el período hoy');
+    UPDATE empleados SET cliente_id = current_setting('me.e7')::bigint WHERE cliente_id = current_setting('me.e6')::bigint;
+    f := f || pg_temp.chk(NOT public._es_venta_a_empleado(current_setting('me.e6')::bigint, public._tablero_hoy())
+                          AND public._es_venta_a_empleado(current_setting('me.e6')::bigint, public._tablero_hoy() - 1)
+                          AND public._es_venta_a_empleado(current_setting('me.e7')::bigint, public._tablero_hoy())
+                          AND NOT public._es_venta_a_empleado(current_setting('me.e7')::bigint, public._tablero_hoy() - 1)
+                          AND (SELECT count(*) FROM empleado_cliente_vinculos v
+                                WHERE v.hasta IS NULL AND v.cliente_id IN (current_setting('me.e6')::bigint, current_setting('me.e7')::bigint)) = 1,
+           '10c el cambio de cliente de la ficha no cierra el viejo hoy y abre el nuevo hoy');
+    f := f || pg_temp.chk(pg_temp.logrado('cora') = 300, format('10d la meta de Cora antes de vincular a X: %s y no 300', pg_temp.logrado('cora')));
+    UPDATE empleados SET cliente_id = current_setting('me.x')::bigint WHERE nombre = 'ZZ me empleado X';
+    f := f || pg_temp.chk(pg_temp.logrado('cora') = 300,
+           format('10d la meta cerrada de Cora cambió al vincular a X hoy: %s y no 300', pg_temp.logrado('cora')));
+
     -- 8 · M3: sin metas en el mes, el avance trae la venta igual.
     j := pg_temp.como('SELECT public.avance_metas_preventista()::text', current_setting('me.bea')::uuid)::jsonb;
     f := f || pg_temp.chk(jsonb_array_length(j->'metas') = 0 AND (j->'venta_mes'->>'empleados')::numeric = 400
@@ -262,6 +294,7 @@ BEGIN
   PERFORM pg_temp.claims(v_ua, v_s1);
   v_ana := pg_temp.u('preventista', v_s1);
   v_bea := pg_temp.u('preventista', v_s1);
+  v_cora := pg_temp.u('preventista', v_s1);
   PERFORM set_config('me.bea', v_bea::text, true);
   v_enc := pg_temp.u('encargado', v_s1);
   PERFORM set_config('me.ana', v_ana::text, true);
@@ -280,6 +313,32 @@ BEGIN
     (v_s1, 'ZZ me empleado 1', 'deposito', v_e1, v_ua),
     (v_s1, 'ZZ me empleado 2', 'deposito', v_e2, v_ua),
     (v_s1, 'ZZ me empleado 3', 'deposito', v_e3, v_ua);
+  -- D1: el trigger los vincula desde hoy; B0 es del mes pasado, así que el vínculo arranca antes.
+  UPDATE empleado_cliente_vinculos SET desde = v_mes - 40 WHERE cliente_id IN (v_e1, v_e2, v_e3);
+  -- 10 · D1: más clientes y fichas.
+  INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id) VALUES
+    ('ZZ me E4', 'ZZ me E4', 'Ensayo me e4', v_s1) RETURNING id INTO v_e4;
+  INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id) VALUES
+    ('ZZ me E5', 'ZZ me E5', 'Ensayo me e5', v_s1) RETURNING id INTO v_e5;
+  INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id) VALUES
+    ('ZZ me E6', 'ZZ me E6', 'Ensayo me e6', v_s1) RETURNING id INTO v_e6;
+  INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id) VALUES
+    ('ZZ me E7', 'ZZ me E7', 'Ensayo me e7', v_s1) RETURNING id INTO v_e7;
+  INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id) VALUES
+    ('ZZ me X', 'ZZ me X', 'Ensayo me x', v_s1) RETURNING id INTO v_x;
+  INSERT INTO empleados (sucursal_id, nombre, puesto, cliente_id, creado_por) VALUES
+    (v_s1, 'ZZ me empleado 4', 'deposito', v_e4, v_ua),
+    (v_s1, 'ZZ me empleado 5', 'deposito', v_e5, v_ua),
+    (v_s1, 'ZZ me empleado 6', 'deposito', v_e6, v_ua);
+  INSERT INTO empleados (sucursal_id, nombre, puesto, cliente_id, creado_por) VALUES
+    (v_s1, 'ZZ me empleado X', 'deposito', NULL, v_ua);
+  UPDATE empleado_cliente_vinculos SET desde = v_hoy - 5 WHERE cliente_id = v_e4;
+  UPDATE empleado_cliente_vinculos SET desde = v_hoy - 30 WHERE cliente_id IN (v_e5, v_e6);
+  PERFORM set_config('me.e4', v_e4::text, true);
+  PERFORM set_config('me.e5', v_e5::text, true);
+  PERFORM set_config('me.e6', v_e6::text, true);
+  PERFORM set_config('me.e7', v_e7::text, true);
+  PERFORM set_config('me.x', v_x::text, true);
   -- La política de la sucursal en el default («no»), aunque la base traiga otra cosa.
   UPDATE politicas_comerciales SET venta_empleados_cuenta_metas = false WHERE sucursal_id = v_s1;
 
@@ -306,6 +365,10 @@ BEGIN
   INSERT INTO metas_preventista (sucursal_id, preventista_id, periodo, periodo_fin, tipo_meta, valor_objetivo, usuario_id)
   VALUES (v_s1, v_ana, (v_mes - interval '1 month')::date, v_mes - 1, 'facturacion', 100, v_ua) RETURNING id INTO v_m;
   PERFORM set_config('me.old', v_m::text, true);
+  -- 10d · la meta cerrada de Cora.
+  INSERT INTO metas_preventista (sucursal_id, preventista_id, periodo, periodo_fin, tipo_meta, valor_objetivo, usuario_id)
+  VALUES (v_s1, v_cora, (v_mes - interval '1 month')::date, v_mes - 1, 'facturacion', 100, v_ua) RETURNING id INTO v_m;
+  PERFORM set_config('me.cora', v_m::text, true);
   -- Para la foto inicial (7): una que terminó ayer y una que termina hoy, lejos de cumplirse.
   INSERT INTO metas_preventista (sucursal_id, preventista_id, periodo, periodo_fin, tipo_meta, valor_objetivo, usuario_id)
   VALUES (v_s1, v_ana, v_hoy - 10, v_hoy - 1, 'facturacion', 1000000, v_ua) RETURNING id INTO v_m;
@@ -319,6 +382,7 @@ BEGIN
   v_b2 := pg_temp.boleta(v_ana, v_e1, 500, v_hoy);                               -- B2, efectivo
   v_b3 := pg_temp.boleta(v_ana, v_e2, 300, v_hoy);                               -- B3, con adelanto
   PERFORM pg_temp.boleta(v_bea, v_e1, 400, v_hoy);                               -- Bea, sin metas
+  PERFORM pg_temp.boleta(v_cora, v_x, 300, v_mes - 5);                           -- Cora, el mes pasado, a X
   PERFORM set_config('me.boletas', format('%s,%s,%s', v_b1, v_b2, v_b3), true);
   PERFORM pg_temp.claims(v_ua, v_s1);
   INSERT INTO pagos (cliente_id, pedido_id, monto, forma_pago, fecha, usuario_id, sucursal_id)
@@ -366,11 +430,11 @@ BEGIN
       ('las metas cuentan siempre la venta a empleados', 'public._metas_logrado(bigint[])',
        $m$AND (m.cuenta_empleados OR NOT it.interno)$m$, $m$AND true$m$),
       ('la NC de una boleta a un empleado resta sin su boleta', 'public._metas_logrado(bigint[])',
-       $m$AND (m.cuenta_empleados OR bol.cliente_id IS NULL OR$m$, $m$AND (true OR bol.cliente_id IS NULL OR$m$),
+       $m$AND (m.cuenta_empleados OR NOT public._es_venta_a_empleado(bol.cliente_id$m$, $m$AND (true OR NOT public._es_venta_a_empleado(bol.cliente_id$m$),
       ('la cobertura cuenta a los empleados', 'public._metas_logrado(bigint[])',
        $m$AND (m.cuenta_empleados OR NOT ped.interno)$m$, $m$AND true$m$),
       ('un empleado es cliente nuevo', 'public._metas_logrado(bigint[])',
-       $m$AND (m.cuenta_empleados OR pp.cliente_id NOT IN$m$, $m$AND (true OR pp.cliente_id NOT IN$m$),
+       $m$AND (m.cuenta_empleados OR NOT public._es_venta_a_empleado(pp.cliente_id$m$, $m$AND (true OR NOT public._es_venta_a_empleado(pp.cliente_id$m$),
       ('la foto no cuenta', 'public._metas_logrado(bigint[])',
        $m$COALESCE(f.cuenta, pc.venta_empleados_cuenta_metas, false)$m$, $m$COALESCE(pc.venta_empleados_cuenta_metas, false)$m$),
       ('lo pagado con adelanto cuenta con «sí»', 'public._metas_logrado(bigint[])',
@@ -380,6 +444,12 @@ BEGIN
        $m$PERFORM public._metas_congelar_venta_empleados(v_sucursal, NOT p_cuenta);$m$, $m$NULL;$m$),
       ('la venta del avance no separa a los empleados', 'public.avance_metas_preventista(uuid,date)',
        $m$'empleados', COALESCE(SUM(x.monto) FILTER (WHERE x.interno), 0)$m$, $m$'empleados', 0::numeric$m$),
+      ('la boleta de antes de vincular es a empleados', 'public._es_venta_a_empleado(bigint,date)',
+       $m$AND p_fecha >= v.desde$m$, $m$AND true$m$),
+      ('lo de después de desvincular es a empleados', 'public._es_venta_a_empleado(bigint,date)',
+       $m$AND (v.hasta IS NULL OR p_fecha < v.hasta)$m$, $m$AND true$m$),
+      ('desvincular no cierra el período', 'public._empleados_vinculo_cliente()',
+       $m$SET hasta = GREATEST(desde, v_hoy)$m$, $m$SET hasta = NULL$m$),
       ('la foto inicial congela la meta que termina hoy', 'public._metas_congelar_venta_empleados(bigint,boolean)',
        $m$m.periodo_fin < public._tablero_hoy()$m$, $m$m.periodo_fin <= public._tablero_hoy()$m$),
       ('el avance sin metas no trae la venta', 'public.avance_metas_preventista(uuid,date)',
@@ -406,7 +476,7 @@ BEGIN
   END IF;
 
   IF cardinality(v_fallas) = 0 THEN
-    RAISE EXCEPTION 'ENSAYO OK · metas y venta a empleados (#1727): 1 a 9 y 11 mutantes que muerden';
+    RAISE EXCEPTION 'ENSAYO OK · metas y venta a empleados (#1727): 1 a 10 y 14 mutantes que muerden';
   END IF;
   RAISE EXCEPTION 'ENSAYO FALLÓ · %', array_to_string(v_fallas, ' | ');
 END
