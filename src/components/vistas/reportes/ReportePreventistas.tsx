@@ -7,6 +7,14 @@ import LoadingSpinner from '../../layout/LoadingSpinner';
 import { Button } from '../../ui/Button';
 import QueryErrorState from '../../layout/QueryErrorState';
 import type { ReportePreventista } from '../../../types';
+import { SelectorEmpleados } from './SelectorEmpleados';
+import {
+  AYUDA_FILTRO_EMPLEADOS,
+  FILTRO_EMPLEADOS_DEFAULT,
+  filasPreventistasSegunEmpleados,
+  sacaEmpleados,
+  type FiltroEmpleados,
+} from '../../../utils/ventaEmpleados';
 
 /** REP-5: el criterio de las columnas, en pantalla y en el Excel. */
 const NOTA_CRITERIO =
@@ -22,18 +30,25 @@ export interface ReportePreventistasProps {
   /** Sólo para el nombre del archivo: '' = sin filtro de fecha. */
   desde?: string;
   hasta?: string;
+  /** #1727: la venta a empleados. Es el mismo estado que el de «Por Cliente» y «Por Zona». */
+  empleados?: FiltroEmpleados;
+  /** Sin él, el filtro no se muestra y la venta la incluye. */
+  onEmpleados?: (value: FiltroEmpleados) => void;
 }
 
 export function ReportePreventistas({
-  reportePreventistas,
+  reportePreventistas: filasDelServer,
   loading,
   error = false,
   onReintentar,
   formatPrecio,
   desde = '',
-  hasta = ''
+  hasta = '',
+  empleados = FILTRO_EMPLEADOS_DEFAULT,
+  onEmpleados
 }: ReportePreventistasProps): React.ReactElement {
   const [exportando, setExportando] = useState(false);
+  const reportePreventistas = filasPreventistasSegunEmpleados(filasDelServer, empleados);
 
   const totales = {
     ventas: reportePreventistas.reduce((s, p) => s + p.totalVentas, 0),
@@ -81,11 +96,14 @@ export function ReportePreventistas({
           },
           {
             name: 'Criterio',
-            data: [{ Nota: NOTA_CRITERIO }],
+            data: [
+              { Nota: NOTA_CRITERIO },
+              { Nota: sacaEmpleados(empleados) ? 'Sin la venta a empleados (#1727).' : 'Incluye la venta a empleados (#1727).' }
+            ],
             columnWidths: [110]
           }
         ],
-        `ventas-por-preventista-${periodo}`
+        `ventas-por-preventista-${periodo}${sacaEmpleados(empleados) ? '-sin-empleados' : ''}`
       );
     } finally {
       setExportando(false);
@@ -96,7 +114,7 @@ export function ReportePreventistas({
 
   if (error && reportePreventistas.length === 0) return <QueryErrorState onRetry={onReintentar} />;
 
-  if (reportePreventistas.length === 0) {
+  if (filasDelServer.length === 0) {
     return (
       <div className="text-center py-12 text-gray-500 dark:text-gray-400 bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-lg shadow-sm">
         <TrendingUp className="w-12 h-12 mx-auto mb-3 opacity-50" />
@@ -107,7 +125,8 @@ export function ReportePreventistas({
 
   return (
     <div className="space-y-3">
-      <div className="flex justify-end">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        {onEmpleados ? <SelectorEmpleados id="preventistas-empleados" value={empleados} onChange={onEmpleados} /> : <span />}
         <Button
           onClick={exportar}
           disabled={exportando}
@@ -169,6 +188,7 @@ export function ReportePreventistas({
       </table>
       </div>
       <p className="text-xs text-gray-500 dark:text-gray-400">{NOTA_CRITERIO}</p>
+      {onEmpleados && <p className="text-xs text-gray-500 dark:text-gray-400">{AYUDA_FILTRO_EMPLEADOS}</p>}
     </div>
   );
 }

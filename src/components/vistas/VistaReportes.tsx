@@ -52,6 +52,7 @@ import {
   type FiltrosVentasValue
 } from './reportes';
 import { FILTROS_COMBOS, type FiltroCombos } from './reportes/filtrosVentasState';
+import { sacaEmpleados } from '../../utils/ventaEmpleados';
 
 // =============================================================================
 // TYPES
@@ -356,6 +357,8 @@ export default function VistaReportes({
               formatPrecio={formatPrecio}
               desde={fechaDesde}
               hasta={fechaHasta}
+              empleados={filtrosVentas.empleados}
+              onEmpleados={(e) => setFiltrosVentas((f) => ({ ...f, empleados: e }))}
             />
           </>
         )}
@@ -425,6 +428,7 @@ export default function VistaReportes({
             hasta={filtrosVentas.hasta}
             preventistaId={filtrosVentas.preventistaId}
             formatPrecio={formatPrecio}
+            sinEmpleados={sacaEmpleados(filtrosVentas.empleados)}
             onVerCliente={onVerFichaClienteId}
           />
         )}
@@ -435,6 +439,7 @@ export default function VistaReportes({
             hasta={filtrosVentas.hasta}
             preventistaId={filtrosVentas.preventistaId}
             formatPrecio={formatPrecio}
+            sinEmpleados={sacaEmpleados(filtrosVentas.empleados)}
           />
         )}
 

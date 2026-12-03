@@ -68,6 +68,8 @@ export interface VentasPorCliente {
     sucursal_nombre: string
     generado_at: string
     criterio: string
+    /** #1727: el reporte salió sin la venta a empleados. Falta en una respuesta de antes. */
+    sin_empleados?: boolean
   }
   /** Meses con datos dentro del rango, ordenados: ['2026-06', '2026-07', ...] */
   meses: string[]
@@ -84,25 +86,31 @@ export const ventasPorClienteKeys = {
     sucursalId: number | null,
     desde: string,
     hasta: string,
-    preventistaId: string | null
-  ) => [...ventasPorClienteKeys.all(sucursalId), desde, hasta, preventistaId] as const,
+    preventistaId: string | null,
+    sinEmpleados = false
+  ) => [...ventasPorClienteKeys.all(sucursalId), desde, hasta, preventistaId, sinEmpleados] as const,
 }
 
 export function useVentasPorClienteQuery(
   desde: string,
   hasta: string,
-  preventistaId: string | null = null
+  preventistaId: string | null = null,
+  /** #1727: sin la venta a empleados. Por defecto la incluye (decisión del dueño). */
+  sinEmpleados = false
 ) {
   const { currentSucursalId } = useSucursal()
 
   return useQuery({
-    queryKey: ventasPorClienteKeys.rango(currentSucursalId, desde, hasta, preventistaId),
+    queryKey: ventasPorClienteKeys.rango(currentSucursalId, desde, hasta, preventistaId, sinEmpleados),
     queryFn: async (): Promise<VentasPorCliente> => {
       const { data, error } = await supabase.rpc('reporte_ventas_por_cliente', {
         p_desde: desde,
         p_hasta: hasta,
         p_preventista_id: preventistaId,
         p_sucursal_id: currentSucursalId,
+        // Sólo cuando se pide: el default del server es incluirla, y así la consulta de siempre no
+        // depende de que la migración de #1727 esté aplicada.
+        ...(sinEmpleados ? { p_sin_empleados: true } : {}),
       })
       if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo cargar el reporte de ventas por cliente. Revisá tu conexión e intentá de nuevo.')
       return data as VentasPorCliente

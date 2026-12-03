@@ -92,6 +92,11 @@ export interface PoliticasComerciales {
    * default 3). Reservado: lo da `politica_comercial_reservada()`. Sólo lo edita el admin.
    */
   diasAvisoTransferencia: number
+  /**
+   * #1727 (decisión del dueño 02/12): si la venta a empleados cuenta para las metas (default no).
+   * Reservado: lo da `politica_comercial_reservada()`. Sólo lo edita el admin.
+   */
+  ventaEmpleadosCuentaMetas: boolean
 }
 
 const CACHE_KEY = 'politicas_comerciales'
@@ -119,6 +124,7 @@ export const POLITICAS_POR_DEFECTO: PoliticasComerciales = {
   multiploRedondeoPrecio: MULTIPLO_REDONDEO_PRECIO,
   comisionPctSimulacion: 2,
   diasAvisoTransferencia: DIAS_AVISO_TRANSFERENCIA_POR_DEFECTO,
+  ventaEmpleadosCuentaMetas: false,
 }
 
 function modoValido(modo: unknown): ModoMinimoPedido {
@@ -136,7 +142,7 @@ export const POLITICA_COLUMNAS_PARA_VENDER =
 
 /** Lo que sólo ven admin y encargado: lo da la RPC `politica_comercial_reservada()`. */
 export const POLITICA_COLUMNAS_RESERVADAS =
-  'comision_pct_preventista, comision_pct_otros, ventana_precio_anterior_horas, combo_margen_minimo_pct, combo_descuento_maximo_pct, comision_pct_simulacion, dias_aviso_transferencia'
+  'comision_pct_preventista, comision_pct_otros, ventana_precio_anterior_horas, combo_margen_minimo_pct, combo_descuento_maximo_pct, comision_pct_simulacion, dias_aviso_transferencia, venta_empleados_cuenta_metas'
 
 const SIN_CONEXION_POLITICA = 'Sin conexión: no se pudo cargar la política comercial. Revisá la señal e intentá de nuevo.'
 
@@ -208,6 +214,8 @@ async function fetchPoliticas(sucursalId: number | null): Promise<PoliticasComer
     comisionPctSimulacion: Number(data?.comision_pct_simulacion ?? 2),
     // Un server de antes de la migración (o quien no es de la oficina) no lo trae: 3.
     diasAvisoTransferencia: Number(data?.dias_aviso_transferencia ?? DIAS_AVISO_TRANSFERENCIA_POR_DEFECTO) || DIAS_AVISO_TRANSFERENCIA_POR_DEFECTO,
+    // Un server de antes de la migración (o quien no es de la oficina) no lo trae: no cuenta.
+    ventaEmpleadosCuentaMetas: data?.venta_empleados_cuenta_metas === true,
   }
 
   // Sin expiración a propósito: un valor viejo es infinitamente mejor que
@@ -680,6 +688,29 @@ export function useActualizarDiasAvisoTransferenciaMutation() {
       queryClient.invalidateQueries({ queryKey: politicasComercialesKeys.all(currentSucursalId) })
       // La lista de transferencias a verificar (useTransferenciasAVerificarQuery) calcula el aviso con X.
       queryClient.invalidateQueries({ queryKey: ['transferencias-a-verificar', currentSucursalId] })
+    },
+  })
+}
+
+/**
+ * #1727 (decisión del dueño 02/12): si la venta a empleados cuenta para las metas, en la sucursal
+ * activa. Sólo admin (lo hace cumplir la RPC). Antes de cambiarlo, el server guarda la regla de las
+ * metas cerradas o cumplidas: nada va hacia atrás.
+ */
+export function useActualizarVentaEmpleadosCuentaMetasMutation() {
+  const queryClient = useQueryClient()
+  const { currentSucursalId } = useSucursal()
+
+  return useMutation({
+    mutationFn: async (cuenta: boolean) => {
+      const { data, error } = await supabase.rpc('actualizar_venta_empleados_cuenta_metas', { p_cuenta: cuenta })
+      if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar que la configuración de las metas se haya guardado. Revisá antes de reintentar.')
+      return typeof data === 'boolean' ? data : cuenta
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: politicasComercialesKeys.all(currentSucursalId) })
+      // El avance de las metas y Rendimiento cambian con la regla.
+      queryClient.invalidateQueries({ queryKey: ['metas-preventista', currentSucursalId] })
     },
   })
 }

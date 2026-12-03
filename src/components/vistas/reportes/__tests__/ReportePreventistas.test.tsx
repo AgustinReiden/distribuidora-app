@@ -153,3 +153,35 @@ describe('ReportePreventistas › criterio de las columnas (REP-5) y formato (RE
     expect(hojas[0].formatos).toMatchObject({ 'Total ventas': 'moneda', Pedidos: 'entero', Pagado: 'moneda', Pendiente: 'moneda' });
   });
 });
+
+describe('ReportePreventistas › venta a empleados (#1727)', () => {
+  // $ 100.000 a clientes y $ 10.000 a un empleado (1 boleta).
+  const conEmpleados = [
+    { id: 'u1', nombre: 'Christian', email: 'chris@x.com', totalVentas: 110000, cantidadPedidos: 5, totalPagado: 100000, totalPendiente: 0, ventasEmpleados: 10000, pedidosEmpleados: 1 },
+  ];
+
+  it('el filtro es el estado de afuera: avisa el cambio y muestra lo que le pasan', async () => {
+    const onEmpleados = vi.fn();
+    const { rerender } = renderReporte({ reportePreventistas: conEmpleados as never, empleados: 'incluir', onEmpleados });
+    const select = screen.getByLabelText('Venta a empleados');
+    expect(select).toHaveValue('incluir');
+    expect(screen.getByText('TOTAL').closest('tr')).toHaveTextContent('$110.000');
+
+    await userEvent.selectOptions(select, 'sacar');
+    expect(onEmpleados).toHaveBeenCalledWith('sacar');
+
+    rerender(
+      <ReportePreventistas reportePreventistas={conEmpleados as never} loading={false} formatPrecio={formatPrecio}
+        empleados="sacar" onEmpleados={onEmpleados} />
+    );
+    const total = screen.getByText('TOTAL').closest('tr');
+    expect(total).toHaveTextContent('$100.000');
+    expect(total).toHaveTextContent('4');
+  });
+
+  it('sin el manejador no muestra el filtro y cuenta la venta a empleados', () => {
+    renderReporte({ reportePreventistas: conEmpleados as never });
+    expect(screen.queryByLabelText('Venta a empleados')).not.toBeInTheDocument();
+    expect(screen.getByText('TOTAL').closest('tr')).toHaveTextContent('$110.000');
+  });
+});

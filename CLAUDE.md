@@ -500,6 +500,21 @@ suelta en `sucursales`.
   y Rentabilidad siguen por boleta. Lo que le toca al VENDEDOR resta sólo las notas cuyo motivo le
   descuenta (ver «Los motivos de una nota de crédito de venta»): la comisión, las metas y Rendimiento,
   cada uno con su foto. Un ranking nuevo de venta resta `_ventas_nc` igual.
+  **La venta a empleados es venta y se cuenta por defecto** (#1727, decisiones del dueño del 28/11 y
+  del 02/12). Es toda boleta cuya fecha cae en un período en que su cliente estaba vinculado a una
+  ficha de empleado (también de baja), se haya pagado como se haya pagado: `_es_venta_a_empleado(cliente,
+  fecha)`. Lo de antes de vincular y lo de después de desvincular es venta a clientes: la historia está
+  en `empleado_cliente_vinculos`, que mantiene un trigger sobre `empleados.cliente_id` (D1). «Por Preventista»,
+  «Por Cliente», «Por Zona» (un solo estado, `filtrosVentas.empleados`) y «Equipo comercial» del
+  gerencial tienen el filtro «Venta a empleados: Sacarla», que quita la boleta ENTERA con sus notas; en
+  el gerencial bajan juntos la venta, el CMV y el margen (`src/utils/ventaEmpleados.ts`). El filtro no
+  cambia la comisión. Un reporte de venta por vendedor que quiera el filtro sale de esa función.
+  **La venta a empleados no cuenta para las metas** (decisión del dueño del 02/12), se haya pagado como
+  se haya pagado, salvo que la sucursal lo cambie (`politicas_comerciales.venta_empleados_cuenta_metas`,
+  reservada, sólo el admin, desde /configuracion); lo pagado con adelanto no cuenta nunca (Com-B7). Lo
+  decide `_metas_logrado`, meta por meta, y nada va hacia atrás: una meta cerrada o ya cumplida guarda la
+  regla con que se midió (`meta_venta_empleados_foto`, que llena `actualizar_venta_empleados_cuenta_metas`
+  antes de cambiar el valor). Un camino nuevo que cambie esa configuración pasa por esa RPC.
   **El Dashboard y la ficha del cliente también son netos** (REP-1, tanda 6; decisión del dueño del
   24/11): «Venta entregada», los clientes más activos y el «Total comprado» restan las notas vigentes de
   boletas que son venta (`src/utils/notasCreditoVentaMetrica.ts`, mismo corte que `_ventas_nc`; la plata es

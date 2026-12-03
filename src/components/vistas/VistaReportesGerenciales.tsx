@@ -30,6 +30,10 @@ import { contribucionEstimada, notasCreditoAparte, resumenCobranza } from '../..
 import { margenSobreConCosto, sinCostoFueraDelMargen } from '../../utils/margenSobreConCosto'
 import { descuentoPorMes } from '../../utils/combosReporte'
 import { detallesTop } from '../../utils/topGerencial'
+import { SelectorEmpleados } from './reportes/SelectorEmpleados'
+import {
+  AYUDA_FILTRO_EMPLEADOS, FILTRO_EMPLEADOS_DEFAULT, vendedoresGerencialSegunEmpleados, type FiltroEmpleados,
+} from '../../utils/ventaEmpleados'
 
 // Alertas cuyo detalle es una LISTA (modal). El resto hace scroll a su sección.
 const ALERTA_CON_LISTA = new Set(['cobranza_vencida', 'clientes_inactivos', 'productos_sin_costo'])
@@ -226,6 +230,8 @@ export default function VistaReportesGerenciales({
   const [comBase, setComBase] = useState<'nc' | 'ent'>('nc')
   const [detalleAbierto, setDetalleAbierto] = useState(false)
   const [showMetas, setShowMetas] = useState(false)
+  // #1727: la venta a empleados en «Equipo comercial» (por defecto se incluye).
+  const [empleadosVend, setEmpleadosVend] = useState<FiltroEmpleados>(FILTRO_EMPLEADOS_DEFAULT)
 
   // Posición fiscal (mig 121): se pide recién al abrir el detalle (perf).
   const { data: posFiscal } = usePosicionFiscalQuery(
@@ -265,6 +271,9 @@ export default function VistaReportesGerenciales({
   }, [reporte?.kpis?.comision_pct_default])
 
   const k = reporte?.kpis
+  // #1727: con «Sacarla», la venta, los pedidos y el margen sin la venta a empleados (cierran entre sí).
+  // La comisión no cambia (decisión del dueño): la real y la simulada salen de la fila de siempre.
+  const vendedoresVista = vendedoresGerencialSegunEmpleados(reporte?.vendedores ?? [], empleadosVend)
   // Desde la mig 241 `base_comision` y `venta` son el MISMO universo —la venta
   // canonica, #568—, asi que este selector ya no elige entre dos bases sino
   // entre dos CUENTAS sobre la misma: 'nc' usa `calcular_comisiones` (las reglas
@@ -804,6 +813,10 @@ export default function VistaReportesGerenciales({
             <div className="grid lg:grid-cols-3 gap-5">
             {todos && <p className="lg:col-span-3 text-xs text-gray-500 dark:text-gray-400 -mt-2">Comisión: {SOLO_ENTREGADAS}.</p>}
             <Criterio className="mb-3">Venta por vendedor = pedidos <strong>entregados</strong>, de cualquier canal de venta (app o bot), por fecha del pedido. Es la misma definición que "Por Preventista" de Reportes, que la comisión y que el bot: los cuatro tienen que dar el mismo número.</Criterio>
+            <div className="lg:col-span-3 flex flex-wrap items-end gap-3 -mt-1">
+              <SelectorEmpleados id="gerencial-empleados" value={empleadosVend} onChange={setEmpleadosVend} />
+              <p className="text-xs text-gray-500 dark:text-gray-400 max-w-xl">{AYUDA_FILTRO_EMPLEADOS}</p>
+            </div>
               <div className="lg:col-span-2 overflow-x-auto">
                 <table className="w-full">
                   <thead><tr className="border-b dark:border-gray-700">
@@ -822,7 +835,8 @@ export default function VistaReportesGerenciales({
                     )}
                   </tr></thead>
                   <tbody className="divide-y dark:divide-gray-700/60">
-                    {[...reporte.vendedores].sort((a, b) => b.venta - a.venta).map((v, i) => {
+                    {reporte.vendedores.map((orig, idx) => ({ orig, v: vendedoresVista[idx] }))
+                      .sort((a, b) => b.v.venta - a.v.venta).map(({ orig, v }, i) => {
                       const mn = v.margen_comercial - v.bonif
                       // 1562-b6: sobre la venta con costo, como el margen.
                       const mnp = margenSobreConCosto(mn, v.venta, sinCostoFueraDelMargen(reporte.kpis, v.venta_sin_costo))
@@ -845,7 +859,7 @@ export default function VistaReportesGerenciales({
                               fuera el que se paga. */}
                           {!todos && (
                           <td className={`${td} text-right tabular-nums ${hayComisionReal ? 'text-gray-400 dark:text-gray-500' : 'font-bold text-gray-900 dark:text-white'}`}>
-                            {money(simuladaVendedor(v))}
+                            {money(simuladaVendedor(orig))}
                           </td>
                           )}
                         </tr>
@@ -855,8 +869,8 @@ export default function VistaReportesGerenciales({
                   <tfoot>
                     <tr className="border-t-2 dark:border-gray-600 font-bold">
                       <td className={`${td} text-gray-900 dark:text-white`}>Total</td>
-                      <td className={`${td} text-right tabular-nums`}>{moneyC(reporte.vendedores.reduce((s, v) => s + v.venta, 0))}</td>
-                      <td className={`${td} text-right tabular-nums`}>{moneyC(reporte.vendedores.reduce((s, v) => s + v.margen_comercial - v.bonif, 0))}</td>
+                      <td className={`${td} text-right tabular-nums`}>{moneyC(vendedoresVista.reduce((s, v) => s + v.venta, 0))}</td>
+                      <td className={`${td} text-right tabular-nums`}>{moneyC(vendedoresVista.reduce((s, v) => s + v.margen_comercial - v.bonif, 0))}</td>
                       <td className={td}></td>
                       {hayComisionReal && !todos && (
                         <td className={`${td} text-right tabular-nums`}>
@@ -872,7 +886,7 @@ export default function VistaReportesGerenciales({
                   </tfoot>
                 </table>
               </div>
-              <div className="h-72"><VendedoresChart data={reporte.vendedores} /></div>
+              <div className="h-72"><VendedoresChart data={vendedoresVista} /></div>
             </div>
           </Card>
 

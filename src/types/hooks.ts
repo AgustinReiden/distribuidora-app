@@ -535,6 +535,10 @@ export interface ReportePreventista {
   cantidadPedidos: number;
   totalPagado: number;
   totalPendiente: number;
+  /** #1727: la venta a empleados (neta de sus notas), DENTRO de `totalVentas`. */
+  ventasEmpleados?: number;
+  /** #1727: las boletas a empleados, DENTRO de `cantidadPedidos`. */
+  pedidosEmpleados?: number;
 }
 
 export type FiltroPeriodo = 'hoy' | 'semana' | 'mes' | 'anio' | 'personalizado' | 'historico';

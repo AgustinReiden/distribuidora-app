@@ -84,6 +84,8 @@ export interface ReporteKpis {
    *  NO es venta: queda fuera de `venta`, CMV, márgenes y rankings; va como línea propia.
    *  Opcional: una respuesta de antes de esa migración (o cacheada) no lo trae. */
   consumo_interno?: { monto: number; pedidos: number }
+  /** #1727: la venta a empleados, DENTRO de `venta` y de `pedidos` (es venta). */
+  empleados?: { venta: number; pedidos: number; cmv: number; bonif: number; margen_comercial: number }
 }
 
 /** Resultado del RPC posicion_fiscal (mig 121). Estimación de gestión. */
@@ -309,6 +311,15 @@ export interface ReporteVendedor {
   comision_simulada_venta?: number
   /** Venta de líneas sin costo, fuera de `margen_comercial` (1562-b6). */
   venta_sin_costo?: number
+  /** #1727: lo de la venta a empleados, DENTRO de cada columna de arriba (las mismas líneas). */
+  venta_empleados?: number
+  pedidos_empleados?: number
+  cmv_empleados?: number
+  margen_comercial_empleados?: number
+  margen_real_empleados?: number
+  venta_real_empleados?: number
+  bonif_empleados?: number
+  venta_sin_costo_empleados?: number
 }
 
 export interface ReporteCategoria {

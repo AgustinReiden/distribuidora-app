@@ -71,6 +71,11 @@ export interface AvanceMetasResultado {
   resumen: { total: number; cumplidas: number; en_riesgo: number }
   /** Productos sin marca en la sucursal. Solo > 0 si hay metas por marca. */
   productos_sin_marca: number
+  /**
+   * #1727: la venta del mes, a clientes y a empleados (como la cuenta Rendimiento), y si la venta a
+   * empleados cuenta para las metas (la configuración de la sucursal). Falta en una respuesta de antes.
+   */
+  venta_mes?: { clientes: number; empleados: number; empleados_cuenta_metas: boolean | null }
 }
 
 export interface MetaPreventista {
@@ -132,6 +137,8 @@ export interface RendimientoPreventista {
   margen_comercial: number
   /** Venta de líneas sin costo, que `margen_comercial` deja fuera (mig 410). */
   venta_sin_costo?: number
+  /** #1727: la venta a empleados, DENTRO de `venta`. */
+  venta_empleados?: number
   cobertura: number
   clientes_nuevos: number
   ticket: number | null
@@ -148,6 +155,11 @@ export interface RendimientoPreventista {
 
 export interface RendimientoResultado {
   periodo: string
+  /**
+   * #1727: si la venta a empleados cuenta para las metas (la configuración de las sucursales); `null`
+   * en la Red si las sucursales están configuradas distinto.
+   */
+  venta_empleados_cuenta_metas?: boolean | null
   preventistas: RendimientoPreventista[]
 }
 

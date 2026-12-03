@@ -70,7 +70,10 @@ export default function VistaHoy({
         </Button>
       </div>
 
-      {avanceMetas && avanceMetas.metas.length > 0 && <PanelMisMetas avance={avanceMetas} />}
+      {/* #1727 (M3): también sin metas, si hay venta a empleados (el panel decide qué mostrar). */}
+      {avanceMetas && (avanceMetas.metas.length > 0 || (avanceMetas.venta_mes?.empleados ?? 0) !== 0) && (
+        <PanelMisMetas avance={avanceMetas} />
+      )}
 
       <Card as="section" aria-labelledby={idTituloVisitas}>
         <h2 id={idTituloVisitas} className="font-semibold text-gray-900 dark:text-white mb-3">
