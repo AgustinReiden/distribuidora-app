@@ -36,7 +36,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install postgresql-client-17 and rclone
         run: |
@@ -53,8 +53,20 @@ jobs:
           # por default en /usr/bin. Anteponer al PATH para todos los steps siguientes.
           echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
           export PATH="/usr/lib/postgresql/17/bin:$PATH"
-          # rclone (oficial)
-          curl -fsSL https://rclone.org/install.sh | sudo bash
+          # rclone: release oficial con la versión y el SHA-256 fijados acá (Var-B15). Antes
+          # era `curl https://rclone.org/install.sh | sudo bash`: ejecutaba como root lo que
+          # el sitio sirviera ese día. El hash sale del SHA256SUMS de la release (firmado por
+          # el proyecto). Para subir de versión: cambiar las dos variables juntas, con el hash
+          # de https://downloads.rclone.org/<versión>/SHA256SUMS (línea linux-amd64.zip).
+          RCLONE_VERSION="v1.74.0"
+          RCLONE_SHA256="61de0a78d8776fe3e080f8385ebe96d817f2ee6a6003fe36b2d9f3b49d3e36ea"
+          RCLONE_ZIP="rclone-${RCLONE_VERSION}-linux-amd64.zip"
+          RCLONE_TMP="$(mktemp -d)"
+          curl -fsSL -o "$RCLONE_TMP/$RCLONE_ZIP" "https://downloads.rclone.org/${RCLONE_VERSION}/${RCLONE_ZIP}"
+          echo "${RCLONE_SHA256}  $RCLONE_TMP/$RCLONE_ZIP" | sha256sum -c -
+          unzip -q "$RCLONE_TMP/$RCLONE_ZIP" -d "$RCLONE_TMP"
+          sudo install -m 0755 "$RCLONE_TMP/rclone-${RCLONE_VERSION}-linux-amd64/rclone" /usr/local/bin/rclone
+          rm -rf "$RCLONE_TMP"
           pg_dump --version
           rclone --version | head -n1
 
@@ -135,9 +147,15 @@ jobs:
 
       - name: Determine retention tier
         id: tier
+        # Var-B14: el input va por env, no interpolado en el script (inyección de comandos).
+        env:
+          INPUT_TIER: ${{ github.event.inputs.tier }}
         run: |
           set -euo pipefail
-          INPUT_TIER="${{ github.event.inputs.tier }}"
+          case "${INPUT_TIER:-auto}" in
+            auto|daily|weekly|monthly) ;;
+            *) echo "ERROR: tier no valido: $INPUT_TIER"; exit 1 ;;
+          esac
           if [ -n "$INPUT_TIER" ] && [ "$INPUT_TIER" != "auto" ]; then
             TIER="$INPUT_TIER"
           else
@@ -199,7 +217,7 @@ jobs:
             --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
             --data-urlencode "text=${MSG}" \
             --data-urlencode "disable_web_page_preview=true" \
-            -o /dev/null
+            -o /dev/null || echo "::warning::No se pudo mandar el aviso de Telegram (el backup sí quedó hecho)."
 
       - name: Notify Telegram (failure)
         if: failure()

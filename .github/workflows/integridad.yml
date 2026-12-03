@@ -18,7 +18,9 @@ name: Integridad de datos
 
 on:
   schedule:
-    - cron: '0 11 * * *' # 08:00 ART (11:00 UTC), todos los días
+    # 08:23 ART. Un minuto "raro" a propósito (Var-B13): los cron en punto son los que
+    # GitHub más demora; en noviembre arrancó entre las 13 y las 23 UTC en vez de a las 11.
+    - cron: '23 11 * * *'
   workflow_dispatch: {}
 
 permissions:
@@ -30,10 +32,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '20'
 
@@ -96,6 +98,8 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: node scripts/check-sucursal-cruzada.mjs
 
+      # Una migración aplicada a prod cuyo PR todavía no se mergeó no es drift: avisa (::warning::)
+      # y recién falla pasadas 48 h (DRIFT_GRACIA_HORAS). Var-B13, ver scripts/check-migrations.mjs.
       - name: Drift-check de migraciones (repo vs prod)
         if: always()
         env:
