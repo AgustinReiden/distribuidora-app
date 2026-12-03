@@ -41,13 +41,20 @@
 -- 6 · deshacer_no_entro_transferencia (por ancla): los repone.
 -- 7 · transferencias_a_verificar (por ancla): cada transferencia dice el redondeo de su cobro y el anulado,
 --     para que la pantalla diga cuánto vuelve a deber la boleta antes de confirmar.
+-- 8 · I2 de la revisión: una salvedad que borra el cobro guarda su cobro_id (desafectar_sobrepago_pedido) y
+--     anularla lo repone con él (anular_salvedad), como pago_origen_id: si no, el «No entró» ya no
+--     encontraba el redondeo del cobro repuesto.
 --
--- Fuera de alcance (#1751): un cobro con redondeo que una salvedad recortó ANTES del «No entró» guarda
--- su redondeo en cobro_recortado, y anular esa salvedad lo repone aunque la transferencia no haya entrado.
+-- Sólo se anula lo que sigue siendo del cliente de la transferencia y de su sucursal (I1 de la revisión): un
+-- cobro redondeado que pasó a otro cliente con «pedido_nuevo» conserva su redondeo.
+--
+-- Fuera de alcance (#1751): un cobro con redondeo que una salvedad recortó ANTES del «No entró» guarda su
+-- redondeo en cobro_recortado, y anular esa salvedad DESPUÉS del «No entró» lo repone aunque la transferencia no
+-- haya entrado (ahora vuelve con su cobro_id, pero nadie anula ese redondeo).
 --
 -- PREMISAS (md5 de prosrc, los de prod el 03/12, tras la 570): marcar_transferencia,
--- deshacer_no_entro_transferencia, transferencias_a_verificar, cobrar_en_reparto_impl y
--- _cobro_reparto_pagar_otras; que lo nuevo no exista.
+-- deshacer_no_entro_transferencia, transferencias_a_verificar, cobrar_en_reparto_impl,
+-- _cobro_reparto_pagar_otras, desafectar_sobrepago_pedido y anular_salvedad; que lo nuevo no exista.
 --
 -- LOCKS: ACCESS EXCLUSIVE breve sobre pagos y transferencias_verificacion (ADD COLUMN sin default), con
 -- lock_timeout. Orden de marcar_transferencia con 'cliente' y un cobro con redondeo: las boletas por id (las
@@ -58,7 +65,7 @@
 -- los pedazos; el resto de su orden no cambia.
 --
 -- Revertir: _cobro_reparto_pagar_otras a su firma de 11 (DROP y CREATE con el cuerpo de la premisa); las
--- otras cuatro a sus cuerpos de la premisa (están en el ledger); DROP de _transferencia_cobros y
+-- otras seis a sus cuerpos de la premisa (están en el ledger); DROP de _transferencia_cobros y
 -- _transferencia_redondeo_cobro; DROP COLUMN de transferencias_verificacion.redondeos_anulados y
 -- redondeos_repuestos (antes, si hay redondeos anulados, decidir si se reponen) y de pagos.cobro_id; DROP
 -- SEQUENCE pagos_cobro_id_seq.
@@ -86,7 +93,9 @@ BEGIN
     ('public.deshacer_no_entro_transferencia(bigint,text)', 'e0730f411123ca6f57bd2a624d5443ba'),
     ('public.transferencias_a_verificar(boolean)', '405957122e6c94a091c264149011b995'),
     ('public.cobrar_en_reparto_impl(bigint,bigint[],jsonb,date,text,text,uuid)', 'd3779d1ae96e57ab024710c43a0029b2'),
-    ('public._cobro_reparto_pagar_otras(bigint,bigint,bigint[],numeric,text,date,text,text,uuid,uuid,bigint)', 'f3bc587bb65c926bf8153bc425c8d988')
+    ('public._cobro_reparto_pagar_otras(bigint,bigint,bigint[],numeric,text,date,text,text,uuid,uuid,bigint)', 'f3bc587bb65c926bf8153bc425c8d988'),
+    ('public.desafectar_sobrepago_pedido(bigint)', 'a10d5d67b6375d99f37ecefe01d5934b'),
+    ('public.anular_salvedad(bigint,text,text)', 'a76da5e8ea9407671431498fe2f7eaeb')
   ) AS t(f, h) LOOP
     IF to_regprocedure(r.f) IS NULL THEN
       RAISE EXCEPTION 'mig NNN · % no existe: rehacer sobre lo vigente', r.f;
@@ -275,7 +284,8 @@ REVOKE ALL ON FUNCTION public._transferencia_cobros(bigint) FROM PUBLIC, anon, a
 GRANT EXECUTE ON FUNCTION public._transferencia_cobros(bigint) TO service_role;
 
 -- Lo que hoy está redondeado en los cobros de una transferencia (con su signo): lo que «la debe el cliente»
--- anularía. Sólo los pagos de boleta (el CHECK pagos_redondeo_en_cobro: ningún otro lo tiene).
+-- anularía, con los mismos filtros que marcar_transferencia: del cliente y la sucursal de la transferencia (un
+-- cobro que pasó a otro cliente no se anula). Sólo pagos de boleta (CHECK pagos_redondeo_en_cobro).
 CREATE FUNCTION public._transferencia_redondeo_cobro(p_transferencia_id bigint)
  RETURNS numeric
  LANGUAGE sql
@@ -283,8 +293,10 @@ CREATE FUNCTION public._transferencia_redondeo_cobro(p_transferencia_id bigint)
  SET search_path = public, pg_temp
 AS $f$
   SELECT COALESCE(sum(p.redondeo), 0)
-    FROM pagos p
-   WHERE p.cobro_id = ANY (public._transferencia_cobros(p_transferencia_id))
+    FROM transferencias_verificacion t
+    JOIN pagos p ON p.cliente_id = t.cliente_id AND p.sucursal_id = t.sucursal_id
+   WHERE t.id = p_transferencia_id
+     AND p.cobro_id = ANY (public._transferencia_cobros(p_transferencia_id))
      AND p.redondeo <> 0;
 $f$;
 REVOKE ALL ON FUNCTION public._transferencia_redondeo_cobro(bigint) FROM PUBLIC, anon, authenticated;
@@ -328,7 +340,10 @@ BEGIN$n$);
     SELECT COALESCE(array_agg(DISTINCT pg.pedido_id), '{}'), count(*) > 0, COALESCE(bool_or(pg.redondeo > 0), false)
       INTO v_red_pedidos, v_red_hay, v_red_mas
       FROM pagos pg
-     WHERE pg.cobro_id = ANY (v_cobros) AND pg.redondeo <> 0 AND pg.sucursal_id = v_sucursal_id;
+     WHERE pg.cobro_id = ANY (v_cobros) AND pg.redondeo <> 0 AND pg.sucursal_id = v_sucursal_id
+       -- I1: sólo lo que sigue siendo del cliente de la transferencia (no un cobro que pasó a otro con
+       -- «pedido_nuevo»).
+       AND pg.cliente_id = v_t.cliente_id;
     v_tomadas := ARRAY(
       SELECT pd.id FROM pedidos pd
        WHERE pd.id = ANY (COALESCE(v_pedidos, '{}') || v_red_pedidos)
@@ -360,6 +375,7 @@ BEGIN$n$);
         SELECT pg.id, pg.pedido_id, pg.cliente_id, pg.redondeo, pg.forma_pago, pg.fecha, pg.referencia, pg.cobrado_por
           FROM pagos pg
          WHERE pg.cobro_id = ANY (v_cobros) AND pg.redondeo <> 0 AND pg.sucursal_id = v_sucursal_id
+           AND pg.cliente_id = v_t.cliente_id
          ORDER BY pg.id
            FOR UPDATE
       LOOP
@@ -434,7 +450,6 @@ BEGIN$o$, $n$  v_recortado   numeric := 0;
   v_pz          jsonb;
   v_rp          record;
   v_red_falta   numeric;
-  v_red_estado  text;
   v_red_rep     numeric;
   v_red_m       numeric;
   v_red_guc     text;
@@ -475,11 +490,14 @@ BEGIN$n$);
       IF FOUND AND v_rp.pedido_id IS NOT DISTINCT FROM (v_ra->>'pedido_id')::bigint
          AND v_rp.forma_pago = 'efectivo' AND NOT COALESCE(v_rp.a_cuenta, false) AND v_rp.redondeo = 0 THEN
         IF (v_ra->>'redondeo')::numeric < 0 THEN
-          SELECT GREATEST(pd.total - COALESCE(pd.monto_pagado, 0), 0), pd.estado INTO v_red_falta, v_red_estado
+          -- Decisión del dueño (03/12, N1 de la revisión): si el cliente ya pagó lo redondeado entre el «No
+          -- entró» y «Apareció la plata», no se le vuelve a perdonar. Debía $ 2.021 y los pagó en la oficina: al
+          -- aparecer la plata, la transferencia le queda a favor por $ 2.000, no por $ 2.021 (C6 del ensayo).
+          -- Una boleta cancelada no llega acá: la cancelación suelta sus cobros (pedido_id NULL), y su
+          -- total es 0.
+          SELECT GREATEST(pd.total - COALESCE(pd.monto_pagado, 0), 0) INTO v_red_falta
             FROM pedidos pd WHERE pd.id = v_rp.pedido_id;
-          IF v_red_estado IS DISTINCT FROM 'cancelado' THEN
-            v_red_rep := -LEAST(-(v_ra->>'redondeo')::numeric, COALESCE(v_red_falta, 0));
-          END IF;
+          v_red_rep := -LEAST(-(v_ra->>'redondeo')::numeric, COALESCE(v_red_falta, 0));
           IF v_red_rep < 0 THEN
             UPDATE pagos
                SET monto = monto - v_red_rep, redondeo = v_red_rep,
@@ -547,6 +565,39 @@ END
 $lista$;
 
 -- -------------------------------------------------------------------------
+-- 8 · I2: la salvedad que borra un cobro guarda su cobro_id, y anularla lo repone con él
+-- -------------------------------------------------------------------------
+DO $salvedad$
+DECLARE
+  v text := pg_get_functiondef('public.desafectar_sobrepago_pedido(bigint)'::regprocedure);
+BEGIN
+  v := pg_temp.parche(v, $o$sucursal_id, nota_credito_id, pago_origen_id, a_cuenta, redondeo$o$,
+    $n$sucursal_id, nota_credito_id, pago_origen_id, a_cuenta, redondeo, cobro_id$n$);
+  v := pg_temp.parche(v, $o$                    'redondeo', v_red_quitado))$o$, $n$                    'redondeo', v_red_quitado,
+                    -- #1750 (I2): el cobro del reparto, para que el cobro repuesto siga siendo de él.
+                    'cobro_id', v_pago.cobro_id))$n$);
+  EXECUTE v;
+
+  v := pg_get_functiondef('public.anular_salvedad(bigint,text,text)'::regprocedure);
+  -- Las marcas del pago vivo o de su DELETE (los recortes de antes de esta migración no guardaron el cobro_id).
+  v := pg_temp.parche(v, $o$'pago_padre_id', pg.pago_padre_id)$o$,
+    $n$'pago_padre_id', pg.pago_padre_id, 'cobro_id', pg.cobro_id)$n$);
+  v := pg_temp.parche(v, $o$'pago_padre_id', a.old_data->'pago_padre_id')$o$,
+    $n$'pago_padre_id', a.old_data->'pago_padre_id', 'cobro_id', a.old_data->'cobro_id')$n$);
+  v := pg_temp.parche(v, $o$a_cuenta, pago_origen_id, pago_padre_id, cobrado_por, redondeo)$o$,
+    $n$a_cuenta, pago_origen_id, pago_padre_id, cobrado_por, redondeo, cobro_id)$n$);
+  v := pg_temp.parche(v, $o$                  THEN GREATEST(COALESCE((r_rec.e->>'redondeo')::numeric, 0), -v_rep)
+                  ELSE 0 END
+        FROM pedidos p$o$, $n$                  THEN GREATEST(COALESCE((r_rec.e->>'redondeo')::numeric, 0), -v_rep)
+                  ELSE 0 END,
+             -- #1750 (I2): el cobro del reparto del recortado (lo guarda el recorte; si no, sus marcas).
+             COALESCE((r_rec.e->>'cobro_id')::bigint, (r_rec.e->'marcas'->>'cobro_id')::bigint)
+        FROM pedidos p$n$);
+  EXECUTE v;
+END
+$salvedad$;
+
+-- -------------------------------------------------------------------------
 -- POSCONDICIONES
 -- -------------------------------------------------------------------------
 DO $pos$
@@ -586,7 +637,13 @@ BEGIN
      OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.marcar_transferencia(bigint,text,text,text)'::regprocedure)
        !~ 'redondeos_anulados'
      OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.deshacer_no_entro_transferencia(bigint,text)'::regprocedure)
-       !~ 'redondeos_repuestos' THEN
+       !~ 'redondeos_repuestos'
+     OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.desafectar_sobrepago_pedido(bigint)'::regprocedure)
+       !~ 'v_pago\.cobro_id'
+     OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.anular_salvedad(bigint,text,text)'::regprocedure)
+       !~ 'marcas''->>''cobro_id'
+     OR (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace
+           AND proname IN ('anular_salvedad', 'desafectar_sobrepago_pedido')) <> 2 THEN
     RAISE EXCEPTION 'mig NNN · un parche no quedó';
   END IF;
 

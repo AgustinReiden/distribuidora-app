@@ -179,7 +179,8 @@ export function accionesTransferencia(t: ParaAcciones, esAdmin: boolean): Accion
  *
  * #1750 (decisión del dueño 02/12): si la debe el cliente, se anula también el redondeo del mismo cobro. Debía
  * $ 3.571, pagó $ 2.000 por transferencia y $ 1.550 en efectivo, y se le perdonaron $ 21: vuelve a deber $ 2.021.
- * Si dio $ 9 de más en efectivo, esos $ 9 son suyos y pagan lo que debe: vuelve a deber $ 1.991.
+ * Si dio $ 9 de más en efectivo, esos $ 9 son suyos y pagan lo que debe, empezando por la boleta más vieja (no
+ * siempre la de la transferencia: no se promete cuánto queda debiendo cada boleta).
  */
 export function explicacionQuienDebe(
   quien: QuienDebe,
@@ -195,7 +196,7 @@ export function explicacionQuienDebe(
     }
     if (redondeoCobro > 0) {
       return `Se anula el cobro de ${formato(montoVivo)}. Los ${formato(redondeoCobro)} que el cliente dio de más en efectivo `
-        + `dejan de ser redondeo y pagan lo que debe: la boleta vuelve a deber ${formato(montoVivo - redondeoCobro)}.`
+        + 'dejan de ser redondeo y pagan lo que debe, empezando por la boleta más vieja.'
     }
     return `Se anula el cobro de ${formato(montoVivo)} y la boleta vuelve a deber ese monto.`
   }
@@ -208,7 +209,7 @@ export function textoNoEntroCliente(redondeoAnulado: number, formato: (n: number
     return `Se anuló el cobro y el redondeo de ${formato(-redondeoAnulado)}: la boleta vuelve a deber la transferencia más lo redondeado`
   }
   if (redondeoAnulado > 0) {
-    return `Se anuló el cobro. Los ${formato(redondeoAnulado)} de más en efectivo quedaron a favor del cliente y pagan lo que debe`
+    return `Se anuló el cobro. Los ${formato(redondeoAnulado)} de más en efectivo pagan lo que debe el cliente, empezando por la boleta más vieja`
   }
   return 'Se anuló el cobro: la boleta vuelve a deber'
 }
@@ -216,7 +217,7 @@ export function textoNoEntroCliente(redondeoAnulado: number, formato: (n: number
 /** #1750: en la lista, el redondeo que se anuló con «la debe el cliente» (o null si no hubo). */
 export function textoRedondeoAnulado(redondeoAnulado: number, formato: (n: number) => string): string | null {
   if (redondeoAnulado < 0) return `También se anuló el redondeo de ${formato(-redondeoAnulado)}.`
-  if (redondeoAnulado > 0) return `Los ${formato(redondeoAnulado)} de más en efectivo quedaron a favor del cliente.`
+  if (redondeoAnulado > 0) return `Los ${formato(redondeoAnulado)} de más en efectivo pasaron a pagar lo que debe el cliente, empezando por la boleta más vieja.`
   return null
 }
 

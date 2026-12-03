@@ -82,9 +82,10 @@ describe('el redondeo del cobro de una transferencia que no entró (#1750)', () 
       .toBe('Se anula el cobro de $ 2000 y también el redondeo de $ 21 de ese cobro: la boleta vuelve a deber $ 2021.')
   })
 
-  it('+9: los $ 9 de más pagan lo que debe: vuelve a deber $ 1.991', () => {
-    expect(explicacionQuienDebe('cliente', 2000, 'Juan', plata, 9))
-      .toBe('Se anula el cobro de $ 2000. Los $ 9 que el cliente dio de más en efectivo dejan de ser redondeo y pagan lo que debe: la boleta vuelve a deber $ 1991.')
+  it('+9: los $ 9 de más pagan lo que debe, empezando por la boleta más vieja (sin prometer cuánto queda)', () => {
+    const texto = explicacionQuienDebe('cliente', 2000, 'Juan', plata, 9)
+    expect(texto).toBe('Se anula el cobro de $ 2000. Los $ 9 que el cliente dio de más en efectivo dejan de ser redondeo y pagan lo que debe, empezando por la boleta más vieja.')
+    expect(texto).not.toContain('1991')
   })
 
   it('sin redondeo, y si la debe quien cobró, como siempre', () => {
@@ -94,10 +95,10 @@ describe('el redondeo del cobro de una transferencia que no entró (#1750)', () 
 
   it('el aviso después de marcar y lo que dice la lista', () => {
     expect(textoNoEntroCliente(-21, plata)).toBe('Se anuló el cobro y el redondeo de $ 21: la boleta vuelve a deber la transferencia más lo redondeado')
-    expect(textoNoEntroCliente(9, plata)).toBe('Se anuló el cobro. Los $ 9 de más en efectivo quedaron a favor del cliente y pagan lo que debe')
+    expect(textoNoEntroCliente(9, plata)).toBe('Se anuló el cobro. Los $ 9 de más en efectivo pagan lo que debe el cliente, empezando por la boleta más vieja')
     expect(textoNoEntroCliente(0, plata)).toBe('Se anuló el cobro: la boleta vuelve a deber')
     expect(textoRedondeoAnulado(-21, plata)).toBe('También se anuló el redondeo de $ 21.')
-    expect(textoRedondeoAnulado(9, plata)).toBe('Los $ 9 de más en efectivo quedaron a favor del cliente.')
+    expect(textoRedondeoAnulado(9, plata)).toBe('Los $ 9 de más en efectivo pasaron a pagar lo que debe el cliente, empezando por la boleta más vieja.')
     expect(textoRedondeoAnulado(0, plata)).toBeNull()
   })
 })

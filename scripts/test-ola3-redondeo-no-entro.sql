@@ -27,12 +27,24 @@
 --        no le perdona los $ 21 (no repone) y la transferencia queda a favor.
 --   C7 · El encargado marca «No entró» sin decidir: el redondeo sigue; lo anula el admin al decidir.
 --   C8 · El «No entró · la debe quien cobró» no toca el redondeo.
+--   I1 · Un cobro redondeado que pasó a otro cliente con «pedido_nuevo» no se anula (ni lo cuenta la lista).
+--   I2 · Una salvedad borra el cobro en efectivo y su anulación lo repone con su cobro_id: el «No entró» lo anula.
+--   D1 · «Apareció la plata» con el pedazo del +9 desimputado: no se repone el +9 y los $ 9 siguen a favor.
+--   D2 · Con el pedazo del +9 partido por una salvedad: no se repone; D3 · aplicado por un alta: tampoco.
+--   D4 · La boleta del −21 cancelada en el medio: no se repone, todo queda a favor.
+--   D5 · Una salvedad en el medio: se repone el −21 y lo que la transferencia no alcanza a pagar queda a favor.
+--   D6 · Dos boletas: la transferencia paga la vieja y el efectivo con −21 la de hoy; el «No entró» anula el −21
+--        de la otra boleta (tomada antes de mirarla).
 --   CC · CC-A cierra, nada cobrado de más, ningún pago suelto o a cuenta con redondeo.
 --
 -- Mutantes (cada uno saca una pieza dentro de un bloque que se deshace, y el caso que la cubre deja de dar lo que
 -- da con ella): MA1 sin anular, MA2 el +9 sin FIFO, MA3 sin dejar pasar la caja cerrada, MA4 sin reponer, MA5 sin
 -- el tope de lo que la boleta debe, MA6 el cobro sin cobro_id, MA7 reponer el +9 sin borrar el pedazo, MA8 los
--- redondeos de cualquier cobro del cliente.
+-- redondeos de cualquier cobro del cliente, MI1 sin filtrar por cliente, MI2 la lista sin filtrar por cliente,
+-- MI3 la salvedad repone sin cobro_id, MD1 el pedazo intacto sin mirar su boleta, MD2 sin mirar su monto, MB1 la
+-- pre-toma sin las boletas de los cobros redondeados (el chequeo de 40001 lo frena) y MB2 además sin el chequeo.
+-- (La condición «la boleta no está cancelada» al reponer el −21 se sacó: una boleta cancelada no tiene cobros ni
+-- total, así que el mutante era equivalente; D4 cubre la cancelación.)
 
 DO $ensayo$
 DECLARE
@@ -49,6 +61,11 @@ DECLARE
   v_ef     bigint;
   v_rc     bigint;
   v_emp    bigint;
+  v_prod   bigint;
+  v_prod2  bigint;
+  v_sal    bigint;
+  v_pz     bigint;
+  v_jit    jsonb;
   v_caja   numeric;
   v_txt    text;
   v_j      jsonb;
@@ -81,6 +98,10 @@ BEGIN
   -- C8: la ficha de Personal de T (para «la debe quien cobró»).
   INSERT INTO empleados (nombre, puesto, sucursal_id, usuario_id, activo, creado_por)
   VALUES (v_tag || ' T', 'transportista', 1, v_t, true, v_ad) RETURNING id INTO v_emp;
+  INSERT INTO productos (nombre, precio, stock, costo_promedio, sucursal_id)
+  VALUES (v_tag || ' prod', 250, 100000, 100, 1) RETURNING id INTO v_prod;
+  INSERT INTO productos (nombre, precio, stock, costo_promedio, sucursal_id)
+  VALUES (v_tag || ' prod2', 1, 100000, 1, 1) RETURNING id INTO v_prod2;
 
   FOR v_n IN 1 .. 30 LOOP
     INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id)
@@ -155,6 +176,40 @@ BEGIN
     SELECT tp.transferencia_id FROM public.transferencia_pagos tp JOIN public.pagos p ON p.id = tp.pago_id
      WHERE p.pedido_id = p_ped ORDER BY tp.transferencia_id LIMIT 1;
   $f$;
+  -- Un alta como el admin (absorbe el saldo a favor del cliente): p_cant × p_precio de p_prod.
+  CREATE OR REPLACE FUNCTION pg_temp.alta(p_ad uuid, p_cli bigint, p_prod bigint, p_cant int, p_precio numeric) RETURNS bigint
+  LANGUAGE plpgsql AS $f$
+  DECLARE v_j jsonb;
+  BEGIN
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', p_ad, 'role', 'authenticated')::text, true);
+    PERFORM set_config('request.jwt.claim.sub', p_ad::text, true);
+    PERFORM set_config('request.headers', json_build_object('x-sucursal-id', '1')::text, true);
+    PERFORM set_config('app.omitir_minimo_pedido', '1', true);
+    v_j := public.crear_pedido_completo(p_cli, p_cant * p_precio, p_ad,
+             jsonb_build_array(jsonb_build_object('producto_id', p_prod, 'cantidad', p_cant, 'precio_unitario', p_precio)),
+             'ensayo R1750');
+    PERFORM set_config('app.omitir_minimo_pedido', '', true);
+    PERFORM set_config('request.jwt.claims', '', true);
+    PERFORM set_config('request.jwt.claim.sub', '', true);
+    PERFORM set_config('request.headers', '', true);
+    IF NOT COALESCE((v_j->>'success')::boolean, false) THEN
+      RAISE EXCEPTION 'no se armó el alta: %', v_j;
+    END IF;
+    RETURN (v_j->>'pedido_id')::bigint;
+  END $f$;
+  -- Una boleta con renglones, asignada a p_t y en su recorrido de hoy (para salvedades y cambios de cliente).
+  CREATE OR REPLACE FUNCTION pg_temp.boleta_items(p_ad uuid, p_cli bigint, p_prod bigint, p_cant int, p_precio numeric,
+                                                  p_t uuid) RETURNS bigint
+  LANGUAGE plpgsql AS $f$
+  DECLARE v_id bigint;
+  BEGIN
+    v_id := pg_temp.alta(p_ad, p_cli, p_prod, p_cant, p_precio);
+    UPDATE public.pedidos SET estado = 'asignado', transportista_id = p_t WHERE id = v_id;
+    INSERT INTO public.recorrido_pedidos (recorrido_id, pedido_id, orden_entrega, sucursal_id)
+    SELECT r.id, v_id, 1, 1 FROM public.recorridos r
+     WHERE r.transportista_id = p_t AND r.fecha = public._tablero_hoy() ORDER BY r.id LIMIT 1;
+    RETURN v_id;
+  END $f$;
   CREATE OR REPLACE FUNCTION pg_temp.ef(p_ped bigint) RETURNS bigint LANGUAGE sql AS $f$
     SELECT id FROM public.pagos WHERE pedido_id = p_ped AND forma_pago = 'efectivo' AND NOT a_cuenta ORDER BY id LIMIT 1;
   $f$;
@@ -392,6 +447,8 @@ BEGIN
   END IF;
 
   -- ------------------------------------------------- C6 · reponer con tope ---
+  -- Decisión del dueño (03/12, N1): si el cliente pagó lo redondeado entre el «No entró» y «Apareció la plata», no se
+  -- le vuelve a perdonar: le quedan $ 2.000 a favor, no $ 2.021.
   v_b := pg_temp.boleta(v_c[7], 3571, v_t, v_ad);
   v_txt := pg_temp.cobro(v_t, v_c[7], ARRAY[v_b], 1550);
   v_ef := pg_temp.ef(v_b);
@@ -461,6 +518,249 @@ BEGIN
     v_fallas := v_fallas || format('C12 · sólo el cobro de la transferencia: %s (%s, %s)', v_txt, pg_temp.falta(v_b), pg_temp.falta(v_b2));
   END IF;
 
+
+  -- ------------------------------------------- I1 · el cobro pasó a otro cliente -
+  -- C13: boleta de $ 3.000 (12 × $ 250); $ 2.000 por transferencia y $ 979 en efectivo (−21). El admin la pasa a
+  -- C14 con «pedido_nuevo» (el cobro viaja con su redondeo). La transferencia sigue siendo de C13: su «No entró»
+  -- borra la transferencia y no toca el −21 que ahora es de C14.
+  v_b := pg_temp.boleta_items(v_ad, v_c[13], v_prod, 12, 250, v_t);
+  v_txt := pg_temp.cobro(v_t, v_c[13], ARRAY[v_b], 979);
+  v_tv := pg_temp.tv(v_b);
+  v_jit := jsonb_build_array(jsonb_build_object('producto_id', v_prod, 'cantidad', 12, 'precio_unitario', 250));
+  v_txt := pg_temp.r(v_ad, format('SELECT public.cambiar_cliente_pedido(%s, %s, %L::uuid, %L::jsonb, 3000, NULL, 0, ''ensayo R1750'', ''pedido_nuevo'')::text',
+                                  v_b, v_c[14], v_ad, v_jit));
+  v_b2 := (SELECT max(id) FROM pedidos WHERE cliente_id = v_c[14]);
+  IF v_txt NOT LIKE 'PASA%' OR v_b2 IS NULL OR NOT EXISTS (SELECT 1 FROM pagos WHERE pedido_id = v_b2 AND redondeo = -21) THEN
+    v_fallas := v_fallas || ('I1 · el cambio de cliente: ' || v_txt);
+  END IF;
+  -- La lista no cuenta el −21 de C14 (M2: los mismos filtros que el «No entró»).
+  v_txt := pg_temp.r(v_ad, 'SELECT public.transferencias_a_verificar(false)::text');
+  IF NOT EXISTS (SELECT 1 FROM jsonb_array_elements(substr(v_txt, 6)::jsonb->'items') i
+                  WHERE (i->>'id')::bigint = v_tv AND (i->>'redondeo_cobro')::numeric = 0) THEN
+    v_fallas := v_fallas || text 'I1 · la lista cuenta el redondeo de un cobro que pasó a otro cliente';
+  END IF;
+  -- MI2 · la lista sin filtrar por cliente cuenta el −21 de C14.
+  BEGIN
+    PERFORM pg_temp.mutar('public._transferencia_redondeo_cobro(bigint)',
+                          'JOIN pagos p ON p.cliente_id = t.cliente_id AND p.sucursal_id = t.sucursal_id',
+                          'JOIN pagos p ON true');
+    v_txt := pg_temp.r(v_ad, 'SELECT public.transferencias_a_verificar(false)::text');
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU',
+      MESSAGE = (SELECT i->>'redondeo_cobro' FROM jsonb_array_elements(substr(v_txt, 6)::jsonb->'items') i
+                  WHERE (i->>'id')::bigint = v_tv);
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt <> '-21.00' THEN v_fallas := v_fallas || ('MI2 · I1 no muerde: ' || v_txt); END IF;
+  -- MI1 · sin filtrar por cliente, el «No entró» anula el −21 de C14.
+  BEGIN
+    PERFORM pg_temp.mutar('public.marcar_transferencia(bigint,text,text,text)',
+                          E'\n       AND pg.cliente_id = v_t.cliente_id;', E'\n       ;');
+    PERFORM pg_temp.mutar('public.marcar_transferencia(bigint,text,text,text)',
+                          E'           AND pg.cliente_id = v_t.cliente_id\n', '');
+    PERFORM pg_temp.no_entro(v_ad, v_tv);
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = pg_temp.falta(v_b2)::text;
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt <> '2021.00' THEN v_fallas := v_fallas || ('MI1 · I1 no muerde: ' || v_txt); END IF;
+  v_txt := pg_temp.no_entro(v_ad, v_tv);
+  IF v_txt NOT LIKE 'PASA%' OR pg_temp.falta(v_b2) <> 2000
+     OR (substr(v_txt, 6)::jsonb->>'redondeo_anulado')::numeric <> 0
+     OR NOT EXISTS (SELECT 1 FROM pagos WHERE pedido_id = v_b2 AND redondeo = -21) THEN
+    v_fallas := v_fallas || format('I1 · «No entró» con el cobro en otro cliente: %s (falta %s)', v_txt, pg_temp.falta(v_b2));
+  END IF;
+
+  -- --------------------------------- I2 · la salvedad repone el cobro con su cobro_id -
+  -- C15: $ 3.000 (12 × $ 250), $ 2.000 por transferencia y $ 979 en efectivo (monto 1.000, −21). Una salvedad de 4
+  -- unidades ($ 1.000) borra el cobro en efectivo entero (es el más nuevo); anularla lo repone con su redondeo y su
+  -- cobro_id. Después la transferencia no entra: se anula el −21 del cobro repuesto.
+  v_b := pg_temp.boleta_items(v_ad, v_c[15], v_prod, 12, 250, v_t);
+  v_txt := pg_temp.cobro(v_t, v_c[15], ARRAY[v_b], 979);
+  v_tv := pg_temp.tv(v_b);
+  v_txt := pg_temp.r(v_ad, format('SELECT public.registrar_salvedad(%s, %s, 4, ''cliente_rechaza'', ''ensayo R1750'')::text',
+                                  v_b, (SELECT min(id) FROM pedido_items WHERE pedido_id = v_b)));
+  v_sal := (SELECT max(id) FROM salvedades_items WHERE pedido_id = v_b);
+  IF v_txt NOT LIKE 'PASA%' OR NOT EXISTS (SELECT 1 FROM salvedades_items s, jsonb_array_elements(s.cobro_recortado) e
+                                            WHERE s.id = v_sal AND (e->>'borrado')::boolean AND (e->>'cobro_id') IS NOT NULL
+                                              AND (e->>'redondeo')::numeric = -21) THEN
+    v_fallas := v_fallas || format('I2 · la salvedad no guardó el cobro_id: %s (%s)', v_txt,
+      (SELECT cobro_recortado FROM salvedades_items WHERE id = v_sal));
+  END IF;
+  -- MI3 · sin el cobro_id en el cobro repuesto, el «No entró» no encuentra su −21.
+  BEGIN
+    PERFORM pg_temp.mutar('public.anular_salvedad(bigint,text,text)',
+                          'COALESCE((r_rec.e->>''cobro_id'')::bigint, (r_rec.e->''marcas''->>''cobro_id'')::bigint)', 'NULL');
+    PERFORM pg_temp.r(v_ad, format('SELECT public.anular_salvedad(%s, ''ensayo R1750'', NULL)::text', v_sal));
+    PERFORM pg_temp.no_entro(v_ad, v_tv);
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = pg_temp.falta(v_b)::text;
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt <> '2000.00' THEN v_fallas := v_fallas || ('MI3 · I2 no muerde: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_ad, format('SELECT public.anular_salvedad(%s, ''ensayo R1750'', NULL)::text', v_sal));
+  IF v_txt NOT LIKE 'PASA%' OR pg_temp.falta(v_b) <> 0
+     OR NOT EXISTS (SELECT 1 FROM pagos WHERE pedido_id = v_b AND forma_pago = 'efectivo' AND redondeo = -21 AND cobro_id IS NOT NULL) THEN
+    v_fallas := v_fallas || format('I2 · anular la salvedad: %s (falta %s)', v_txt, pg_temp.falta(v_b));
+  END IF;
+  v_txt := pg_temp.no_entro(v_ad, v_tv);
+  IF v_txt NOT LIKE 'PASA%' OR pg_temp.falta(v_b) <> 2021 THEN
+    v_fallas := v_fallas || format('I2 · «No entró» después de anular la salvedad: %s (falta %s)', v_txt, pg_temp.falta(v_b));
+  END IF;
+
+  -- ----------------------------------------- D1 · el pedazo del +9 desimputado -
+  v_b := pg_temp.boleta(v_c[16], 3571, v_t, v_ad);
+  v_txt := pg_temp.cobro(v_t, v_c[16], ARRAY[v_b], 1580);
+  v_tv := pg_temp.tv(v_b);
+  v_txt := pg_temp.no_entro(v_ad, v_tv);
+  v_pz := (SELECT id FROM pagos WHERE pedido_id = v_b AND a_cuenta AND monto = 9);
+  v_txt := pg_temp.r(v_ad, format('SELECT public.desimputar_pago(%s, %s)::text', v_pz, v_b));
+  IF v_txt NOT LIKE 'PASA%' OR pg_temp.a_favor(v_c[16]) <> 9 THEN
+    v_fallas := v_fallas || ('D1 · desimputar el pedazo: ' || v_txt);
+  END IF;
+  -- MD1 · sin mirar la boleta del pedazo, se borra el desimputado y el +9 vuelve: el cliente pierde sus $ 9 a favor.
+  BEGIN
+    PERFORM pg_temp.mutar('public.deshacer_no_entro_transferencia(bigint,text)',
+                          E'\n               AND pg.pedido_id IS NOT DISTINCT FROM (v_pz->>''pedido_id'')::bigint', '');
+    PERFORM pg_temp.aparecio(v_ad, v_tv);
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = pg_temp.a_favor(v_c[16])::text;
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt NOT IN ('0', '0.00') THEN v_fallas := v_fallas || ('MD1 · D1 no muerde: ' || v_txt); END IF;
+  v_txt := pg_temp.aparecio(v_ad, v_tv);
+  IF v_txt NOT LIKE 'PASA%' OR pg_temp.falta(v_b) <> 0 OR pg_temp.a_favor(v_c[16]) <> 9
+     OR (substr(v_txt, 6)::jsonb->>'redondeo_repuesto')::numeric <> 0
+     OR (SELECT redondeo FROM pagos WHERE id = pg_temp.ef(v_b)) <> 0 THEN
+    v_fallas := v_fallas || format('D1 · apareció con el pedazo desimputado: %s (falta %s, a favor %s)', v_txt,
+      pg_temp.falta(v_b), pg_temp.a_favor(v_c[16]));
+  END IF;
+
+  -- ------------------------------------------- D2 · el pedazo del +9 partido -
+  -- C17: $ 3.000 (3.000 × $ 1); $ 2.000 por transferencia y $ 1.009 en efectivo (monto 1.000, +9). No entró: los $ 9
+  -- pagan la boleta (debe $ 1.991). Una salvedad de 1.995 unidades la deja en $ 1.005 con $ 1.009 pagados: el recorte
+  -- parte el pedazo de $ 9 (queda en $ 5 en la boleta y $ 4 a favor). Apareció: el pedazo ya no está intacto, el +9
+  -- no vuelve.
+  v_b := pg_temp.boleta_items(v_ad, v_c[17], v_prod2, 3000, 1, v_t);
+  v_txt := pg_temp.cobro(v_t, v_c[17], ARRAY[v_b], 1009);
+  v_ef := pg_temp.ef(v_b);
+  v_tv := pg_temp.tv(v_b);
+  v_txt := pg_temp.no_entro(v_ad, v_tv);
+  v_pz := (SELECT id FROM pagos WHERE pedido_id = v_b AND a_cuenta AND monto = 9);
+  v_txt := pg_temp.r(v_ad, format('SELECT public.registrar_salvedad(%s, %s, 1995, ''cliente_rechaza'', ''ensayo R1750'')::text',
+                                  v_b, (SELECT min(id) FROM pedido_items WHERE pedido_id = v_b)));
+  IF v_txt NOT LIKE 'PASA%' OR v_pz IS NULL OR (SELECT monto FROM pagos WHERE id = v_pz) <> 5
+     OR (SELECT pedido_id FROM pagos WHERE id = v_pz) <> v_b OR pg_temp.a_favor(v_c[17]) <> 4 THEN
+    v_fallas := v_fallas || format('D2 · la salvedad parte el pedazo: %s (%s)', v_txt,
+      (SELECT jsonb_agg(jsonb_build_object('id', id, 'ped', pedido_id, 'm', monto)) FROM pagos WHERE cliente_id = v_c[17]));
+  END IF;
+  -- MD2 · sin mirar el monto del pedazo, se borra lo que quedó ($ 5) y vuelve un +5.
+  BEGIN
+    PERFORM pg_temp.mutar('public.deshacer_no_entro_transferencia(bigint,text)',
+                          E'\n               AND pg.monto = (v_pz->>''monto'')::numeric', '');
+    PERFORM pg_temp.aparecio(v_ad, v_tv);
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = (SELECT redondeo FROM pagos WHERE id = v_ef)::text;
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt <> '5.00' THEN v_fallas := v_fallas || ('MD2 · D2 no muerde: ' || v_txt); END IF;
+  v_txt := pg_temp.aparecio(v_ad, v_tv);
+  IF v_txt NOT LIKE 'PASA%' OR pg_temp.falta(v_b) <> 0 OR pg_temp.a_favor(v_c[17]) <> 2004
+     OR (substr(v_txt, 6)::jsonb->>'redondeo_repuesto')::numeric <> 0
+     OR (SELECT redondeo FROM pagos WHERE id = v_ef) <> 0 THEN
+    v_fallas := v_fallas || format('D2 · apareció con el pedazo partido: %s (falta %s, a favor %s)', v_txt,
+      pg_temp.falta(v_b), pg_temp.a_favor(v_c[17]));
+  END IF;
+  -- D3 · los $ 9 sueltos (la boleta salió del recorrido: no es cobrable en el reparto) y un alta de $ 20 los aplica
+  -- (FIFO, a la boleta vieja): el pedazo ya no está intacto, el +9 no vuelve; lo que la transferencia no alcanza a
+  -- pagar de la vieja paga el alta.
+  v_b := pg_temp.boleta(v_c[18], 3571, v_t, v_ad);
+  v_txt := pg_temp.cobro(v_t, v_c[18], ARRAY[v_b], 1580);
+  v_tv := pg_temp.tv(v_b);
+  DELETE FROM recorrido_pedidos WHERE pedido_id = v_b;
+  v_txt := pg_temp.no_entro(v_ad, v_tv);
+  v_id := pg_temp.alta(v_ad, v_c[18], v_prod2, 20, 1);
+  v_txt := pg_temp.aparecio(v_ad, v_tv);
+  IF v_txt NOT LIKE 'PASA%' OR pg_temp.falta(v_b) <> 0 OR pg_temp.falta(v_id) <> 11 OR pg_temp.a_favor(v_c[18]) <> 0
+     OR (substr(v_txt, 6)::jsonb->>'redondeo_repuesto')::numeric <> 0 THEN
+    v_fallas := v_fallas || format('D3 · apareció con el pedazo absorbido: %s (falta %s, alta %s, a favor %s)', v_txt,
+      pg_temp.falta(v_b), pg_temp.falta(v_id), pg_temp.a_favor(v_c[18]));
+  END IF;
+
+  -- -------------------------------------------- D4 · la boleta del −21 cancelada -
+  v_b := pg_temp.boleta(v_c[19], 3571, v_t, v_ad);
+  v_txt := pg_temp.cobro(v_t, v_c[19], ARRAY[v_b], 1550);
+  v_tv := pg_temp.tv(v_b);
+  v_txt := pg_temp.no_entro(v_ad, v_tv);
+  v_txt := pg_temp.r(v_ad, format('SELECT public.cancelar_pedido_con_stock(%s, ''ensayo R1750'', %L::uuid)::text', v_b, v_ad));
+  IF v_txt NOT LIKE 'PASA%' OR pg_temp.a_favor(v_c[19]) <> 1550 THEN
+    v_fallas := v_fallas || format('D4 · cancelar la boleta: %s (a favor %s)', v_txt, pg_temp.a_favor(v_c[19]));
+  END IF;
+  v_txt := pg_temp.aparecio(v_ad, v_tv);
+  IF v_txt NOT LIKE 'PASA%' OR pg_temp.a_favor(v_c[19]) <> 3550
+     OR (substr(v_txt, 6)::jsonb->>'redondeo_repuesto')::numeric <> 0
+     OR EXISTS (SELECT 1 FROM pagos WHERE cliente_id = v_c[19] AND redondeo <> 0) THEN
+    v_fallas := v_fallas || format('D4 · apareció con la boleta cancelada: %s (a favor %s)', v_txt, pg_temp.a_favor(v_c[19]));
+  END IF;
+
+  -- ---------------------------------------------- D5 · una salvedad en el medio -
+  -- C20: $ 3.000, $ 2.000 + $ 979 (−21). No entró: debe $ 2.021. Una salvedad de 1 unidad ($ 250): debe $ 1.771.
+  -- Apareció: vuelve el −21 (debe $ 1.750) y la transferencia paga $ 1.750; los $ 250 quedan a favor.
+  v_b := pg_temp.boleta_items(v_ad, v_c[20], v_prod, 12, 250, v_t);
+  v_txt := pg_temp.cobro(v_t, v_c[20], ARRAY[v_b], 979);
+  v_ef := pg_temp.ef(v_b);
+  v_tv := pg_temp.tv(v_b);
+  v_txt := pg_temp.no_entro(v_ad, v_tv);
+  v_txt := pg_temp.r(v_ad, format('SELECT public.registrar_salvedad(%s, %s, 1, ''cliente_rechaza'', ''ensayo R1750'')::text',
+                                  v_b, (SELECT min(id) FROM pedido_items WHERE pedido_id = v_b)));
+  IF v_txt NOT LIKE 'PASA%' OR pg_temp.falta(v_b) <> 1771 THEN
+    v_fallas := v_fallas || format('D5 · la salvedad en el medio: %s (falta %s)', v_txt, pg_temp.falta(v_b));
+  END IF;
+  v_txt := pg_temp.aparecio(v_ad, v_tv);
+  IF v_txt NOT LIKE 'PASA%' OR pg_temp.falta(v_b) <> 0 OR pg_temp.a_favor(v_c[20]) <> 250
+     OR (SELECT monto::text || '/' || redondeo::text FROM pagos WHERE id = v_ef) <> '1000.00/-21.00' THEN
+    v_fallas := v_fallas || format('D5 · apareció después de la salvedad: %s (falta %s, a favor %s)', v_txt,
+      pg_temp.falta(v_b), pg_temp.a_favor(v_c[20]));
+  END IF;
+
+  -- ------------------------------------------------- D6 · dos boletas y el 40001 -
+  -- C21: A ($ 2.000, de ayer) y B ($ 1.571, de hoy), las dos en el recorrido de T; $ 2.000 por transferencia pagan A
+  -- y $ 1.550 en efectivo B (−21). El −21 está en otra boleta que la transferencia.
+  v_b2 := pg_temp.boleta(v_c[21], 2000, v_t, v_ad, 1);
+  v_b := pg_temp.boleta(v_c[21], 1571, v_t, v_ad);
+  v_txt := pg_temp.cobro(v_t, v_c[21], ARRAY[v_b2, v_b], 1550);
+  v_tv := pg_temp.tv(v_b2);
+  IF v_txt NOT LIKE 'PASA%' OR (SELECT redondeo FROM pagos WHERE id = pg_temp.ef(v_b)) <> -21
+     OR NOT EXISTS (SELECT 1 FROM pagos WHERE pedido_id = v_b2 AND forma_pago = 'transferencia' AND monto = 2000) THEN
+    v_fallas := v_fallas || ('D6 · el cobro de dos boletas: ' || v_txt);
+  END IF;
+  -- MB1 · si la pre-toma no tomara la boleta del cobro redondeado (una lectura vieja), el chequeo lo frena (40001).
+  BEGIN
+    PERFORM pg_temp.mutar('public.marcar_transferencia(bigint,text,text,text)',
+                          'COALESCE(v_pedidos, ''{}'') || v_red_pedidos)', 'COALESCE(v_pedidos, ''{}''))');
+    v_txt := pg_temp.no_entro(v_ad, v_tv);
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = v_txt;
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt NOT LIKE '40001%' THEN v_fallas := v_fallas || ('MB1 · el chequeo de 40001 no frena: ' || v_txt); END IF;
+  -- MB2 · y sin el chequeo, pasa anulando el −21 de una boleta que no tomó.
+  BEGIN
+    PERFORM pg_temp.mutar('public.marcar_transferencia(bigint,text,text,text)',
+                          'COALESCE(v_pedidos, ''{}'') || v_red_pedidos)', 'COALESCE(v_pedidos, ''{}''))');
+    PERFORM pg_temp.mutar('public.marcar_transferencia(bigint,text,text,text)',
+                          'IF NOT (v_rp.pedido_id = ANY (v_tomadas)) OR (v_rp.redondeo > 0 AND NOT v_red_mas) THEN', 'IF false THEN');
+    v_txt := pg_temp.no_entro(v_ad, v_tv);
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = left(v_txt, 4);
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt <> 'PASA' THEN v_fallas := v_fallas || ('MB2 · sin el chequeo no pasa: ' || v_txt); END IF;
+  v_txt := pg_temp.no_entro(v_ad, v_tv);
+  IF v_txt NOT LIKE 'PASA%' OR pg_temp.falta(v_b2) <> 2000 OR pg_temp.falta(v_b) <> 21 THEN
+    v_fallas := v_fallas || format('D6 · «No entró» con dos boletas: %s (A %s, B %s)', v_txt, pg_temp.falta(v_b2), pg_temp.falta(v_b));
+  END IF;
+
   -- --------------------------------------------------------- CC · CC-A ---
   IF EXISTS (SELECT 1 FROM clientes c WHERE c.id = ANY (v_c)
                AND abs(COALESCE(c.saldo_cuenta, 0) - (
@@ -481,7 +781,7 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = 'ENSAYO FALLÓ · ' || array_to_string(v_fallas, ' | ');
   END IF;
   RAISE EXCEPTION USING ERRCODE = 'ZZ0OK',
-    MESSAGE = format('ENSAYO OK · A0 A1 C1 C2 C2b C3 C4 C5 C6 C7 C8 C12 CC MA1-MA8 (hoy %s)', v_hoy);
+    MESSAGE = format('ENSAYO OK · A0 A1 C1 C2 C2b C3 C4 C5 C6 C7 C8 C12 I1 I2 D1-D6 CC MA1-MA8 MI1-MI3 MD1 MD2 MB1 MB2 (hoy %s)', v_hoy);
  END;
 END
 $ensayo$;
