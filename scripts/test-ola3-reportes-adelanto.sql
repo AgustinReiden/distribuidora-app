@@ -1,4 +1,4 @@
--- Ensayo de las migraciones NNN_a_ola3_venta_empleados_base y NNN_b_ola3_venta_empleados_funciones (#1727, parte de #1690): los reportes de venta
+-- Ensayo de las migraciones 568_ola3_venta_empleados_base y 569_ola3_venta_empleados_funciones (#1727, parte de #1690): los reportes de venta
 -- por vendedor, con o sin la venta a empleados.
 --
 -- No deja rastro (salvo valores de secuencia): un único DO que termina SIEMPRE en una excepción.

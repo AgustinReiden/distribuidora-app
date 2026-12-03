@@ -9,7 +9,7 @@
  *   En el gerencial bajan también el CMV y el margen, y cierran entre sí.
  * - La comisión y las metas no cambian: el filtro sólo separa la venta en los reportes.
  *
- * Qué boletas son lo decide el server (`_es_venta_a_empleado`, por la fecha de la boleta: migs NNN_a y NNN_b_ola3_venta_empleados):
+ * Qué boletas son lo decide el server (`_es_venta_a_empleado`, por la fecha de la boleta: migs 568 y 569):
  * - «Por Preventista» y el gerencial traen lo de empleados aparte y lo resta este módulo.
  * - «Por Cliente» y «Por Zona» lo piden al server (`p_sin_empleados`), porque se reparte por cliente,
  *   zona y mes.

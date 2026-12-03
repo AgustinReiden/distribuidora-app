@@ -1,4 +1,4 @@
--- Ensayo de las migraciones NNN_a_ola3_venta_empleados_base y NNN_b_ola3_venta_empleados_funciones, parte de las metas (#1727, parte de #1690): la
+-- Ensayo de las migraciones 568_ola3_venta_empleados_base y 569_ola3_venta_empleados_funciones, parte de las metas (#1727, parte de #1690): la
 -- venta a empleados y las metas.
 --
 -- No deja rastro (salvo valores de secuencia): un único DO que termina SIEMPRE en una excepción.
@@ -26,7 +26,7 @@
 -- 4 · La comisión no cambia: B1 + B2 comisionan $ 1.500 de base, B3 (adelanto) $ 0, con «no» y con «sí».
 -- 5 · Lo que ve Ana: avance_metas_preventista.venta_mes = clientes $ 1.000, empleados $ 800, y
 --     empleados_cuenta_metas sigue la configuración; Rendimiento (el admin): venta_empleados $ 800.
--- 7 · La foto inicial (NNN_a, _metas_congelar_venta_empleados): una meta que terminó ayer y no está
+-- 7 · La foto inicial (568, _metas_congelar_venta_empleados): una meta que terminó ayer y no está
 --     cumplida guarda la regla; una que termina hoy, no (sigue abierta).
 -- 8 · M3: Bea, preventista sin metas en el mes, vende $ 400 a E1: su avance trae venta_mes igual.
 -- 9 · M4: en la Red, con la sucursal 1 en «no» y otra en «sí», Rendimiento no dice ni «sí» ni «no»
@@ -183,7 +183,7 @@ BEGIN
     x   jsonb;
     v_c numeric;
   BEGIN
-    -- 7 · la foto inicial: lo que hace NNN_a, en un bloque que se deshace (las metas quedan sin foto).
+    -- 7 · la foto inicial: lo que hace la 568, en un bloque que se deshace (las metas quedan sin foto).
     BEGIN
       PERFORM public._metas_congelar_venta_empleados(current_setting('me.s1')::bigint, true);
       f := f || pg_temp.chk(EXISTS (SELECT 1 FROM public.meta_venta_empleados_foto WHERE meta_id = current_setting('me.ayer')::bigint),
