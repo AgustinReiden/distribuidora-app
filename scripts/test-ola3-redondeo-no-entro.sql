@@ -1,4 +1,4 @@
--- Ensayo de la migración NNN_ola3_redondeo_no_entro (#1750, PC de #1699): si la transferencia de un cobro del
+-- Ensayo de la migración 571_ola3_redondeo_no_entro (#1750, PC de #1699): si la transferencia de un cobro del
 -- reparto no entra y la debe el cliente, se anula también el redondeo de ese cobro; «Apareció la plata» lo repone.
 --
 -- Un único DO que arma sus propios datos (gente, clientes, recorridos y boletas nuevas en la sucursal 1) y termina
