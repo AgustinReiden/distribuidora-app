@@ -15,18 +15,28 @@
 -- 1 · Las extensiones: pg_cron en pg_catalog (su schema `cron`) y pg_net en extensions (su schema `net`),
 --     como las habilita el panel de Supabase. Sin `IF EXISTS` que las vuelva opcionales (el corolario de
 --     #661): si no se pueden crear, la migración falla.
+--     Después de crearlas se anota (NOTICE) qué privilegios de `net` tienen anon y authenticated: el event
+--     trigger de Supabase `issue_pg_net_access` les da USAGE en `net` (y la extensión, EXECUTE de
+--     http_post y SELECT de sus tablas). No se revocan acá: `net` no está expuesto en la API (PostgREST
+--     contesta PGRST106 «Only the following schemas are exposed: public, graphql_public», medido el 03/12),
+--     así que con la anon key o una sesión no se llega; sólo quien tiene SQL directo.
 -- 2 · telegram_digest_disparos: una fila por disparo (el id de pg_net) y lo que contestó la edge function
 --     (código HTTP, timeout, error de pg_net). Sólo de server: RLS sin policies y sin grants.
 -- 3 · telegram_digest_disparar(): lee de Vault la URL (`telegram_digest_url`) y la clave
 --     (`telegram_digest_key`, la misma TELEGRAM_DIGEST_KEY de la edge function y de GitHub) y hace el POST
 --     con el header X-Digest-Key. Ni la clave ni la URL están en el repo: las carga el dueño en Vault (los
---     pasos, abajo). Sin alguna de las dos, o con una URL que no es https://…/functions/v1/telegram-digest
---     (sin usuario ni query, para que la clave no viaje a otro lado por un error de tipeo), da excepción
---     y la corrida de pg_cron queda 'failed' en cron.job_run_details. Antes de disparar levanta las
---     respuestas de los disparos anteriores de net._http_response (pg_net las borra a las 6 horas) a su
---     fila y las borra de ahí: el cuerpo de la respuesta nombra a los destinatarios. También borra lo de
---     más de 30 días (sus filas y el historial del job en cron.job_run_details). INVOKER, sin EXECUTE
---     para nadie (la corre pg_cron como postgres), search_path = public, pg_temp.
+--     pasos, abajo). Sin alguna de las dos, o con una URL que no es exactamente
+--     https://<ref>.supabase.co/functions/v1/telegram-digest (para que la clave no viaje a otro lado por un
+--     error de tipeo), da excepción y la corrida de pg_cron queda 'failed' en cron.job_run_details. Antes de
+--     disparar levanta las respuestas de los disparos anteriores de net._http_response (pg_net las borra a
+--     las 6 horas) a su fila y las borra de ahí: el cuerpo de la respuesta nombra a los destinatarios.
+--     También borra lo de más de 30 días (sus filas y el historial del job en cron.job_run_details).
+--     INVOKER, sin EXECUTE para nadie (la corre pg_cron como postgres), search_path = public, pg_temp.
+--     El timeout del POST es de 150 s: el límite de una edge function en el plan Free (en los pagos es
+--     400 s), muy por encima de lo que tarda hoy (2,5 a 9,5 s en function_edge_logs del 30/11 y el 02/12;
+--     el paso del workflow, de 7 a 13 s). Si pg_net corta, la función sigue hasta terminar o hasta que la
+--     plataforma la mate, como con el curl de GitHub: no deja marcas 'enviando' nuevas. Una marca
+--     'enviando' de una corrida que murió en el medio no la retoma nadie, desde antes (#1759).
 -- 4 · El job `telegram-digest` de pg_cron: CADA HORA en punto ('0 * * * *', UTC). El horario lo elige cada
 --     uno en el panel (`bot_digest_config.hora_local`, 7 por defecto) y la edge function pregunta en cada
 --     corrida a quién le toca; los atrasados de los preventistas salen los lunes a las 8. Argentina es
@@ -34,13 +44,14 @@
 --     las 7:00 son las 10:00 UTC. Una corrida sin pendientes no manda nada.
 -- 5 · auditoria_digest_cron(): lo que mira el gate (scripts/check-bot.mjs, paso «Resumen diario del bot»
 --     de integridad.yml, 11:00 UTC): el job existe y está activo, la clave y la URL están en Vault, ninguna
---     corrida falló, ninguna respuesta fue distinta de 2xx (un 500, un 403 por clave distinta, un timeout)
---     y ninguna quedó sin respuesta, todo en las últimas 24 horas. Sólo service_role, como auditoria_bot.
--- 6 · auditoria_bot(): la gracia del resumen faltante pasa de 2 horas a 30 minutos, pero SÓLO mientras el
---     disparo de pg_cron anda (algún 2xx en las últimas 26 horas). Entre la migración y la carga de Vault,
---     o si pg_cron se cae, siguen las 2 horas que necesita el respaldo de GitHub (y el gate ya está rojo
---     por el disparo). Con el disparo puntual, el gate de las 8:00 ve el resumen de las 7:00 del mismo día.
---     Devuelve además `gracia_minutos` (30 o 120). Nada más cambia.
+--     corrida falló DESPUÉS del último 2xx (así el gate se apaga apenas el disparo anda), ninguna respuesta
+--     fue distinta de 2xx (un 500, un 403 por clave distinta, un timeout) y ninguna quedó sin respuesta,
+--     todo en las últimas 24 horas. Sólo service_role, como auditoria_bot.
+-- 6 · auditoria_bot(): la gracia del resumen faltante pasa de 2 horas a 70 minutos, pero SÓLO mientras el
+--     disparo de pg_cron anda (algún 2xx en las últimas 26 horas). 70 y no menos: si la corrida de la hora
+--     en punto falla, entra la siguiente antes de que el gate se ponga rojo. Entre la migración y la carga
+--     de Vault, o si pg_cron se cae, siguen las 2 horas que necesita el respaldo de GitHub (y el gate ya
+--     está rojo por el disparo). Devuelve además `gracia_minutos` (70 o 120). Nada más cambia.
 --
 -- Si pg_net o la edge function fallan: la corrida (cron.job_run_details) o la respuesta
 -- (telegram_digest_disparos / net._http_response) quedan anotadas, el gate de las 8:00 se pone rojo (por
@@ -51,17 +62,23 @@
 --   SELECT request_id, disparado_at, status_code, timed_out, error_msg FROM public.telegram_digest_disparos
 --    ORDER BY disparado_at DESC LIMIT 10;
 --
--- PASOS DEL DUEÑO (una vez, después de aplicar; en el SQL editor del panel, como postgres). La clave es el
--- mismo valor que TELEGRAM_DIGEST_KEY en Edge Functions > telegram-digest > Secrets y en GitHub:
---   SELECT vault.create_secret('https://<ref>.supabase.co/functions/v1/telegram-digest', 'telegram_digest_url',
---                              'URL de la edge function del resumen (pg_cron, #1454)');
---   SELECT vault.create_secret('<TELEGRAM_DIGEST_KEY>', 'telegram_digest_key',
---                              'X-Digest-Key del resumen (pg_cron, #1454)');
---   SELECT public.telegram_digest_disparar();   -- prueba: devuelve el id del pedido
---   -- a los pocos segundos: status_code 200
---   SELECT id, status_code, timed_out, error_msg FROM net._http_response ORDER BY id DESC LIMIT 1;
--- Para cambiar la clave: SELECT vault.update_secret((SELECT id FROM vault.secrets
---   WHERE name = 'telegram_digest_key'), '<nueva>'); y la misma en la edge function y en GitHub.
+-- ORDEN: (1) aplicar esta migración; (2) cargar Vault ANTES de la próxima hora en punto (si no, esa
+-- corrida falla y queda anotada hasta el primer 2xx); (3) probar; (4) recién ahí mergear el PR. Si el PR
+-- se mergea antes de aplicar, check-bot.mjs avisa que falta auditoria_digest_cron() y sigue.
+--
+-- PASOS DEL DUEÑO (una vez, después de aplicar):
+--   a · La CLAVE, por la pantalla del panel, nunca por SQL (un SQL con la clave queda en el historial del
+--       editor y en los logs): Integrations > Vault > Add secret, nombre `telegram_digest_key`, valor el
+--       mismo que TELEGRAM_DIGEST_KEY en Edge Functions > telegram-digest > Secrets y en GitHub.
+--   b · La URL (no es secreta), en el SQL editor como postgres:
+--         SELECT vault.create_secret('https://<ref>.supabase.co/functions/v1/telegram-digest',
+--                                    'telegram_digest_url', 'URL de la edge function del resumen (#1454)');
+--   c · La prueba:
+--         SELECT public.telegram_digest_disparar();   -- devuelve el id del pedido
+--         -- a los pocos segundos, status_code 200:
+--         SELECT id, status_code, timed_out, error_msg FROM net._http_response ORDER BY id DESC LIMIT 1;
+-- Para cambiar la clave: en la misma pantalla de Vault (editar `telegram_digest_key`), y el mismo valor en
+-- la edge function y en GitHub.
 --
 -- PREMISAS: pg_cron y pg_net disponibles y, si ya estuvieran, en pg_catalog y extensions; supabase_vault
 -- instalado; ningún job `telegram-digest`; que lo nuevo no exista; auditoria_bot() con el cuerpo de prod del
@@ -71,9 +88,8 @@
 --
 -- Revertir: SELECT cron.unschedule('telegram-digest'); DROP FUNCTION telegram_digest_disparar(),
 -- auditoria_digest_cron(); auditoria_bot() con el cuerpo de la premisa (antes del DROP TABLE, que lo usa);
--- DROP TABLE telegram_digest_disparos; los
--- secretos con DELETE FROM vault.secrets WHERE name IN ('telegram_digest_url', 'telegram_digest_key'). Las
--- extensiones se pueden dejar (sin el job no hacen nada). El respaldo de GitHub sigue mandando solo.
+-- DROP TABLE telegram_digest_disparos; los secretos, desde la pantalla de Vault. Las extensiones se pueden
+-- dejar (sin el job no hacen nada). El respaldo de GitHub sigue mandando solo.
 -- =========================================================================
 
 BEGIN;
@@ -130,6 +146,23 @@ $premisas$;
 CREATE EXTENSION IF NOT EXISTS pg_cron WITH SCHEMA pg_catalog;
 CREATE EXTENSION IF NOT EXISTS pg_net WITH SCHEMA extensions;
 
+-- Qué le quedó a anon y authenticated sobre `net` (sólo se anota; ver el punto 1 de la cabecera).
+DO $net$
+DECLARE
+  r record;
+BEGIN
+  FOR r IN SELECT rol,
+                  has_schema_privilege(rol, 'net', 'USAGE') AS usage_net,
+                  has_function_privilege(rol, 'net.http_post(text,jsonb,jsonb,jsonb,integer)', 'EXECUTE') AS http_post,
+                  has_table_privilege(rol, 'net.http_request_queue', 'SELECT') AS lee_cola,
+                  has_table_privilege(rol, 'net._http_response', 'SELECT') AS lee_respuestas
+             FROM unnest(ARRAY['anon', 'authenticated']) AS rol LOOP
+    RAISE NOTICE 'net · %: USAGE %, EXECUTE http_post %, SELECT cola %, SELECT respuestas % (net no está expuesto en la API)',
+      r.rol, r.usage_net, r.http_post, r.lee_cola, r.lee_respuestas;
+  END LOOP;
+END
+$net$;
+
 -- 2 · El rastro de cada disparo --------------------------------------------
 CREATE TABLE public.telegram_digest_disparos (
   request_id    bigint PRIMARY KEY,
@@ -178,24 +211,27 @@ BEGIN
    WHERE j.jobname = 'telegram-digest' AND x.jobid = j.jobid
      AND x.start_time < now() - interval '30 days';
 
-  SELECT s.decrypted_secret INTO v_url FROM vault.decrypted_secrets s WHERE s.name = 'telegram_digest_url';
-  SELECT s.decrypted_secret INTO v_key FROM vault.decrypted_secrets s WHERE s.name = 'telegram_digest_key';
-  IF NULLIF(btrim(v_url), '') IS NULL THEN
+  -- Sin espacios, tabs ni saltos de línea en los bordes (lo que queda de un pegado en el panel).
+  SELECT btrim(s.decrypted_secret, E' \t\r\n') INTO v_url FROM vault.decrypted_secrets s WHERE s.name = 'telegram_digest_url';
+  SELECT btrim(s.decrypted_secret, E' \t\r\n') INTO v_key FROM vault.decrypted_secrets s WHERE s.name = 'telegram_digest_key';
+  IF NULLIF(v_url, '') IS NULL THEN
     RAISE EXCEPTION 'telegram_digest_disparar: falta el secreto telegram_digest_url en Vault (pasos en la migración del #1454)';
   END IF;
-  IF NULLIF(btrim(v_key), '') IS NULL THEN
+  IF NULLIF(v_key, '') IS NULL THEN
     RAISE EXCEPTION 'telegram_digest_disparar: falta el secreto telegram_digest_key en Vault (pasos en la migración del #1454)';
   END IF;
-  -- https, sin usuario, sin query ni fragmento, y a esta función: la clave no sale para otro lado.
-  IF btrim(v_url) !~ '^https://[A-Za-z0-9.-]+(:[0-9]+)?/functions/v1/telegram-digest$' THEN
-    RAISE EXCEPTION 'telegram_digest_disparar: telegram_digest_url no es https://<host>/functions/v1/telegram-digest';
+  -- Exactamente la edge function de un proyecto de Supabase (el ref son 20 minúsculas y dígitos): la clave
+  -- no sale para otro lado.
+  IF v_url !~ '^https://[a-z0-9]{20}\.supabase\.co/functions/v1/telegram-digest$' THEN
+    RAISE EXCEPTION 'telegram_digest_disparar: telegram_digest_url no es https://<ref>.supabase.co/functions/v1/telegram-digest';
   END IF;
 
   v_id := net.http_post(
-    url                  := btrim(v_url),
+    url                  := v_url,
     body                 := jsonb_build_object('source', 'pg_cron'),
     headers              := jsonb_build_object('Content-Type', 'application/json', 'X-Digest-Key', v_key),
-    -- La edge function manda los resúmenes antes de contestar: hasta su límite de 150 s.
+    -- La edge function manda los resúmenes antes de contestar. Hoy tarda de 2,5 a 9,5 s; 150 s es su
+    -- límite en el plan Free (400 s en los pagos).
     timeout_milliseconds := 150000
   );
   INSERT INTO public.telegram_digest_disparos (request_id) VALUES (v_id);
@@ -219,10 +255,15 @@ SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $fn$
 DECLARE
-  v_job record;
+  v_job       record;
+  v_ultimo_ok timestamptz;
 BEGIN
   SELECT j.jobid, j.schedule, j.command, j.active INTO v_job
     FROM cron.job j WHERE j.jobname = 'telegram-digest';
+  SELECT max(d.disparado_at) INTO v_ultimo_ok
+    FROM telegram_digest_disparos d
+    LEFT JOIN net._http_response r ON r.id = d.request_id
+   WHERE COALESCE(d.status_code, r.status_code) BETWEEN 200 AND 299;
 
   RETURN jsonb_build_object(
     'generado_at', now(),
@@ -239,7 +280,9 @@ BEGIN
                        ORDER BY x.start_time)
         FROM cron.job_run_details x
        WHERE x.jobid = v_job.jobid AND x.status = 'failed'
-         AND x.start_time > now() - interval '24 hours'), '[]'::jsonb),
+         AND x.start_time > now() - interval '24 hours'
+         -- Sólo las de después del último 2xx: cuando el disparo vuelve a andar, el gate se apaga.
+         AND x.start_time > COALESCE(v_ultimo_ok, '-infinity'::timestamptz)), '[]'::jsonb),
     'respuestas_malas', COALESCE((
       SELECT jsonb_agg(jsonb_build_object(
                'disparado_at', d.disparado_at,
@@ -264,11 +307,7 @@ BEGIN
          AND d.disparado_at < now() - interval '15 minutes'
          AND d.disparado_at > now() - interval '5 hours'
          AND NOT EXISTS (SELECT 1 FROM net._http_response r WHERE r.id = d.request_id)),
-    'ultimo_ok', (
-      SELECT max(d.disparado_at)
-        FROM telegram_digest_disparos d
-        LEFT JOIN net._http_response r ON r.id = d.request_id
-       WHERE COALESCE(d.status_code, r.status_code) BETWEEN 200 AND 299)
+    'ultimo_ok', v_ultimo_ok
   );
 END;
 $fn$;
@@ -277,21 +316,22 @@ COMMENT ON FUNCTION public.auditoria_digest_cron() IS
 REVOKE ALL ON FUNCTION public.auditoria_digest_cron() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.auditoria_digest_cron() TO service_role;
 
--- 6 · El gate del resumen faltante: 30 minutos de gracia con pg_cron andando ---
+-- 6 · El gate del resumen faltante: 70 minutos de gracia con pg_cron andando ---
 CREATE OR REPLACE FUNCTION public.auditoria_bot()
  RETURNS jsonb
  LANGUAGE sql
  STABLE SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-  WITH puntual AS (
-    -- #1454: con el disparo de pg_cron andando (un 2xx en las últimas 26 horas), 30 minutos de gracia;
-    -- si no, las 2 horas de siempre, que el respaldo de GitHub necesita.
-    SELECT EXISTS (
-      SELECT 1 FROM telegram_digest_disparos d
-        LEFT JOIN net._http_response r ON r.id = d.request_id
-       WHERE d.disparado_at > now() - interval '26 hours'
-         AND COALESCE(d.status_code, r.status_code) BETWEEN 200 AND 299) AS si
+  WITH gracia AS (
+    -- #1454: con el disparo de pg_cron andando (un 2xx en las últimas 26 horas), 70 minutos de gracia
+    -- (entra un reintento de la hora siguiente); si no, las 2 horas que necesita el respaldo de GitHub.
+    SELECT CASE WHEN EXISTS (
+             SELECT 1 FROM telegram_digest_disparos d
+               LEFT JOIN net._http_response r ON r.id = d.request_id
+              WHERE d.disparado_at > now() - interval '26 hours'
+                AND COALESCE(d.status_code, r.status_code) BETWEEN 200 AND 299)
+           THEN 70 ELSE 120 END AS minutos
   ),
   dias AS (
     SELECT public._tablero_hoy() AS d
@@ -315,8 +355,7 @@ AS $function$
              WHERE x.admin_perfil_id = e.perfil_id AND x.fecha = e.fecha_resumida
                AND x.sucursal_id = e.sucursal_id) AS status
       FROM esperados e
-     WHERE e.momento <= now() - CASE WHEN (SELECT si FROM puntual) THEN interval '30 minutes'
-                                     ELSE interval '2 hours' END
+     WHERE e.momento <= now() - make_interval(mins => (SELECT minutos FROM gracia))
        AND e.momento >  now() - interval '30 hours'
        AND NOT EXISTS (
          SELECT 1 FROM bot_digests_enviados x
@@ -328,7 +367,7 @@ AS $function$
   )
   SELECT jsonb_build_object(
     'generado_at', now(),
-    'gracia_minutos', CASE WHEN (SELECT si FROM puntual) THEN 30 ELSE 120 END,
+    'gracia_minutos', (SELECT minutos FROM gracia),
     'suscripciones', (SELECT count(*) FROM bot_digest_suscripciones()),
     'digest_faltantes', COALESCE((
       SELECT jsonb_agg(jsonb_build_object(

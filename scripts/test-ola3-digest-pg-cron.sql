@@ -4,21 +4,25 @@
 --        service_role; las dos con search_path = public, pg_temp.
 --   A2 · telegram_digest_disparos es sólo de server: RLS, sin policies y sin grants.
 --   A3 · El job: cada hora en punto (UTC), activo, de postgres, en esta base.
---   A4 · Sin la URL o sin la clave en Vault el disparo falla (la corrida queda 'failed').
---   A5 · Una URL que no es https://<host>/functions/v1/telegram-digest (http, con usuario, con query,
---        otra función) se rechaza: la clave no viaja a otro lado.
+--   A4 · Sin la URL o sin la clave en Vault el disparo falla (la corrida queda 'failed'). La clave no
+--        aparece en la auditoría, ni en telegram_digest_disparos, ni en cron.job.
+--   A5 · Una URL que no es https://<ref>.supabase.co/functions/v1/telegram-digest (http, con usuario,
+--        con query, con puerto, otro dominio, otra función) se rechaza: la clave no viaja a otro lado.
+--        La clave y la URL se usan sin espacios en los bordes.
 --   A6 · Con las dos, el POST queda en la cola de pg_net con el X-Digest-Key de Vault, el cuerpo
 --        {"source":"pg_cron"} y 150 s de timeout, y el disparo queda anotado. Nada sale: el ensayo
 --        termina en excepción y pg_net sólo manda lo confirmado.
 --   A7 · auditoria_digest_cron() ve un 500, un timeout, un disparo sin respuesta y una corrida fallida
---        de las últimas 24 horas, y no ve un 200 ni lo de antes de las 24 horas.
+--        posterior al último 2xx, y no ve un 200, ni una corrida fallida anterior al último 2xx, ni lo de
+--        antes de las 24 horas.
 --   A8 · El disparo siguiente pasa las respuestas a su fila y las borra de net._http_response (el
 --        cuerpo nombra a los destinatarios), y la auditoría las sigue viendo; borra lo de más de 30 días.
 --   A9 · El candado: lo que mandó pg_cron no lo vuelve a mandar el respaldo de GitHub que llega
 --        después (bot_digest_reservar / bot_digest_pendientes); un 'error' sí se reintenta.
---   A10 · auditoria_bot(): con el disparo de pg_cron andando (un 2xx en las últimas 26 horas), un
---        resumen que tocaba hace entre 30 y 90 minutos y no salió ya es faltante; sin eso, la gracia
---        sigue en 2 horas (el respaldo de GitHub la necesita).
+--   A10 · auditoria_bot(): con el disparo de pg_cron andando (un 2xx en las últimas 26 horas) la gracia
+--        es de 70 minutos; sin eso (nada, sólo un 500, o un 2xx de hace más de 26 horas), de 2 horas (el
+--        respaldo de GitHub la necesita). Un resumen de hace entre 70 y 120 minutos que no salió es
+--        faltante sólo con la gracia corta.
 --
 -- Un único DO que termina SIEMPRE en RAISE EXCEPTION: todo lo que escribe (Vault incluido) se deshace.
 -- NUNCA contra prod (borra los secretos del resumen dentro de la transacción).
@@ -40,14 +44,18 @@ DECLARE
   v_ts     timestamp;
   v_hora   int;
   v_dia    date;
-  v_url    constant text := 'https://ensayo-1454.supabase.co/functions/v1/telegram-digest';
+  v_url    constant text := 'https://ensayo1454abcdefghij.supabase.co/functions/v1/telegram-digest';
   v_key    constant text := 'clave-de-ensayo-1454';
   v_malas  text[] := ARRAY[
-    'http://ensayo-1454.supabase.co/functions/v1/telegram-digest',
-    'https://u:p@ensayo-1454.supabase.co/functions/v1/telegram-digest',
-    'https://ensayo-1454.supabase.co/functions/v1/telegram-digest?k=1',
-    'https://ensayo-1454.supabase.co/functions/v1/telegram-webhook',
+    'http://ensayo1454abcdefghij.supabase.co/functions/v1/telegram-digest',
+    'https://u:p@ensayo1454abcdefghij.supabase.co/functions/v1/telegram-digest',
+    'https://ensayo1454abcdefghij.supabase.co/functions/v1/telegram-digest?k=1',
+    'https://ensayo1454abcdefghij.supabase.co:8443/functions/v1/telegram-digest',
+    'https://ensayo1454abcdefghij.supabase.co.otro.example/functions/v1/telegram-digest',
+    'https://ensayo1454abcdefghij.supabase.co/functions/v1/telegram-webhook',
+    'https://ENSAYO1454ABCDEFGHIJ.supabase.co/functions/v1/telegram-digest',
     'https://otro.example/x/functions/v1/telegram-digest'];
+  v_ts2    timestamp;
 BEGIN
   -- ------------------------------------------------------------ A0 ---------
   IF to_regprocedure('public.telegram_digest_disparar()') IS NULL
@@ -116,7 +124,7 @@ BEGIN
       v_fallas := v_fallas || format('A4.1 · otro error sin la URL: %s', SQLERRM);
     END IF;
   END;
-  PERFORM vault.create_secret(v_url, 'telegram_digest_url', 'ensayo #1454');
+  PERFORM vault.create_secret('  ' || v_url || E'\n', 'telegram_digest_url', 'ensayo #1454');
   BEGIN
     PERFORM public.telegram_digest_disparar();
     v_fallas := v_fallas || 'A4.2 · sin la clave en Vault el disparo no falló'::text;
@@ -125,7 +133,7 @@ BEGIN
       v_fallas := v_fallas || format('A4.2 · otro error sin la clave: %s', SQLERRM);
     END IF;
   END;
-  PERFORM vault.create_secret(v_key, 'telegram_digest_key', 'ensayo #1454');
+  PERFORM vault.create_secret(' ' || v_key || E' \n', 'telegram_digest_key', 'ensayo #1454');
   IF NOT (public.auditoria_digest_cron() ->> 'secretos_cargados')::boolean THEN
     v_fallas := v_fallas || 'A4.3 · con los dos secretos, la auditoría no los ve'::text;
   END IF;
@@ -140,12 +148,12 @@ BEGIN
       PERFORM public.telegram_digest_disparar();
       v_fallas := v_fallas || format('A5.%s · aceptó la URL %s', i, v_malas[i]);
     EXCEPTION WHEN raise_exception THEN
-      IF SQLERRM NOT LIKE '%no es https://<host>/functions/v1/telegram-digest%' THEN
+      IF SQLERRM NOT LIKE '%no es https://<ref>.supabase.co/functions/v1/telegram-digest%' THEN
         v_fallas := v_fallas || format('A5.%s · otro error: %s', i, SQLERRM);
       END IF;
     END;
   END LOOP;
-  PERFORM vault.update_secret((SELECT id FROM vault.secrets WHERE name = 'telegram_digest_url'), v_url);
+  PERFORM vault.update_secret((SELECT id FROM vault.secrets WHERE name = 'telegram_digest_url'), ' ' || v_url);
   SELECT count(*) INTO v_n FROM public.telegram_digest_disparos;
   IF v_n <> 0 THEN
     v_fallas := v_fallas || format('A5.9 · un disparo rechazado quedó anotado (%s)', v_n);
@@ -174,6 +182,10 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM public.telegram_digest_disparos WHERE request_id = v_id AND respondido_at IS NULL) THEN
     v_fallas := v_fallas || 'A6.6 · el disparo no quedó anotado'::text;
   END IF;
+  IF EXISTS (SELECT 1 FROM public.telegram_digest_disparos t WHERE t::text LIKE '%' || v_key || '%')
+     OR EXISTS (SELECT 1 FROM cron.job j WHERE j::text LIKE '%' || v_key || '%') THEN
+    v_fallas := v_fallas || 'A6.7 · la clave quedó en telegram_digest_disparos o en cron.job'::text;
+  END IF;
   DELETE FROM net.http_request_queue WHERE id = v_id;
   DELETE FROM public.telegram_digest_disparos WHERE request_id = v_id;
 
@@ -194,6 +206,8 @@ BEGIN
   INSERT INTO cron.job_run_details (jobid, runid, job_pid, database, username, command, status, return_message, start_time, end_time)
   VALUES (v_job.jobid, -1454001, 0, current_database(), 'postgres', v_job.command, 'failed',
           'ERROR: zz ensayo 1454 reciente', now() - interval '2 hours', now() - interval '2 hours'),
+         (v_job.jobid, -1454004, 0, current_database(), 'postgres', v_job.command, 'failed',
+          'ERROR: zz ensayo 1454 antes del 200', now() - interval '4 hours', now() - interval '4 hours'),
          (v_job.jobid, -1454002, 0, current_database(), 'postgres', v_job.command, 'failed',
           'ERROR: zz ensayo 1454 viejo', now() - interval '25 hours', now() - interval '25 hours'),
          (v_job.jobid, -1454003, 0, current_database(), 'postgres', v_job.command, 'failed',
@@ -284,57 +298,87 @@ BEGIN
   DELETE FROM bot_digests_enviados WHERE admin_perfil_id = v_admin;
 
   -- ------------------------------------------------------------ A10 --------
-  -- La hora en punto argentina de hace entre 30 y 90 minutos.
-  v_ts   := date_trunc('hour', (now() - interval '30 minutes') AT TIME ZONE 'America/Argentina/Buenos_Aires');
-  v_hora := EXTRACT(HOUR FROM v_ts)::int;
-  v_dia  := v_ts::date;
-  INSERT INTO bot_digest_config (perfil_id, activo, hora_local, dias_semana)
-  VALUES (v_admin, true, v_hora, ARRAY[1,2,3,4,5,6,7]::smallint[])
-  ON CONFLICT (perfil_id) DO UPDATE SET activo = true, hora_local = EXCLUDED.hora_local, dias_semana = EXCLUDED.dias_semana;
-  -- Sin un 2xx de pg_cron en las últimas 26 horas (antes de cargar Vault, o con pg_cron caído) la gracia
-  -- sigue en 2 horas: el respaldo de GitHub la necesita.
+  -- Una hora en punto argentina de hace entre 70 y 120 minutos (si la hay: no la hay cuando el minuto de
+  -- ahora está entre 1 y 10) y otra de hace más de 2 horas.
+  v_ts  := date_trunc('hour', (now() - interval '70 minutes') AT TIME ZONE 'America/Argentina/Buenos_Aires');
+  IF (now() AT TIME ZONE 'America/Argentina/Buenos_Aires') - v_ts > interval '120 minutes' THEN
+    v_ts := NULL;
+  END IF;
+  v_ts2 := date_trunc('hour', (now() - interval '121 minutes') AT TIME ZONE 'America/Argentina/Buenos_Aires');
+
+  -- La gracia, en cada caso. Sin ningún disparo:
   DELETE FROM public.telegram_digest_disparos;
   DELETE FROM net._http_response WHERE id IN (-1001, -1002, -1003);
-  v_jb := public.auditoria_bot();
-  SELECT count(*) INTO v_n FROM jsonb_array_elements(v_jb -> 'digest_faltantes') f
-   WHERE (f ->> 'perfil_id')::uuid = v_admin AND (f ->> 'sucursal_id')::bigint = 1
-     AND (f ->> 'fecha_resumida')::date = v_dia - 1;
-  IF v_n <> 0 OR (v_jb ->> 'gracia_minutos')::int IS DISTINCT FROM 120 THEN
-    v_fallas := v_fallas || format('A10.0 · sin pg_cron andando, el de hace 30 a 90 min ya es faltante (%s, gracia %s)',
-                                   v_n, v_jb ->> 'gracia_minutos');
+  IF (public.auditoria_bot() ->> 'gracia_minutos')::int IS DISTINCT FROM 120 THEN
+    v_fallas := v_fallas || format('A10.0 · sin disparos, gracia %s', public.auditoria_bot() ->> 'gracia_minutos');
   END IF;
-  -- Con un 2xx (el harvest ya lo pasó a la fila, o todavía está en net._http_response): 30 minutos.
+  -- Sólo un 500 dentro de las 26 horas: pg_cron no anda, gracia larga.
   INSERT INTO public.telegram_digest_disparos (request_id, disparado_at, respondido_at, status_code)
-  VALUES (-1010, now() - interval '20 hours', now() - interval '20 hours', 200);
-  v_jb := public.auditoria_bot();
-  SELECT count(*) INTO v_n FROM jsonb_array_elements(v_jb -> 'digest_faltantes') f
-   WHERE (f ->> 'perfil_id')::uuid = v_admin AND (f ->> 'sucursal_id')::bigint = 1
-     AND (f ->> 'fecha_resumida')::date = v_dia - 1;
-  IF v_n <> 1 OR (v_jb ->> 'gracia_minutos')::int IS DISTINCT FROM 30 THEN
-    v_fallas := v_fallas || format('A10.1 · con pg_cron andando, el resumen de las %s (hace 30 a 90 min) no es faltante (%s, gracia %s)',
-                                   v_hora, v_n, v_jb ->> 'gracia_minutos');
+  VALUES (-1013, now() - interval '2 hours', now() - interval '2 hours', 500);
+  IF (public.auditoria_bot() ->> 'gracia_minutos')::int IS DISTINCT FROM 120 THEN
+    v_fallas := v_fallas || 'A10.0b · con sólo un 500, la gracia no es la larga'::text;
   END IF;
-  DELETE FROM public.telegram_digest_disparos;
-  INSERT INTO public.telegram_digest_disparos (request_id, disparado_at) VALUES (-1011, now() - interval '3 hours');
-  INSERT INTO net._http_response (id, status_code, content, timed_out) VALUES (-1011, 204, '', false);
-  IF (public.auditoria_bot() ->> 'gracia_minutos')::int IS DISTINCT FROM 30 THEN
-    v_fallas := v_fallas || 'A10.1b · un 2xx que todavía está en net._http_response no cuenta'::text;
-  END IF;
-  DELETE FROM public.telegram_digest_disparos WHERE request_id = -1011;
-  DELETE FROM net._http_response WHERE id = -1011;
+  -- Un 2xx de hace más de 26 horas no cuenta.
   INSERT INTO public.telegram_digest_disparos (request_id, disparado_at, respondido_at, status_code)
   VALUES (-1012, now() - interval '27 hours', now() - interval '27 hours', 200);
   IF (public.auditoria_bot() ->> 'gracia_minutos')::int IS DISTINCT FROM 120 THEN
-    v_fallas := v_fallas || 'A10.1c · un 2xx de hace más de 26 horas sigue acortando la gracia'::text;
+    v_fallas := v_fallas || 'A10.0c · un 2xx de hace más de 26 horas acorta la gracia'::text;
   END IF;
-  INSERT INTO public.telegram_digest_disparos (request_id, disparado_at, respondido_at, status_code)
-  VALUES (-1010, now() - interval '20 hours', now() - interval '20 hours', 200);
-  v_ok := public.bot_digest_reservar(v_admin, 1, v_dia - 1, v_tg);
-  PERFORM public.bot_digest_registrar(v_admin, 1, v_dia - 1, 'ok');
-  SELECT count(*) INTO v_n FROM jsonb_array_elements(public.auditoria_bot() -> 'digest_faltantes') f
-   WHERE (f ->> 'perfil_id')::uuid = v_admin AND (f ->> 'fecha_resumida')::date = v_dia - 1;
-  IF v_n <> 0 THEN
-    v_fallas := v_fallas || format('A10.2 · enviado, sigue faltante (%s)', v_n);
+  -- Un 2xx que todavía está en net._http_response (el disparo siguiente no lo levantó) sí cuenta.
+  INSERT INTO public.telegram_digest_disparos (request_id, disparado_at) VALUES (-1011, now() - interval '3 hours');
+  INSERT INTO net._http_response (id, status_code, content, timed_out) VALUES (-1011, 204, '', false);
+  IF (public.auditoria_bot() ->> 'gracia_minutos')::int IS DISTINCT FROM 70 THEN
+    v_fallas := v_fallas || 'A10.0d · un 2xx que todavía está en net._http_response no cuenta'::text;
+  END IF;
+  DELETE FROM public.telegram_digest_disparos WHERE request_id IN (-1011, -1012, -1013);
+  DELETE FROM net._http_response WHERE id = -1011;
+
+  -- Lo que ve el gate, con un resumen de hace 70 a 120 minutos y otro de hace más de 2 horas.
+  FOR i IN 1 .. 2 LOOP
+    IF i = 1 THEN
+      CONTINUE WHEN v_ts IS NULL;
+      v_hora := EXTRACT(HOUR FROM v_ts)::int;
+      v_dia  := v_ts::date;
+    ELSE
+      v_hora := EXTRACT(HOUR FROM v_ts2)::int;
+      v_dia  := v_ts2::date;
+    END IF;
+    DELETE FROM bot_digests_enviados WHERE admin_perfil_id = v_admin;
+    INSERT INTO bot_digest_config (perfil_id, activo, hora_local, dias_semana)
+    VALUES (v_admin, true, v_hora, ARRAY[1,2,3,4,5,6,7]::smallint[])
+    ON CONFLICT (perfil_id) DO UPDATE SET activo = true, hora_local = EXCLUDED.hora_local, dias_semana = EXCLUDED.dias_semana;
+
+    -- Sin pg_cron andando (gracia de 2 horas).
+    DELETE FROM public.telegram_digest_disparos;
+    SELECT count(*) INTO v_n FROM jsonb_array_elements(public.auditoria_bot() -> 'digest_faltantes') f
+     WHERE (f ->> 'perfil_id')::uuid = v_admin AND (f ->> 'sucursal_id')::bigint = 1
+       AND (f ->> 'fecha_resumida')::date = v_dia - 1;
+    IF v_n <> (CASE WHEN i = 1 THEN 0 ELSE 1 END) THEN
+      v_fallas := v_fallas || format('A10.%s · gracia larga: el resumen de las %s es faltante %s veces', i, v_hora, v_n);
+    END IF;
+
+    -- Con pg_cron andando (gracia de 70 minutos).
+    INSERT INTO public.telegram_digest_disparos (request_id, disparado_at, respondido_at, status_code)
+    VALUES (-1010, now() - interval '20 hours', now() - interval '20 hours', 200);
+    SELECT count(*) INTO v_n FROM jsonb_array_elements(public.auditoria_bot() -> 'digest_faltantes') f
+     WHERE (f ->> 'perfil_id')::uuid = v_admin AND (f ->> 'sucursal_id')::bigint = 1
+       AND (f ->> 'fecha_resumida')::date = v_dia - 1;
+    IF v_n <> 1 THEN
+      v_fallas := v_fallas || format('A10.%s · gracia corta: el resumen de las %s es faltante %s veces', i + 2, v_hora, v_n);
+    END IF;
+
+    -- Enviado, deja de ser faltante.
+    v_ok := public.bot_digest_reservar(v_admin, 1, v_dia - 1, v_tg);
+    PERFORM public.bot_digest_registrar(v_admin, 1, v_dia - 1, 'ok');
+    SELECT count(*) INTO v_n FROM jsonb_array_elements(public.auditoria_bot() -> 'digest_faltantes') f
+     WHERE (f ->> 'perfil_id')::uuid = v_admin AND (f ->> 'fecha_resumida')::date = v_dia - 1
+       AND (f ->> 'sucursal_id')::bigint = 1;
+    IF v_n <> 0 THEN
+      v_fallas := v_fallas || format('A10.%s · enviado, sigue faltante (%s)', i + 4, v_n);
+    END IF;
+  END LOOP;
+  IF v_ts IS NULL THEN
+    RAISE NOTICE 'A10.1/A10.3/A10.5: el minuto de ahora no deja una hora en punto entre 70 y 120 minutos atrás; se probó sólo la de más de 2 horas y la gracia de cada caso';
   END IF;
 
   IF array_length(v_fallas, 1) > 0 THEN

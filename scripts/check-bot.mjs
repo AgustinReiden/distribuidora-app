@@ -5,12 +5,13 @@
  *   · a alguien con el resumen diario activo le tocaba uno entre hace 30 horas y
  *     el fin de la gracia (su hora, un día de los suyos) y no le llegó: ni 'ok'
  *     ni 'skipped' en bot_digests_enviados para esa fecha y esa sucursal. La
- *     gracia es de 30 minutos mientras el disparo de pg_cron anda (un 2xx en las
+ *     gracia es de 70 minutos mientras el disparo de pg_cron anda (un 2xx en las
  *     últimas 26 horas, #1454) y de 2 horas si no, porque entonces lo manda el
  *     respaldo de GitHub (auditoria_bot().gracia_minutos);
  *   · el disparo desde la base no anda (#1454, auditoria_digest_cron()): el job
  *     `telegram-digest` de pg_cron no está o está apagado, falta la URL o la
- *     clave en Vault, o en las últimas 24 horas una corrida falló, la edge
+ *     clave en Vault, o en las últimas 24 horas una corrida falló después del
+ *     último 2xx (así se apaga apenas el disparo vuelve a andar), la edge
  *     function contestó algo que no es 2xx (un 500, un 403 por clave distinta,
  *     un timeout) o un disparo quedó sin respuesta. El respaldo de GitHub puede
  *     haber mandado el resumen igual: esto avisa que el disparo puntual se cayó.
@@ -51,7 +52,8 @@ if (!url || !key) {
   process.exit(2);
 }
 
-async function rpc(nombre) {
+// `puedeFaltar`: un 404 (la función no existe) devuelve null en vez de cortar.
+async function rpc(nombre, { puedeFaltar = false } = {}) {
   const res = await fetch(`${url.replace(/\/$/, '')}/rest/v1/rpc/${nombre}`, {
     method: 'POST',
     headers: {
@@ -61,6 +63,10 @@ async function rpc(nombre) {
     },
     body: '{}',
   });
+  if (puedeFaltar && res.status === 404) {
+    await res.text();
+    return null;
+  }
   if (!res.ok) {
     console.error(`El RPC ${nombre}() falló: HTTP ${res.status}\n${await res.text()}`);
     process.exit(2);
@@ -69,7 +75,12 @@ async function rpc(nombre) {
 }
 
 const r = await rpc('auditoria_bot');
-const c = await rpc('auditoria_digest_cron');
+// Si el PR del #1454 se mergea antes de aplicar su migración, esta función todavía no existe: se avisa
+// y se sigue con lo demás (el orden es aplicar, cargar Vault, probar y recién ahí mergear).
+const cron = await rpc('auditoria_digest_cron', { puedeFaltar: true });
+if (cron === null) {
+  console.log('⚠️  auditoria_digest_cron() no existe todavía (falta aplicar la migración del #1454): no se mira el disparo de pg_cron.');
+}
 // La base local de los gates (rpc-local.mjs) no tiene los secretos en Vault, a propósito.
 const local = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(url);
 const faltantes = r.digest_faltantes ?? [];
@@ -103,42 +114,45 @@ if (Number(apagado.chats_prendidos_con_marca ?? 0) > 0) {
 }
 
 // El disparo desde la base (#1454). Nunca se imprime una clave: la auditoría no la devuelve.
-const job = c.job ?? {};
-const avisos = [];
-if (job.existe !== true) {
-  fallas.push("pg_cron no tiene el job 'telegram-digest': el resumen depende sólo del cron de GitHub, que llega tarde");
-} else if (job.activo !== true) {
-  fallas.push("el job 'telegram-digest' de pg_cron está apagado (cron.job.active = false)");
-}
-if (c.secretos_cargados !== true) {
-  const msg =
-    "faltan 'telegram_digest_url' o 'telegram_digest_key' en Vault: el disparo de pg_cron falla en cada corrida " +
-    '(pasos en la migración del #1454)';
-  (local ? avisos : fallas).push(msg);
-}
-const corridas = c.corridas_fallidas ?? [];
-// En la base local, sin secretos, una corrida que cayó a la hora en punto falla por eso: no es rojo.
-if (corridas.length && (c.secretos_cargados === true || !local)) {
-  const ultima = corridas[corridas.length - 1];
-  fallas.push(
-    `${corridas.length} corrida(s) del job 'telegram-digest' fallaron en las últimas 24 h; la última, ${ultima.inicio}: ` +
-      String(ultima.mensaje ?? '').split('\n')[0],
+function mirarDisparo(c) {
+  const job = c.job ?? {};
+  const avisos = [];
+  if (job.existe !== true) {
+    fallas.push("pg_cron no tiene el job 'telegram-digest': el resumen depende sólo del cron de GitHub, que llega tarde");
+  } else if (job.activo !== true) {
+    fallas.push("el job 'telegram-digest' de pg_cron está apagado (cron.job.active = false)");
+  }
+  if (c.secretos_cargados !== true) {
+    const msg =
+      "faltan 'telegram_digest_url' o 'telegram_digest_key' en Vault: el disparo de pg_cron falla en cada corrida " +
+      '(pasos en la migración del #1454)';
+    (local ? avisos : fallas).push(msg);
+  }
+  const corridas = c.corridas_fallidas ?? [];
+  // En la base local, sin secretos, una corrida que cayó a la hora en punto falla por eso: no es rojo.
+  if (corridas.length && (c.secretos_cargados === true || !local)) {
+    const ultima = corridas[corridas.length - 1];
+    fallas.push(
+      `${corridas.length} corrida(s) del job 'telegram-digest' fallaron después del último 2xx (últimas 24 h); la última, ${ultima.inicio}: ` +
+        String(ultima.mensaje ?? '').split('\n')[0],
+    );
+  }
+  for (const m of c.respuestas_malas ?? []) {
+    const que = m.status_code != null ? `HTTP ${m.status_code}` : m.timed_out ? 'timeout' : (m.error ?? 'sin código');
+    fallas.push(`el disparo de pg_cron de ${m.disparado_at} recibió ${que} de la edge function telegram-digest`);
+  }
+  if (Number(c.sin_respuesta ?? 0) > 0) {
+    fallas.push(`${c.sin_respuesta} disparo(s) de pg_cron sin respuesta después de 15 minutos: ¿pg_net anda?`);
+  }
+  console.log(
+    `Disparo desde pg_cron: job ${job.existe ? (job.activo ? `activo (${job.schedule})` : 'APAGADO') : 'FALTA'} | ` +
+      `Vault: ${c.secretos_cargados ? 'ok' : 'FALTA'} | corridas fallidas desde el último 2xx: ${corridas.length} | ` +
+      `respuestas malas 24 h: ${(c.respuestas_malas ?? []).length} | sin respuesta: ${c.sin_respuesta ?? 0} | ` +
+      `último 2xx: ${c.ultimo_ok ?? 'nunca'}`,
   );
+  for (const a of avisos) console.log(`⚠️  (base local) ${a}`);
 }
-for (const m of c.respuestas_malas ?? []) {
-  const que = m.status_code != null ? `HTTP ${m.status_code}` : m.timed_out ? 'timeout' : (m.error ?? 'sin código');
-  fallas.push(`el disparo de pg_cron de ${m.disparado_at} recibió ${que} de la edge function telegram-digest`);
-}
-if (Number(c.sin_respuesta ?? 0) > 0) {
-  fallas.push(`${c.sin_respuesta} disparo(s) de pg_cron sin respuesta después de 15 minutos: ¿pg_net anda?`);
-}
-console.log(
-  `Disparo desde pg_cron: job ${job.existe ? (job.activo ? `activo (${job.schedule})` : 'APAGADO') : 'FALTA'} | ` +
-    `Vault: ${c.secretos_cargados ? 'ok' : 'FALTA'} | corridas fallidas 24 h: ${corridas.length} | ` +
-    `respuestas malas 24 h: ${(c.respuestas_malas ?? []).length} | sin respuesta: ${c.sin_respuesta ?? 0} | ` +
-    `último 2xx: ${c.ultimo_ok ?? 'nunca'}`,
-);
-for (const a of avisos) console.log(`⚠️  (base local) ${a}`);
+if (cron) mirarDisparo(cron);
 
 if (fallas.length) {
   console.error('\n❌ El bot no hizo lo que tenía que hacer:');

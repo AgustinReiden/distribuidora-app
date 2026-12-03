@@ -141,6 +141,11 @@ muerde "Resumen del bot: la edge function contestó 500 al disparo de pg_cron" c
   "INSERT INTO public.telegram_digest_disparos (request_id, disparado_at, respondido_at, status_code) VALUES (-91454, now() - interval '1 hour', now() - interval '1 hour', 500)" \
   "DELETE FROM public.telegram_digest_disparos WHERE request_id = -91454"
 
+# En la base local Vault está vacío a propósito: eso, y la corrida que falló por eso, no la ponen roja.
+no_muerde "Resumen del bot: en la base local, Vault vacío y una corrida fallida por eso pasan" check-bot.mjs \
+  "DELETE FROM vault.secrets WHERE name IN ('telegram_digest_url', 'telegram_digest_key'); INSERT INTO cron.job_run_details (jobid, runid, job_pid, database, username, command, status, return_message, start_time, end_time) SELECT jobid, -91455, 0, current_database(), 'postgres', command, 'failed', 'ERROR: telegram_digest_disparar: falta el secreto telegram_digest_url en Vault', now() - interval '1 hour', now() - interval '1 hour' FROM cron.job WHERE jobname = 'telegram-digest'" \
+  "DELETE FROM cron.job_run_details WHERE runid = -91455"
+
 # ---------------------------------------------------------------------------------------------------
 # El ensayo del aumento masivo de precios (C8, #1603): mide TRABAJO por producto (bloques, WAL, llamadas)
 # y el lote contra una referencia del mismo runner, no segundos. Cada defecto se arma como un trigger en
