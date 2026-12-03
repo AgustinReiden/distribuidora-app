@@ -104,6 +104,15 @@ export interface VistaConfiguracionProps {
   guardandoMargenRedondeoCobro?: boolean;
   onGuardarMargenRedondeoCobro?: (margen: number) => void;
   /**
+   * #1727 (decisión del dueño 02/12): si la venta a empleados cuenta para las metas.
+   * Sin `onGuardarVentaEmpleadosCuentaMetas` no se muestra. Reservado: lo ven admin y encargado.
+   */
+  ventaEmpleadosCuentaMetas?: boolean;
+  /** Solo el admin lo cambia (la RPC rechaza al resto); el encargado lo ve. */
+  puedeEditarVentaEmpleadosCuentaMetas?: boolean;
+  guardandoVentaEmpleadosCuentaMetas?: boolean;
+  onGuardarVentaEmpleadosCuentaMetas?: (cuenta: boolean) => void;
+  /**
    * Múltiplo al que el aumento masivo redondea los precios (#1561, CAT-8).
    * Sin `onGuardarMultiploRedondeo` no se muestra.
    */
@@ -749,6 +758,87 @@ function FormDiasAvisoTransferencia({
 }
 
 /**
+ * #1727 (decisión del dueño 02/12): si la venta a empleados (un cliente que es la ficha de un empleado)
+ * cuenta para las metas. Por defecto no. Lo pagado con adelanto de sueldo nunca cuenta. Solo el admin
+ * lo cambia; las metas cerradas o ya cumplidas siguen con la regla con que se midieron.
+ */
+function FormVentaEmpleadosMetas({
+  cuenta,
+  puedeEditar,
+  guardando,
+  onGuardar,
+}: {
+  cuenta: boolean;
+  puedeEditar: boolean;
+  guardando: boolean;
+  onGuardar: (cuenta: boolean) => void;
+}) {
+  const [valor, setValor] = useState(cuenta);
+  useEffect(() => { setValor(cuenta); }, [cuenta]);
+  useTrabajoEnCurso(valor !== cuenta, 'configuración: venta a empleados en las metas sin guardar');
+  const cambio = valor !== cuenta;
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!cambio || !puedeEditar) return;
+    onGuardar(valor);
+  }
+
+  return (
+    <form
+      onSubmit={handleSubmit}
+      className="bg-white dark:bg-gray-800 border border-stone-200/80 dark:border-gray-700 rounded-xl p-5 space-y-4 shadow-warm"
+    >
+      <div>
+        <h2 className="text-sm font-semibold text-stone-900 dark:text-white flex items-center gap-2">
+          <Percent className="w-4 h-4 text-stone-500" aria-hidden="true" />
+          Venta a empleados en las metas
+        </h2>
+        <p className="text-xs text-stone-500 dark:text-stone-400 mt-1">
+          Venta a empleados es lo vendido a un cliente que es la ficha de un empleado, se haya pagado como
+          se haya pagado. Es venta y comisiona igual (salvo lo pagado con adelanto de sueldo); esto elige si
+          suma para las metas. Lo pagado con adelanto no suma nunca. Las metas ya cerradas o cumplidas
+          siguen con la regla con que se midieron.
+        </p>
+        {!puedeEditar && (
+          <p className="text-xs text-stone-500 dark:text-stone-400 mt-2">
+            Solo un admin puede cambiarlo.
+          </p>
+        )}
+      </div>
+
+      <label className="flex items-center gap-2 text-sm text-stone-900 dark:text-white">
+        <input
+          type="checkbox"
+          checked={valor}
+          onChange={(e) => setValor(e.target.checked)}
+          disabled={!puedeEditar}
+          className="w-4 h-4 rounded border-stone-300 dark:border-gray-600"
+        />
+        La venta a empleados cuenta para las metas
+      </label>
+
+      <div className="flex items-center gap-3">
+        <Button
+          type="submit"
+          variant="primary"
+          size="md"
+          disabled={guardando || !cambio || !puedeEditar}
+          loading={guardando}
+        >
+          Guardar
+        </Button>
+        {!cambio && (
+          <span className="text-xs text-stone-500 dark:text-stone-400">
+            Vigente: {cuenta ? 'cuenta para las metas' : 'no cuenta para las metas'}
+          </span>
+        )}
+      </div>
+    </form>
+  );
+}
+
+/**
  * El múltiplo al que el aumento masivo redondea los precios (#1561, CAT-8). Era $10
  * fijo en el front; ahora es de la política de cada sucursal. Solo lo cambia el
  * admin, como el aumento masivo.
@@ -1311,6 +1401,10 @@ export default function VistaConfiguracion({
   puedeEditarMargenRedondeoCobro = false,
   guardandoMargenRedondeoCobro = false,
   onGuardarMargenRedondeoCobro,
+  ventaEmpleadosCuentaMetas = false,
+  puedeEditarVentaEmpleadosCuentaMetas = false,
+  guardandoVentaEmpleadosCuentaMetas = false,
+  onGuardarVentaEmpleadosCuentaMetas,
   multiploRedondeoPrecio = MULTIPLO_REDONDEO_PRECIO,
   puedeEditarMultiploRedondeo = false,
   guardandoMultiploRedondeo = false,
@@ -1637,6 +1731,15 @@ export default function VistaConfiguracion({
           puedeEditar={puedeEditarMargenRedondeoCobro}
           guardando={guardandoMargenRedondeoCobro}
           onGuardar={onGuardarMargenRedondeoCobro}
+        />
+      )}
+
+      {onGuardarVentaEmpleadosCuentaMetas && (
+        <FormVentaEmpleadosMetas
+          cuenta={ventaEmpleadosCuentaMetas}
+          puedeEditar={puedeEditarVentaEmpleadosCuentaMetas}
+          guardando={guardandoVentaEmpleadosCuentaMetas}
+          onGuardar={onGuardarVentaEmpleadosCuentaMetas}
         />
       )}
 

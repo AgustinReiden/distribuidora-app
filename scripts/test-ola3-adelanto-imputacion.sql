@@ -895,6 +895,13 @@ BEGIN
   END;
   IF v_txt !~ '^[1-9][0-9]*/[1-9]' THEN v_fallas := v_fallas || ('MCM2 · CM2 no muerde: ' || v_txt); END IF;
   -- CM3 · metas: desimputar, cobrar en efectivo, y sigue afuera.
+  -- #1727: CE es un empleado, y su venta ya no cuenta para las metas por defecto; con la venta a
+  -- empleados contando, lo que la deja afuera es la marca del adelanto (lo que mira MME1). La pone el
+  -- admin del ensayo por la RPC, en la sucursal del ensayo (la de pg_temp.r).
+  v_txt := pg_temp.r(v_ad, 'SELECT public.actualizar_venta_empleados_cuenta_metas(p_cuenta => true)::text');
+  IF v_txt <> 'PASA true' THEN
+    v_fallas := v_fallas || ('CM3 · no se pudo poner la venta a empleados contando para las metas: ' || v_txt);
+  END IF;
   v_bd := pg_temp.boleta(v_ad, v_ce, v_prod, v_t);
   UPDATE pedidos SET usuario_id = v_p WHERE id = v_bd;
   v_txt := pg_temp.r(v_ad, pg_temp.cobro(v_bd, 1000, 'adelanto_sueldo'));
