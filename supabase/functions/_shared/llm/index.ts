@@ -29,6 +29,8 @@ export interface GenerarOpciones {
    * `razonamientoGemini`. El digest y el escáner ya fijan el suyo.
    */
   razonamientoAcotado?: boolean;
+  /** Bot-B13: plazo de cada intento, en ms (default LLM_TIMEOUT_MS). */
+  timeoutMs?: number;
 }
 
 export async function generar(
@@ -38,13 +40,13 @@ export async function generar(
   const modelo = opts.modelo ?? modeloActivo();
   let response: GeminiGenerateContentResponse;
   if (proveedorDe(modelo) === "openai") {
-    response = await callOpenAI(req, modelo);
+    response = await callOpenAI(req, modelo, undefined, opts.timeoutMs);
   } else {
     const thinking = opts.razonamientoAcotado ? razonamientoGemini(modelo) : undefined;
     const conThinking: GeminiGenerateContentRequest = thinking && !req.generationConfig?.thinkingConfig
       ? { ...req, generationConfig: { ...req.generationConfig, thinkingConfig: thinking } }
       : req;
-    response = await callGemini(conThinking, { model: modelo });
+    response = await callGemini(conThinking, { model: modelo, timeoutMs: opts.timeoutMs });
   }
   const u = response.usageMetadata ?? {};
   return {

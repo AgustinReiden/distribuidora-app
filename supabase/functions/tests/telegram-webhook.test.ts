@@ -1163,7 +1163,7 @@ Deno.test("/misclientes con rol admin: bloqueado por scope", async () => {
       telegram_user_id: 999,
       perfil_id: "33333333-3333-3333-3333-333333333333",
       rol: "admin",
-      sucursal_id: null,
+      sucursal_id: 1, // con sucursal: lo que se prueba es el scope (sin sucursal frena antes, SEG-06)
       activo: true,
     },
   });
@@ -1444,7 +1444,7 @@ Deno.test("/sugerencias con rol transportista: bloqueado por scope", async () =>
       telegram_user_id: 999,
       perfil_id: "33333333-3333-3333-3333-333333333333",
       rol: "transportista",
-      sucursal_id: null,
+      sucursal_id: 1, // con sucursal: lo que se prueba es el scope (sin sucursal frena antes, SEG-06)
       activo: true,
     },
   });
@@ -2017,7 +2017,11 @@ Deno.test("296: un audio de alguien sin vincular no se transcribe", async () => 
       !fetchMock.sent.some((s) => String((s as { url: string }).url).endsWith("/getFile")),
       "no debió bajar el audio",
     );
-    assertEquals(spy.rpcCalls.some((c) => c.fn === "bot_consumir_cupo"), false);
+    // Un no vinculado sólo gasta el cupo propio de desconocidos (Bot-B21), nunca el del modelo.
+    assertEquals(
+      spy.rpcCalls.filter((c) => c.fn === "bot_consumir_cupo" && c.params.p_max_por_minuto !== 3).length,
+      0,
+    );
     assert(
       textosEnviados(fetchMock.sent).some((b) => b.includes("no estás vinculado")),
       "debió pedirle que se vincule",

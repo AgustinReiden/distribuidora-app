@@ -37,8 +37,10 @@ import {
   decidirModelo,
   estadoPresupuesto,
   MENSAJE_SOLO_BOTONES,
+  MENSAJE_SOLO_BOTONES_CHAT,
   registrarCosto,
 } from "../llm/presupuesto.ts";
+import { LLM_TIMEOUT_MS, TURNO_AGENTE_MS, TURNO_MINIMO_VUELTA_MS } from "../plazos.ts";
 import { getSystemPrompt } from "./prompts/base.ts";
 import type { SucursalContext } from "./prompts/base.ts";
 import { toolsToGeminiDeclarations, toolsVisiblesParaModelo } from "./schema.ts";
@@ -127,6 +129,8 @@ export interface RunAgentOptions {
   modelo?: string;
   /** Devuelve también el resultado de cada herramienta (la evaluación lo usa). */
   capturarResultados?: boolean;
+  /** Bot-B13: plazo del turno entero, en ms. Default TURNO_AGENTE_MS (los tests lo achican). */
+  turnoMs?: number;
 }
 
 /** Una llamada a herramienta del turno, para la evaluación y el registro. */
@@ -251,7 +255,8 @@ function extractInteractableContext(
       // El resultado tiene confirmacion_id + cliente.nombre + total. Si esos
       // 3 están, armamos el keyboard de Confirmar/Cancelar.
       const confirmId = typeof d.confirmacion_id === "string" ? d.confirmacion_id : null;
-      const total = Number(d.total ?? 0);
+      // Bot-B16: lo que se cobra, con el envío si lo hay (lo que muestra el botón).
+      const total = Number(d.total_a_pagar ?? d.total ?? 0);
       const cliente = d.cliente as { nombre?: string } | undefined;
       const nombre = cliente?.nombre?.toString().trim() ?? "";
       if (!confirmId || !Number.isFinite(total) || nombre.length === 0) {
@@ -280,6 +285,9 @@ function extractInteractableContext(
  */
 export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
   const { supabase, user, telegram_user_id, userMessage, ephemeral } = opts;
+  // Bot-B13: el turno tiene su plazo, más corto que el de la plataforma. Vencido,
+  // se corta como cualquier otro final: se suma lo gastado y se contesta.
+  const vence = Date.now() + (opts.turnoMs ?? TURNO_AGENTE_MS);
 
   // 0. Qué modelo contesta. Con `modelo` explícito (la evaluación) no se mira
   // ni se suma el techo; en modo ephemeral (tests) tampoco.
@@ -287,18 +295,20 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
   let modelo = opts.modelo ?? modeloActivo();
   let degradado = false;
   if (usaPresupuesto) {
-    const decision = decidirModelo(await estadoPresupuesto(supabase));
+    // Bot-B10: el estado del mes y el de este chat (su parte del techo).
+    const decision = decidirModelo(await estadoPresupuesto(supabase, telegram_user_id));
     if (decision.modo === "solo_botones") {
+      const texto = decision.porChat ? MENSAJE_SOLO_BOTONES_CHAT : MENSAJE_SOLO_BOTONES;
       await logEvent({
         telegram_user_id,
         perfil_id: user.perfil_id,
         rol: user.rol,
         tipo: "respuesta",
-        texto_bot: MENSAJE_SOLO_BOTONES,
-        resultado_meta: { presupuesto_agotado: true, solo_botones: true },
+        texto_bot: texto,
+        resultado_meta: { presupuesto_agotado: true, solo_botones: true, por_chat: decision.porChat || undefined },
       }).catch(() => {});
       return {
-        text: MENSAJE_SOLO_BOTONES,
+        text: texto,
         toolCallsCount: 0,
         iterations: 0,
         finishReason: "PRESUPUESTO_AGOTADO",
@@ -318,7 +328,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
   // Antes de devolver: sumar el costo del turno al mes. Una sola vez por
   // turno, en todos los caminos de salida.
   const cerrarCosto = async (): Promise<void> => {
-    if (usaPresupuesto) await registrarCosto(supabase, costoTotal, llamadasModelo);
+    if (usaPresupuesto) await registrarCosto(supabase, costoTotal, llamadasModelo, telegram_user_id);
   };
   const metaCosto = () => ({
     modelo,
@@ -369,7 +379,17 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
   // Es lo único que puede terminar en la línea "🕒 Datos al" (#971).
   let corteDatos: string | undefined;
 
+  let plazoVencido = false;
+  let vueltas = 0;
   for (let iter = 0; iter < MAX_TOOL_ITERATIONS; iter++) {
+    // Bot-B13: sin tiempo para otra vuelta, se corta acá (abajo, con el
+    // mensaje del plazo). Cada llamada al modelo tiene como plazo lo que queda.
+    const resta = vence - Date.now();
+    if (resta < TURNO_MINIMO_VUELTA_MS) {
+      plazoVencido = true;
+      break;
+    }
+    vueltas = iter + 1;
     // Si el modelo falla del todo (la API caída después de los reintentos),
     // lo que ya se gastó en este turno igual se suma antes de propagar.
     let gen;
@@ -384,7 +404,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
           ? { function_calling_config: { mode: "AUTO" } }
           : undefined,
         generationConfig: { temperature: 0.3, maxOutputTokens: 2048 },
-      }, { modelo, razonamientoAcotado: true });
+      }, { modelo, razonamientoAcotado: true, timeoutMs: Math.min(LLM_TIMEOUT_MS, resta) });
     } catch (err) {
       await cerrarCosto();
       throw err;
@@ -584,10 +604,11 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
     // de appendear y decidirá si emitir texto final o más function calls.
   }
 
-  // Hit MAX_TOOL_ITERATIONS sin respuesta final.
-  const fallback =
-    "Tu pedido es complejo y no logré completarlo en pocos pasos. " +
-    "Probá descomponerlo en consultas más cortas o usá /ayuda.";
+  // Hit MAX_TOOL_ITERATIONS sin respuesta final, o se venció el plazo del turno.
+  const fallback = plazoVencido
+    ? "Tardé demasiado en armar la respuesta y la corté. Probá con una consulta más corta o usá /ayuda."
+    : "Tu pedido es complejo y no logré completarlo en pocos pasos. " +
+      "Probá descomponerlo en consultas más cortas o usá /ayuda.";
   history = appendModelParts(history, [{ text: fallback }]);
   if (!ephemeral) {
     await persistOrAudit(
@@ -606,7 +627,8 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
     texto_bot: fallback,
     resultado_meta: {
       gemini: true,
-      hit_max_iterations: true,
+      hit_max_iterations: !plazoVencido || undefined,
+      plazo_vencido: plazoVencido || undefined,
       totalTokens,
       ...metaCosto(),
       toolCallsCount,
@@ -618,10 +640,10 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
   return {
     text: fallback,
     toolCallsCount,
-    iterations: MAX_TOOL_ITERATIONS,
-    finishReason: lastFinishReason,
+    iterations: plazoVencido ? vueltas : MAX_TOOL_ITERATIONS,
+    finishReason: plazoVencido ? "PLAZO_VENCIDO" : lastFinishReason,
     totalTokens,
-    hitMaxIterations: true,
+    hitMaxIterations: !plazoVencido,
     modelo,
     costoUsd: costoTotal,
     toolCalls: toolCallsRegistradas,

@@ -176,6 +176,55 @@ Deno.test("runAvisosAtrasados: pregunta a quién le toca con la hora y el día d
   }
 }));
 
+// Bot-B19 (ola 3): el aviso de ayer que no salió se recupera hoy, con su fecha.
+Deno.test("runAvisosAtrasados: el de ayer se reserva con la fecha de ayer y lo dice arriba", conEnv(async () => {
+  const { client, rpcs } = mockSb({
+    rpc: {
+      bot_aviso_atrasados_destinatarios: {
+        data: [{ ...DEST, sucursal_nombre: "Central", fecha: "2026-11-30", atrasado: true }],
+        error: null,
+      },
+      bot_clientes_atrasados: { data: ATRASADOS, error: null },
+    },
+  });
+  const f = stubFetch();
+  try {
+    const r = await runAvisosAtrasados(client, 10, 2, "2026-12-01");
+    assertEquals(r.map((x) => x.status), ["ok"]);
+    const reserva = rpcs.find((c) => c.fn === "bot_aviso_atrasados_reservar")!;
+    assertEquals(reserva.params.p_fecha, "2026-11-30");
+    const tg = f.calls.find((c) => c.url.includes("sendMessage"))!;
+    assertStringIncludes(String(tg.body?.text), "Es el aviso del lun 30/11, que no salió a tiempo");
+  } finally {
+    f.restore();
+  }
+}));
+
+Deno.test("runAvisosAtrasados: el de hoy y el de ayer del mismo perfil son dos mensajes", conEnv(async () => {
+  const { client, rpcs } = mockSb({
+    rpc: {
+      bot_aviso_atrasados_destinatarios: {
+        data: [
+          { ...DEST, fecha: "2026-11-30", atrasado: true },
+          { ...DEST, fecha: "2026-12-01", atrasado: false },
+        ],
+        error: null,
+      },
+      bot_clientes_atrasados: { data: ATRASADOS, error: null },
+    },
+  });
+  const f = stubFetch();
+  try {
+    await runAvisosAtrasados(client, 10, 2, "2026-12-01");
+    const fechas = rpcs.filter((c) => c.fn === "bot_aviso_atrasados_reservar").map((c) => c.params.p_fecha).sort();
+    assertEquals(fechas, ["2026-11-30", "2026-12-01"]);
+    const textos = f.calls.filter((c) => c.url.includes("sendMessage")).map((c) => String(c.body?.text));
+    assertEquals(textos.filter((t) => t.includes("no salió a tiempo")).length, 1);
+  } finally {
+    f.restore();
+  }
+}));
+
 Deno.test("formatAvisoAtrasados: explica qué es 'atrasado' y lista con la plata", () => {
   const t = formatAvisoAtrasados(normalizarDatos({ mis_atrasados: ATRASADOS }).mis_atrasados);
   assertStringIncludes(t, "Clientes que dejaron de comprar");

@@ -365,6 +365,24 @@ export const previsualizarPedidoTool: Tool<
       );
     }
 
+    // ---- Cupo de las promos con límite de usos (PRM-6) ----
+    // El trigger del server (`trg_limite_usos_promo`) rechaza el regalo que no
+    // entra en el cupo, pero recién al confirmar: el preventista veía una vista
+    // previa que después no se podía crear. Se corta acá, antes del borrador,
+    // con la misma cuenta (`bot_promos_cupo`, la de `_promo_usos`).
+    const sinCupo = await promosSinCupo(sb, sucursalId, resumen, promoIdPorItem);
+    if (sinCupo.length > 0) {
+      throw new Error(
+        sinCupo
+          .map((s) =>
+            `La promo «${s.nombre}» tiene límite de usos: le quedan ${s.quedan} y este pedido lleva ${s.lleva}.`
+          )
+          .join(" ") +
+          " Así no se puede crear: bajá las cantidades de la promo para que el regalo entre en el cupo. " +
+          LEYENDA_CUPO,
+      );
+    }
+
     // ---- Alertas de stock ----
     // Acumulamos cantidad total por producto (incluyendo bonificaciones que mueven stock).
     const cantidadTotalPorProducto = new Map<number, number>();
@@ -540,6 +558,57 @@ export const previsualizarPedidoTool: Tool<
 // ----------------------------------------------------------------------------
 // Helpers internos
 // ----------------------------------------------------------------------------
+
+/** Lo que dice toda pantalla que muestra el cupo (`LEYENDA_CUPO` de src/utils/cupoPromo.ts). */
+export const LEYENDA_CUPO =
+  "El cupo cuenta el corte de la promo, en su unidad: sustituir el regalo no lo cambia.";
+
+export interface PromoSinCupo {
+  promocion_id: number;
+  nombre: string;
+  quedan: number;
+  lleva: number;
+}
+
+/**
+ * PRM-6: las promos con límite de usos cuyo regalo en este pedido no entra en
+ * lo que les queda. El regalo de la vista previa es el corte (la cantidad
+ * como la da la promo; las sustituciones las hace el server después), y las
+ * partes de una misma promo se suman, como `avisosDeCupo` de la app. Si la
+ * base no contesta, no se frena: el trigger rechaza igual al confirmar.
+ */
+export async function promosSinCupo(
+  sb: SupabaseClient,
+  sucursalId: number,
+  resumen: ReadonlyArray<Pick<ResumenItem, "cantidad" | "es_bonificacion" | "promo_nombre">>,
+  promoIdPorItem: ReadonlyArray<number | null>,
+): Promise<PromoSinCupo[]> {
+  const lleva = new Map<number, { nombre: string; lleva: number }>();
+  resumen.forEach((r, i) => {
+    const promoId = promoIdPorItem[i];
+    if (!r.es_bonificacion || promoId == null) return;
+    const actual = lleva.get(promoId) ?? { nombre: r.promo_nombre ?? `#${promoId}`, lleva: 0 };
+    actual.lleva += r.cantidad;
+    lleva.set(promoId, actual);
+  });
+  if (lleva.size === 0) return [];
+
+  const { data, error } = await sb.rpc("bot_promos_cupo", { p_sucursal_id: sucursalId });
+  if (error) {
+    console.error("[previsualizar_pedido] bot_promos_cupo falló, se sigue:", error.message);
+    return [];
+  }
+  const sinCupo: PromoSinCupo[] = [];
+  for (const c of (Array.isArray(data) ? data : []) as Array<Record<string, unknown>>) {
+    const promoId = Number(c.promocion_id);
+    const regalo = lleva.get(promoId);
+    const quedan = Number(c.quedan);
+    if (regalo && Number.isFinite(quedan) && regalo.lleva > quedan) {
+      sinCupo.push({ promocion_id: promoId, nombre: regalo.nombre, quedan, lleva: regalo.lleva });
+    }
+  }
+  return sinCupo;
+}
 
 async function loadCliente(
   sb: SupabaseClient,

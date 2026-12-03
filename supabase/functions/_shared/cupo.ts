@@ -14,6 +14,13 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 export const CUPO_POR_MINUTO = 10;
 export const CUPO_POR_DIA = 150;
 
+// Cupo de quien NO está vinculado (Bot-B21, #1690). Cada mensaje suyo escribía
+// una fila en `bot_audit_log` (hasta 4096 caracteres) y disparaba una
+// invocación, sin tope. Alcanza de sobra para quien se equivoca al tipear el
+// código de /vincular.
+export const CUPO_DESCONOCIDO_POR_MINUTO = 3;
+export const CUPO_DESCONOCIDO_POR_DIA = 20;
+
 export type ResultadoCupo =
   | { ok: true }
   | { ok: false; motivo: "por_minuto" | "por_dia" };
@@ -23,14 +30,40 @@ export type ResultadoCupo =
  * cupo protege el costo, no la seguridad, y no vale la pena dejar al usuario
  * sin respuesta por un error de infraestructura. El error queda en el log.
  */
-export async function consumirCupo(
+export function consumirCupo(
   supabase: SupabaseClient,
   telegram_user_id: number,
 ): Promise<ResultadoCupo> {
+  return consumir(supabase, telegram_user_id, CUPO_POR_MINUTO, CUPO_POR_DIA);
+}
+
+/**
+ * Cupo propio de un chat no vinculado. Mismo contrato (fail-open si la RPC
+ * falla); sólo cambian los topes. Quien se pasa no recibe respuesta ni queda
+ * en el log: contestar o auditar es justo lo que el tope evita.
+ */
+export function consumirCupoDesconocido(
+  supabase: SupabaseClient,
+  telegram_user_id: number,
+): Promise<ResultadoCupo> {
+  return consumir(
+    supabase,
+    telegram_user_id,
+    CUPO_DESCONOCIDO_POR_MINUTO,
+    CUPO_DESCONOCIDO_POR_DIA,
+  );
+}
+
+async function consumir(
+  supabase: SupabaseClient,
+  telegram_user_id: number,
+  maxPorMinuto: number,
+  maxPorDia: number,
+): Promise<ResultadoCupo> {
   const { data, error } = await supabase.rpc("bot_consumir_cupo", {
     p_telegram_user_id: telegram_user_id,
-    p_max_por_minuto: CUPO_POR_MINUTO,
-    p_max_por_dia: CUPO_POR_DIA,
+    p_max_por_minuto: maxPorMinuto,
+    p_max_por_dia: maxPorDia,
   });
   if (error) {
     console.error("[cupo] bot_consumir_cupo falló, se deja pasar:", error.message);

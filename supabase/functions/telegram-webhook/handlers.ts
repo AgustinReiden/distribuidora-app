@@ -14,8 +14,8 @@
 //   4. Si no es comando → placeholder hasta Phase 3 (Gemini).
 
 import { canjearCodigo, resolveUserByTelegramId } from "../_shared/auth.ts";
-import { consumirCupo, mensajeCupoAgotado } from "../_shared/cupo.ts";
-import { logEvent } from "../_shared/audit.ts";
+import { consumirCupo, consumirCupoDesconocido, mensajeCupoAgotado } from "../_shared/cupo.ts";
+import { logEvent, redactCodigo } from "../_shared/audit.ts";
 import { getServiceRoleClient } from "../_shared/supabase.ts";
 import {
   answerCallbackQuery,
@@ -31,12 +31,14 @@ import {
   decidirModelo,
   estadoPresupuesto,
   MENSAJE_AUDIO_SIN_PRESUPUESTO,
+  MENSAJE_SOLO_BOTONES_CHAT,
   registrarCosto,
 } from "../_shared/llm/presupuesto.ts";
 import { costoTranscripcionUsd } from "../_shared/llm/modelo.ts";
 import {
   buildKeyboardForContext,
   buildMainMenuKeyboard,
+  textoConfirmacionPedido,
 } from "../_shared/telegram-keyboards.ts";
 import { invokeTool, registerAllTools } from "../_shared/tools/index.ts";
 import type { ToolContext } from "../_shared/tools/base.ts";
@@ -109,9 +111,23 @@ export function _resetBootForTests(): void {
   _booted = false;
 }
 
+/** SEG-06: lo que se contesta a quien no tiene ninguna sucursal activa asignada. */
+export const MENSAJE_SIN_SUCURSAL =
+  "No tenés ninguna sucursal activa asignada, así que por ahora no puedo " +
+  "consultar nada. Pedile a un administrador que te asigne una desde la app.";
+
+/** SEG-06: los comandos que no consultan datos y andan sin sucursal. */
+export function comandoSinSucursal(text: string | undefined): boolean {
+  const cmd = parseCommand(text?.trim() ?? "")?.command;
+  return cmd === "/start" || cmd === "/ayuda" || cmd === "/help" || cmd === "/desvincular";
+}
+
 // ----------------------------------------------------------------------------
 // handleUpdate — entry point del webhook.
 // ----------------------------------------------------------------------------
+
+/** Largo máximo del texto de un no vinculado en `bot_audit_log` (Bot-B21). */
+export const TEXTO_DESCONOCIDO_MAX = 500;
 
 export async function handleUpdate(update: TelegramUpdate): Promise<void> {
   bootCommands();
@@ -142,6 +158,28 @@ export async function handleUpdate(update: TelegramUpdate): Promise<void> {
   // Resolvemos al usuario UNA SOLA VEZ por update.
   const user = await resolveUserByTelegramId(tgUser.id);
 
+  // Un no vinculado tiene un cupo propio, antes de cualquier log o respuesta
+  // (Bot-B21, #1690): sin tope, cada mensaje suyo escribía una fila en
+  // `bot_audit_log` y una invocación. Pasado el tope, silencio total.
+  if (!user && !(await consumirCupoDesconocido(getServiceRoleClient(), tgUser.id)).ok) {
+    return;
+  }
+
+  // SEG-06 (ola 3): sin ninguna sucursal activa asignada no se opera, tampoco
+  // el admin: las herramientas consultan con service_role, y sin sucursal no
+  // había filtro y se veía toda la red. Quedan /start, /ayuda y /desvincular.
+  if (user && user.sucursal_id == null && !comandoSinSucursal(msg.text)) {
+    await logEvent({
+      telegram_user_id: tgUser.id,
+      perfil_id: user.perfil_id,
+      rol: user.rol,
+      tipo: "mensaje",
+      resultado_meta: { blocked: "sin_sucursal_activa" },
+    }).catch(() => {});
+    await sendMessage(chatId, MENSAJE_SIN_SUCURSAL);
+    return;
+  }
+
   // Si llegó un voice/audio en lugar de texto, transcribimos antes de
   // procesar. La transcripción usa el provider de BOT_TRANSCRIPTION_MODEL
   // (default: gemini). El texto resultante se trata después como si fuera
@@ -170,9 +208,10 @@ export async function handleUpdate(update: TelegramUpdate): Promise<void> {
     // texto (`decidirModelo`): agotado con un modelo más barato disponible,
     // se sigue contestando —y escuchando—; sólo con "sólo botones" se corta,
     // sin consumir el cupo, porque no se hizo nada.
-    const estado = await estadoPresupuesto(getServiceRoleClient());
-    if (decidirModelo(estado).modo === "solo_botones") {
-      await sendMessage(chatId, MENSAJE_AUDIO_SIN_PRESUPUESTO);
+    // Bot-B10: también la parte de este chat.
+    const decision = decidirModelo(await estadoPresupuesto(getServiceRoleClient(), tgUser.id));
+    if (decision.modo === "solo_botones") {
+      await sendMessage(chatId, decision.porChat ? MENSAJE_SOLO_BOTONES_CHAT : MENSAJE_AUDIO_SIN_PRESUPUESTO);
       return;
     }
 
@@ -209,6 +248,7 @@ export async function handleUpdate(update: TelegramUpdate): Promise<void> {
         getServiceRoleClient(),
         costoTranscripcionUsd(transcriber.name, audio.duration),
         1,
+        tgUser.id,
       );
     } catch (err) {
       console.error("[handler] transcription failed:", err);
@@ -256,7 +296,8 @@ export async function handleUpdate(update: TelegramUpdate): Promise<void> {
     perfil_id: user?.perfil_id,
     rol: user?.rol,
     tipo: "mensaje",
-    texto_usuario: text,
+    // Un no vinculado puede mandar cualquier cosa: se guarda recortado (B21).
+    texto_usuario: user ? text : text.slice(0, TEXTO_DESCONOCIDO_MAX),
     // source voz/texto (#977): para medir cuánto se usa la voz.
     parametros: transcriptionMeta ?? { source: "texto" },
   });
@@ -397,7 +438,17 @@ export async function handleUpdate(update: TelegramUpdate): Promise<void> {
     const reply_markup = result.interactableContext
       ? buildKeyboardForContext(result.interactableContext)
       : undefined;
-    await sendMessage(chatId, result.text, { reply_markup });
+    const ctxPedido = result.interactableContext?.kind === "pedido_confirmacion"
+      ? result.interactableContext
+      : undefined;
+    if (ctxPedido && reply_markup) {
+      // Bot-B16: Confirmar y Cancelar van con un renglón que escribe el server
+      // (cliente y total del borrador), no debajo del texto del modelo.
+      await sendMessage(chatId, result.text);
+      await sendMessage(chatId, textoConfirmacionPedido(ctxPedido), { reply_markup });
+    } else {
+      await sendMessage(chatId, result.text, { reply_markup });
+    }
   } catch (err) {
     console.error("[handler] runAgent failed:", err);
     await logEvent({
@@ -541,7 +592,7 @@ function comandosDisponiblesPara(rol: BotRol): CommandSpec[] {
   });
 }
 
-function ayudaPorRol(rol: BotRol): string {
+export function ayudaPorRol(rol: BotRol): string {
   const comunes = ["/start - Mensaje de bienvenida", "/ayuda - Ver esta lista"];
 
   // Comandos del router que el rol puede usar (formateados como
@@ -550,38 +601,47 @@ function ayudaPorRol(rol: BotRol): string {
     (c) => `${c.name} - ${c.description}`,
   );
 
-  // Teaser de Phase 3 (LLM) + cualquier extra específico de rol.
+  // Qué se puede preguntar en lenguaje natural HOY (Bot-B20, #1690). Cada
+  // ejemplo corresponde a una tool registrada que ese rol puede usar
+  // (`allowedRoles`); si se agrega o se saca una tool, se revisa acá.
   let extras: string[];
   switch (rol) {
     case "admin":
       extras = [
         "",
-        "Próximamente (Fase 3):",
-        "- Consultas sobre ventas, stock y rendiciones",
-        "- Reportes ejecutivos por sucursal",
+        'También podés preguntarme en lenguaje natural, por ejemplo: "ventas de este mes", ' +
+        '"ventas por preventista", "qué compramos en octubre", "qué clientes deben más", ' +
+        '"productos con stock que no se venden".',
       ];
       break;
     case "preventista":
       extras = [
         "",
-        "Próximamente (Fase 3):",
-        "- Crear pedidos por chat",
+        'También podés preguntarme en lenguaje natural, por ejemplo: "cuánto vendí esta semana", ' +
+        '"mis clientes atrasados", "qué suele llevar almacén gabriel", "cargale un pedido a ..." ' +
+        'o "precio y stock de la coca".',
       ];
       break;
     case "transportista":
       extras = [
         "",
-        "Próximamente (Fase 3):",
-        "- Marcar entregas y registrar pagos",
+        'También podés preguntarme en lenguaje natural, por ejemplo: "mi recorrido de hoy", ' +
+        '"cuántas paradas me quedan", "dónde queda el cliente ..." o "hay stock de la coca".',
       ];
       break;
     case "deposito":
-      extras = ["", "Próximamente: consultas de stock y compras"];
+      extras = [
+        "",
+        'También podés preguntarme en lenguaje natural, por ejemplo: "stock de la coca", ' +
+        '"qué productos hay en gaseosas", "cuánto se vende por mes de ..." o "ficha del producto ...".',
+      ];
       break;
     case "encargado":
       extras = [
         "",
-        "Próximamente: vista de admin parcial (sin gestión de usuarios)",
+        'También podés preguntarme en lenguaje natural, por ejemplo: "quién debe plata", ' +
+        '"pagos del cliente ...", "clientes atrasados", "productos con stock que no se venden" ' +
+        'o "cargale un pedido a ...".',
       ];
       break;
     default:
@@ -681,16 +741,6 @@ async function handleVincular(
     parametros: { codigo_redacted: redactCodigo(codigo) },
     resultado_meta: { success: false, error: result.error },
   });
-}
-
-/**
- * Redacta un OTP para el audit log: muestra los primeros 2 chars + asterisks.
- * Aunque el código tiene TTL corto y se invalida al usarse, el audit queda en
- * DB y puede filtrarse a backups/exports — preferimos no persistir el OTP en
- * plaintext.
- */
-function redactCodigo(codigo: string): string {
-  return codigo.length === 8 ? `${codigo.slice(0, 2)}******` : "******";
 }
 
 function mensajeErrorVincular(
@@ -811,6 +861,9 @@ export async function handleCallbackQuery(cb: TelegramCallbackQuery): Promise<vo
       text: "Vinculá tu cuenta primero.",
       show_alert: true,
     });
+    // Mismo cupo que los mensajes de un no vinculado (Bot-B21, #1690): pasado
+    // el tope, ni el aviso ni el log.
+    if (!(await consumirCupoDesconocido(getServiceRoleClient(), tgUser.id)).ok) return;
     await sendMessage(
       chatId,
       "Para usar los botones necesito que estés vinculado.\n\n" +
@@ -828,6 +881,12 @@ export async function handleCallbackQuery(cb: TelegramCallbackQuery): Promise<vo
       },
       resultado_meta: { blocked: "no_vinculado" },
     }).catch(() => {});
+    return;
+  }
+
+  // SEG-06 (ola 3): sin sucursal activa, ningún botón consulta (salvo Ayuda).
+  if (user.sucursal_id == null && !(parsed.action === "menu" && parsed.args[0] === "ayuda")) {
+    await answerCallbackQuery(cb.id, { text: MENSAJE_SIN_SUCURSAL, show_alert: true });
     return;
   }
 
@@ -1230,6 +1289,28 @@ async function handleCallbackMenu(
           toolCtx,
         });
       }
+      return;
+    }
+
+    case "sucursal": {
+      // Bot-B6 (#1690): el menú del admin ofrece este botón. Respeta el scope
+      // del comando igual que el router (`handleUpdate`).
+      const cmd = getCommand("/sucursal");
+      if (!cmd) return;
+      if (
+        Array.isArray(cmd.scope) &&
+        !rolesDe(user).some((r) => (cmd.scope as ReadonlyArray<BotRol>).includes(r))
+      ) {
+        await sendMessage(chatId, `Este comando es solo para: ${cmd.scope.join(", ")}.`);
+        return;
+      }
+      await cmd.handler({
+        user,
+        tgUser: cb.from,
+        chatId,
+        rawArgs: "",
+        toolCtx,
+      });
       return;
     }
 

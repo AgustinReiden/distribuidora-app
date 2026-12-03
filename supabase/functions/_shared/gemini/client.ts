@@ -19,6 +19,7 @@ import type {
   GeminiGenerateContentRequest,
   GeminiGenerateContentResponse,
 } from "./types.ts";
+import { esPlazoVencido, LLM_TIMEOUT_MS } from "../plazos.ts";
 
 const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 const DEFAULT_MODEL = "gemini-2.5-flash";
@@ -28,6 +29,12 @@ export interface CallGeminiOptions {
   model?: string;
   /** Máximo de retries ante 429/5xx. Default: 2. */
   maxRetries?: number;
+  /**
+   * Bot-B13: plazo de cada intento, en ms. Default LLM_TIMEOUT_MS. Un intento
+   * que se pasa no se reintenta: el siguiente tardaría lo mismo y el turno no
+   * tiene ese tiempo.
+   */
+  timeoutMs?: number;
 }
 
 export class GeminiError extends Error {
@@ -61,19 +68,31 @@ export async function callGemini(
 
   const model = options.model ?? Deno.env.get("GEMINI_MODEL") ?? DEFAULT_MODEL;
   const maxRetries = options.maxRetries ?? 2;
+  const timeoutMs = options.timeoutMs ?? LLM_TIMEOUT_MS;
   const url = `${GEMINI_BASE}/${model}:generateContent`;
 
   let lastError: unknown = null;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
-      const res = await fetch(url, {
-        method: "POST",
-        headers: {
-          "x-goog-api-key": apiKey,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(request),
-      });
+      let res: Response;
+      try {
+        res = await fetch(url, {
+          method: "POST",
+          headers: {
+            "x-goog-api-key": apiKey,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(request),
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+      } catch (err) {
+        if (esPlazoVencido(err)) {
+          throw new GeminiError(`Gemini no contestó en ${Math.round(timeoutMs / 1000)} s (plazo vencido)`, {
+            status: 408,
+          });
+        }
+        throw err;
+      }
 
       if (res.ok) {
         return (await res.json()) as GeminiGenerateContentResponse;
@@ -97,6 +116,12 @@ export async function callGemini(
         body,
       });
     } catch (err) {
+      // El plazo también corre mientras se lee el cuerpo: tampoco se reintenta.
+      if (esPlazoVencido(err)) {
+        throw new GeminiError(`Gemini no contestó en ${Math.round(timeoutMs / 1000)} s (plazo vencido)`, {
+          status: 408,
+        });
+      }
       // Si es un GeminiError 4xx (no 429), no reintentar.
       if (
         err instanceof GeminiError &&

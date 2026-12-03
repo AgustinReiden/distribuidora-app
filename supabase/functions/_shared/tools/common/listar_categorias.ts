@@ -51,9 +51,11 @@ export const listarCategoriasTool: Tool<
   parameters: { type: "object", properties: {}, required: [] },
   allowedRoles: ["admin", "preventista", "transportista", "encargado", "deposito"],
   handler: async (_params, ctx) => {
-    // Multi-tenancy guard idéntico al resto de tools comunes: solo admin
-    // puede operar sin sucursal asignada.
-    if (ctx.sucursal_id == null && ctx.rol !== "admin") {
+    // Multi-tenancy guard idéntico al resto de tools comunes: nadie opera sin
+    // sucursal asignada.
+    // SEG-06 (ola 3): tampoco el admin. Sin sucursal activa, la consulta iba sin
+    // filtro de sucursal con service_role: veía toda la red.
+    if (ctx.sucursal_id == null) {
       throw new Error(
         "Sucursal no asignada en bot_usuarios — contactá al administrador",
       );

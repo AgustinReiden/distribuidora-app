@@ -13,6 +13,17 @@
 import { getServiceRoleClient } from "../_shared/supabase.ts";
 
 /**
+ * El número del bot: lo que va antes de los dos puntos en su token (es público,
+ * es el id de usuario del bot; el secreto es lo de después). La marca es por bot
+ * (Bot-B15): los update_id de un bot nuevo vuelven a empezar y no son reintentos
+ * del anterior. Sin token o con otra forma, 0, como la marca de antes.
+ */
+export function botIdDelToken(token: string | undefined): number {
+  const m = /^(\d{1,15}):/.exec(token ?? "");
+  return m ? Number(m[1]) : 0;
+}
+
+/**
  * ¿Es la primera vez que vemos este update_id?
  *
  * `true`  → procesalo.
@@ -27,6 +38,7 @@ export async function esUpdateNuevo(updateId: number): Promise<boolean> {
     const supabase = getServiceRoleClient();
     const { data, error } = await supabase.rpc("bot_marcar_update", {
       p_update_id: updateId,
+      p_bot_id: botIdDelToken(Deno.env.get("TELEGRAM_BOT_TOKEN")),
     });
     if (error) {
       console.error("telegram-webhook bot_marcar_update error", error);
