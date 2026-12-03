@@ -161,9 +161,9 @@ if (fallas.length) {
     '\n   Resumen: lo dispara pg_cron cada hora en punto (cron.job_run_details del job telegram-digest y\n' +
       '   telegram_digest_disparos: ¿corrió?, ¿qué contestó?); el respaldo, gh run list --workflow=telegram-digest.yml.\n' +
       '   bot_digests_enviados.error_meta dice en qué etapa falló un envío.\n' +
-      "   Sin marca o en 'error', sale solo al día siguiente desde la hora de la\n" +
-      "   persona, con su fecha (#1387); más atrás no se recupera. Una marca en 'enviando' es una corrida\n" +
-      '   que murió en el medio: no se reintenta sola, para no mandar dos veces.',
+      "   Sin marca, en 'error' o en 'enviando' de hace más de 10 minutos (una corrida que murió en el\n" +
+      '   medio, #1759), lo reintenta la corrida siguiente; si no salió en su día, sale al día siguiente\n' +
+      '   desde la hora de la persona, con su fecha (#1387); más atrás no se recupera.',
   );
   // exitCode y no process.exit(1): con dos fetch, salir de golpe con los sockets abiertos tira una
   // aserción de libuv en Windows (exit 127 en vez de 1).

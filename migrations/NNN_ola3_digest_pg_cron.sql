@@ -36,7 +36,7 @@
 --     400 s), muy por encima de lo que tarda hoy (2,5 a 9,5 s en function_edge_logs del 30/11 y el 02/12;
 --     el paso del workflow, de 7 a 13 s). Si pg_net corta, la función sigue hasta terminar o hasta que la
 --     plataforma la mate, como con el curl de GitHub: no deja marcas 'enviando' nuevas. Una marca
---     'enviando' de una corrida que murió en el medio no la retoma nadie, desde antes (#1759).
+--     'enviando' de una corrida que murió en el medio la retoma la corrida siguiente (punto 7).
 -- 4 · El job `telegram-digest` de pg_cron: CADA HORA en punto ('0 * * * *', UTC). El horario lo elige cada
 --     uno en el panel (`bot_digest_config.hora_local`, 7 por defecto) y la edge function pregunta en cada
 --     corrida a quién le toca; los atrasados de los preventistas salen los lunes a las 8. Argentina es
@@ -52,6 +52,11 @@
 --     en punto falla, entra la siguiente antes de que el gate se ponga rojo. Entre la migración y la carga
 --     de Vault, o si pg_cron se cae, siguen las 2 horas que necesita el respaldo de GitHub (y el gate ya
 --     está rojo por el disparo). Devuelve además `gracia_minutos` (70 o 120). Nada más cambia.
+-- 7 · #1759 (decisión del dueño, 03/12): una marca 'enviando' de hace más de 10 minutos se retoma y el
+--     resumen se reintenta, como uno en 'error'. Es una corrida que murió entre la reserva y el registro
+--     (la edge function no pasa de 150 s); antes quedaba colgada para siempre y ese resumen no salía. El
+--     riesgo, raro y aceptado: si lo que murió fue sólo el registro, el resumen llega dos veces.
+--     bot_digest_reservar la vuelve a tomar y bot_digest_pendientes la vuelve a ofrecer; nada más cambia.
 --
 -- Si pg_net o la edge function fallan: la corrida (cron.job_run_details) o la respuesta
 -- (telegram_digest_disparos / net._http_response) quedan anotadas, el gate de las 8:00 se pone rojo (por
@@ -82,13 +87,16 @@
 --
 -- PREMISAS: pg_cron y pg_net disponibles y, si ya estuvieran, en pg_catalog y extensions; supabase_vault
 -- instalado; ningún job `telegram-digest`; que lo nuevo no exista; auditoria_bot() con el cuerpo de prod del
--- 03/12 (md5 de prosrc 73f7fbf129626a1d25078fb69344ec28, el de la 444).
+-- 03/12 (md5 de prosrc 73f7fbf129626a1d25078fb69344ec28, el de la 444); bot_digest_reservar y
+-- bot_digest_pendientes con los suyos de prod del 03/12 (4e098de6cf88db8ed2768666f8c44c24 y
+-- bb3ff9bee7c93cec2ccf4bd7b327e797, los de la 444).
 --
 -- LOCKS: ninguno sobre tablas con tráfico (una tabla nueva y funciones).
 --
 -- Revertir: SELECT cron.unschedule('telegram-digest'); DROP FUNCTION telegram_digest_disparar(),
 -- auditoria_digest_cron(); auditoria_bot() con el cuerpo de la premisa (antes del DROP TABLE, que lo usa);
--- DROP TABLE telegram_digest_disparos; los secretos, desde la pantalla de Vault. Las extensiones se pueden
+-- DROP TABLE telegram_digest_disparos; bot_digest_reservar y bot_digest_pendientes con los cuerpos de sus
+-- premisas; los secretos, desde la pantalla de Vault. Las extensiones se pueden
 -- dejar (sin el job no hacen nada). El respaldo de GitHub sigue mandando solo.
 -- =========================================================================
 
@@ -138,6 +146,18 @@ BEGIN
   SELECT md5(prosrc) INTO v FROM pg_proc WHERE oid = 'public.auditoria_bot()'::regprocedure;
   IF v IS DISTINCT FROM '73f7fbf129626a1d25078fb69344ec28' THEN
     RAISE EXCEPTION 'mig NNN · public.auditoria_bot() cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', v;
+  END IF;
+  IF to_regprocedure('public.bot_digest_reservar(uuid,bigint,date,bigint)') IS NULL
+     OR to_regprocedure('public.bot_digest_pendientes(date,integer,integer)') IS NULL THEN
+    RAISE EXCEPTION 'mig NNN · falta bot_digest_reservar o bot_digest_pendientes: rehacer sobre lo vigente';
+  END IF;
+  SELECT md5(prosrc) INTO v FROM pg_proc WHERE oid = 'public.bot_digest_reservar(uuid,bigint,date,bigint)'::regprocedure;
+  IF v IS DISTINCT FROM '4e098de6cf88db8ed2768666f8c44c24' THEN
+    RAISE EXCEPTION 'mig NNN · public.bot_digest_reservar cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', v;
+  END IF;
+  SELECT md5(prosrc) INTO v FROM pg_proc WHERE oid = 'public.bot_digest_pendientes(date,integer,integer)'::regprocedure;
+  IF v IS DISTINCT FROM 'bb3ff9bee7c93cec2ccf4bd7b327e797' THEN
+    RAISE EXCEPTION 'mig NNN · public.bot_digest_pendientes cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', v;
   END IF;
 END
 $premisas$;
@@ -400,6 +420,83 @@ AS $function$
          WHERE bu.activo)
     )
   );
+$function$;
+
+
+-- 7 · #1759: una marca 'enviando' de hace más de 10 minutos se retoma -----------
+CREATE OR REPLACE FUNCTION public.bot_digest_reservar(p_perfil_id uuid, p_sucursal_id bigint, p_fecha date, p_telegram_user_id bigint)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE
+  v_ok boolean;
+BEGIN
+  INSERT INTO bot_digests_enviados AS d
+    (admin_perfil_id, fecha, sucursal_id, telegram_user_id, status, sent_at, error_meta)
+  VALUES (p_perfil_id, p_fecha, p_sucursal_id, p_telegram_user_id, 'enviando', now(), NULL)
+  ON CONFLICT (admin_perfil_id, fecha, sucursal_id) DO UPDATE
+     SET status           = 'enviando',
+         sent_at          = now(),
+         telegram_user_id = EXCLUDED.telegram_user_id,
+         error_meta       = NULL
+   -- #1759 (decisión del dueño, 03/12): un 'enviando' de hace más de 10 minutos es una corrida que murió
+   -- en el medio (la edge function no pasa de 150 s): se retoma, con el riesgo raro de mandar dos veces.
+   WHERE d.status = 'error'
+      OR (d.status = 'enviando' AND d.sent_at < now() - interval '10 minutes')
+  RETURNING true INTO v_ok;
+  RETURN COALESCE(v_ok, false);
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.bot_digest_pendientes(p_fecha date, p_hora integer, p_dow integer)
+ RETURNS json
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+  WITH envios AS (
+    SELECT p_fecha AS fecha, p_dow::SMALLINT AS dow, false AS atrasado
+    UNION ALL
+    -- #1387 (decisión del dueño 02/11): el de ayer, un día atrás y no más.
+    SELECT p_fecha - 1, EXTRACT(ISODOW FROM p_fecha)::SMALLINT, true
+  )
+  SELECT COALESCE(
+    json_agg(
+      json_build_object(
+        'telegram_user_id', t.telegram_user_id,
+        'perfil_id',        t.perfil_id,
+        'rol',              t.rol,
+        'sucursal_id',      t.sucursal_id,
+        'sucursal_nombre',  t.sucursal_nombre,
+        'secciones',        t.secciones,
+        'fecha',            e.fecha,
+        'atrasado',         e.atrasado
+      )
+      -- El atrasado primero: la edge function lo manda antes que el de hoy.
+      ORDER BY e.fecha, t.telegram_user_id, t.sucursal_id
+    ),
+    '[]'::json
+  )
+  FROM bot_digest_suscripciones() t
+  CROSS JOIN envios e
+  -- Desde su hora en adelante, también el atrasado: sale con el de hoy, no a la
+  -- medianoche.
+  WHERE t.hora_local <= p_hora::SMALLINT
+    AND e.dow = ANY (t.dias_semana)
+    -- Sin secciones no hay mensaje que mandar.
+    AND array_length(t.secciones, 1) >= 1
+    -- Un 'error' vuelve a salir, y un 'enviando' de hace más de 10 minutos (una corrida que murió en
+    -- el medio, #1759) también; 'ok', 'skipped' y un 'enviando' reciente, no.
+    AND NOT EXISTS (
+      SELECT 1 FROM bot_digests_enviados d
+       WHERE d.admin_perfil_id = t.perfil_id
+         AND d.fecha = e.fecha
+         AND d.sucursal_id = t.sucursal_id
+         AND d.status <> 'error'
+         AND NOT (d.status = 'enviando' AND d.sent_at < now() - interval '10 minutes')
+    );
 $function$;
 
 COMMIT;

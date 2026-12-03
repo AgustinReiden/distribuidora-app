@@ -172,7 +172,9 @@ suelta en `sucursales`.
   (`telegram_digest_url`, `telegram_digest_key`: la misma `TELEGRAM_DIGEST_KEY` de la edge function y de
   GitHub). Nunca van en una migración ni en el repo, y la clave se carga por la pantalla de Vault del
   panel, nunca por SQL (queda en el historial del editor). `telegram-digest.yml` sigue cada hora y no manda dos
-  veces: la marca de `bot_digest_reservar` se toma antes de mandar. El rastro de cada disparo queda en
+  veces: la marca de `bot_digest_reservar` se toma antes de mandar, y sólo se retoma en `'error'` o en un
+  `'enviando'` de hace más de 10 minutos (una corrida que murió; #1759, decisión del dueño: el riesgo raro
+  de mandarlo dos veces se acepta). El rastro de cada disparo queda en
   `cron.job_run_details` y `telegram_digest_disparos` (lo que contestó, que el disparo siguiente saca de
   `net._http_response`), y `check-bot.mjs` lo mira con `auditoria_digest_cron()`. La gracia del resumen
   faltante es de 70 minutos mientras el disparo anda (un 2xx en 26 horas) y de 2 horas si no. Los otros

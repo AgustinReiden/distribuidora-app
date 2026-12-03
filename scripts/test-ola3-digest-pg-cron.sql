@@ -18,7 +18,8 @@
 --   A8 · El disparo siguiente pasa las respuestas a su fila y las borra de net._http_response (el
 --        cuerpo nombra a los destinatarios), y la auditoría las sigue viendo; borra lo de más de 30 días.
 --   A9 · El candado: lo que mandó pg_cron no lo vuelve a mandar el respaldo de GitHub que llega
---        después (bot_digest_reservar / bot_digest_pendientes); un 'error' sí se reintenta.
+--        después (bot_digest_reservar / bot_digest_pendientes); un 'error' sí se reintenta, y un
+--        'enviando' de hace más de 10 minutos también (#1759); uno de hace 5 minutos, no.
 --   A10 · auditoria_bot(): con el disparo de pg_cron andando (un 2xx en las últimas 26 horas) la gracia
 --        es de 70 minutos; sin eso (nada, sólo un 500, o un 2xx de hace más de 26 horas), de 2 horas (el
 --        respaldo de GitHub la necesita). Un resumen de hace entre 70 y 120 minutos que no salió es
@@ -294,6 +295,34 @@ BEGIN
    WHERE admin_perfil_id = v_admin AND fecha = public._tablero_hoy() - 1 AND sucursal_id = 1;
   IF NOT public.bot_digest_reservar(v_admin, 1, public._tablero_hoy() - 1, v_tg) THEN
     v_fallas := v_fallas || 'A9.5 · un error de pg_cron no lo reintenta el respaldo'::text;
+  END IF;
+  -- #1759 (decisión del dueño, 03/12): un 'enviando' de hace más de 10 minutos es una corrida que murió
+  -- en el medio y se retoma; uno de hace 5 minutos puede estar mandando, y no.
+  UPDATE bot_digests_enviados SET status = 'enviando', sent_at = now() - interval '11 minutes'
+   WHERE admin_perfil_id = v_admin AND fecha = public._tablero_hoy() - 1 AND sucursal_id = 1;
+  SELECT count(*) INTO v_n
+    FROM json_array_elements(public.bot_digest_pendientes(public._tablero_hoy() - 1, 23,
+                                                         EXTRACT(ISODOW FROM public._tablero_hoy())::int)) e
+   WHERE (e ->> 'perfil_id')::uuid = v_admin AND (e ->> 'fecha')::date = public._tablero_hoy() - 1
+     AND (e ->> 'sucursal_id')::bigint = 1;
+  IF v_n <> 1 THEN
+    v_fallas := v_fallas || format('A9.6 · un enviando de hace 11 minutos no vuelve a estar pendiente (%s)', v_n);
+  END IF;
+  IF NOT public.bot_digest_reservar(v_admin, 1, public._tablero_hoy() - 1, v_tg) THEN
+    v_fallas := v_fallas || 'A9.7 · un enviando de hace 11 minutos no se retoma'::text;
+  END IF;
+  UPDATE bot_digests_enviados SET status = 'enviando', sent_at = now() - interval '5 minutes'
+   WHERE admin_perfil_id = v_admin AND fecha = public._tablero_hoy() - 1 AND sucursal_id = 1;
+  SELECT count(*) INTO v_n
+    FROM json_array_elements(public.bot_digest_pendientes(public._tablero_hoy() - 1, 23,
+                                                         EXTRACT(ISODOW FROM public._tablero_hoy())::int)) e
+   WHERE (e ->> 'perfil_id')::uuid = v_admin AND (e ->> 'fecha')::date = public._tablero_hoy() - 1
+     AND (e ->> 'sucursal_id')::bigint = 1;
+  IF v_n <> 0 THEN
+    v_fallas := v_fallas || format('A9.8 · un enviando de hace 5 minutos vuelve a estar pendiente (%s)', v_n);
+  END IF;
+  IF public.bot_digest_reservar(v_admin, 1, public._tablero_hoy() - 1, v_tg) THEN
+    v_fallas := v_fallas || 'A9.9 · un enviando de hace 5 minutos se retoma: puede estar mandando'::text;
   END IF;
   DELETE FROM bot_digests_enviados WHERE admin_perfil_id = v_admin;
 
