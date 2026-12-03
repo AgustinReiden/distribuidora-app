@@ -30,10 +30,14 @@
 --   P7 · El redondeo se aplica siempre que la diferencia entra en el margen.
 --   PA · En el reparto se cobra una boleta entregada o una que se lleva hoy; una pendiente o en
 --        preparación no, ni la alcanza lo de más (_aplicar_credito_pagos no mira el estado: no se usa).
---   PB · El redondeo es lo último: de más, sólo si no queda deuda cobrable; de menos, después de usar el
---        saldo a favor del cliente (el que no es de una nota de crédito).
---   PD · Un cobro con redondeo que deja su boleta (cancelación, desimputar, cambio de cliente) pasa a
---        valer lo que entró: monto + redondeo, y el redondeo a 0.
+--   PB · El redondeo es lo último: de más, sólo si no queda deuda cobrable; de menos, directo: el cobro no
+--        usa el saldo a favor suelto (se aplica solo al crear un pedido; si quedó suelto, lo imputa el admin).
+--   PD · Un cobro con redondeo que queda suelto (cancelación, desimputar, cambio de cliente con
+--        «cliente_original») pasa a valer lo que entró: monto + redondeo, y el redondeo a 0. Con
+--        «pedido_nuevo» el cobro va a la boleta nueva y el redondeo viaja con él. Revertir la cancelación
+--        lo devuelve como estaba (L1).
+--   PE · «Quitar redondeo» (quitar_redondeo_cobro), de admin y encargado, con motivo: de menos, la boleta
+--        vuelve a deber lo redondeado; de más, lo redondeado queda a favor del cliente. La caja no se mueve.
 --   (P6 y P8 son de la pantalla.)
 --
 -- 1 · politicas_comerciales.margen_redondeo_cobro (numeric(12,2), default 70, CHECK 0 a 10.000:
@@ -52,12 +56,15 @@
 --     que hoy sólo el admin; quien cobró, _cobrador_de_cobro.
 -- 6 · M3: desafectar_sobrepago_pedido guarda el redondeo que le saca al cobro que recorta.
 -- 7 · M3: anular_salvedad lo repone con el cobro (sumado al vivo o como cobro nuevo).
--- 8 · P1: rendicion_pagos_confirmados.redondeo (la foto), _rendicion_tomar_foto lo llena,
---     _rendicion_redondeos y obtener_resumen_rendiciones devuelve «redondeos».
+-- 8 · P1: rendicion_pagos_confirmados.redondeo (la foto), _rendicion_tomar_foto lo llena, y
+--     obtener_resumen_rendiciones devuelve «redondeos» desde su CTE rp, en una pasada (N2).
+-- 9 · L1: cancelar_pedido_con_stock anota el monto y el redondeo de cada cobro y
+--     revertir_cancelacion_pedido los repone.
+-- 10 · PE: quitar_redondeo_cobro.
 --
 -- PREMISAS (md5 de prosrc, los de prod el 02/12, tras la 567): _rendicion_pagos, _rendicion_tomar_foto,
--- obtener_resumen_rendiciones, desafectar_sobrepago_pedido y anular_salvedad; que las columnas nuevas no
--- existan y que nada de lo nuevo exista.
+-- obtener_resumen_rendiciones, desafectar_sobrepago_pedido, anular_salvedad, cancelar_pedido_con_stock y
+-- revertir_cancelacion_pedido; que las columnas nuevas no existan y que nada de lo nuevo exista.
 --
 -- LOCKS: ACCESS EXCLUSIVE breve sobre pagos, politicas_comerciales y rendicion_pagos_confirmados (ADD
 -- COLUMN con default constante; los CHECK validan las filas que hay), con lock_timeout. Orden de
@@ -93,7 +100,9 @@ BEGIN
     ('public._rendicion_tomar_foto(bigint)', 'fe41a530c07862c72ab6032a71d732b0'),
     ('public.obtener_resumen_rendiciones(date,date,uuid)', '1a75779e1e4d2cfd27ad04addb1cacc6'),
     ('public.desafectar_sobrepago_pedido(bigint)', '0937e56344974705dfe72ed9817879fc'),
-    ('public.anular_salvedad(bigint,text,text)', '4bf0b8e99c4860b4846fa77bb7889f94')
+    ('public.anular_salvedad(bigint,text,text)', '4bf0b8e99c4860b4846fa77bb7889f94'),
+    ('public.cancelar_pedido_con_stock(bigint,text,uuid,text)', '650add0e7b080f5142abda9256f9fcda'),
+    ('public.revertir_cancelacion_pedido(bigint,uuid)', 'b2902d3a2c241b8a91c7b488b7fc5003')
   ) AS t(f, h) LOOP
     IF to_regprocedure(r.f) IS NULL THEN
       RAISE EXCEPTION 'mig NNN · % no existe: rehacer sobre lo vigente', r.f;
@@ -115,7 +124,7 @@ BEGIN
                AND proname IN ('cobrar_en_reparto', 'cobrar_en_reparto_impl', 'cobro_reparto_cliente',
                                '_cobro_reparto_quien', '_cobro_reparto_lleva_hoy', '_cobro_reparto_cobrable',
                                'actualizar_margen_redondeo_cobro', 'pagos_redondeo_al_soltar',
-                               'pagos_redondeo_solo_efectivo', '_rendicion_redondeos')) THEN
+                               'pagos_redondeo_solo_efectivo', 'quitar_redondeo_cobro')) THEN
     RAISE EXCEPTION 'mig NNN · una función nueva ya existe';
   END IF;
   -- Lo que se usa tal cual.
@@ -216,9 +225,10 @@ ALTER TABLE public.pagos
 COMMENT ON COLUMN public.pagos.redondeo IS
   '#1699: lo que entró de más (+) o de menos (−) respecto de lo que el pago cancela (monto), dentro del margen de redondeo. El saldo del cliente usa monto; la caja de quien cobró, monto + redondeo (_rendicion_pagos). Lo escribe cobrar_en_reparto_impl; desafectar_sobrepago_pedido y anular_salvedad lo recortan y lo reponen; trg_pagos_redondeo_al_soltar lo pasa al monto cuando el cobro deja la boleta.';
 
--- M1 (decisión del dueño 02/12, PD): un cobro con redondeo que deja su boleta (cancelación,
--- desimputar_pago, cambio de cliente, cualquier cambio de pedido_id) pasa a valer lo que entró:
--- monto + redondeo, y el redondeo vuelve a 0. Así el saldo a favor es la plata que se cobró y la caja
+-- M1 (decisión del dueño 02/12, PD): un cobro con redondeo que queda suelto (cancelación,
+-- desimputar_pago, cambio de cliente con «cliente_original») pasa a valer lo que entró: monto +
+-- redondeo, y el redondeo vuelve a 0. Con «pedido_nuevo» el cobro va a la boleta nueva y el redondeo
+-- viaja con él (decisión del dueño 02/12: es la misma mercadería). Así el saldo a favor es la plata que se cobró y la caja
 -- no se mueve. Un cobro que quedó con plata 0 (una baja de total se lo llevó entero) no se suelta.
 CREATE FUNCTION public.pagos_redondeo_al_soltar()
 RETURNS trigger
@@ -241,7 +251,7 @@ REVOKE ALL ON FUNCTION public.pagos_redondeo_al_soltar() FROM PUBLIC, anon, auth
 CREATE TRIGGER trg_pagos_a_redondeo_al_soltar
   BEFORE UPDATE OF pedido_id ON public.pagos
   FOR EACH ROW
-  WHEN (NEW.redondeo <> 0 AND OLD.pedido_id IS DISTINCT FROM NEW.pedido_id)
+  WHEN (NEW.redondeo <> 0 AND OLD.pedido_id IS NOT NULL AND NEW.pedido_id IS NULL)
   EXECUTE FUNCTION public.pagos_redondeo_al_soltar();
 
 -- B1 (revisión): corregir a otra forma un cobro en efectivo con redondeo (actualizar_forma_pago_pago,
@@ -384,14 +394,10 @@ BEGIN
                          AND p.estado NOT IN ('cancelado', 'anulado')
                          AND p.total > COALESCE(p.monto_pagado, 0)
                          AND NOT public._cobro_reparto_cobrable(p.id, p.estado)), 0),
-    -- Lo que tiene a favor (los pagos sueltos), y de eso lo que el cobro puede usar antes de redondear
-    -- de menos (PB): el que no es crédito de una nota de crédito.
+    -- Lo que tiene a favor (los pagos sueltos). El cobro no lo usa (PB): sólo se muestra.
     'a_favor', COALESCE((SELECT sum(pg.monto) FROM pagos pg
                           WHERE pg.cliente_id = p_cliente_id AND pg.sucursal_id = v_sucursal_id
                             AND pg.pedido_id IS NULL), 0),
-    'a_favor_usable', COALESCE((SELECT sum(pg.monto) FROM pagos pg
-                          WHERE pg.cliente_id = p_cliente_id AND pg.sucursal_id = v_sucursal_id
-                            AND pg.pedido_id IS NULL AND pg.nota_credito_id IS NULL), 0),
     -- Las boletas que se cobran en el reparto (PA), de la más vieja a la más nueva.
     'boletas', COALESCE((
       SELECT jsonb_agg(jsonb_build_object(
@@ -420,7 +426,7 @@ GRANT EXECUTE ON FUNCTION public.cobro_reparto_cliente(bigint) TO authenticated;
 -- El orden (decisiones del dueño del 02/12): la plata paga las boletas elegidas (las formas que no son
 -- efectivo primero, el efectivo al final; las boletas por fecha), lo de más paga las otras cobrables del
 -- cliente por fecha (P5), y el redondeo es lo último (PB): de más, sólo si no queda deuda cobrable; de
--- menos, después de usar el saldo a favor del cliente. Siempre que entre en el margen (P7).
+-- menos, directo, sin usar el saldo a favor suelto. Siempre que entre en el margen (P7).
 CREATE FUNCTION public.cobrar_en_reparto_impl(
   p_cliente_id  bigint,
   p_pedido_ids  bigint[],
@@ -459,6 +465,8 @@ DECLARE
   p_forma       text[] := '{}';
   p_monto       numeric[] := '{}';
   p_red         numeric[] := '{}';
+  -- N3 (revisión): el pedazo que paga una boleta no elegida es lo de más, un crédito (a_cuenta).
+  p_acu         boolean[] := '{}';
   x_forma       text[] := '{}';
   x_monto       numeric[] := '{}';
   i             int;
@@ -470,16 +478,7 @@ DECLARE
   v_sobra       numeric := 0;
   v_margen      numeric;
   v_redondeo    numeric := 0;
-  v_credito_disp numeric;
-  v_usar        numeric := 0;
-  v_resto       numeric;
-  r2            numeric[];
   v_se_puede    boolean;
-  v_cr          record;
-  v_b2          record;
-  v_rest_b      numeric;
-  v_ap          numeric;
-  v_credito     numeric := 0;
   v_choferes    uuid[];
   v_cobrador    uuid;
   v_pago_id     bigint;
@@ -564,8 +563,8 @@ BEGIN
 
   -- El orden global antes de mirar cuánto falta (como registrar_pago_cliente_fifo_impl): las
   -- elegidas y todas las boletas abiertas del cliente, por id (lo de más las puede pagar: toma de
-  -- más, nunca de menos); después sus rutas y los créditos sueltos del cliente (PB: el saldo a favor
-  -- que se usa antes de redondear de menos). B6 (revisión): sólo las del cliente; una elegida de otro
+  -- más, nunca de menos); después sus rutas y los créditos sueltos del cliente, como todo cobro. B6
+  -- (revisión): sólo las del cliente; una elegida de otro
   -- cliente se rechaza abajo sin esperar a quien la tenga tomada.
   v_tomadas := ARRAY(
     SELECT id FROM pedidos
@@ -616,7 +615,8 @@ BEGIN
   END IF;
   v_n_eleg := cardinality(b_id);
 
-  -- P5: las otras boletas cobrables del cliente, por fecha, para lo de más.
+  -- P5: las otras boletas cobrables del cliente, por fecha, para lo de más. PA (decisión del dueño
+  -- 02/12): una que no salió (pendiente o en preparación) no está: lo de más no la paga y queda a favor.
   FOR v_b IN
     SELECT id, total - COALESCE(monto_pagado, 0) AS falta
       FROM pedidos
@@ -649,6 +649,7 @@ BEGIN
       p_forma := p_forma || m_forma[j];
       p_monto := p_monto || v_toma;
       p_red   := p_red || 0::numeric;
+      p_acu   := p_acu || NOT b_elegida[i];
       v_resta_m  := v_resta_m - v_toma;
       b_resta[i] := b_resta[i] - v_toma;
       IF b_resta[i] <= 0 THEN
@@ -670,10 +671,11 @@ BEGIN
 
   IF v_sobra > 0 THEN
     -- PB, de más: si sobra, todas las cobrables quedaron pagas (lo de más las pagó). Dentro del
-    -- margen, en efectivo, y con un pago en efectivo: redondeo sobre el último pago en efectivo.
+    -- margen, en efectivo, y con un pago en efectivo de una boleta ELEGIDA (N3: el de una no elegida es
+    -- a cuenta y no lleva redondeo): redondeo sobre el último.
     k := NULL;
     FOR j IN 1 .. cardinality(p_b) LOOP
-      IF p_forma[j] = 'efectivo' THEN k := j; END IF;
+      IF p_forma[j] = 'efectivo' AND NOT p_acu[j] THEN k := j; END IF;
     END LOOP;
     IF v_sobra <= v_margen AND k IS NOT NULL
        AND NOT EXISTS (SELECT 1 FROM unnest(x_forma) f WHERE f <> 'efectivo') THEN
@@ -684,105 +686,44 @@ BEGIN
       v_sobra := 0;
     END IF;
   ELSIF v_corto > 0 THEN
-    -- PB, de menos: primero el saldo a favor del cliente (el que no es de una nota de crédito), y
-    -- después el redondeo de lo que falte, si entra en el margen y cada boleta que queda debiendo
-    -- tiene un pago en efectivo de este cobro (el redondeo va sobre él). Si no se puede cerrar todo,
-    -- no se usa el saldo ni se redondea: quedan debiendo.
-    v_credito_disp := COALESCE((SELECT sum(monto) FROM pagos
-                                 WHERE cliente_id = p_cliente_id AND sucursal_id = v_sucursal_id
-                                   AND pedido_id IS NULL AND nota_credito_id IS NULL), 0);
-    v_usar := LEAST(v_credito_disp, v_corto);
-    r2 := b_resta[1:v_n_eleg];
-    v_resto := v_usar;
+    -- PB, de menos (decisión del dueño 02/12): el redondeo va directo, sin usar el saldo a favor suelto del
+    -- cliente (el saldo a favor se aplica solo al crear un pedido; si quedó suelto, lo imputa el admin a
+    -- mano). Se redondea si entra en el margen y cada boleta elegida que queda debiendo tiene un pago en
+    -- efectivo de este cobro (el redondeo va sobre él); si no, quedan debiendo.
+    v_se_puede := v_corto <= v_margen;
     FOR i IN 1 .. v_n_eleg LOOP
-      v_toma := LEAST(r2[i], v_resto);
-      r2[i] := r2[i] - v_toma;
-      v_resto := v_resto - v_toma;
+      IF b_resta[i] > 0 THEN
+        k := NULL;
+        FOR j IN 1 .. cardinality(p_b) LOOP
+          IF p_b[j] = b_id[i] AND p_forma[j] = 'efectivo' THEN k := j; END IF;
+        END LOOP;
+        IF k IS NULL THEN v_se_puede := false; END IF;
+      END IF;
     END LOOP;
-    v_resto := v_corto - v_usar;
-    v_se_puede := v_resto = 0;
-    IF NOT v_se_puede AND v_resto <= v_margen THEN
-      v_se_puede := true;
+    IF v_se_puede THEN
       FOR i IN 1 .. v_n_eleg LOOP
-        IF r2[i] > 0 THEN
+        IF b_resta[i] > 0 THEN
           k := NULL;
           FOR j IN 1 .. cardinality(p_b) LOOP
             IF p_b[j] = b_id[i] AND p_forma[j] = 'efectivo' THEN k := j; END IF;
           END LOOP;
-          IF k IS NULL THEN v_se_puede := false; END IF;
+          p_monto[k] := p_monto[k] + b_resta[i];
+          p_red[k]   := p_red[k] - b_resta[i];
         END IF;
       END LOOP;
-    END IF;
-    IF v_se_puede THEN
-      IF v_resto > 0 THEN
-        FOR i IN 1 .. v_n_eleg LOOP
-          IF r2[i] > 0 THEN
-            k := NULL;
-            FOR j IN 1 .. cardinality(p_b) LOOP
-              IF p_b[j] = b_id[i] AND p_forma[j] = 'efectivo' THEN k := j; END IF;
-            END LOOP;
-            p_monto[k] := p_monto[k] + r2[i];
-            p_red[k]   := p_red[k] - r2[i];
-          END IF;
-        END LOOP;
-        v_redondeo := -v_resto;
-      END IF;
-    ELSE
-      v_usar := 0;
+      v_redondeo := -v_corto;
     END IF;
   END IF;
 
   -- Los pagos sobre las boletas, de la caja de quien cobró.
   FOR j IN 1 .. cardinality(p_b) LOOP
     INSERT INTO pagos (cliente_id, pedido_id, monto, forma_pago, fecha, referencia, notas,
-                       usuario_id, sucursal_id, cobrado_por, redondeo)
+                       usuario_id, sucursal_id, cobrado_por, redondeo, a_cuenta)
     VALUES (p_cliente_id, p_b[j], p_monto[j], p_forma[j], p_fecha, v_referencia, v_notas,
-            v_usuario, v_sucursal_id, v_cobrador, p_red[j])
+            v_usuario, v_sucursal_id, v_cobrador, p_red[j], p_acu[j])
     RETURNING id INTO v_pago_id;
     v_pago_ids := v_pago_ids || v_pago_id;
   END LOOP;
-
-  -- PB: el saldo a favor, a las elegidas que quedaron debiendo, por fecha (los créditos por fecha e
-  -- id, como _aplicar_credito_pagos: el pago entero o un pedazo con su raíz y su padre).
-  IF v_usar > 0 THEN
-    PERFORM set_config('app.reimputacion_pagos', 'on', true);
-    FOR v_b2 IN
-      SELECT id, total - COALESCE(monto_pagado, 0) AS falta
-        FROM pedidos WHERE id = ANY (b_id[1:v_n_eleg]) ORDER BY fecha, id
-    LOOP
-      v_rest_b := v_b2.falta;
-      WHILE v_rest_b > 0.005 AND v_usar > 0.005 LOOP
-        SELECT id, monto INTO v_cr
-          FROM pagos
-         WHERE cliente_id = p_cliente_id AND sucursal_id = v_sucursal_id
-           AND pedido_id IS NULL AND nota_credito_id IS NULL
-         ORDER BY fecha, id
-         LIMIT 1
-           FOR UPDATE;
-        EXIT WHEN NOT FOUND;
-        v_ap := LEAST(v_cr.monto, v_rest_b, v_usar);
-        IF v_ap >= v_cr.monto - 0.005 THEN
-          UPDATE pagos
-             SET pedido_id = v_b2.id,
-                 a_cuenta = true,
-                 notas = NULLIF(trim(public._notas_sin_saldo_a_favor(notas)), '')
-           WHERE id = v_cr.id;
-        ELSE
-          UPDATE pagos SET monto = monto - v_ap WHERE id = v_cr.id;
-          INSERT INTO pagos (cliente_id, pedido_id, monto, forma_pago, fecha, referencia, notas, usuario_id,
-                             sucursal_id, nota_credito_id, pago_origen_id, pago_padre_id)
-          SELECT cliente_id, v_b2.id, v_ap, forma_pago, fecha, referencia,
-                 NULLIF(trim(public._notas_sin_saldo_a_favor(notas)), ''),
-                 usuario_id, sucursal_id, nota_credito_id, COALESCE(pago_origen_id, id), id
-            FROM pagos WHERE id = v_cr.id;
-        END IF;
-        v_rest_b  := v_rest_b - v_ap;
-        v_usar    := v_usar - v_ap;
-        v_credito := v_credito + v_ap;
-      END LOOP;
-    END LOOP;
-    PERFORM set_config('app.reimputacion_pagos', 'off', true);
-  END IF;
 
   -- P5: lo que sobra queda a favor del cliente, como un pago a cuenta de la caja de quien cobró.
   -- PA: no paga por FIFO las boletas que no salieron (_aplicar_credito_pagos no mira el estado).
@@ -802,7 +743,6 @@ BEGIN
     'cobrado',        v_cobrado,
     'debe',           v_debe,
     'redondeo',       v_redondeo,
-    'credito_usado',  v_credito,
     'a_favor',        v_sobra,
     'cobrado_por',    v_cobrador,
     'pago_ids',       to_jsonb(v_pago_ids),
@@ -887,10 +827,10 @@ GRANT EXECUTE ON FUNCTION public.cobrar_en_reparto(bigint, bigint[], jsonb, date
 -- -------------------------------------------------------------------------
 -- 6 · M3: la baja de total guarda el redondeo del cobro que recorta (desafectar_sobrepago_pedido)
 -- -------------------------------------------------------------------------
--- Un recorte que borra el cobro entero guarda su redondeo; uno parcial que lo deja con menos plata que
--- lo redondeado de menos lo acota a la plata que queda (0) y guarda lo que le sacó. En los dos casos
--- anular_salvedad lo repone con el cobro (sección 7). Reemplaza al trigger que acotaba cualquier UPDATE
--- de monto (M2: también inflaba la plata de un pedazo).
+-- Un recorte que borra el cobro entero guarda su monto y su redondeo, y anular_salvedad lo repone con el
+-- cobro (sección 7). N1: un recorte que lo dejaría sin plata (monto + redondeo <= 0) lo borra entero:
+-- nunca queda un cobro vivo con plata 0. Reemplaza al trigger que acotaba cualquier UPDATE de monto (M2:
+-- también inflaba la plata de un pedazo).
 DO $desafectar$
 DECLARE
   v text := pg_get_functiondef('public.desafectar_sobrepago_pedido(bigint)'::regprocedure);
@@ -905,17 +845,20 @@ BEGIN$n$);
            sucursal_id, nota_credito_id, pago_origen_id, a_cuenta$o$,
     $n$    SELECT id, monto, cliente_id, forma_pago, fecha, referencia, usuario_id, cobrado_por,
            sucursal_id, nota_credito_id, pago_origen_id, a_cuenta, redondeo$n$);
+  v := pg_temp.parche(v, $o$    v_nota := ' [ajustado -' || trim(to_char(v_quitar, 'FM999999990.00')) ||$o$,
+    $n$    -- #1699 (N1 de la revisión): un recorte que deja el cobro sin plata (monto + redondeo <= 0) lo
+    -- borra entero, con su monto y su redondeo: nunca queda un cobro vivo con plata 0.
+    IF v_pago.monto - v_quitar > 0.005 AND (v_pago.monto - v_quitar) + v_pago.redondeo <= 0.005 THEN
+      v_quitar := v_pago.monto;
+    END IF;
+    v_nota := ' [ajustado -' || trim(to_char(v_quitar, 'FM999999990.00')) ||$n$);
   v := pg_temp.parche(v, $o$              ' por baja de total del pedido ' || p_pedido_id || ']';
 $o$, $n$              ' por baja de total del pedido ' || p_pedido_id || ']';
 
-    -- #1699 (M3): el redondeo (pagos.redondeo). Borrado entero, se guarda entero; recortado por debajo de
-    -- lo redondeado de menos, se acota a la plata que queda (0) y se guarda lo que se le sacó.
+    -- #1699 (M3): el redondeo (pagos.redondeo). Borrado entero, se guarda entero; recortado, se queda.
     IF v_pago.monto - v_quitar <= 0.005 THEN
       v_red_nuevo := 0;
       v_red_quitado := v_pago.redondeo;
-    ELSIF (v_pago.monto - v_quitar) + v_pago.redondeo < 0 THEN
-      v_red_nuevo := -(v_pago.monto - v_quitar);
-      v_red_quitado := v_pago.redondeo - v_red_nuevo;
     ELSE
       v_red_nuevo := v_pago.redondeo;
       v_red_quitado := 0;
@@ -971,9 +914,10 @@ $anular$;
 -- -------------------------------------------------------------------------
 -- 8 · P1 (dueño 02/12): la rendición muestra el detalle de los redondeos
 -- -------------------------------------------------------------------------
--- La foto de una rendición confirmada guarda el redondeo de cada cobro; _rendicion_redondeos da los
--- cobros con redondeo de un día y un chofer (de la foto si está cerrada, de los pagos vivos si no), y
--- obtener_resumen_rendiciones, que alimenta la tarjeta y el cierre, los devuelve en «redondeos».
+-- La foto de una rendición confirmada guarda el redondeo de cada cobro, y obtener_resumen_rendiciones,
+-- que alimenta la tarjeta y el cierre, devuelve en «redondeos» los cobros con redondeo de cada día y
+-- chofer (de la foto si está cerrada, de los pagos vivos si no). N2 (revisión): desde su CTE rp, con
+-- una sola pasada, no con una llamada por fila.
 ALTER TABLE public.rendicion_pagos_confirmados
   ADD COLUMN redondeo numeric(12,2) NOT NULL DEFAULT 0,
   ADD CONSTRAINT rendicion_pagos_confirmados_redondeo_rango CHECK (redondeo >= -10000 AND redondeo <= 10000);
@@ -999,34 +943,68 @@ BEGIN
 END
 $foto$;
 
-CREATE FUNCTION public._rendicion_redondeos(p_sucursal_id bigint, p_transportista_id uuid, p_fecha date)
-RETURNS jsonb
-LANGUAGE sql
-STABLE
-SET search_path = public, pg_temp
-AS $f$
-  WITH c AS (
-    SELECT x.pago_id, x.cliente_id, x.pedido_id, pg.redondeo
-      FROM public._rendicion_pagos(p_sucursal_id, p_fecha, p_fecha) x
-      JOIN public.pagos pg ON pg.id = x.pago_id
-     WHERE x.t_id = p_transportista_id AND x.f = p_fecha AND NOT x.congelado AND pg.redondeo <> 0
-    UNION ALL
-    SELECT fo.pago_id, fo.cliente_id, fo.pedido_id, fo.redondeo
-      FROM public.rendiciones_control rc
-      JOIN public.rendicion_pagos_confirmados fo ON fo.rendicion_id = rc.id
-     WHERE rc.sucursal_id = p_sucursal_id AND rc.transportista_id = p_transportista_id AND rc.fecha = p_fecha
-       AND rc.estado IN ('confirmada', 'resuelta') AND fo.redondeo <> 0
-  )
-  SELECT jsonb_build_object(
-           'total', COALESCE(sum(c.redondeo), 0),
-           'cobros', COALESCE(jsonb_agg(jsonb_build_object(
-                       'pago_id', c.pago_id, 'pedido_id', c.pedido_id, 'cliente_id', c.cliente_id,
-                       'cliente', COALESCE(NULLIF(cl.nombre_fantasia, ''), cl.razon_social),
-                       'redondeo', c.redondeo) ORDER BY c.pago_id), '[]'::jsonb))
-    FROM c
-    LEFT JOIN public.clientes cl ON cl.id = c.cliente_id;
-$f$;
-REVOKE ALL ON FUNCTION public._rendicion_redondeos(bigint, uuid, date) FROM PUBLIC, anon, authenticated;
+-- N2 (revisión): los cobros con redondeo se buscan por índices parciales (casi no hay), no por fila.
+CREATE INDEX pagos_con_redondeo ON public.pagos (id) WHERE redondeo <> 0;
+CREATE INDEX rendicion_pagos_confirmados_con_redondeo ON public.rendicion_pagos_confirmados (rendicion_id, pago_id)
+  WHERE redondeo <> 0;
+
+-- -------------------------------------------------------------------------
+-- 9 · L1: revertir una cancelación repone el redondeo
+-- -------------------------------------------------------------------------
+-- La cancelación suelta el cobro (pasa a valer lo que entró, PD) y anota en su foto (pagos_marcas) el
+-- monto y el redondeo de antes. Revertir la devuelve como estaba si el cobro sigue entero (su monto es el
+-- de la foto más el redondeo): monto y redondeo de antes, y la boleta vuelve a quedar paga.
+DO $cancelar$
+DECLARE
+  v text := pg_get_functiondef('public.cancelar_pedido_con_stock(bigint,text,uuid,text)'::regprocedure);
+BEGIN
+  v := pg_temp.parche(v, $o$                                          'a_cuenta', a_cuenta) ORDER BY id)$o$,
+    $n$                                          'a_cuenta', a_cuenta,
+                                          -- #1699 (L1): para que revertir devuelva el redondeo.
+                                          'monto', monto, 'redondeo', redondeo) ORDER BY id)$n$);
+  EXECUTE v;
+END
+$cancelar$;
+
+DO $revertir$
+DECLARE
+  v text := pg_get_functiondef('public.revertir_cancelacion_pedido(bigint,uuid)'::regprocedure);
+BEGIN
+  v := pg_temp.parche(v, $o$      IF r.monto > 0 AND r.monto <= v_falta + 0.005 THEN
+        SELECT x INTO v_marca
+          FROM jsonb_array_elements(v_foto.pagos_marcas) x
+         WHERE (x->>'id')::bigint = r.id;
+        UPDATE pagos
+           SET pedido_id = p_pedido_id,$o$, $n$      -- #1699 (L1): un cobro redondeado que sigue entero vuelve con su monto y su redondeo de antes.
+      SELECT x INTO v_marca
+        FROM jsonb_array_elements(v_foto.pagos_marcas) x
+       WHERE (x->>'id')::bigint = r.id;
+      v_red := CASE WHEN COALESCE((v_marca->>'redondeo')::numeric, 0) <> 0
+                         AND r.monto = (v_marca->>'monto')::numeric + (v_marca->>'redondeo')::numeric
+                    THEN (v_marca->>'redondeo')::numeric ELSE 0 END;
+      IF r.monto - v_red > 0 AND r.monto - v_red <= v_falta + 0.005 THEN
+        IF v_red <> 0 THEN
+          v_guc_red := current_setting('app.reimputacion_pagos', true);
+          PERFORM set_config('app.reimputacion_pagos', 'on', true);
+          UPDATE pagos SET monto = monto - v_red, redondeo = v_red, pedido_id = p_pedido_id WHERE id = r.id;
+          PERFORM set_config('app.reimputacion_pagos', COALESCE(v_guc_red, ''), true);
+        END IF;
+        UPDATE pagos
+           SET pedido_id = p_pedido_id,$n$);
+  v := pg_temp.parche(v, $o$        v_falta := v_falta - r.monto;
+        v_vueltos := v_vueltos || r.id;
+        v_monto_vuelto := v_monto_vuelto + r.monto;$o$, $n$        v_falta := v_falta - (r.monto - v_red);
+        v_vueltos := v_vueltos || r.id;
+        v_monto_vuelto := v_monto_vuelto + (r.monto - v_red);$n$);
+  v := pg_temp.parche(v, $o$DECLARE
+$o$, $n$DECLARE
+  -- #1699 (L1)
+  v_red      numeric;
+  v_guc_red  text;
+$n$);
+  EXECUTE v;
+END
+$revertir$;
 
 -- obtener_resumen_rendiciones suma la columna «redondeos». Cambia el tipo que devuelve: se borra y se
 -- vuelve a crear con el cuerpo vigente parcheado, y con los mismos permisos.
@@ -1035,16 +1013,151 @@ DECLARE
   v text := pg_get_functiondef('public.obtener_resumen_rendiciones(date,date,uuid)'::regprocedure);
 BEGIN
   v := pg_temp.parche(v, $o$reaperturas jsonb)$o$, $n$reaperturas jsonb, redondeos jsonb)$n$);
+  v := pg_temp.parche(v, $o$     WHERE rp.forma_pago = 'adelanto_sueldo'
+     GROUP BY rp.t_id, rp.f
+  ),$o$, $n$     WHERE rp.forma_pago = 'adelanto_sueldo'
+     GROUP BY rp.t_id, rp.f
+  ),
+  /* #1699 (P1, N2): los cobros redondeados, en una pasada sobre rp. Vivo, el redondeo del pago; congelado
+     (rendición cerrada), el de la foto. Los dos por índices parciales: casi ningún cobro tiene redondeo. */
+  con_redondeo AS MATERIALIZED (
+    SELECT pg.id, pg.redondeo FROM pagos pg
+     WHERE pg.redondeo <> 0 AND pg.sucursal_id = v_sucursal_id AND pg.fecha <= p_fecha_hasta
+  ),
+  foto_redondeo AS MATERIALIZED (
+    SELECT fo.pago_id, rc.transportista_id, rc.fecha, fo.redondeo
+      FROM rendicion_pagos_confirmados fo
+      JOIN rendiciones_control rc ON rc.id = fo.rendicion_id
+     WHERE fo.redondeo <> 0 AND rc.sucursal_id = v_sucursal_id
+       AND rc.fecha BETWEEN p_fecha_desde AND p_fecha_hasta AND rc.estado IN ('confirmada', 'resuelta')
+  ),
+  redondeos_agg AS (
+    SELECT x.t_id, x.f, sum(x.redondeo) AS total,
+           jsonb_agg(jsonb_build_object('pago_id', x.pago_id, 'pedido_id', x.pedido_id, 'cliente_id', x.cliente_id,
+                                        'cliente', COALESCE(NULLIF(cl.nombre_fantasia, ''), cl.razon_social),
+                                        'redondeo', x.redondeo) ORDER BY x.pago_id) AS cobros
+      FROM (SELECT rp.t_id, rp.f, rp.pago_id, rp.pedido_id, rp.cliente_id,
+                   CASE WHEN rp.congelado THEN fr.redondeo ELSE cr.redondeo END AS redondeo
+              FROM rp
+              LEFT JOIN con_redondeo cr ON NOT rp.congelado AND cr.id = rp.pago_id
+              LEFT JOIN foto_redondeo fr ON rp.congelado AND fr.pago_id = rp.pago_id
+                                        AND fr.transportista_id = rp.t_id AND fr.fecha = rp.f
+             WHERE COALESCE(fr.redondeo, cr.redondeo) IS NOT NULL) x
+      LEFT JOIN clientes cl ON cl.id = x.cliente_id
+     GROUP BY x.t_id, x.f
+  ),$n$);
   v := pg_temp.parche(v, $o$      WHERE r.sucursal_id = v_sucursal_id AND r.transportista_id = fa.t_id AND r.fecha = fa.f) AS reaperturas
   FROM fechas_activas fa$o$, $n$      WHERE r.sucursal_id = v_sucursal_id AND r.transportista_id = fa.t_id AND r.fecha = fa.f) AS reaperturas,
     -- #1699 (P1, decisión del dueño 02/12): los cobros redondeados del día, con su total.
-    public._rendicion_redondeos(v_sucursal_id, fa.t_id, fa.f) AS redondeos
+    jsonb_build_object('total', COALESCE(redondeos_agg.total, 0),
+                       'cobros', COALESCE(redondeos_agg.cobros, '[]'::jsonb)) AS redondeos
   FROM fechas_activas fa$n$);
+  v := pg_temp.parche(v, $o$  LEFT JOIN adelantos_agg ON adelantos_agg.t_id = fa.t_id AND adelantos_agg.f = fa.f
+$o$, $n$  LEFT JOIN adelantos_agg ON adelantos_agg.t_id = fa.t_id AND adelantos_agg.f = fa.f
+  LEFT JOIN redondeos_agg ON redondeos_agg.t_id = fa.t_id AND redondeos_agg.f = fa.f
+$n$);
   DROP FUNCTION public.obtener_resumen_rendiciones(date, date, uuid);
   EXECUTE v;
 END
 $resumen$;
 REVOKE ALL ON FUNCTION public.obtener_resumen_rendiciones(date, date, uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.obtener_resumen_rendiciones(date, date, uuid) TO authenticated, service_role;
+
+-- -------------------------------------------------------------------------
+-- 10 · PE (decisión del dueño 02/12): «Quitar redondeo», de la oficina
+-- -------------------------------------------------------------------------
+-- Admin o encargado activos de la sucursal, con motivo. La caja no se mueve (la plata del cobro sigue
+-- siendo la misma; una rendición confirmada sigue con su foto) y queda el rastro en audit_logs (el
+-- UPDATE del pago, con el motivo y quién en las notas).
+--   · De menos (−21): el cobro pasa a cancelar lo que entró (monto + redondeo) y la boleta vuelve a
+--     deber los $ 21.
+--   · De más (+9): el cobro sigue cancelando la boleta y los $ 9 pasan a un pedazo suelto, a favor del
+--     cliente (a cuenta, de la caja de quien cobró, con su raíz y su padre: si el cobro ya está en una
+--     foto, el pedazo cuenta como rendido). Esos $ 9 son el crédito que nace en esta operación y se
+--     aplican por FIFO a las otras boletas abiertas del cliente (_aplicar_credito_pagos, con las
+--     pre-tomas de siempre); lo que no alcance queda a favor.
+CREATE FUNCTION public.quitar_redondeo_cobro(p_pago_id bigint, p_motivo text)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $f$
+DECLARE
+  v_sucursal_id bigint := public.current_sucursal_id();
+  v_motivo      text := NULLIF(trim(p_motivo), '');
+  v_pago        record;
+  v_tomadas     bigint[];
+  v_pieza       bigint;
+  v_aplicado    numeric := 0;
+  v_guc         text;
+  v_nota        text;
+BEGIN
+  IF v_sucursal_id IS NULL OR auth.uid() IS NULL THEN
+    RAISE EXCEPTION 'No autorizado' USING ERRCODE = '42501';
+  END IF;
+  IF NOT public.es_encargado_o_admin() THEN
+    RAISE EXCEPTION 'Sólo un admin o un encargado quitan el redondeo de un cobro' USING ERRCODE = '42501';
+  END IF;
+  IF v_motivo IS NULL OR length(v_motivo) < 3 THEN
+    RAISE EXCEPTION 'Escribí por qué se quita el redondeo' USING ERRCODE = '22023';
+  END IF;
+
+  SELECT id, pedido_id, cliente_id, redondeo INTO v_pago
+    FROM pagos WHERE id = p_pago_id AND sucursal_id = v_sucursal_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Pago no encontrado' USING ERRCODE = 'P0002';
+  END IF;
+  IF v_pago.redondeo = 0 OR v_pago.pedido_id IS NULL THEN
+    RAISE EXCEPTION 'Este cobro no tiene redondeo' USING ERRCODE = '22023';
+  END IF;
+
+  -- El orden de siempre: las boletas por id (la del cobro y las que alcance el crédito de un redondeo
+  -- de más), sus rutas y los créditos sueltos, y después el cobro.
+  v_tomadas := public._credito_bloquea_boletas(v_pago.pedido_id, v_pago.cliente_id, v_sucursal_id,
+                                               GREATEST(v_pago.redondeo, 0));
+  PERFORM public._credito_bloquea_rutas_y_creditos(v_tomadas, v_pago.cliente_id, v_sucursal_id, NULL);
+  SELECT id, pedido_id, cliente_id, monto, redondeo, forma_pago, fecha, referencia, cobrado_por
+    INTO v_pago
+    FROM pagos WHERE id = p_pago_id AND sucursal_id = v_sucursal_id
+       FOR UPDATE;
+  IF NOT FOUND OR v_pago.redondeo = 0 OR v_pago.pedido_id IS NULL THEN
+    RAISE EXCEPTION 'Este cobro no tiene redondeo' USING ERRCODE = '22023';
+  END IF;
+
+  v_nota := format(' [redondeo de %s quitado por %s: %s]',
+                   to_char(v_pago.redondeo, 'FMS999999990.00'),
+                   COALESCE((SELECT nombre FROM perfiles WHERE id = auth.uid()), auth.uid()::text), v_motivo);
+  -- La plata no cambia: la guarda de la caja cerrada no corre (como la reimputación de un crédito).
+  v_guc := current_setting('app.reimputacion_pagos', true);
+  PERFORM set_config('app.reimputacion_pagos', 'on', true);
+  IF v_pago.redondeo < 0 THEN
+    UPDATE pagos
+       SET monto = monto + redondeo, redondeo = 0, notas = trim(COALESCE(notas, '') || v_nota)
+     WHERE id = p_pago_id;
+  ELSE
+    UPDATE pagos
+       SET redondeo = 0, notas = trim(COALESCE(notas, '') || v_nota)
+     WHERE id = p_pago_id;
+    INSERT INTO pagos (cliente_id, pedido_id, monto, forma_pago, fecha, referencia, notas, usuario_id,
+                       sucursal_id, a_cuenta, cobrado_por, pago_origen_id, pago_padre_id)
+    VALUES (v_pago.cliente_id, NULL, v_pago.redondeo, v_pago.forma_pago, v_pago.fecha, v_pago.referencia,
+            trim('[saldo a favor]' || v_nota), auth.uid(), v_sucursal_id, true, v_pago.cobrado_por,
+            v_pago.id, v_pago.id)
+    RETURNING id INTO v_pieza;
+    v_aplicado := COALESCE(public._aplicar_credito_pagos(v_pago.cliente_id, v_sucursal_id, ARRAY[v_pieza]), 0);
+  END IF;
+  PERFORM set_config('app.reimputacion_pagos', COALESCE(v_guc, ''), true);
+
+  RETURN jsonb_build_object(
+    'success', true,
+    'pago_id', p_pago_id,
+    'redondeo_quitado', v_pago.redondeo,
+    'debe_la_boleta', CASE WHEN v_pago.redondeo < 0 THEN -v_pago.redondeo ELSE 0 END,
+    'a_favor', CASE WHEN v_pago.redondeo > 0 THEN v_pago.redondeo - v_aplicado ELSE 0 END,
+    'credito_aplicado', v_aplicado);
+END
+$f$;
+REVOKE ALL ON FUNCTION public.quitar_redondeo_cobro(bigint, text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.quitar_redondeo_cobro(bigint, text) TO authenticated;
 
 COMMIT;

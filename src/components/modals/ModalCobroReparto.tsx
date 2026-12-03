@@ -96,13 +96,12 @@ export default function ModalCobroReparto({
   const boletasElegidas = boletas.filter(b => elegidas.has(b.id))
   const boletasOtras = boletas.filter(b => !elegidas.has(b.id))
   const debeElegidas = boletasElegidas.reduce((s, b) => s + b.falta, 0)
-  const aFavorUsable = saldo.data?.aFavorUsable ?? 0
   const plan = useMemo(
     () => planCobroReparto(
       boletasElegidas.map(b => ({ id: b.id, falta: b.falta })),
       boletasOtras.map(b => ({ id: b.id, falta: b.falta })),
-      lineas, margen, aFavorUsable),
-    [boletasElegidas, boletasOtras, lineas, margen, aFavorUsable],
+      lineas, margen),
+    [boletasElegidas, boletasOtras, lineas, margen],
   )
   // P6 (con B5): lo que le queda a la boleta de esta entrega después del cobro, también si lo de más la pagó.
   const boletaDeHoy = boletas.find(b => b.id === String(pedidoId))
@@ -315,7 +314,6 @@ export default function ModalCobroReparto({
             <div className="space-y-1 rounded-lg bg-gray-50 p-3 text-sm dark:bg-gray-800 dark:text-gray-200" role="status" data-testid="plan-cobro-reparto">
               {plan.redondeo > 0 && <p>No queda saldo: {formatPrecio(plan.redondeo)} de más por redondeo.</p>}
               {plan.redondeo < 0 && <p>No queda saldo: se redondean {formatPrecio(-plan.redondeo)} a favor del cliente.</p>}
-              {plan.creditoUsado > 0 && <p>Se usan {formatPrecio(plan.creditoUsado)} del saldo a favor del cliente.</p>}
               {boletasOtras.some(b => (plan.quedaPorBoleta[b.id] ?? b.falta) < b.falta - 0.005) && (
                 <p>Lo de más paga otras boletas del cliente, de la más vieja a la más nueva.</p>
               )}

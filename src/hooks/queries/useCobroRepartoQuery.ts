@@ -31,10 +31,8 @@ export interface SaldoClienteReparto {
   debe: number
   /** De eso, lo de boletas que no se cobran en el reparto (PA: todavía no salieron). */
   debeNoCobrable: number
-  /** Lo que tiene a favor (pagos sueltos). */
+  /** Lo que tiene a favor (pagos sueltos). Se muestra; el cobro no lo usa (PB, dueño 02/12). */
   aFavor: number
-  /** De eso, lo que el cobro usa antes de redondear de menos (PB): lo que no es de una nota de crédito. */
-  aFavorUsable: number
   /** Las boletas que se cobran en el reparto (PA), de la más vieja a la más nueva. */
   boletas: BoletaAbiertaReparto[]
 }
@@ -55,7 +53,6 @@ export function leerSaldoClienteReparto(data: unknown): SaldoClienteReparto {
     debe: Number(d.debe ?? 0) || 0,
     debeNoCobrable: Number(d.debe_no_cobrable ?? 0) || 0,
     aFavor: Number(d.a_favor ?? 0) || 0,
-    aFavorUsable: Number(d.a_favor_usable ?? 0) || 0,
     boletas: boletas.map(b => ({
       id: String(b.id),
       fecha: String(b.fecha ?? ''),
@@ -95,8 +92,6 @@ export interface CobrarEnRepartoResult {
   debe: number
   redondeo: number
   aFavor: number
-  /** PB: el saldo a favor del cliente que se usó antes de redondear de menos. */
-  creditoUsado: number
   idempotentReplay: boolean
   /** Lo que canceló cada boleta elegida, por id. */
   canceladoPorBoleta: Record<string, number>
@@ -125,7 +120,6 @@ export function leerResultadoCobroReparto(data: unknown): CobrarEnRepartoResult 
     debe: Number(d.debe ?? 0) || 0,
     redondeo: Number(d.redondeo ?? 0) || 0,
     aFavor: Number(d.a_favor ?? 0) || 0,
-    creditoUsado: Number(d.credito_usado ?? 0) || 0,
     idempotentReplay: d.idempotent_replay === true,
     canceladoPorBoleta,
     quedaPorBoleta,
@@ -153,6 +147,29 @@ export function useCobrarEnRepartoMutation() {
       void queryClient.invalidateQueries({ queryKey: ['recorrido-activo'] })
       void queryClient.invalidateQueries({ queryKey: ['pedidos'] })
       void queryClient.invalidateQueries({ queryKey: ['clientes'] })
+      invalidarMora(queryClient)
+    },
+  })
+}
+
+/**
+ * PE (decisión del dueño 02/12): «Quitar redondeo» de un cobro, desde la ficha del cliente. Sólo admin y
+ * encargado, con motivo (lo hace cumplir `quitar_redondeo_cobro`). De menos, la boleta vuelve a deber lo
+ * redondeado; de más, lo redondeado queda a favor del cliente (y paga por FIFO sus otras boletas abiertas).
+ * La caja de quien cobró no se mueve.
+ */
+export function useQuitarRedondeoMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ pagoId, motivo }: { pagoId: string; motivo: string }) => {
+      const { data, error } = await supabase.rpc('quitar_redondeo_cobro', { p_pago_id: Number(pagoId), p_motivo: motivo })
+      if (error) throw errorDeSupabase(error, 'Sin conexión: no se sabe si se quitó el redondeo. Revisá el cobro antes de reintentar.')
+      return data as Record<string, unknown> | null
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ['pedidos'] })
+      void queryClient.invalidateQueries({ queryKey: ['clientes'] })
+      // Los pagos y el saldo de la ficha son estado local: los refresca la ficha (onHecho).
       invalidarMora(queryClient)
     },
   })

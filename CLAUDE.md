@@ -297,22 +297,27 @@ suelta en `sucursales`.
   se la entregó hoy), y la oficina, cobran de una vez boletas del cliente aunque sean de otro reparto,
   pero sólo entregadas o que salieron hoy: una pendiente o en preparación no se cobra ahí ni la alcanza
   lo de más (`_aplicar_credito_pagos` no mira el estado, y por eso este cobro no lo usa). Lo de más
-  paga por fecha las otras boletas cobrables y el resto queda a favor (a cuenta, de su caja). Lleva a
+  paga por fecha las otras boletas cobrables, como crédito (`a_cuenta`), y el resto queda a favor (a
+  cuenta, de su caja). Lleva a
   lo sumo una transferencia por cobro: la 566 junta en una transferencia a verificar los pagos por
   transferencia de la misma transacción, y dos se mezclarían.
   **El redondeo vive en el cobro, `pagos.redondeo`**: lo que entró de más (+) o de menos (−) respecto de
   `monto`, sólo en efectivo y hasta `politicas_comerciales.margen_redondeo_cobro` (lo cambia el admin;
   semilla $ 70). Se aplica siempre que entra en el margen y es lo último: de más, sólo si no queda
-  deuda cobrable; de menos, después de usar el saldo a favor del cliente. El saldo del cliente,
+  deuda cobrable y sobre el efectivo de una boleta elegida; de menos, directo (el cobro no usa el saldo a
+  favor suelto del cliente: si quedó suelto, lo imputa el admin). El saldo del cliente,
   `monto_pagado` y CC-A usan `monto`; la caja de quien cobró es `monto + redondeo`, la suma
   `_rendicion_pagos`, la foto la guarda y la rendición muestra el detalle (`_rendicion_redondeos`). Un
   lector nuevo de la plata de una caja sale de `_rendicion_pagos`, nunca de `pagos.monto` pelado. Sólo
-  un cobro de boleta que no es a cuenta lleva redondeo (CHECK): un cobro redondeado que deja su boleta
-  (cancelación, desimputar, cambio de cliente) pasa a valer lo que entró, `monto + redondeo`
-  (`trg_pagos_a_redondeo_al_soltar`). Una baja de total guarda en `cobro_recortado` el redondeo que le
-  saca al cobro y `anular_salvedad` lo repone. Un camino nuevo que recorte o reponga un cobro hace lo
-  mismo. Para deshacer un redondeo con la caja abierta, la oficina anula el cobro y lo carga de nuevo a
-  nombre de quien cobró.
+  un cobro de boleta que no es a cuenta lleva redondeo (CHECK): un cobro redondeado que queda suelto
+  (cancelación, desimputar, cambio de cliente con «cliente_original») pasa a valer lo que entró, `monto +
+  redondeo` (`trg_pagos_a_redondeo_al_soltar`); con «pedido_nuevo» viaja con su redondeo, y revertir la
+  cancelación lo devuelve como estaba. Una baja de total guarda en `cobro_recortado` el monto y el
+  redondeo del cobro que recorta y `anular_salvedad` lo repone; un recorte que dejaría el cobro sin
+  plata lo borra entero (nunca queda un cobro vivo con plata 0). Un camino nuevo que recorte, suelte o
+  reponga un cobro hace lo mismo. Para quitar un redondeo está `quitar_redondeo_cobro` (admin y
+  encargado, con motivo; la caja no se mueve): de menos, la boleta vuelve a deber; de más, lo redondeado
+  queda a favor del cliente y paga por FIFO sus otras boletas.
   Un camino nuevo que inserte pagos lockea la boleta (`FOR UPDATE`) antes de mirar cuánto
   falta, y `recalcular_monto_pagado_pedido` también la lockea antes de sumar (#1247): en
   READ COMMITTED el subselect del `SET` no ve el pago de la transacción que esperó. **Las

@@ -83,18 +83,17 @@ describe('planCobroReparto — el cobro en el reparto (#1699)', () => {
     expect(p.quedaPorBoleta).toEqual({ HOY: 0, VIEJA: 1991 })
   })
 
-  it('PB2 · de menos con saldo a favor: se usan los $ 10 y se redondean $ 11', () => {
-    const p = planCobroReparto([{ id: 'B', falta: 3571 }], [], [ef(3550)], 70, 10)
-    expect(p.creditoUsado).toBe(10)
-    expect(p.redondeo).toBe(-11)
-    expect(p.pedazos).toEqual([{ boletaId: 'B', formaPago: 'efectivo', monto: 3561, redondeo: -11 }])
-    expect(p.quedaDebiendo).toBe(0)
+  it('PB2 · de menos se redondea directo: el saldo a favor suelto no entra en la cuenta', () => {
+    const p = planCobroReparto([{ id: 'B', falta: 3571 }], [], [ef(3550)], 70)
+    expect(p.redondeo).toBe(-21)
+    expect(p.pedazos).toEqual([{ boletaId: 'B', formaPago: 'efectivo', monto: 3571, redondeo: -21 }])
   })
 
-  it('PB2 · si no se puede cerrar todo, no se usa el saldo ni se redondea', () => {
-    const p = planCobroReparto([{ id: 'B', falta: 3571 }], [], [ef(3400)], 70, 10)
-    expect(p.creditoUsado).toBe(0)
-    expect(p.quedaDebiendo).toBe(171)
+  it('N3 · el redondeo de más va sobre el efectivo de una elegida; si el efectivo pagó sólo otras, queda a favor', () => {
+    const p = planCobroReparto([{ id: 'HOY', falta: 500 }], [{ id: 'VIEJA', falta: 300 }], [tr(500), ef(309)], 70)
+    expect(p.redondeo).toBe(0)
+    expect(p.aFavor).toBe(9)
+    expect(p.redondeoSinEfectivo).toBe(true)
   })
 
   it('de menos con una boleta sin efectivo en este cobro: no se redondea', () => {

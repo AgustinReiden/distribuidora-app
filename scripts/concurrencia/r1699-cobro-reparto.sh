@@ -17,6 +17,10 @@
 #      (sin 40P01), nada queda cobrado de más y CC-A cierra para el cliente.
 #   P5 (B4) contra una cancelación: B1 ($ 1.000) está paga en efectivo y B2 ($ 1.000) debe. S1 (AD) cancela B1: su
 #      cobro queda a favor y paga B2 por FIFO; S2 (T) cobra $ 1.000 de B2. Sin 40P01, nada cobrado de más, CC-A cierra.
+#   P7 (L4) contra una nota de crédito: B ($ 1.000, 10 × $ 100) entregada hoy por T. S1 (AD) emite una NC de 3
+#      unidades ($ 300) sobre B; S2 (T) cobra $ 1.000 de B. Sin 40P01, nada cobrado de más y CC-A cierra.
+#   P8 (L4) contra registrar_pagos_pedido: S1 (AD) cobra $ 1.000 de B por la ficha; S2 (T) cobra $ 1.000 de B
+#      en el reparto. S2 espera y se rechaza («ya está paga»): B queda con $ 1.000.
 #   P6 la pre-toma de las boletas no elegidas (P2 cruzado): S1 cobra $ 1.500 de B1 (sobran $ 500 para B2) y S2
 #      $ 1.500 de B2 (sobran $ 500 para B1), con una pausa de 3 s metida después de la pre-toma. Las dos toman
 #      B1 y B2 juntas, por id: la segunda espera, no hay 40P01 y nada queda cobrado de más.
@@ -73,6 +77,17 @@ boleta() {
 pago() {
   psqlc -c "INSERT INTO pagos (cliente_id, pedido_id, monto, forma_pago, fecha, usuario_id, sucursal_id, cobrado_por, a_cuenta)
             VALUES ($1, $2, $3, 'efectivo', public._tablero_hoy(), '$AD', 1, '$T', $2 IS NULL) RETURNING id" >/dev/null
+}
+# $1 cliente: una boleta de $ 1.000 (10 × $ 100) armada por el alta como AD, entregada hoy por T.
+boleta_entregada() {
+  psqlc <<SQL | tail -1
+SELECT set_config('request.jwt.claims', json_build_object('sub', '$AD', 'role', 'authenticated')::text, false),
+       set_config('request.jwt.claim.sub', '$AD', false),
+       set_config('request.headers', json_build_object('x-sucursal-id', '1')::text, false),
+       set_config('app.omitir_minimo_pedido', '1', false);
+SELECT public.crear_pedido_completo($1, 1000, '$AD', '[{"producto_id": $PROD, "cantidad": 10, "precio_unitario": 100}]'::jsonb, 'ZZ r1699')->>'pedido_id' AS pid \gset
+UPDATE pedidos SET estado = 'entregado', transportista_id = '$T', fecha_entrega = now() WHERE id = :pid RETURNING id;
+SQL
 }
 cobro() {
   echo "public.cobrar_en_reparto($1, ARRAY[$2]::bigint[], '[{\"monto\": $3, \"forma_pago\": \"efectivo\"}]'::jsonb, public._tablero_hoy(), NULL, NULL, gen_random_uuid())->>'cobrado'"
@@ -224,6 +239,19 @@ escenario P5-cancelacion-y-cobro "$CANCELA" "$(cobro "$CL" "$B2" 1000)" "$(invar
 hay P5-cancelacion-y-cobro "deadlock" && falla "en P5 hubo 40P01"
 grep -q "^S1 dio true" "$TMP/r1699-P5-cancelacion-y-cobro-s1.out" || falla "en P5 la cancelación no entró"
 
+# P7 · L4: el cobro contra una nota de crédito de la misma boleta.
+CL=$(cliente P7); B=$(boleta_entregada "$CL")
+NC="public.crear_nota_credito_venta($B, $CL, jsonb_build_array(jsonb_build_object('pedido_item_id', (SELECT min(id) FROM pedido_items WHERE pedido_id = $B), 'cantidad', 3)), 'otro', 'ZZ r1699', gen_random_uuid())->>'success'"
+escenario P7-nota-de-credito-y-cobro "$NC" "$(cobro "$CL" "$B" 1000)" "$(invariantes "$CL")" "0/1" "$AD"
+hay P7-nota-de-credito-y-cobro "deadlock" && falla "en P7 hubo 40P01"
+grep -q "^S1 dio true" "$TMP/r1699-P7-nota-de-credito-y-cobro-s1.out" || falla "en P7 la nota de crédito no entró"
+
+# P8 · L4: el cobro en el reparto contra el cobro de la oficina de la misma boleta.
+CL=$(cliente P8); B=$(boleta "$CL" 1000 0)
+OFICINA="public.registrar_pagos_pedido($B, '[{\"monto\": 1000, \"forma_pago\": \"efectivo\"}]'::jsonb, public._tablero_hoy())->>'success'"
+escenario P8-oficina-y-reparto "$OFICINA" "$(cobro "$CL" "$B" 1000)"   "SELECT monto_pagado || '/' || ($(invariantes "$CL")) FROM pedidos WHERE id = $B" "1000.00/0/1" "$AD"
+hay P8-oficina-y-reparto "ya está paga" || falla "en P8 S2 tenía que rechazarse porque B ya está paga"
+
 # P6 · la pre-toma de las no elegidas, cruzada, con una pausa después de la pre-toma.
 if mutar "$PAUSA_ANCLA" "$PAUSA_CON"; then
   CL=$(cliente P6); B1=$(boleta "$CL" 1000 1); B2=$(boleta "$CL" 1000 0)
@@ -244,7 +272,10 @@ fi
 psqlc <<SQL || falla "no se pudo borrar lo que creó el guion"
 SET session_replication_role = replica;
 CREATE TEMP TABLE zz_r1699 AS SELECT id FROM clientes WHERE razon_social LIKE 'ZZ r1699 %';
+DELETE FROM nota_credito_venta_items WHERE nota_credito_id IN (SELECT id FROM notas_credito_venta WHERE cliente_id IN (SELECT id FROM zz_r1699));
+DELETE FROM nota_credito_venta_metas WHERE nota_credito_id IN (SELECT id FROM notas_credito_venta WHERE cliente_id IN (SELECT id FROM zz_r1699));
 DELETE FROM pagos WHERE cliente_id IN (SELECT id FROM zz_r1699);
+DELETE FROM notas_credito_venta WHERE cliente_id IN (SELECT id FROM zz_r1699);
 DELETE FROM pedido_items WHERE pedido_id IN (SELECT id FROM pedidos WHERE cliente_id IN (SELECT id FROM zz_r1699));
 DELETE FROM recorrido_pedidos WHERE pedido_id IN (SELECT id FROM pedidos WHERE cliente_id IN (SELECT id FROM zz_r1699));
 DELETE FROM pedido_historial WHERE pedido_id IN (SELECT id FROM pedidos WHERE cliente_id IN (SELECT id FROM zz_r1699));

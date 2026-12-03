@@ -24,7 +24,7 @@ import { leerResultadoCobroReparto } from '../../hooks/queries/useCobroRepartoQu
 const ANTERIOR = { id: 100, fecha: '2026-11-28', estado: 'entregado', total: 1000, pagado: 0, falta: 1000, del_que_cobra: false }
 const DE_HOY = { id: 4625, fecha: '2026-12-02', estado: 'asignado', total: 3571, pagado: 0, falta: 3571, del_que_cobra: true }
 const saldo = (boletas: unknown[], extra: Record<string, unknown> = {}) => ({
-  cliente_id: 1, margen_redondeo: 70, debe: 4571, debe_no_cobrable: 0, a_favor: 0, a_favor_usable: 0, boletas, ...extra,
+  cliente_id: 1, margen_redondeo: 70, debe: 4571, debe_no_cobrable: 0, a_favor: 0, boletas, ...extra,
 })
 
 function montar(faltaPedido = 3571) {
@@ -97,12 +97,12 @@ describe('ModalCobroReparto (#1699)', () => {
     expect(plan).not.toHaveTextContent(/redondeo/)
   })
 
-  it('PB2: de menos, primero el saldo a favor y después el redondeo', async () => {
-    estado.saldo = saldo([DE_HOY], { debe: 3571, a_favor: 10, a_favor_usable: 10 })
+  it('PB2: de menos se redondea directo, aunque el cliente tenga saldo a favor', async () => {
+    estado.saldo = saldo([DE_HOY], { debe: 3571, a_favor: 10 })
     montar(3550)
     const plan = await screen.findByTestId('plan-cobro-reparto')
-    expect(plan).toHaveTextContent(/Se usan \$\s*10,00 del saldo a favor/)
-    expect(plan).toHaveTextContent(/se redondean \$\s*11,00/)
+    expect(plan).toHaveTextContent(/se redondean \$\s*21,00/)
+    expect(plan).not.toHaveTextContent(/saldo a favor/)
   })
 
   it('P6: si la boleta de hoy queda en cuenta corriente, avisa y pide confirmar antes de cobrar', async () => {

@@ -15,10 +15,11 @@
  *     cliente por fecha (P5). Lo que sobra después queda a favor.
  *  3. El redondeo es lo último y se aplica siempre que entre en el margen (P7, PB):
  *     - de más: si sobra (no queda deuda cobrable), en efectivo y hasta el margen, queda en el último
- *       pago en efectivo y no hay saldo a favor;
- *     - de menos: si las elegidas quedan debiendo, primero se usa el saldo a favor del cliente y lo que
- *       falte se redondea si entra en el margen y cada boleta que queda debiendo tiene un pago en
- *       efectivo de este cobro. Si no se puede cerrar todo, no se usa el saldo ni se redondea.
+ *       pago en efectivo de una boleta ELEGIDA (N3: lo que paga una no elegida es crédito) y no hay saldo
+ *       a favor;
+ *     - de menos: si las elegidas quedan debiendo hasta el margen y cada una tiene un pago en efectivo
+ *       de este cobro, se redondea directo. El saldo a favor suelto del cliente no se usa (decisión del
+ *       dueño 02/12: si quedó suelto, lo imputa el admin).
  */
 
 export interface BoletaACobrar {
@@ -50,8 +51,6 @@ export interface PlanCobroReparto {
   debe: number
   /** La diferencia que absorbió el redondeo (+ de más, − de menos); 0 si no hubo. */
   redondeo: number
-  /** El saldo a favor del cliente que se usa antes de redondear de menos. */
-  creditoUsado: number
   /** Lo que queda a favor del cliente. */
   aFavor: number
   /** Lo que les queda debiendo a las boletas elegidas. */
@@ -70,7 +69,6 @@ export function planCobroReparto(
   otras: readonly BoletaACobrar[],
   metodos: readonly MetodoCobro[],
   margen: number,
-  creditoUsable = 0,
 ): PlanCobroReparto {
   const ordenados = [
     ...metodos.filter(m => m.formaPago !== 'efectivo'),
@@ -99,15 +97,17 @@ export function planCobroReparto(
   const cobrado = ordenados.reduce((s, m) => s + aCentavos(m.monto), 0)
   const debe = elegidas.reduce((s, b) => s + Math.max(aCentavos(b.falta), 0), 0)
   const margenC = Math.max(aCentavos(margen), 0)
+  const elegidaIds = new Set(elegidas.map(b => b.id))
   const ultimoEfectivo = (boletaId?: string): number => {
     let k = -1
-    pedazos.forEach((p, idx) => { if (p.formaPago === 'efectivo' && (boletaId === undefined || p.boletaId === boletaId)) k = idx })
+    pedazos.forEach((p, idx) => {
+      if (p.formaPago === 'efectivo' && elegidaIds.has(p.boletaId) && (boletaId === undefined || p.boletaId === boletaId)) k = idx
+    })
     return k
   }
   let totalSobra = sobra.reduce((s, x) => s + x.monto, 0)
   const corto = resta.slice(0, nEleg).reduce((s, r) => s + r, 0)
   let redondeo = 0
-  let creditoUsado = 0
   let redondeoSinEfectivo = false
 
   if (totalSobra > 0) {
@@ -120,32 +120,20 @@ export function planCobroReparto(
     } else if (totalSobra <= margenC) {
       redondeoSinEfectivo = true
     }
-  } else if (corto > 0) {
-    const usar = Math.min(Math.max(aCentavos(creditoUsable), 0), corto)
-    const r2 = resta.slice(0, nEleg)
-    let resto = usar
-    for (let j = 0; j < nEleg; j++) {
-      const toma = Math.min(r2[j], resto)
-      r2[j] -= toma
-      resto -= toma
-    }
-    const falta = corto - usar
-    let sePuede = falta === 0
-    if (!sePuede && falta <= margenC) {
-      sePuede = r2.every((r, j) => r <= 0 || ultimoEfectivo(elegidas[j].id) >= 0)
-      if (!sePuede) redondeoSinEfectivo = true
-    }
+  } else if (corto > 0 && corto <= margenC) {
+    const sePuede = resta.slice(0, nEleg).every((r, j) => r <= 0 || ultimoEfectivo(elegidas[j].id) >= 0)
     if (sePuede) {
       for (let j = 0; j < nEleg; j++) {
-        if (r2[j] > 0) {
+        if (resta[j] > 0) {
           const k = ultimoEfectivo(elegidas[j].id)
-          pedazos[k].monto += r2[j]
-          pedazos[k].redondeo -= r2[j]
+          pedazos[k].monto += resta[j]
+          pedazos[k].redondeo -= resta[j]
+          resta[j] = 0
         }
-        resta[j] = 0
       }
-      redondeo = falta > 0 ? -falta : 0
-      creditoUsado = usar
+      redondeo = -corto
+    } else {
+      redondeoSinEfectivo = true
     }
   }
 
@@ -158,7 +146,6 @@ export function planCobroReparto(
     cobrado: aPesos(cobrado),
     debe: aPesos(debe),
     redondeo: aPesos(redondeo),
-    creditoUsado: aPesos(creditoUsado),
     aFavor: aPesos(totalSobra),
     quedaDebiendo: aPesos(resta.slice(0, nEleg).reduce((s, r) => s + r, 0)),
     quedaPorBoleta,
