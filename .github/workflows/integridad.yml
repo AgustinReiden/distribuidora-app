@@ -296,9 +296,10 @@ jobs:
       # El resumen diario del bot (#1309) y el apagado desde el panel (#1311).
       # El workflow del digest termina en verde aunque no mande nada: en 41 días
       # el resumen salió 14 y no se puso nada rojo. Falla si a alguien le tocaba
-      # un resumen entre hace 30 y hace 2 horas y no le llegó, o si el canje de
-      # un código puede volver a prender a quien apagó un admin. Ver
-      # scripts/check-bot.mjs. No necesita node_modules.
+      # un resumen entre hace 30 horas y hace 30 minutos (2 horas si el disparo
+      # de pg_cron no anda) y no le llegó, si el disparo de pg_cron falló (#1454),
+      # o si el canje de un código puede volver a prender a quien apagó un admin.
+      # Ver scripts/check-bot.mjs. No necesita node_modules.
       - name: Resumen diario del bot y apagado del admin
         if: always()
         env:

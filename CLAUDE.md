@@ -165,6 +165,18 @@ suelta en `sucursales`.
   la `\'` de un `E'…'`, C5 de #1603). Sacar
   primero los `--` y después los literales rompe la paridad con un literal `' -- '` y esconde lo
   que sigue. Espejo en `scripts/lib/locks.mjs`.
+- **El resumen de Telegram lo dispara la base, con `pg_cron` + `pg_net`; el workflow de GitHub es el
+  respaldo** (#1454, decisión del dueño D5, que reabre la de #661). El job `telegram-digest` corre cada
+  hora en punto (UTC; Argentina no tiene horario de verano, las 7 son las 10 UTC) y llama a
+  `telegram_digest_disparar()`, que hace el POST a la edge function con la URL y la clave de **Vault**
+  (`telegram_digest_url`, `telegram_digest_key`: la misma `TELEGRAM_DIGEST_KEY` de la edge function y de
+  GitHub). Nunca van en una migración ni en el repo. `telegram-digest.yml` sigue cada hora y no manda dos
+  veces: la marca de `bot_digest_reservar` se toma antes de mandar. El rastro de cada disparo queda en
+  `cron.job_run_details` y `telegram_digest_disparos` (lo que contestó, que el disparo siguiente saca de
+  `net._http_response`), y `check-bot.mjs` lo mira con `auditoria_digest_cron()`. La gracia del resumen
+  faltante es de 30 minutos mientras el disparo anda (un 2xx en 26 horas) y de 2 horas si no. Los otros
+  crons (`purgar-retencion`, `cerrar-recorridos`, `refrescar-ii`) siguen en GitHub: pasarlos a `pg_cron`
+  es otra decisión.
 - **Los avisos se guardan 90 días y `audit_logs` 24 meses** (1561-b10 y 1596-b10, decisión del
   dueño). Los borra `purgar_retencion()`, sólo de `service_role`, que corre
   `.github/workflows/purgar-retencion.yml`: nada más borra `audit_logs`, que es evidencia. La baja

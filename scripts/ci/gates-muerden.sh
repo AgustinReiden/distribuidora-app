@@ -132,6 +132,15 @@ muerde "Cruce por ids: una RPC que cambia un cliente de otra sucursal" check-cru
   "CREATE FUNCTION public.zz_gate_cruce(p_cliente_id bigint) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public' AS \$f\$ BEGIN UPDATE clientes SET direccion = 'tocada' WHERE id = p_cliente_id; END \$f\$; GRANT EXECUTE ON FUNCTION public.zz_gate_cruce(bigint) TO authenticated" \
   "DROP FUNCTION IF EXISTS public.zz_gate_cruce(bigint)"
 
+# El disparo del resumen desde pg_cron (#1454): el job apagado y una respuesta 500 de la edge function.
+muerde "Resumen del bot: el job telegram-digest de pg_cron apagado" check-bot.mjs "pg_cron está apagado" \
+  "SELECT cron.alter_job((SELECT jobid FROM cron.job WHERE jobname = 'telegram-digest'), active := false)" \
+  "SELECT cron.alter_job((SELECT jobid FROM cron.job WHERE jobname = 'telegram-digest'), active := true)"
+
+muerde "Resumen del bot: la edge function contestó 500 al disparo de pg_cron" check-bot.mjs "HTTP 500" \
+  "INSERT INTO public.telegram_digest_disparos (request_id, disparado_at, respondido_at, status_code) VALUES (-91454, now() - interval '1 hour', now() - interval '1 hour', 500)" \
+  "DELETE FROM public.telegram_digest_disparos WHERE request_id = -91454"
+
 # ---------------------------------------------------------------------------------------------------
 # El ensayo del aumento masivo de precios (C8, #1603): mide TRABAJO por producto (bloques, WAL, llamadas)
 # y el lote contra una referencia del mismo runner, no segundos. Cada defecto se arma como un trigger en
