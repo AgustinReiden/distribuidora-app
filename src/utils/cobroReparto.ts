@@ -2,7 +2,7 @@
  * El cobro en el reparto (#1699): cómo se reparte lo que el cliente paga entre sus boletas, el saldo a
  * favor, el redondeo y lo que queda a favor.
  *
- * Es el espejo de `cobrar_en_reparto_impl` (migración NNN_ola3_cobro_reparto): la pantalla lo usa
+ * Es el espejo de `cobrar_en_reparto_impl` (migración 570_ola3_cobro_reparto): la pantalla lo usa
  * para decir ANTES de cobrar qué va a pasar («No queda saldo: redondeo de $ 9», «Quedan $ 200 a
  * favor», «La boleta de hoy queda en cuenta corriente»). Lo que se guarda lo decide el server; si las
  * dos reglas se separan, la pantalla miente. Si cambia una, cambia la otra (el ensayo

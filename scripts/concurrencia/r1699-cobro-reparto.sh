@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # El cobro en el reparto (#1699, cobrar_en_reparto) en dos sesiones a la vez. Dos sesiones psql reales contra una
-# base DESCARTABLE de Docker con la migración NNN_ola3_cobro_reparto. NUNCA contra prod.
+# base DESCARTABLE de Docker con la migración 570_ola3_cobro_reparto. NUNCA contra prod.
 #
 #   CONTENEDOR=<contenedor> bash scripts/concurrencia/r1699-cobro-reparto.sh
 #

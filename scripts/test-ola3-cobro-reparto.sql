@@ -1,4 +1,4 @@
--- Ensayo de la migración NNN_ola3_cobro_reparto (ola 3, #1699): el cobro en el reparto.
+-- Ensayo de la migración 570_ola3_cobro_reparto (ola 3, #1699): el cobro en el reparto.
 --
 -- Un único DO que arma sus propios datos (gente, clientes, productos, recorridos y boletas nuevas en la
 -- sucursal 1) y termina SIEMPRE en una excepción (ENSAYO OK / ENSAYO FALLÓ): no deja rastro. Corre sobre
