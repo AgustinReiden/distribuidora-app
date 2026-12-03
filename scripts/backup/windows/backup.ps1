@@ -42,6 +42,10 @@ $pgBin      = Get-Cfg 'PgBinDir' 'C:\Program Files\PostgreSQL\17\bin'
 $gpgExe     = Get-Cfg 'GpgExe' 'C:\Program Files\GnuPG\bin\gpg.exe'
 $tgToken    = Get-Cfg 'TelegramBotToken' $null
 $tgChat     = Get-Cfg 'TelegramChatId' $null
+# Latido (Var-B16): URL de un chequeo tipo "dead man's switch" (healthchecks.io o similar).
+# Se llama al terminar bien; si el servidor no corre, o la tarea muere antes, nadie llama y
+# el chequeo da la alarma. Vacío = sin latido. Ver setup-windows.md, Paso 6.
+$heartbeatUrl = Get-Cfg 'HeartbeatUrl' $null
 # En disco local sobra lugar (~14 MB por dump en 2026-10): se guarda más que en Drive.
 $keep = @{
   daily   = [int](Get-Cfg 'KeepDaily' 30)
@@ -86,6 +90,18 @@ function Send-Telegram([string]$text) {
     } | Out-Null
   } catch {
     Write-Log "Telegram fallo: $($_.Exception.Message)"
+  }
+}
+
+# Avisa al chequeo de latido. Un fallo del aviso NUNCA hace fallar el backup: sólo queda en
+# el log (y el chequeo, al no recibir nada, avisa solo). $suffix = '/fail' marca un fallo.
+function Send-Heartbeat([string]$suffix = '') {
+  if (-not $heartbeatUrl) { return }
+  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+  try {
+    Invoke-RestMethod -Method Get -Uri ($heartbeatUrl.TrimEnd('/') + $suffix) -TimeoutSec 15 | Out-Null
+  } catch {
+    Write-Log "Latido fallo: $($_.Exception.Message)"
   }
 }
 
@@ -205,6 +221,7 @@ try {
 
   Send-Telegram ("[OK] Backup Supabase (servidor)`nFecha: $dateTag`nTier: $Tier`n" +
     "Tamano: $sizeHuman`nSHA256: $sha`nPath: $finalFile`nLibre en disco: $libreHuman")
+  Send-Heartbeat
   Write-Log 'OK'
   $exitCode = 0
 } catch {
@@ -212,6 +229,7 @@ try {
   Write-Log "ERROR: $err"
   Send-Telegram ("[FAIL] Backup Supabase (servidor) fallo`nFecha: $dateTag`n" +
     "Error: $($err.Substring(0, [Math]::Min(500, $err.Length)))`nLog: $logFile")
+  Send-Heartbeat '/fail'
 } finally {
   # El dump sin encriptar nunca queda en disco.
   foreach ($f in @($dumpFile, $encTmp)) {

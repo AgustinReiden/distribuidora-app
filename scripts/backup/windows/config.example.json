@@ -5,6 +5,7 @@
   "GpgExe": "C:\\Program Files\\GnuPG\\bin\\gpg.exe",
   "TelegramBotToken": "",
   "TelegramChatId": "",
+  "HeartbeatUrl": "",
   "KeepDaily": 30,
   "KeepWeekly": 12,
   "KeepMonthly": 24

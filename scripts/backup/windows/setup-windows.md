@@ -118,10 +118,25 @@ Cuando el servidor lleve unos días mandando el `[OK]`, borrar a mano las carpet
 `daily/` y `weekly/` de `Backups/distribuidora-app` en Drive (y vaciar la papelera). El
 Action ya no escribe ahí; sólo sigue llenando `monthly/`.
 
+## Paso 7 — Latido (Var-B16)
+
+El silencio de Telegram sólo sirve si alguien lo nota. El latido lo vuelve una alarma:
+
+1. Crear un chequeo en healthchecks.io (cuenta gratuita): período 1 día, gracia 2 horas, con
+   aviso por Telegram o por mail. Copiar la URL de ping (`https://hc-ping.com/<uuid>`).
+2. Pegarla en `HeartbeatUrl` de `config.json`. `backup.ps1` la llama al terminar bien, y
+   llama a `<url>/fail` si falló. Un fallo del aviso no hace fallar el backup.
+3. Para verlo también desde GitHub: cargar los secrets `BACKUP_LATIDO_CHECK_ID` (el uuid
+   del chequeo) y `BACKUP_LATIDO_API_KEY` (una API key **de sólo lectura** de healthchecks.io).
+   `.github/workflows/latido-backup.yml` falla si el último latido tiene más de 26 horas.
+4. Probar: `Start-ScheduledTask -TaskName 'Backup Supabase distribuidora-app'` y mirar que el
+   chequeo pase a verde.
+
 ## Qué vigilar
 
 - **Si un día no llega ningún mensaje a Telegram**, ni OK ni FAIL, la tarea no corrió:
-  el servidor está apagado, sin red, o se borró la tarea. Ese silencio es la alarma.
+  el servidor está apagado, sin red, o se borró la tarea. Con el latido (Paso 7) ese
+  silencio avisa solo.
 - El mensaje de OK trae el espacio libre del disco.
 - Si se rota el password de la base, actualizar `SupabaseDbUrl` acá **y** el secret
   `SUPABASE_DB_URL` de GitHub.

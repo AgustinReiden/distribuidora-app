@@ -115,9 +115,32 @@ const archivosConsolidadores = new Set(
     .map(([, archivo]) => archivo),
 );
 
-const aplicadoSinArchivo = nuevasFilas.filter(
+const aplicadoSinArchivoTodo = nuevasFilas.filter(
   (m) => !stemsArchivo.has(ledgerStem(m.name)) && !stemsConsolidados.has(ledgerStem(m.name)),
 );
+
+// Var-B13: el proceso del repo APLICA la migración a prod y DESPUÉS se mergea el PR
+// (el número se reserva aplicando, CLAUDE.md trampa 3). Entre una cosa y la otra, `main`
+// no tiene el archivo y el chequeo diario daba rojo con razón: era un falso rojo del
+// proceso, no un drift: casi todas las corridas programadas rojas de noviembre eran esto
+// (la fila de la 539 esperó tres días).
+// Una fila aplicada hace menos de GRACIA_HORAS sin archivo es "en vuelo": se avisa, no
+// falla. Pasada la gracia es drift de verdad y falla. `version` es YYYYMMDDHHMMSS en UTC.
+// Sólo se perdona este lado: un archivo sin aplicar, o una consolidación rota, siguen
+// fallando de inmediato.
+const GRACIA_HORAS = Number(process.env.DRIFT_GRACIA_HORAS ?? 48);
+const versionAMs = (v) => {
+  const m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/.exec(String(v));
+  return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : NaN;
+};
+const ahoraMs = Date.now();
+const enVuelo = (m) => {
+  const t = versionAMs(m.version);
+  // Una versión que no se entiende no se perdona; una del futuro tampoco.
+  return Number.isFinite(t) && t <= ahoraMs && ahoraMs - t < GRACIA_HORAS * 3600 * 1000;
+};
+const aplicadoEnVuelo = aplicadoSinArchivoTodo.filter(enVuelo);
+const aplicadoSinArchivo = aplicadoSinArchivoTodo.filter((m) => !enVuelo(m));
 const archivoSinAplicar = nuevosArchivos.filter(
   (f) => !stemsLedger.has(fileStem(f)) && !archivosConsolidadores.has(fileStem(f)),
 );
@@ -127,6 +150,13 @@ console.log(`Drift-check de migraciones @ snapshot ${SNAPSHOT_VERSION} (archivos
 console.log(`Ledger en prod: ${ledger.length} filas | archivos repo: ${files.length}`);
 console.log(`Nuevos desde el snapshot — archivos: ${nuevosArchivos.length}, filas de ledger: ${nuevasFilas.length}`);
 
+if (aplicadoEnVuelo.length) {
+  console.log(`\n⚠️  Aplicado en prod hace menos de ${GRACIA_HORAS} h y todavía sin archivo en main (PR sin mergear; no falla, pero pasada la gracia sí):`);
+  for (const m of aplicadoEnVuelo) {
+    console.log(`   ${m.version}  ${m.name}`);
+    console.log(`::warning title=Migración aplicada sin mergear::${m.name} (${m.version})`);
+  }
+}
 if (aplicadoSinArchivo.length) {
   console.log('\n❌ Aplicado en prod pero SIN archivo en migrations/:');
   for (const m of aplicadoSinArchivo) console.log(`   ${m.version}  ${m.name}`);
