@@ -102,4 +102,25 @@ describe('TransferenciasAVerificar', () => {
     await waitFor(() => expect(rpcMock).toHaveBeenCalledWith('marcar_transferencia',
       { p_id: 7, p_resultado: 'no_entro', p_decision: 'cliente', p_observacion: null }))
   })
+
+  // #1750 (decisión del dueño 02/12): debe $ 3.571, paga $ 2.000 por transferencia y $ 1.550 en efectivo, se
+  // redondean $ 21. Antes de confirmar, el admin lee que la boleta vuelve a deber $ 2.021.
+  it('si la debe el cliente, avisa que se anula también el redondeo del cobro', async () => {
+    rpcMock.mockImplementation(async (fn: string) => (fn === 'transferencias_a_verificar'
+      ? { data: { ...LISTA, items: [{ ...LISTA.items[0], monto: 2000, monto_vivo: 2000, redondeo_cobro: -21 }] }, error: null }
+      : { data: { id: 7, redondeo_anulado: -21 }, error: null }))
+    render(conQuery(<TransferenciasAVerificar esAdmin />))
+    fireEvent.click(await screen.findByRole('button', { name: /Transferencias a verificar/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'No entró' }))
+    fireEvent.click(await screen.findByRole('radio', { name: /La debe el cliente/ }, { timeout: 5000 }))
+    expect(screen.getByText(/también el redondeo de \D*21,00 de ese cobro: la boleta vuelve a deber \D*2\.021,00\./)).toBeInTheDocument()
+  })
+
+  it('en la lista dice el redondeo que se anuló', async () => {
+    rpcMock.mockImplementation(async () => ({
+      data: { ...LISTA, items: [{ ...LISTA.items[0], estado: 'no_entro', decision: 'cliente', redondeo_anulado: -21 }] }, error: null }))
+    render(conQuery(<TransferenciasAVerificar esAdmin />))
+    fireEvent.click(await screen.findByRole('button', { name: /Transferencias a verificar/ }))
+    expect(await screen.findByText(/También se anuló el redondeo de \D*21,00\./)).toBeInTheDocument()
+  })
 })

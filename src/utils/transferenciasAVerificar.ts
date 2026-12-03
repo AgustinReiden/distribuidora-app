@@ -25,6 +25,13 @@ export interface TransferenciaAVerificar {
   monto: number
   /** Lo que sigue cobrado hoy de esa transferencia (sus pagos vivos). */
   montoVivo: number
+  /**
+   * #1750: lo redondeado en el cobro del reparto de esta transferencia, con su signo (−21: se perdonaron $ 21;
+   * +9: el cliente dio $ 9 de más). Si no entró y la debe el cliente, se anula también. 0: sin redondeo.
+   */
+  redondeoCobro: number
+  /** #1750: lo redondeado que ya se anuló al marcarla «No entró · la debe el cliente» (con su signo). */
+  redondeoAnulado: number
   pedidos: number[]
   referencia: string | null
   estado: EstadoTransferencia
@@ -84,6 +91,8 @@ export function leerListaTransferencias(data: unknown): ListaTransferencias {
       vencida: i.vencida === true,
       monto: numero(i.monto),
       montoVivo: numero(i.monto_vivo),
+      redondeoCobro: numero(i.redondeo_cobro),
+      redondeoAnulado: numero(i.redondeo_anulado),
       pedidos: Array.isArray(i.pedidos) ? (i.pedidos as unknown[]).map(p => numero(p)).filter(p => p > 0) : [],
       referencia: texto(i.referencia),
       estado: estadoDe(i.estado),
@@ -165,12 +174,50 @@ export function accionesTransferencia(t: ParaAcciones, esAdmin: boolean): Accion
   }
 }
 
-/** Lo que pasa con cada elección, para que el admin lo lea antes de confirmar. */
-export function explicacionQuienDebe(quien: QuienDebe, montoVivo: number, cobradoPor: string, formato: (n: number) => string): string {
+/**
+ * Lo que pasa con cada elección, para que el admin lo lea antes de confirmar.
+ *
+ * #1750 (decisión del dueño 02/12): si la debe el cliente, se anula también el redondeo del mismo cobro. Debía
+ * $ 3.571, pagó $ 2.000 por transferencia y $ 1.550 en efectivo, y se le perdonaron $ 21: vuelve a deber $ 2.021.
+ * Si dio $ 9 de más en efectivo, esos $ 9 son suyos y pagan lo que debe: vuelve a deber $ 1.991.
+ */
+export function explicacionQuienDebe(
+  quien: QuienDebe,
+  montoVivo: number,
+  cobradoPor: string,
+  formato: (n: number) => string,
+  redondeoCobro = 0,
+): string {
   if (quien === 'cliente') {
+    if (redondeoCobro < 0) {
+      return `Se anula el cobro de ${formato(montoVivo)} y también el redondeo de ${formato(-redondeoCobro)} de ese cobro: `
+        + `la boleta vuelve a deber ${formato(montoVivo - redondeoCobro)}.`
+    }
+    if (redondeoCobro > 0) {
+      return `Se anula el cobro de ${formato(montoVivo)}. Los ${formato(redondeoCobro)} que el cliente dio de más en efectivo `
+        + `dejan de ser redondeo y pagan lo que debe: la boleta vuelve a deber ${formato(montoVivo - redondeoCobro)}.`
+    }
     return `Se anula el cobro de ${formato(montoVivo)} y la boleta vuelve a deber ese monto.`
   }
   return `Se le carga ${formato(montoVivo)} a ${cobradoPor} en su cuenta de Personal (se descuenta con el sueldo). La boleta sigue cobrada.`
+}
+
+/** #1750: el aviso después de «No entró · la debe el cliente», con lo que hizo el server con el redondeo. */
+export function textoNoEntroCliente(redondeoAnulado: number, formato: (n: number) => string): string {
+  if (redondeoAnulado < 0) {
+    return `Se anuló el cobro y el redondeo de ${formato(-redondeoAnulado)}: la boleta vuelve a deber la transferencia más lo redondeado`
+  }
+  if (redondeoAnulado > 0) {
+    return `Se anuló el cobro. Los ${formato(redondeoAnulado)} de más en efectivo quedaron a favor del cliente y pagan lo que debe`
+  }
+  return 'Se anuló el cobro: la boleta vuelve a deber'
+}
+
+/** #1750: en la lista, el redondeo que se anuló con «la debe el cliente» (o null si no hubo). */
+export function textoRedondeoAnulado(redondeoAnulado: number, formato: (n: number) => string): string | null {
+  if (redondeoAnulado < 0) return `También se anuló el redondeo de ${formato(-redondeoAnulado)}.`
+  if (redondeoAnulado > 0) return `Los ${formato(redondeoAnulado)} de más en efectivo quedaron a favor del cliente.`
+  return null
 }
 
 /** El valor de X que se tipea en /configuracion: entero de 1 a 60, o el motivo del rojo. */

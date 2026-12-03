@@ -24,6 +24,8 @@ import {
   textoCargoSinAjustar,
   textoDias,
   textoEstadoTransferencia,
+  textoNoEntroCliente,
+  textoRedondeoAnulado,
   type QuienDebe,
   type TransferenciaAVerificar,
 } from '../../utils/transferenciasAVerificar'
@@ -63,10 +65,10 @@ export default function TransferenciasAVerificar({ esAdmin }: TransferenciasAVer
     if (!noEntro) return
     const t = noEntro
     marcar.mutate({ id: t.id, resultado: 'no_entro', quienDebe, observacion: observacion || null }, {
-      onSuccess: () => {
+      onSuccess: (data) => {
         setNoEntro(null)
         notify.success(quienDebe === 'cliente'
-          ? 'Se anuló el cobro: la boleta vuelve a deber'
+          ? textoNoEntroCliente(Number(data?.redondeo_anulado ?? 0) || 0, formatPrecio)
           : quienDebe === 'chofer'
             ? `Se le cargó a ${t.cobradoPorNombre} en su cuenta de Personal`
             : 'Marcada «No entró»: falta que decida un admin')
@@ -145,6 +147,9 @@ export default function TransferenciasAVerificar({ esAdmin }: TransferenciasAVer
                   {t.marcadaPorNombre ? ` · ${t.marcadaPorNombre}` : ''}
                   {t.observacion ? ` · ${t.observacion}` : ''}
                 </p>
+                {textoRedondeoAnulado(t.redondeoAnulado, formatPrecio) && (
+                  <p className="text-xs text-gray-600 dark:text-gray-300">{textoRedondeoAnulado(t.redondeoAnulado, formatPrecio)}</p>
+                )}
                 {textoCargoSinAjustar(t.cargoSinAjustar, formatPrecio) && (
                   <p className="text-xs text-amber-700 dark:text-amber-300">{textoCargoSinAjustar(t.cargoSinAjustar, formatPrecio)}</p>
                 )}

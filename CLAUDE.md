@@ -318,6 +318,10 @@ suelta en `sucursales`.
   reponga un cobro hace lo mismo. Para quitar un redondeo está `quitar_redondeo_cobro` (admin y
   encargado, con motivo; la caja no se mueve): de menos, la boleta vuelve a deber; de más, lo redondeado
   queda a favor del cliente y paga por FIFO sus otras boletas.
+  **Los pagos de un cobro del reparto comparten `pagos.cobro_id`** (#1750): si su transferencia se marca
+  «No entró · la debe el cliente», `marcar_transferencia` anula también el redondeo del cobro con la
+  regla de «Quitar redondeo», y «Apareció la plata» lo repone (decisión del dueño). Un camino nuevo que
+  cree pagos de ese cobro les pone su `cobro_id`.
   Un camino nuevo que inserte pagos lockea la boleta (`FOR UPDATE`) antes de mirar cuánto
   falta, y `recalcular_monto_pagado_pedido` también la lockea antes de sumar (#1247): en
   READ COMMITTED el subselect del `SET` no ve el pago de la transacción que esperó. **Las
