@@ -27,8 +27,14 @@
 --      cuenta; vincular y desvincular el mismo día no deja ningún día). La mantiene un trigger sobre
 --      empleados.cliente_id: vincular abre un período desde hoy (el día argentino), desvincular o
 --      cambiar el cliente lo cierra hoy (y abre el del cliente nuevo). La baja de la ficha no lo cierra
---      (la venta a un empleado de baja fue interna igual). Si se borra la ficha, el período queda
---      (empleado_id NULL): lo de antes no cambia.
+--      (la venta a un empleado de baja fue interna igual). Si se borra la ficha, un BEFORE DELETE cierra
+--      hoy su período, que queda (empleado_id NULL): lo de antes no cambia.
+--      La tabla no lleva FK a clientes, a propósito: la FK tomaba SHARE ROW EXCLUSIVE sobre clientes
+--      hasta el COMMIT, frenaba los UPDATE de saldo de pedidos y cobros y podía trabarse con un alta (el
+--      alta con la política tomada esperando clientes; la migración con clientes esperando la política).
+--      La cuida el trigger: cliente_id sale siempre de empleados.cliente_id, que tiene su FK a clientes.
+--      Un cliente con boletas no se borra (FK RESTRICT de pedidos), y el período de uno sin boletas que
+--      se borre no cambia ningún número.
 --      Carga inicial: el vínculo vigente de cada ficha, desde el día (argentino) del último cambio de
 --      cliente_id a ese cliente en audit_logs; sin auditoría, el de empleados.created_at. En prod
 --      (02/12) las 5 fichas tienen su alta en audit_logs (del 02/11 al 04/11): de las 159 boletas de
@@ -40,11 +46,17 @@
 --
 -- PREMISAS: las tablas, las funciones, el trigger y la columna no existen; _metas_logrado es el de prod (la foto inicial
 -- mide con la regla de antes).
--- LOCKS: empleados, clientes y metas_preventista SHARE ROW EXCLUSIVE (el trigger y las FK; no frenan
--- pedidos ni cobros; metas_preventista
--- mientras se calcula la foto, un instante) y, al final, politicas_comerciales ACCESS EXCLUSIVE (el ALTER).
--- lock_timeout de 2 s: si una alta de pedido tiene la política tomada, falla y se reintenta.
--- Revertir: DROP TRIGGER trg_empleados_vinculo_cliente ON empleados; DROP FUNCTION
+-- LOCKS (hasta el COMMIT; la migración entera dura menos de un segundo en una base como la de prod):
+--   metas_preventista SHARE ROW EXCLUSIVE desde el CREATE TABLE de la foto (su FK): frena altas y
+--     ediciones de metas, no pedidos ni cobros (la NC escribe nota_credito_venta_metas, no metas);
+--   empleados SHARE ROW EXCLUSIVE desde la FK de los vínculos y los triggers: frena ediciones de fichas;
+--     el adelanto toma la ficha FOR UPDATE (ROW SHARE), que no choca;
+--   clientes: ninguno (la tabla de los vínculos no lleva FK a clientes: ver 5);
+--   politicas_comerciales ACCESS EXCLUSIVE sólo desde el ALTER del final hasta el COMMIT.
+-- lock_timeout de 2 s: si un alta tiene la política tomada, la migración falla y se reintenta; no
+-- queda ninguna espera cruzada, porque nada de lo que la migración toma antes lo pide un alta.
+-- Revertir: DROP TRIGGER trg_empleados_vinculo_cliente y trg_empleados_vinculo_cliente_borrado ON
+-- empleados; DROP FUNCTION
 -- _empleados_vinculo_cliente(); DROP TABLE empleado_cliente_vinculos; ALTER TABLE politicas_comerciales
 -- DROP COLUMN venta_empleados_cuenta_metas; DROP FUNCTION
 -- _metas_congelar_venta_empleados(bigint, boolean); DROP TABLE meta_venta_empleados_foto.
@@ -138,7 +150,8 @@ $foto$;
 CREATE TABLE public.empleado_cliente_vinculos (
   id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   empleado_id bigint REFERENCES public.empleados(id) ON DELETE SET NULL,
-  cliente_id  bigint NOT NULL REFERENCES public.clientes(id) ON DELETE CASCADE,
+  -- Sin FK a clientes, a propósito (los locks del encabezado): sale de empleados.cliente_id.
+  cliente_id  bigint NOT NULL,
   desde       date NOT NULL,
   hasta       date,
   CONSTRAINT empleado_cliente_vinculos_periodo CHECK (hasta IS NULL OR hasta >= desde)
@@ -162,6 +175,13 @@ AS $function$
 DECLARE
   v_hoy date := public._tablero_hoy();  -- #1250: el día argentino
 BEGIN
+  -- Se borra la ficha: su período abierto se cierra hoy (BEFORE DELETE; después la FK lo deja sin ficha).
+  IF TG_OP = 'DELETE' THEN
+    UPDATE public.empleado_cliente_vinculos
+       SET hasta = GREATEST(desde, v_hoy)  -- se borra la ficha
+     WHERE empleado_id = OLD.id AND hasta IS NULL;
+    RETURN OLD;
+  END IF;
   IF TG_OP = 'UPDATE' AND OLD.cliente_id IS NOT DISTINCT FROM NEW.cliente_id THEN
     RETURN NULL;
   END IF;
@@ -201,6 +221,9 @@ SELECT e.id, e.cliente_id,
 
 CREATE TRIGGER trg_empleados_vinculo_cliente
   AFTER INSERT OR UPDATE OF cliente_id ON public.empleados
+  FOR EACH ROW EXECUTE FUNCTION public._empleados_vinculo_cliente();
+CREATE TRIGGER trg_empleados_vinculo_cliente_borrado
+  BEFORE DELETE ON public.empleados
   FOR EACH ROW EXECUTE FUNCTION public._empleados_vinculo_cliente();
 
 -- 4 · la configuración, al final (el ACCESS EXCLUSIVE dura hasta el COMMIT, que viene enseguida)

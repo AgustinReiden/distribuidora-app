@@ -35,6 +35,7 @@
 --     10a · E4, vinculado hace 5 días: una boleta de hace 8 días es a clientes; una de hace 3, a empleados.
 --     10b · desvincular a E5 cierra el período hoy: hoy ya es a clientes, ayer era a empleados.
 --     10c · cambiar el cliente de la ficha de E6 a E7: E6 hasta ayer, E7 desde hoy, un solo período abierto.
+--     10e · borrar la ficha de E8 cierra hoy su período, que queda sin ficha.
 --     10d · una meta cerrada de Cora (el mes pasado, $ 300 a X) no cambia cuando X se vincula hoy.
 -- 6 · Permisos: la RPC es sólo del admin (el encargado y la preventista, 42501; NULL, 22023); la
 --     columna no se lee por REST; politica_comercial_reservada la da al admin; la foto es de server.
@@ -63,6 +64,7 @@ DECLARE
   v_e5    bigint;
   v_e6    bigint;
   v_e7    bigint;
+  v_e8    bigint;
   v_x     bigint;
   v_cora  uuid;
   v_prod  bigint;
@@ -210,6 +212,12 @@ BEGIN
                           AND (SELECT count(*) FROM empleado_cliente_vinculos v
                                 WHERE v.hasta IS NULL AND v.cliente_id IN (current_setting('me.e6')::bigint, current_setting('me.e7')::bigint)) = 1,
            '10c el cambio de cliente de la ficha no cierra el viejo hoy y abre el nuevo hoy');
+    DELETE FROM empleados WHERE cliente_id = current_setting('me.e8')::bigint;
+    f := f || pg_temp.chk(NOT public._es_venta_a_empleado(current_setting('me.e8')::bigint, public._tablero_hoy())
+                          AND public._es_venta_a_empleado(current_setting('me.e8')::bigint, public._tablero_hoy() - 1)
+                          AND EXISTS (SELECT 1 FROM empleado_cliente_vinculos v WHERE v.cliente_id = current_setting('me.e8')::bigint
+                                         AND v.empleado_id IS NULL AND v.hasta = public._tablero_hoy()),
+           '10e borrar la ficha no cerró hoy su período, o el período se fue con la ficha');
     f := f || pg_temp.chk(pg_temp.logrado('cora') = 300, format('10d la meta de Cora antes de vincular a X: %s y no 300', pg_temp.logrado('cora')));
     UPDATE empleados SET cliente_id = current_setting('me.x')::bigint WHERE nombre = 'ZZ me empleado X';
     f := f || pg_temp.chk(pg_temp.logrado('cora') = 300,
@@ -326,14 +334,18 @@ BEGIN
     ('ZZ me E7', 'ZZ me E7', 'Ensayo me e7', v_s1) RETURNING id INTO v_e7;
   INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id) VALUES
     ('ZZ me X', 'ZZ me X', 'Ensayo me x', v_s1) RETURNING id INTO v_x;
+  INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id) VALUES
+    ('ZZ me E8', 'ZZ me E8', 'Ensayo me e8', v_s1) RETURNING id INTO v_e8;
   INSERT INTO empleados (sucursal_id, nombre, puesto, cliente_id, creado_por) VALUES
     (v_s1, 'ZZ me empleado 4', 'deposito', v_e4, v_ua),
     (v_s1, 'ZZ me empleado 5', 'deposito', v_e5, v_ua),
-    (v_s1, 'ZZ me empleado 6', 'deposito', v_e6, v_ua);
+    (v_s1, 'ZZ me empleado 6', 'deposito', v_e6, v_ua),
+    (v_s1, 'ZZ me empleado 8', 'deposito', v_e8, v_ua);
   INSERT INTO empleados (sucursal_id, nombre, puesto, cliente_id, creado_por) VALUES
     (v_s1, 'ZZ me empleado X', 'deposito', NULL, v_ua);
   UPDATE empleado_cliente_vinculos SET desde = v_hoy - 5 WHERE cliente_id = v_e4;
-  UPDATE empleado_cliente_vinculos SET desde = v_hoy - 30 WHERE cliente_id IN (v_e5, v_e6);
+  UPDATE empleado_cliente_vinculos SET desde = v_hoy - 30 WHERE cliente_id IN (v_e5, v_e6, v_e8);
+  PERFORM set_config('me.e8', v_e8::text, true);
   PERFORM set_config('me.e4', v_e4::text, true);
   PERFORM set_config('me.e5', v_e5::text, true);
   PERFORM set_config('me.e6', v_e6::text, true);
@@ -450,6 +462,8 @@ BEGIN
        $m$AND (v.hasta IS NULL OR p_fecha < v.hasta)$m$, $m$AND true$m$),
       ('desvincular no cierra el período', 'public._empleados_vinculo_cliente()',
        $m$SET hasta = GREATEST(desde, v_hoy)$m$, $m$SET hasta = NULL$m$),
+      ('borrar la ficha no cierra el período', 'public._empleados_vinculo_cliente()',
+       $m$SET hasta = GREATEST(desde, v_hoy)  -- se borra la ficha$m$, $m$SET hasta = hasta$m$),
       ('la foto inicial congela la meta que termina hoy', 'public._metas_congelar_venta_empleados(bigint,boolean)',
        $m$m.periodo_fin < public._tablero_hoy()$m$, $m$m.periodo_fin <= public._tablero_hoy()$m$),
       ('el avance sin metas no trae la venta', 'public.avance_metas_preventista(uuid,date)',
@@ -476,7 +490,7 @@ BEGIN
   END IF;
 
   IF cardinality(v_fallas) = 0 THEN
-    RAISE EXCEPTION 'ENSAYO OK · metas y venta a empleados (#1727): 1 a 10 y 14 mutantes que muerden';
+    RAISE EXCEPTION 'ENSAYO OK · metas y venta a empleados (#1727): 1 a 10 y 15 mutantes que muerden';
   END IF;
   RAISE EXCEPTION 'ENSAYO FALLÓ · %', array_to_string(v_fallas, ' | ');
 END
