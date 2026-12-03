@@ -69,6 +69,33 @@ export function consumirCupoDesconocido(
   );
 }
 
+// Cupo de `/vincular` (revisión de #1757): pasa aunque el cupo de desconocidos
+// esté agotado, pero no sin tope, porque cada intento escribe filas en el log.
+// Más holgado que el de desconocidos: alcanza para equivocarse tipeando el
+// código varias veces (el canje tiene además su propio bloqueo, mig 237).
+export const CUPO_VINCULAR_POR_MINUTO = 3;
+export const CUPO_VINCULAR_POR_DIA = 10;
+
+/**
+ * El cupo de `/vincular`, en la misma tabla que el de desconocidos
+ * (`bot_cupo_desconocido`) con su propia fila: la clave es el id de Telegram
+ * en negativo (los de usuario son positivos), así no se mezcla con el otro
+ * contador y no hace falta SQL nuevo. Pasado, sin log ni respuesta, salvo el
+ * aviso único de la ventana (`avisar`).
+ */
+export function consumirCupoVincular(
+  supabase: SupabaseClient,
+  telegram_user_id: number,
+): Promise<ResultadoCupo> {
+  return consumir(
+    supabase,
+    -Math.abs(telegram_user_id),
+    CUPO_VINCULAR_POR_MINUTO,
+    CUPO_VINCULAR_POR_DIA,
+    "bot_consumir_cupo_desconocido",
+  );
+}
+
 async function consumir(
   supabase: SupabaseClient,
   telegram_user_id: number,

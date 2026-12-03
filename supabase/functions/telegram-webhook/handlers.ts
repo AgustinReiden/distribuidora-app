@@ -17,6 +17,7 @@ import { canjearCodigo, resolveUserByTelegramId } from "../_shared/auth.ts";
 import {
   consumirCupo,
   consumirCupoDesconocido,
+  consumirCupoVincular,
   MENSAJE_CUPO_DESCONOCIDO,
   mensajeCupoAgotado,
 } from "../_shared/cupo.ts";
@@ -189,8 +190,13 @@ export async function handleUpdate(update: TelegramUpdate, opciones: OpcionesUpd
   // dueño, 03/12). `/vincular` pasa siempre: si no, quien se equivocó tipeando
   // quedaba mudo justo para vincularse, y el canje ya tiene su freno de
   // intentos (mig 237).
-  if (!user && !esVincular(msg.text)) {
-    const cupo = await consumirCupoDesconocido(getServiceRoleClient(), tgUser.id);
+  // `/vincular` tiene su propio cupo, más holgado (revisión de #1757): sin
+  // tope, cada intento escribía filas en el log.
+  const vincular = esVincular(msg.text);
+  if (vincular || !user) {
+    const cupo = vincular
+      ? await consumirCupoVincular(getServiceRoleClient(), tgUser.id)
+      : await consumirCupoDesconocido(getServiceRoleClient(), tgUser.id);
     if (!cupo.ok) {
       if (cupo.avisar) await sendMessage(chatId, MENSAJE_CUPO_DESCONOCIDO).catch(() => {});
       return;

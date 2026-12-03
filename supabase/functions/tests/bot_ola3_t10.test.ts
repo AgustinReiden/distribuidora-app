@@ -286,8 +286,14 @@ Deno.test("PRM-6 · si entra, o si la base no contesta, no se frena", async () =
 // ----------------------------------------------------------------------------
 
 /** Mock para los caminos del no vinculado: registra RPCs e inserts; el cupo de desconocidos, agotado. */
-function mockDesconocido(cupoOk = false, avisos: boolean[] = []) {
+function mockDesconocido(
+  cupoOk = false,
+  avisos: boolean[] = [],
+  /** El cupo de /vincular (la fila en negativo): por defecto, libre. */
+  vincular: { ok: boolean; avisar?: boolean }[] = [],
+) {
   const rpcs: string[] = [];
+  const claves: number[] = [];
   const inserts: Array<{ table: string; row: Record<string, unknown> }> = [];
   const builder = (table: string) => {
     // deno-lint-ignore no-explicit-any
@@ -304,12 +310,21 @@ function mockDesconocido(cupoOk = false, avisos: boolean[] = []) {
   };
   const client = {
     from: builder,
-    rpc(fn: string) {
+    rpc(fn: string, params: Record<string, unknown> = {}) {
       rpcs.push(fn);
       if (fn === "bot_resolver_usuario") {
         return Promise.resolve({ data: { ok: false, motivo: "no_vinculado" }, error: null });
       }
       if (fn === "bot_consumir_cupo_desconocido") {
+        const clave = Number(params.p_telegram_user_id);
+        claves.push(clave);
+        if (clave < 0) {
+          const v = vincular.shift() ?? { ok: true };
+          return Promise.resolve({
+            data: v.ok ? { ok: true } : { ok: false, motivo: "por_dia", ...(v.avisar ? { avisar: true } : {}) },
+            error: null,
+          });
+        }
         const avisar = avisos.shift() === true;
         return Promise.resolve({
           data: cupoOk ? { ok: true } : { ok: false, motivo: "por_minuto", ...(avisar ? { avisar } : {}) },
@@ -323,7 +338,7 @@ function mockDesconocido(cupoOk = false, avisos: boolean[] = []) {
     },
   };
   _setServiceRoleClientForTests(client as never);
-  return { rpcs, inserts };
+  return { rpcs, inserts, claves };
 }
 
 Deno.test("B7 · textoDeDesconocido recorta y tapa lo que tiene forma de código", () => {
@@ -333,15 +348,16 @@ Deno.test("B7 · textoDeDesconocido recorta y tapa lo que tiene forma de código
   assertEquals(textoDeDesconocido("x".repeat(600)).length, TEXTO_LOG_MAX);
 });
 
-Deno.test("B21 · /vincular pasa aunque el cupo de desconocidos esté agotado", async () => {
+Deno.test("B21 · /vincular pasa aunque el cupo de desconocidos esté agotado (usa el suyo)", async () => {
   const mod = await handlersFrescos();
-  const { rpcs } = mockDesconocido(false);
+  const { rpcs, claves } = mockDesconocido(false);
   const f = mockFetch();
   Deno.env.set("TELEGRAM_BOT_TOKEN", "1:t");
   try {
     await mod.handleUpdate(mensaje("/vincular ABCD2345"));
     assert(rpcs.includes("canjear_codigo_vinculacion_bot"));
-    assertEquals(rpcs.includes("bot_consumir_cupo_desconocido"), false);
+    // Su propio contador: la fila en negativo, no la del cupo de desconocidos.
+    assertEquals(claves, [-999]);
     assertEquals(f.sent.filter((s) => s.method === "sendMessage").length, 1);
   } finally {
     f.restore();
@@ -509,6 +525,74 @@ Deno.test("B21 · el no vinculado que se pasa recibe un solo aviso por ventana, 
   } finally {
     f.restore();
     Deno.env.delete("TELEGRAM_BOT_TOKEN");
+    _setServiceRoleClientForTests(null);
+  }
+});
+
+// Revisión de #1757: /vincular tiene su cupo propio; pasado, un aviso y después silencio, sin log.
+Deno.test("B21 · /vincular pasado su cupo: un aviso, sin canje ni log, y después silencio", async () => {
+  const mod = await handlersFrescos();
+  const { rpcs, inserts } = mockDesconocido(true, [], [{ ok: false, avisar: true }, { ok: false }]);
+  const f = mockFetch();
+  Deno.env.set("TELEGRAM_BOT_TOKEN", "1:t");
+  try {
+    await mod.handleUpdate(mensaje("/vincular ABCD2345"));
+    await mod.handleUpdate(mensaje("/vincular ABCD2346"));
+    const textos = f.sent.filter((s) => s.method === "sendMessage").map((s) => String(s.body.text));
+    assertEquals(textos, [MENSAJE_CUPO_DESCONOCIDO]);
+    assertEquals(rpcs.includes("canjear_codigo_vinculacion_bot"), false);
+    assertEquals(inserts.filter((i) => i.table === "bot_audit_log").length, 0);
+  } finally {
+    f.restore();
+    Deno.env.delete("TELEGRAM_BOT_TOKEN");
+    _setServiceRoleClientForTests(null);
+  }
+});
+
+Deno.test("request · un update sin from (edited_message) no se loguea", async () => {
+  const { inserts } = mockDesconocido(true);
+  Deno.env.set("TELEGRAM_WEBHOOK_SECRET", "s");
+  try {
+    const deps = {
+      handleUpdate: () => Promise.resolve(),
+      handleCallbackQuery: () => Promise.resolve(),
+      esUpdateNuevo: () => Promise.resolve(true),
+      cupoDesconocido: () => Promise.resolve(true),
+    };
+    await handleWebhookRequest(
+      pedido({ update_id: 3, edited_message: { message_id: 1, date: 1, chat: { id: 5, type: "private" }, text: "x" } }),
+      deps,
+    );
+    await handleWebhookRequest(pedido({ update_id: 4, my_chat_member: { chat: { id: 5 } } }), deps);
+    assertEquals(inserts.filter((i) => i.table === "bot_audit_log").length, 0);
+  } finally {
+    Deno.env.delete("TELEGRAM_WEBHOOK_SECRET");
+    _setServiceRoleClientForTests(null);
+  }
+});
+
+Deno.test("request · en el duplicado, a un vinculado sólo se le tapa el /vincular; a un desconocido, todo código", async () => {
+  const { inserts } = mockDesconocido(true);
+  Deno.env.set("TELEGRAM_WEBHOOK_SECRET", "s");
+  const update = (id: number, text: string) => ({
+    update_id: id,
+    message: { message_id: id, date: 1, chat: { id: 5, type: "private" }, from: { id: 9, is_bot: false, first_name: "X" }, text },
+  });
+  const deps = (vinculado: boolean) => ({
+    handleUpdate: () => Promise.resolve(),
+    handleCallbackQuery: () => Promise.resolve(),
+    esUpdateNuevo: () => Promise.resolve(false),
+    cupoDesconocido: () => Promise.resolve(true),
+    esVinculado: () => Promise.resolve(vinculado),
+  });
+  try {
+    await handleWebhookRequest(pedido(update(5, "stock de GASEOSAS")), deps(true));
+    await handleWebhookRequest(pedido(update(6, "/vincular ABCD2345")), deps(true));
+    await handleWebhookRequest(pedido(update(7, "stock de GASEOSAS")), deps(false));
+    const textos = inserts.filter((i) => i.table === "bot_audit_log").map((i) => i.row.texto_usuario);
+    assertEquals(textos, ["stock de GASEOSAS", "/vincular AB******", "stock de GA******"]);
+  } finally {
+    Deno.env.delete("TELEGRAM_WEBHOOK_SECRET");
     _setServiceRoleClientForTests(null);
   }
 });

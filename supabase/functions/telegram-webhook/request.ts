@@ -19,6 +19,7 @@
 import { logEvent, textoDeDesconocido } from "../_shared/audit.ts";
 import { consumirCupoDesconocido } from "../_shared/cupo.ts";
 import { getServiceRoleClient } from "../_shared/supabase.ts";
+import { resolveUserByTelegramId } from "../_shared/auth.ts";
 import { TURNO_AGENTE_MS } from "../_shared/plazos.ts";
 import { parseUpdate, timingSafeEqual } from "../_shared/telegram.ts";
 import type { TelegramCallbackQuery, TelegramUpdate } from "../_shared/types.ts";
@@ -35,6 +36,12 @@ export interface WebhookDeps {
   esUpdateNuevo: (updateId: number) => Promise<boolean>;
   /** Bot-B21: el cupo de desconocidos, antes de loguear un update que no se procesa. */
   cupoDesconocido?: (telegramUserId: number) => Promise<boolean>;
+  /**
+   * Revisión de #1757: si el que escribe está vinculado. En el duplicado y en
+   * el error, su texto sólo se tapa en el /vincular (logEvent); el de un no
+   * vinculado, además, en todo lo que tiene forma de código.
+   */
+  esVinculado?: (telegramUserId: number) => Promise<boolean>;
 }
 
 const DEFAULT_DEPS: WebhookDeps = {
@@ -42,7 +49,30 @@ const DEFAULT_DEPS: WebhookDeps = {
   handleCallbackQuery,
   esUpdateNuevo,
   cupoDesconocido: async (id) => (await consumirCupoDesconocido(getServiceRoleClient(), id)).ok,
+  esVinculado: async (id) => (await resolveUserByTelegramId(id)) !== null,
 };
+
+/**
+ * El texto para el log del duplicado y del error: el de un vinculado va como
+ * vino (logEvent tapa el /vincular); el de quien no resuelve (o si la base no
+ * contesta), recortado y con lo que tenga forma de código tapado.
+ */
+async function textoParaLog(
+  deps: WebhookDeps,
+  texto: string | null | undefined,
+  de: number | undefined,
+): Promise<string | null> {
+  if (texto == null) return null;
+  let vinculado = false;
+  if (de !== undefined && deps.esVinculado) {
+    try {
+      vinculado = await deps.esVinculado(de);
+    } catch {
+      vinculado = false;
+    }
+  }
+  return vinculado ? texto : textoDeDesconocido(texto);
+}
 
 export async function handleWebhookRequest(
   req: Request,
@@ -93,9 +123,9 @@ export async function handleWebhookRequest(
       await logEvent({
         telegram_user_id: update.message?.from?.id ?? update.callback_query?.from.id,
         tipo: "duplicado",
-        // Bot-B7: recortado y con lo que parezca un código tapado (acá no se
-        // sabe si el que escribe está vinculado).
-        texto_usuario: update.message?.text != null ? textoDeDesconocido(update.message.text) : null,
+        // Bot-B7: el de un no vinculado, recortado y con lo que parezca un
+        // código tapado; el de un vinculado, sólo el /vincular (logEvent).
+        texto_usuario: await textoParaLog(deps, update.message?.text, update.message?.from?.id),
         resultado_meta: {
           update_id: update.update_id,
           reason: "reintento_de_telegram",
@@ -142,7 +172,10 @@ export async function handleWebhookRequest(
     // Bot-B21: el log de un update que no se procesa también gasta el cupo de
     // desconocidos (contador aparte del de los vinculados). Pasado, ni se loguea.
     const de = msg?.from?.id;
-    if (de !== undefined && deps.cupoDesconocido && !(await deps.cupoDesconocido(de))) {
+    // Revisión de #1757: un update sin `from` (edited_message, channel_post,
+    // my_chat_member…) no se loguea: no hay a quién ponerle el cupo.
+    if (de === undefined) return new Response("ok");
+    if (deps.cupoDesconocido && !(await deps.cupoDesconocido(de))) {
       return new Response("ok");
     }
     try {
@@ -172,7 +205,7 @@ export async function handleWebhookRequest(
       await logEvent({
         telegram_user_id: msg.from!.id,
         tipo: "error",
-        texto_usuario: msg.text != null ? textoDeDesconocido(msg.text) : null,
+        texto_usuario: await textoParaLog(deps, msg.text, msg.from!.id),
         resultado_meta: { error: err instanceof Error ? err.message : String(err) },
       });
     } catch (auditErr) {
