@@ -50,7 +50,7 @@ export default function ModalTransferenciaNoEntro({ transferencia: t, eligeQuien
                 <span>
                   <span className="block font-medium text-gray-800 dark:text-white">{o.titulo}</span>
                   <span className="block text-xs text-gray-500 dark:text-gray-400">
-                    {explicacionQuienDebe(o.valor, t.montoVivo, t.cobradoPorNombre, formatPrecio)}
+                    {explicacionQuienDebe(o.valor, t.montoVivo, t.cobradoPorNombre, formatPrecio, t.redondeoCobro)}
                   </span>
                 </span>
               </label>

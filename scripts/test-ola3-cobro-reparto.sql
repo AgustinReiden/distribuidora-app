@@ -502,7 +502,7 @@ BEGIN
   END IF;
   -- MM22 · sin la marca, lo de más que paga la boleta no elegida es un cobro común.
   BEGIN
-    PERFORM pg_temp.mutar('public._cobro_reparto_pagar_otras(bigint,bigint,bigint[],numeric,text,date,text,text,uuid,uuid,bigint)',
+    PERFORM pg_temp.mutar('public._cobro_reparto_pagar_otras(bigint,bigint,bigint[],numeric,text,date,text,text,uuid,uuid,bigint,bigint)',
                           'p_sucursal_id, p_cobrador, true, p_origen, p_origen)',
                           'p_sucursal_id, p_cobrador, false, p_origen, p_origen)');
     v_q1 := pg_temp.boleta(v_c[21], 300, v_t2, 'entregado', 2, v_ad);
@@ -1146,7 +1146,7 @@ BEGIN
   END IF;
   -- MQ4 · si lo de más no mira si la boleta es cobrable, el +9 paga la pendiente.
   BEGIN
-    PERFORM pg_temp.mutar('public._cobro_reparto_pagar_otras(bigint,bigint,bigint[],numeric,text,date,text,text,uuid,uuid,bigint)',
+    PERFORM pg_temp.mutar('public._cobro_reparto_pagar_otras(bigint,bigint,bigint[],numeric,text,date,text,text,uuid,uuid,bigint,bigint)',
                           'AND public._cobro_reparto_cobrable(pd.id, pd.estado)', '');
     v_txt := pg_temp.r(v_ad, format('SELECT public.quitar_redondeo_cobro(%s, ''pidió el vuelto'')::text', v_pago));
     RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = pg_temp.falta(v_q1)::text;

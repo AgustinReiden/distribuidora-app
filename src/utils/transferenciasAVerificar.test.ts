@@ -8,6 +8,8 @@ import {
   textoCargoSinAjustar,
   textoDias,
   textoEstadoTransferencia,
+  textoNoEntroCliente,
+  textoRedondeoAnulado,
 } from './transferenciasAVerificar'
 
 const plata = (n: number) => `$ ${n}`
@@ -64,6 +66,40 @@ describe('textos', () => {
   it('qué pasa con cada elección (ejemplo del dueño: $ 20.000)', () => {
     expect(explicacionQuienDebe('cliente', 20000, 'Juan', plata)).toBe('Se anula el cobro de $ 20000 y la boleta vuelve a deber ese monto.')
     expect(explicacionQuienDebe('chofer', 20000, 'Juan', plata)).toContain('Se le carga $ 20000 a Juan')
+  })
+})
+
+// #1750 (decisión del dueño 02/12): si la debe el cliente, se anula también el redondeo del mismo cobro.
+describe('el redondeo del cobro de una transferencia que no entró (#1750)', () => {
+  it('lee el redondeo del cobro y el anulado (sin dato, 0)', () => {
+    const l = leerListaTransferencias({ items: [{ id: 1, redondeo_cobro: '-21.00', redondeo_anulado: '9.00' }, { id: 2 }] })
+    expect(l.items[0]).toMatchObject({ redondeoCobro: -21, redondeoAnulado: 9 })
+    expect(l.items[1]).toMatchObject({ redondeoCobro: 0, redondeoAnulado: 0 })
+  })
+
+  it('−21: debe $ 3.571, $ 2.000 por transferencia y $ 1.550 en efectivo: vuelve a deber $ 2.021', () => {
+    expect(explicacionQuienDebe('cliente', 2000, 'Juan', plata, -21))
+      .toBe('Se anula el cobro de $ 2000 y también el redondeo de $ 21 de ese cobro: la boleta vuelve a deber $ 2021.')
+  })
+
+  it('+9: los $ 9 de más pagan lo que debe, empezando por la boleta más vieja (sin prometer cuánto queda)', () => {
+    const texto = explicacionQuienDebe('cliente', 2000, 'Juan', plata, 9)
+    expect(texto).toBe('Se anula el cobro de $ 2000. Los $ 9 que el cliente dio de más en efectivo dejan de ser redondeo y pagan lo que debe, empezando por la boleta más vieja.')
+    expect(texto).not.toContain('1991')
+  })
+
+  it('sin redondeo, y si la debe quien cobró, como siempre', () => {
+    expect(explicacionQuienDebe('cliente', 2000, 'Juan', plata, 0)).toBe('Se anula el cobro de $ 2000 y la boleta vuelve a deber ese monto.')
+    expect(explicacionQuienDebe('chofer', 2000, 'Juan', plata, -21)).toContain('Se le carga $ 2000 a Juan')
+  })
+
+  it('el aviso después de marcar y lo que dice la lista', () => {
+    expect(textoNoEntroCliente(-21, plata)).toBe('Se anuló el cobro y el redondeo de $ 21: la boleta vuelve a deber la transferencia más lo redondeado')
+    expect(textoNoEntroCliente(9, plata)).toBe('Se anuló el cobro. Los $ 9 de más en efectivo pagan lo que debe el cliente, empezando por la boleta más vieja')
+    expect(textoNoEntroCliente(0, plata)).toBe('Se anuló el cobro: la boleta vuelve a deber')
+    expect(textoRedondeoAnulado(-21, plata)).toBe('También se anuló el redondeo de $ 21.')
+    expect(textoRedondeoAnulado(9, plata)).toBe('Los $ 9 de más en efectivo pasaron a pagar lo que debe el cliente, empezando por la boleta más vieja.')
+    expect(textoRedondeoAnulado(0, plata)).toBeNull()
   })
 })
 

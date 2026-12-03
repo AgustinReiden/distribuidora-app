@@ -24,11 +24,18 @@
 #   P6 la pre-toma de las boletas no elegidas (P2 cruzado): S1 cobra $ 1.500 de B1 (sobran $ 500 para B2) y S2
 #      $ 1.500 de B2 (sobran $ 500 para B1), con una pausa de 3 s metida después de la pre-toma. Las dos toman
 #      B1 y B2 juntas, por id: la segunda espera, no hay 40P01 y nada queda cobrado de más.
+#   P9 (#1750) «No entró · la debe el cliente» con un redondeo de más contra un cobro: B1 ($ 3.571, de T2) se cobró
+#      con $ 2.000 por transferencia y $ 1.580 en efectivo (+9); después el cliente tiene B2 ($ 1.000, más vieja, de
+#      T). S1 (AD) marca la transferencia «No entró · la debe el cliente»: los $ 9 pagan B2 por FIFO; S2 (T) cobra
+#      $ 1.000 de B2. Con una pausa de 3 s después de las tomas de los dos. El «No entró» toma también las boletas
+#      abiertas del cliente: S2 espera, no hay 40P01 y nada queda cobrado de más.
 # Controles negativos (cada uno sobre una copia de cobrar_en_reparto_impl que se restituye enseguida):
 #   P0  P1 SIN el FOR UPDATE de las boletas ni la toma de sus rutas: S2 ya no espera a mirar cuánto falta y B queda
 #       cobrada dos veces.
 #   P3-0 P3 SIN el filtro por cliente de la toma: S2 espera a X y cae por lock_timeout.
 #   P6-0 P6 tomando SÓLO las boletas elegidas: S1 tiene B1 y quiere B2, S2 tiene B2 y quiere B1: 40P01.
+#   P9-0 P9 con el «No entró» tomando sólo las boletas de la transferencia (copia de marcar_transferencia): S1 quiere
+#       B2 para los $ 9 mientras S2 la tiene tomada y espera lo que tomó S1: 40P01.
 # Si un control no da lo suyo, el guion no está probando nada. Sale con 1 si algún escenario no da lo esperado. Al
 # final borra lo que creó.
 set -u
@@ -42,17 +49,22 @@ psqlc -c "SELECT to_regprocedure('public.cobrar_en_reparto(bigint,bigint[],jsonb
   || { echo "la base no tiene la migración del cobro en el reparto"; exit 2; }
 
 T=$(psqlc -c "SELECT gen_random_uuid()")
+T2=$(psqlc -c "SELECT gen_random_uuid()")
 AD=$(psqlc -c "SELECT gen_random_uuid()")
 psqlc >/dev/null <<SQL
 INSERT INTO auth.users (id, instance_id, aud, role, email, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
 VALUES ('$T', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'r1699-t-$T@ensayo.invalid',
         '{"rol":"transportista","sucursal_id":1}', '{"nombre":"ZZ r1699 chofer"}', now(), now()),
        ('$AD', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'r1699-a-$AD@ensayo.invalid',
-        '{"rol":"admin","sucursal_id":1}', '{"nombre":"ZZ r1699 admin"}', now(), now());
+        '{"rol":"admin","sucursal_id":1}', '{"nombre":"ZZ r1699 admin"}', now(), now()),
+       ('$T2', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'r1699-t2-$T2@ensayo.invalid',
+        '{"rol":"transportista","sucursal_id":1}', '{"nombre":"ZZ r1699 chofer 2"}', now(), now());
 INSERT INTO politicas_comerciales (sucursal_id, margen_redondeo_cobro) VALUES (1, 70)
 ON CONFLICT (sucursal_id) DO NOTHING;
 -- P4: el recorrido de hoy de T (cada boleta del guion va a él).
 INSERT INTO recorridos (transportista_id, fecha, estado, sucursal_id) VALUES ('$T', public._tablero_hoy(), 'en_curso', 1);
+-- P9: el de T2 (la boleta cobrada con la transferencia va en otro recorrido que la que cobra T).
+INSERT INTO recorridos (transportista_id, fecha, estado, sucursal_id) VALUES ('$T2', public._tablero_hoy(), 'en_curso', 1);
 SQL
 PROD=$(psqlc -c "INSERT INTO productos (nombre, precio, stock, costo_promedio, sucursal_id)
                  VALUES ('ZZ r1699 prod ' || gen_random_uuid(), 100, 100000, 60, 1) RETURNING id")
@@ -268,6 +280,65 @@ if mutar "$PAUSA_ANCLA" "$PAUSA_CON" "$TOMA_ABIERTAS" "E'            )'"; then
   restituir
 fi
 
+# P9 · #1750: «No entró · la debe el cliente» con un redondeo de más contra un cobro del mismo cliente.
+MARCAR="public.marcar_transferencia(bigint,text,text,text)"
+DEF_MARCAR=$(psqlc -c "SELECT pg_get_functiondef('$MARCAR'::regprocedure)")
+# $1 la función, $2 … pares (ancla, reemplazo), como mutar.
+mutar_f() {
+  local f="$1"; shift
+  local sql="DO \$m\$ DECLARE v text := pg_get_functiondef('$f'::regprocedure); BEGIN "
+  while [ $# -ge 2 ]; do
+    sql+="IF (length(v) - length(replace(v, $1, ''))) / length($1) <> 1 THEN RAISE EXCEPTION 'ancla: %', $1; END IF;
+          v := replace(v, $1, $2); "
+    shift 2
+  done
+  sql+="EXECUTE v; END \$m\$"
+  psqlc -c "$sql" >/dev/null || { falla "no se pudo armar la copia de $f"; return 1; }
+}
+restituir_marcar() {
+  printf '%s\n' "$DEF_MARCAR" | psqlc >/dev/null || falla "NO SE RESTITUYÓ marcar_transferencia"
+  [ "$(psqlc -c "SELECT position('pg_sleep' in prosrc) = 0 AND position('OR (v_red_mas AND' in prosrc) > 0
+                    FROM pg_proc WHERE oid = '$MARCAR'::regprocedure")" = "t" ] || falla "marcar_transferencia no quedó como estaba"
+}
+MARCAR_TOMA="E'      PERFORM public._credito_bloquea_rutas_y_creditos(v_tomadas, v_t.cliente_id, v_sucursal_id, NULL);'"
+MARCAR_TOMA_PAUSA="E'      PERFORM public._credito_bloquea_rutas_y_creditos(v_tomadas, v_t.cliente_id, v_sucursal_id, NULL);\n      PERFORM pg_sleep(3);'"
+# $1 nombre del cliente: B1 de T2 cobrada por T2 ($ 2.000 transferencia + $ 1.580 efectivo, +9) y B2 ($ 1.000, más
+# vieja, de T). Deja CL, B2 y TV (la transferencia a verificar).
+p9_datos() {
+  CL=$(cliente "$1")
+  B1=$(psqlc -c "INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por,
+                                      sucursal_id, transportista_id)
+                 VALUES ($CL, public._tablero_hoy(), 'asignado', 3571, 0, 'pendiente', 'app', '$AD', '$AD', 1, '$T2') RETURNING id")
+  psqlc -c "INSERT INTO recorrido_pedidos (recorrido_id, pedido_id, orden_entrega, sucursal_id)
+            SELECT id, $B1, 1, 1 FROM recorridos WHERE transportista_id = '$T2' AND fecha = public._tablero_hoy() LIMIT 1" >/dev/null
+  psqlc >/dev/null <<SQL
+SELECT set_config('request.jwt.claims', json_build_object('sub', '$T2', 'role', 'authenticated')::text, false),
+       set_config('request.jwt.claim.sub', '$T2', false),
+       set_config('request.headers', json_build_object('x-sucursal-id', '1')::text, false);
+SET ROLE authenticated;
+SELECT public.cobrar_en_reparto($CL, ARRAY[$B1]::bigint[], '[{"monto": 2000, "forma_pago": "transferencia"}, {"monto": 1580, "forma_pago": "efectivo"}]'::jsonb, public._tablero_hoy(), NULL, NULL, gen_random_uuid());
+SQL
+  B2=$(boleta "$CL" 1000 1)
+  TV=$(psqlc -c "SELECT tp.transferencia_id FROM transferencia_pagos tp JOIN pagos p ON p.id = tp.pago_id WHERE p.pedido_id = $B1 LIMIT 1")
+}
+if mutar_f "$MARCAR" "$MARCAR_TOMA" "$MARCAR_TOMA_PAUSA" && mutar "$PAUSA_ANCLA" "$PAUSA_CON"; then
+  p9_datos P9
+  escenario P9-no-entro-y-cobro "public.marcar_transferencia($TV, 'no_entro', 'cliente', 'ZZ r1699')->>'decision'" \
+    "$(cobro "$CL" "$B2" 1000)" "$(invariantes "$CL")" "0/1" "$AD"
+  hay P9-no-entro-y-cobro "deadlock" && falla "en P9 hubo 40P01"
+  grep -q "^S1 dio cliente" "$TMP/r1699-P9-no-entro-y-cobro-s1.out" || falla "en P9 el «No entró» no entró"
+  # P9-0 · control: el «No entró» sin tomar las boletas abiertas del cliente.
+  if mutar_f "$MARCAR" "E'          OR (v_red_mas AND pd.cliente_id'" "E'          OR (false AND pd.cliente_id'"; then
+    p9_datos P9-0
+    escenario P9-0-control-sin-pretoma "public.marcar_transferencia($TV, 'no_entro', 'cliente', 'ZZ r1699')->>'decision'" \
+      "$(cobro "$CL" "$B2" 1000)" "$(invariantes "$CL")" "0/1" "$AD" "" puede-abortar
+    if hay P9-0-control-sin-pretoma "deadlock"; then echo "   OK: sin tomar las boletas abiertas del cliente, 40P01"
+    else falla "en P9-0 tenía que haber un 40P01 (el control no muerde)"; fi
+  fi
+  restituir_marcar
+  restituir
+fi
+
 # Los clientes se buscan por el nombre: `cliente` corre en una subshell (CL=$(cliente …)) y no puede anotarlos.
 psqlc <<SQL || falla "no se pudo borrar lo que creó el guion"
 SET session_replication_role = replica;
@@ -275,23 +346,25 @@ CREATE TEMP TABLE zz_r1699 AS SELECT id FROM clientes WHERE razon_social LIKE 'Z
 DELETE FROM nota_credito_venta_items WHERE nota_credito_id IN (SELECT id FROM notas_credito_venta WHERE cliente_id IN (SELECT id FROM zz_r1699));
 DELETE FROM nota_credito_venta_metas WHERE nota_credito_id IN (SELECT id FROM notas_credito_venta WHERE cliente_id IN (SELECT id FROM zz_r1699));
 DELETE FROM pagos WHERE cliente_id IN (SELECT id FROM zz_r1699);
+DELETE FROM transferencia_pagos WHERE transferencia_id IN (SELECT id FROM transferencias_verificacion WHERE cliente_id IN (SELECT id FROM zz_r1699));
+DELETE FROM transferencias_verificacion WHERE cliente_id IN (SELECT id FROM zz_r1699);
 DELETE FROM notas_credito_venta WHERE cliente_id IN (SELECT id FROM zz_r1699);
 DELETE FROM pedido_items WHERE pedido_id IN (SELECT id FROM pedidos WHERE cliente_id IN (SELECT id FROM zz_r1699));
 DELETE FROM recorrido_pedidos WHERE pedido_id IN (SELECT id FROM pedidos WHERE cliente_id IN (SELECT id FROM zz_r1699));
 DELETE FROM pedido_historial WHERE pedido_id IN (SELECT id FROM pedidos WHERE cliente_id IN (SELECT id FROM zz_r1699));
 DELETE FROM pedido_cancelacion_foto WHERE pedido_id IN (SELECT id FROM pedidos WHERE cliente_id IN (SELECT id FROM zz_r1699));
-DELETE FROM recorridos WHERE transportista_id = '$T';
+DELETE FROM recorridos WHERE transportista_id IN ('$T', '$T2');
 DELETE FROM stock_historico WHERE producto_id = $PROD;
 DELETE FROM pedidos WHERE cliente_id IN (SELECT id FROM zz_r1699);
 DELETE FROM clientes WHERE id IN (SELECT id FROM zz_r1699);
 DELETE FROM productos WHERE id = $PROD;
-DELETE FROM pagos_solicitudes WHERE usuario_id IN ('$T', '$AD');
+DELETE FROM pagos_solicitudes WHERE usuario_id IN ('$T', '$T2', '$AD');
 -- La auditoría de lo que tocó el guion (si quedara, apuntaría a perfiles borrados).
-DELETE FROM audit_logs WHERE usuario_id IN ('$T', '$AD');
-DELETE FROM usuario_sucursales WHERE usuario_id IN ('$T', '$AD');
-DELETE FROM perfiles WHERE id IN ('$T', '$AD');
-DELETE FROM auth.users WHERE id IN ('$T', '$AD');
+DELETE FROM audit_logs WHERE usuario_id IN ('$T', '$T2', '$AD');
+DELETE FROM usuario_sucursales WHERE usuario_id IN ('$T', '$T2', '$AD');
+DELETE FROM perfiles WHERE id IN ('$T', '$T2', '$AD');
+DELETE FROM auth.users WHERE id IN ('$T', '$T2', '$AD');
 SQL
 
 if [ "$FALLAS" -gt 0 ]; then echo "FALLAN $FALLAS escenario(s)"; exit 1; fi
-echo "OK: los cobros a la vez no cobran de más ni se traban; los tres controles muerden"
+echo "OK: los cobros a la vez no cobran de más ni se traban; los cuatro controles muerden"
