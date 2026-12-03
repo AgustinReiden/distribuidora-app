@@ -29,6 +29,7 @@ vi.mock('../../../hooks/queries/usePoliticasComercialesQuery', () => {
     useActualizarMultiploRedondeoPrecioMutation: mutacion,
     useActualizarComisionPctSimulacionMutation: mutacion,
     useActualizarDiasAvisoTransferenciaMutation: mutacion,
+    useActualizarMargenRedondeoCobroMutation: mutacion,
     useActualizarVentaEmpleadosCuentaMetasMutation: mutacion,
     useImpactoMinimoQuery: () => ({ data: undefined, isFetching: false }),
   }

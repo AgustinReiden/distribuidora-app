@@ -46,6 +46,9 @@ import type {
   GuardarGastoPayload,
 } from '../../types/gastos'
 
+import RedondeosDeRendicion from '../rendiciones/RedondeosDeRendicion'
+import type { RedondeosRendicion } from '../../types'
+
 const ModalGasto = lazyWithReload(() => import('./ModalGasto'))
 
 export interface ModalCerrarRendicionProps {
@@ -98,6 +101,8 @@ export interface ModalCerrarRendicionProps {
    * campo arranca con eso; cambiarlo pide el motivo y va hasta 7 días después del día de la rendición.
    */
   efectivoContadoPrevio?: number | null
+  /** #1699 (P1): el detalle de los redondeos del día, para ver al cerrar. */
+  redondeos?: RedondeosRendicion | null
 }
 
 /** Días entre el de la rendición y hoy (local): el contado se corrige hasta 7 días después. */
@@ -132,7 +137,8 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
   onClose,
   guardando,
   corregirDisconformidad = false,
-  efectivoContadoPrevio = null
+  efectivoContadoPrevio = null,
+  redondeos = null
 }: ModalCerrarRendicionProps) {
   // Ola 3 (#1730): lo que contó quien recibe la plata. Vacío hasta que lo cargue: sin él no se cierra.
   const contadoPrevio = corregirDisconformidad ? efectivoContadoPrevio : null
@@ -287,6 +293,8 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
           {totalFaltantesEmpleados > 0 && (
             <p className="text-gray-600 dark:text-gray-400">{`Faltantes a cargo de empleados: ${formatPrecio(totalFaltantesEmpleados)}`}</p>
           )}
+          {/* #1699 (P1): los cobros redondeados (ya están en el efectivo cobrado). */}
+          <RedondeosDeRendicion redondeos={redondeos} />
           <div className="flex items-center justify-between border-t border-gray-200 dark:border-gray-600 pt-1">
             <span className="font-semibold text-gray-800 dark:text-white">A entregar</span>
             <span className={`font-bold ${aEntregar < 0 ? 'text-red-600' : 'text-gray-800 dark:text-white'}`}>

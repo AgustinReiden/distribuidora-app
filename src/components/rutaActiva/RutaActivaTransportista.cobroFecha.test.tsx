@@ -1,7 +1,8 @@
 /**
- * cobros-B3 (tanda 6 de #1603): `ModalRegistrarPago` sólo deja elegir otra fecha a un admin. La
- * pantalla del chofer lo abre también, así que tiene que decirle si quien cobra es admin: sin
- * eso (isAdmin en false por defecto) un admin que cobra desde la ruta perdía la fecha.
+ * El cobro desde la ruta (#1699). Antes (cobros-B3) la ruta abría `ModalRegistrarPago` y le pasaba
+ * `isAdmin` para que el admin eligiera la fecha. Desde P8 (dueño 02/12) todos, también el admin,
+ * cobran con `ModalCobroReparto`, que siempre cobra con la fecha de hoy; las cargas con otra fecha se
+ * hacen desde la oficina.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
@@ -82,33 +83,44 @@ vi.mock('../modals/ModalRegistrarPago', () => ({
     return <div>Modal de cobro</div>
   },
 }))
+// #1699: el chofer cobra con ModalCobroReparto, que siempre cobra con la fecha de hoy.
+vi.mock('../modals/ModalCobroReparto', () => ({
+  default: (props: Record<string, unknown>) => {
+    propsModal.ultimas = props
+    return <div>Modal de cobro en el reparto</div>
+  },
+}))
 
 import RutaActivaTransportista from './RutaActivaTransportista'
 
-async function montar() {
+async function montar(modal = 'Modal de cobro') {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={queryClient}>
       <RutaActivaTransportista onMarcarEntregado={vi.fn()} userId="chofer-1" />
     </QueryClientProvider>,
   )
-  await screen.findByText('Modal de cobro')
+  await screen.findByText(modal)
 }
 
 beforeEach(() => {
   propsModal.ultimas = undefined
 })
 
-describe('RutaActivaTransportista — la fecha del cobro según el rol (cobros-B3)', () => {
-  it('un admin que cobra desde la ruta conserva la elección de fecha', async () => {
+describe('RutaActivaTransportista — el cobro en el reparto (#1699, P8 del dueño)', () => {
+  it('el admin que reparte también cobra con la pantalla nueva (con la fecha de hoy)', async () => {
     auth.isAdmin = true
-    await montar()
-    expect(propsModal.ultimas?.isAdmin).toBe(true)
+    await montar('Modal de cobro en el reparto')
+    expect(screen.queryByText('Modal de cobro')).toBeNull()
+    expect(propsModal.ultimas?.pedidoId).toBe('4625')
   })
 
-  it('el chofer cobra con la fecha de hoy', async () => {
+  it('el chofer cobra con la pantalla nueva: no ofrece otra fecha', async () => {
     auth.isAdmin = false
-    await montar()
-    expect(propsModal.ultimas?.isAdmin).toBe(false)
+    await montar('Modal de cobro en el reparto')
+    expect(screen.queryByText('Modal de cobro')).toBeNull()
+    expect(propsModal.ultimas?.pedidoId).toBe('4625')
+    expect(propsModal.ultimas?.clienteId).toBe('1')
+    expect(propsModal.ultimas).not.toHaveProperty('isAdmin')
   })
 })

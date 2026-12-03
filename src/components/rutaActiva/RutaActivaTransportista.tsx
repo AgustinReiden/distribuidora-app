@@ -28,7 +28,7 @@ import { useEntregaParada, type PedidoConCliente, type DatosPago, type DatosPago
 import SheetParada, { type LinkRutaMaps } from './SheetParada';
 import BannerManiobra from './BannerManiobra';
 import ModalSalvedadItem from '../modals/ModalSalvedadItem';
-import ModalRegistrarPago from '../modals/ModalRegistrarPago';
+import ModalCobroReparto from '../modals/ModalCobroReparto';
 import ModalNoEntrega from '../modals/ModalNoEntrega';
 import { supabase } from '../../hooks/supabase/base';
 import { useQueryClient } from '@tanstack/react-query';
@@ -99,7 +99,7 @@ export default function RutaActivaTransportista({
   onEntregarSinCobrar,
   onVolver,
 }: RutaActivaTransportistaProps): React.ReactElement {
-  const { isOnline, isAdmin } = useAuthData();
+  const { isOnline } = useAuthData();
   const deposito = useDepositoCoords();
   // Guía giro-a-giro in-app: convive con el mapa y el sheet (no es overlay).
   const [guiando, setGuiando] = useState(false);
@@ -597,18 +597,22 @@ export default function RutaActivaTransportista({
           onClose={entrega.cerrarSalvedad}
         />
       )}
+      {/* #1699: quien reparte cobra con el saldo del cliente a la vista, las boletas anteriores, de más
+          y con el redondeo (cobrar_en_reparto, siempre con la fecha de hoy). P8 (dueño 02/12): también
+          el admin; las cargas con otra fecha se hacen desde la oficina. */}
       {entrega.pedidoParaCobrar && entrega.pedidoParaCobrar.cliente && (
-        <ModalRegistrarPago
-          cliente={entrega.pedidoParaCobrar.cliente}
-          saldoPendiente={entrega.saldoParaCobrar}
-          pedidos={[entrega.pedidoParaCobrar as unknown as import('../../types').Pedido]}
-          pedidoIdFijo={String(entrega.pedidoParaCobrar.id)}
+        <ModalCobroReparto
+          clienteId={String(entrega.pedidoParaCobrar.cliente.id)}
+          clienteNombre={
+            entrega.pedidoParaCobrar.cliente.nombre_fantasia
+            || entrega.pedidoParaCobrar.cliente.razon_social
+            || `Pedido #${entrega.pedidoParaCobrar.id}`
+          }
+          pedidoId={String(entrega.pedidoParaCobrar.id)}
+          faltaPedido={entrega.saldoParaCobrar}
           onClose={entrega.cerrarModalPago}
-          onConfirmar={entrega.confirmarPago}
-          onConfirmarDividido={onRegistrarPagoDividido ? entrega.confirmarPagoDividido : undefined}
+          onCobrado={(r) => { void entrega.confirmarCobroReparto(r.quedaPorBoleta[String(entrega.pedidoParaCobrar?.id)] ?? null); }}
           onEntregarSinCobrar={onEntregarSinCobrar ? entrega.entregarSinCobrar : undefined}
-          // cobros-B3: sólo un admin elige otra fecha que hoy en el cobro.
-          isAdmin={isAdmin}
         />
       )}
     </div>

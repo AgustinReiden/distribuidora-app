@@ -377,6 +377,11 @@ export interface PagoDB {
   pago_origen_id?: string | null;
   /** De qué caja es el cobro (T4): lo pone el server al cobrar y no sigue a la boleta. */
   cobrado_por?: string | null;
+  /**
+   * #1699: lo que entró de más (+) o de menos (−) respecto de `monto` por el redondeo del cobro en el
+   * reparto (sólo efectivo). El saldo del cliente usa `monto`; la caja de quien cobró, monto + redondeo.
+   */
+  redondeo?: number | null;
 }
 
 // =============================================================================
@@ -1584,6 +1589,13 @@ export interface UseReportesFinancierosReturn {
 export type EstadoRendicion = 'pendiente' | 'confirmada' | 'disconformidad' | 'resuelta';
 
 /** #1736: una reapertura de la rendición («Reabrir control»), como la devuelve obtener_resumen_rendiciones. */
+/** #1699 (P1): los cobros con redondeo de una rendición, con su total (`obtener_resumen_rendiciones`). */
+export interface RedondeosRendicion {
+  /** + de más, − de menos. */
+  total: number;
+  cobros: Array<{ pago_id: string; pedido_id: string | null; cliente_id: string | null; cliente: string | null; redondeo: number }>;
+}
+
 export interface ReaperturaRendicion {
   reabierta_at: string;
   motivo: string;
@@ -1648,6 +1660,8 @@ export interface ResumenRendicionDiaria {
    * con la nota del desacuerdo y cuándo se marcó.
    */
   reaperturas?: ReaperturaRendicion[];
+  /** #1699 (P1, decisión del dueño 02/12): los cobros redondeados del día y su total. */
+  redondeos?: RedondeosRendicion | null;
   /** Esos gastos, uno por uno (`obtener_gastos_rendiciones`). */
   gastos: GastoDeRendicion[];
   /** Las líneas vivas de la diferencia imputada (`obtener_faltantes_rendiciones`). */

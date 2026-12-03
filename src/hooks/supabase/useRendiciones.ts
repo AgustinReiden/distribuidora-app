@@ -146,6 +146,21 @@ export function useRendiciones(): UseRendicionesReturn {
               disconformidad_at: (x.disconformidad_at as string) || null,
             }))
           : [],
+        // #1699 (P1): un bundle o un server sin la columna da null.
+        redondeos: r.redondeos && typeof r.redondeos === 'object'
+          ? {
+              total: Number((r.redondeos as Record<string, unknown>).total) || 0,
+              cobros: (Array.isArray((r.redondeos as Record<string, unknown>).cobros)
+                ? ((r.redondeos as Record<string, unknown>).cobros as Record<string, unknown>[])
+                : []).map((c) => ({
+                  pago_id: String(c.pago_id),
+                  pedido_id: c.pedido_id == null ? null : String(c.pedido_id),
+                  cliente_id: c.cliente_id == null ? null : String(c.cliente_id),
+                  cliente: (c.cliente as string) || null,
+                  redondeo: Number(c.redondeo) || 0,
+                })),
+            }
+          : null,
         gastos: gastosPorRendicion.get(claveRendicion(r.transportista_id as string, r.fecha as string)) ?? [],
         faltantes: faltantesPorRendicion.get(claveRendicion(r.transportista_id as string, r.fecha as string)) ?? [],
         estado: ((r.estado as string) || 'pendiente') as EstadoRendicion,

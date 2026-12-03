@@ -18,6 +18,7 @@ import {
   useActualizarMultiploRedondeoPrecioMutation,
   useActualizarComisionPctSimulacionMutation,
   useActualizarDiasAvisoTransferenciaMutation,
+  useActualizarMargenRedondeoCobroMutation,
   useActualizarVentaEmpleadosCuentaMetasMutation,
   useImpactoMinimoQuery,
 } from '../../hooks/queries/usePoliticasComercialesQuery'
@@ -53,6 +54,7 @@ export default function ConfiguracionContainer() {
   const actualizarAlertasCombos = useActualizarAlertasCombosMutation()
   const actualizarDiasAtrasFechaPedido = useActualizarDiasAtrasFechaPedidoMutation()
   const actualizarDiasAvisoTransferencia = useActualizarDiasAvisoTransferenciaMutation()
+  const actualizarMargenRedondeoCobro = useActualizarMargenRedondeoCobroMutation()
   const actualizarVentaEmpleadosMetas = useActualizarVentaEmpleadosCuentaMetasMutation()
   const actualizarMultiploRedondeo = useActualizarMultiploRedondeoPrecioMutation()
   const actualizarPctSimulacion = useActualizarComisionPctSimulacionMutation()
@@ -176,6 +178,17 @@ export default function ConfiguracionContainer() {
     }
   }, [actualizarDiasAvisoTransferencia, notify])
 
+  const handleGuardarMargenRedondeoCobro = useCallback(async (margen: number) => {
+    try {
+      await actualizarMargenRedondeoCobro.mutateAsync(margen)
+      notify.success(margen > 0
+        ? `Al cobrar, una diferencia en efectivo de hasta $ ${margen} no deja saldo`
+        : 'Al cobrar no se redondea')
+    } catch (err) {
+      notify.error(err instanceof Error ? err.message : 'No se pudo guardar la configuración')
+    }
+  }, [actualizarMargenRedondeoCobro, notify])
+
   const handleGuardarVentaEmpleadosMetas = useCallback(async (cuenta: boolean) => {
     try {
       await actualizarVentaEmpleadosMetas.mutateAsync(cuenta)
@@ -250,6 +263,10 @@ export default function ConfiguracionContainer() {
         puedeEditarDiasAvisoTransferencia={isAdmin}
         guardandoDiasAvisoTransferencia={actualizarDiasAvisoTransferencia.isPending}
         onGuardarDiasAvisoTransferencia={handleGuardarDiasAvisoTransferencia}
+        margenRedondeoCobro={politicas.margenRedondeoCobro}
+        puedeEditarMargenRedondeoCobro={isAdmin}
+        guardandoMargenRedondeoCobro={actualizarMargenRedondeoCobro.isPending}
+        onGuardarMargenRedondeoCobro={handleGuardarMargenRedondeoCobro}
         ventaEmpleadosCuentaMetas={politicas.ventaEmpleadosCuentaMetas}
         puedeEditarVentaEmpleadosCuentaMetas={isAdmin}
         guardandoVentaEmpleadosCuentaMetas={actualizarVentaEmpleadosMetas.isPending}

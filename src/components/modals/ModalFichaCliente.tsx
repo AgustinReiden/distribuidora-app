@@ -24,6 +24,7 @@ import type { CreditoAImputar } from './ModalImputarCredito'
 import type { ClienteDB, PedidoDB, PagoDBWithUsuario, ResumenCuenta, EstadisticasCliente, PedidoClienteWithItems } from '../../types'
 
 const ModalImputarCredito = lazyWithReload(() => import('./ModalImputarCredito'))
+const ModalQuitarRedondeo = lazyWithReload(() => import('./ModalQuitarRedondeo'))
 
 // =============================================================================
 // TIPOS
@@ -76,6 +77,9 @@ export default function ModalFichaCliente({ cliente, onClose, onRegistrarPago, o
   const puedeAnular = puedeAnularPago(rol)
   // #1728: imputar a mano un saldo a favor es del admin; lo normal es que se impute solo.
   const puedeImputar = puedeImputarCreditoAMano(rol)
+  // #1699 (PE): «Quitar redondeo» es de admin y encargado (lo hace cumplir la RPC).
+  const puedeQuitarRedondeo = rol === 'admin' || rol === 'encargado'
+  const [redondeoAQuitar, setRedondeoAQuitar] = useState<{ pagoId: string; pedidoId: string | null; redondeo: number } | null>(null)
   const [resumenCuenta, setResumenCuenta] = useState<ResumenCuenta | null>(null)
   // La RPC del resumen falló (COB-F-6): se muestra "no disponible", nunca un saldo
   // recalculado en el front, que cuenta los vales blancos como deuda.
@@ -645,6 +649,27 @@ export default function ModalFichaCliente({ cliente, onClose, onRegistrarPago, o
                           {pago.referencia && ` • Ref: ${pago.referencia}`}
                         </p>
                         {pago.notas && <p className="text-sm text-gray-400 mt-1">{pago.notas}</p>}
+                        {/* #1699: el redondeo del cobro en el reparto. La boleta queda saldada por el
+                            monto; lo que entró en la caja fue monto + redondeo. */}
+                        {Number(pago.redondeo) !== 0 && pago.redondeo != null && (
+                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                            Redondeo: entró {formatCurrency(Number(pago.monto) + Number(pago.redondeo))}{' '}
+                            ({Number(pago.redondeo) > 0 ? 'pagó' : 'se le redondearon'} {formatCurrency(Math.abs(Number(pago.redondeo)))}{Number(pago.redondeo) > 0 ? ' de más' : ''})
+                            {puedeQuitarRedondeo && (
+                              <button
+                                type="button"
+                                className="ml-2 underline text-blue-600 dark:text-blue-400"
+                                onClick={() => setRedondeoAQuitar({
+                                  pagoId: String(pago.id),
+                                  pedidoId: pago.pedido_id ? String(pago.pedido_id) : null,
+                                  redondeo: Number(pago.redondeo),
+                                })}
+                              >
+                                Quitar redondeo
+                              </button>
+                            )}
+                          </p>
+                        )}
                       </div>
                       <div className="flex items-start gap-3">
                         <div className="text-right text-sm text-gray-500">
@@ -755,6 +780,17 @@ export default function ModalFichaCliente({ cliente, onClose, onRegistrarPago, o
       </div>
       {/* Anidado DENTRO de la ficha (como ModalCompra → ModalProveedor): un modal
           hermano en el container quedaría detrás del overlay. */}
+      {redondeoAQuitar && (
+        <Suspense fallback={null}>
+          <ModalQuitarRedondeo
+            pagoId={redondeoAQuitar.pagoId}
+            pedidoId={redondeoAQuitar.pedidoId}
+            redondeo={redondeoAQuitar.redondeo}
+            onClose={() => setRedondeoAQuitar(null)}
+            onHecho={refrescarTrasImputar}
+          />
+        </Suspense>
+      )}
       {creditoAImputar && (
         <Suspense fallback={null}>
           <ModalImputarCredito
