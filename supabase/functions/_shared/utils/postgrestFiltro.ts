@@ -17,7 +17,10 @@
 
 /** Patrón `%texto%` listo para usar como valor de `ilike` dentro de un `.or()`. */
 export function patronContieneOr(texto: string): string {
-  const like = texto.replace(/[\\%_]/g, "\\$&");
+  // El `*` también: PostgREST lo convierte en `%` en un like/ilike, así que sin
+  // escapar sería un comodín. Escapado llega a Postgres como `\%`, un literal:
+  // no hace de comodín (la revisión de #1757).
+  const like = texto.replace(/[\\%_*]/g, "\\$&");
   const entreComillas = `%${like}%`.replace(/[\\"]/g, "\\$&");
   return `"${entreComillas}"`;
 }

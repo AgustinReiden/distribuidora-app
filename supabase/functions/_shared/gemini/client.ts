@@ -19,7 +19,7 @@ import type {
   GeminiGenerateContentRequest,
   GeminiGenerateContentResponse,
 } from "./types.ts";
-import { esPlazoVencido, LLM_TIMEOUT_MS } from "../plazos.ts";
+import { esPlazoVencido, LLM_TIMEOUT_MS, plazoDentroDe, quedaTiempo } from "../plazos.ts";
 
 const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 const DEFAULT_MODEL = "gemini-2.5-flash";
@@ -35,6 +35,12 @@ export interface CallGeminiOptions {
    * tiene ese tiempo.
    */
   timeoutMs?: number;
+  /**
+   * Bot-B13: el plazo del update, absoluto (ms de Date.now()). Cada intento
+   * tiene a lo sumo lo que le queda, y no se reintenta (ni se arranca) si no
+   * queda tiempo para otra llamada.
+   */
+  vence?: number;
 }
 
 export class GeminiError extends Error {
@@ -68,11 +74,16 @@ export async function callGemini(
 
   const model = options.model ?? Deno.env.get("GEMINI_MODEL") ?? DEFAULT_MODEL;
   const maxRetries = options.maxRetries ?? 2;
-  const timeoutMs = options.timeoutMs ?? LLM_TIMEOUT_MS;
+  const timeoutMaxMs = options.timeoutMs ?? LLM_TIMEOUT_MS;
+  const vence = options.vence;
   const url = `${GEMINI_BASE}/${model}:generateContent`;
+  const sinTiempo = () =>
+    new GeminiError("Gemini: no queda tiempo en el plazo del mensaje para llamar al modelo", { status: 408 });
 
   let lastError: unknown = null;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    if (!quedaTiempo(vence)) throw attempt === 0 ? sinTiempo() : (lastError ?? sinTiempo());
+    const timeoutMs = plazoDentroDe(vence, timeoutMaxMs);
     try {
       let res: Response;
       try {
@@ -107,7 +118,10 @@ export async function callGemini(
           `Gemini ${res.status}: ${body.slice(0, 500)}`,
           { status: res.status, body },
         );
-        await new Promise((r) => setTimeout(r, backoffDelayMs(attempt)));
+        const espera = backoffDelayMs(attempt);
+        // Bot-B13: sin tiempo para esperar y reintentar, el error de este intento.
+        if (!quedaTiempo(vence, espera)) throw lastError;
+        await new Promise((r) => setTimeout(r, espera));
         continue;
       }
 
@@ -133,7 +147,9 @@ export async function callGemini(
       }
       lastError = err;
       if (attempt === maxRetries) break;
-      await new Promise((r) => setTimeout(r, backoffDelayMs(attempt)));
+      const espera = backoffDelayMs(attempt);
+      if (!quedaTiempo(vence, espera)) break;
+      await new Promise((r) => setTimeout(r, espera));
     }
   }
 

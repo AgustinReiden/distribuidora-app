@@ -8,7 +8,8 @@
 // (transcribe/index.ts) lo elige con BOT_TRANSCRIPTION_MODEL=openai o, sin esa
 // variable, cuando el agente usa un modelo de OpenAI.
 
-import type { Transcriber } from "./types.ts";
+import type { OpcionesTranscripcion, Transcriber } from "./types.ts";
+import { esPlazoVencido, errorDePlazo, LLM_TIMEOUT_MS, plazoDentroDe, quedaTiempo } from "../plazos.ts";
 
 const ENDPOINT = "https://api.openai.com/v1/audio/transcriptions";
 const MODEL_DEFAULT = "gpt-4o-mini-transcribe";
@@ -16,7 +17,7 @@ const MODEL_DEFAULT = "gpt-4o-mini-transcribe";
 export class OpenAITranscriber implements Transcriber {
   readonly name = "openai";
 
-  async transcribe(audio: Uint8Array, mimeType: string): Promise<string> {
+  async transcribe(audio: Uint8Array, mimeType: string, opciones: OpcionesTranscripcion = {}): Promise<string> {
     const apiKey = Deno.env.get("OPENAI_API_KEY");
     if (!apiKey) {
       throw new Error(
@@ -33,11 +34,20 @@ export class OpenAITranscriber implements Transcriber {
     form.append("model", Deno.env.get("BOT_TRANSCRIPTION_OPENAI_MODEL")?.trim() || MODEL_DEFAULT);
     form.append("response_format", "text");
 
-    const res = await fetch(ENDPOINT, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}` },
-      body: form,
-    });
+    // Bot-B13: dentro del plazo del update.
+    if (!quedaTiempo(opciones.vence)) throw errorDePlazo("OpenAI transcribe: no queda tiempo en el plazo del mensaje");
+    let res: Response;
+    try {
+      res = await fetch(ENDPOINT, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiKey}` },
+        body: form,
+        signal: AbortSignal.timeout(plazoDentroDe(opciones.vence, LLM_TIMEOUT_MS)),
+      });
+    } catch (err) {
+      if (esPlazoVencido(err)) throw errorDePlazo("OpenAI transcribe: no contestó a tiempo (plazo vencido)");
+      throw err;
+    }
 
     if (!res.ok) {
       throw new Error(

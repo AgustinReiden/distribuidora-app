@@ -14,8 +14,14 @@
 //   4. Si no es comando → placeholder hasta Phase 3 (Gemini).
 
 import { canjearCodigo, resolveUserByTelegramId } from "../_shared/auth.ts";
-import { consumirCupo, consumirCupoDesconocido, mensajeCupoAgotado } from "../_shared/cupo.ts";
-import { logEvent, redactCodigo } from "../_shared/audit.ts";
+import {
+  consumirCupo,
+  consumirCupoDesconocido,
+  MENSAJE_CUPO_DESCONOCIDO,
+  mensajeCupoAgotado,
+} from "../_shared/cupo.ts";
+import { logEvent, redactCodigo, TEXTO_LOG_MAX, textoDeDesconocido } from "../_shared/audit.ts";
+import { TURNO_AGENTE_MS } from "../_shared/plazos.ts";
 import { getServiceRoleClient } from "../_shared/supabase.ts";
 import {
   answerCallbackQuery,
@@ -127,10 +133,25 @@ export function comandoSinSucursal(text: string | undefined): boolean {
 // ----------------------------------------------------------------------------
 
 /** Largo máximo del texto de un no vinculado en `bot_audit_log` (Bot-B21). */
-export const TEXTO_DESCONOCIDO_MAX = 500;
+export const TEXTO_DESCONOCIDO_MAX = TEXTO_LOG_MAX;
 
-export async function handleUpdate(update: TelegramUpdate): Promise<void> {
+export interface OpcionesUpdate {
+  /**
+   * Bot-B13: el plazo del update, absoluto (ms de Date.now()), puesto al entrar
+   * el request (request.ts). La transcripción y el agente corren dentro de él.
+   * Sin él, arranca acá.
+   */
+  vence?: number;
+}
+
+/** ¿El mensaje es un /vincular? Pasa siempre: tiene su propio freno de intentos (Bot-B21). */
+export function esVincular(text: string | undefined): boolean {
+  return parseCommand(text?.trim() ?? "")?.command === "/vincular";
+}
+
+export async function handleUpdate(update: TelegramUpdate, opciones: OpcionesUpdate = {}): Promise<void> {
   bootCommands();
+  const vence = opciones.vence ?? Date.now() + TURNO_AGENTE_MS;
 
   const msg = update.message;
   // El index.ts filtra updates sin message+from y sin contenido (text/voice/audio),
@@ -147,6 +168,9 @@ export async function handleUpdate(update: TelegramUpdate): Promise<void> {
   // —ventas, deudas, saldos— la leería todo el grupo. No se contesta nada:
   // un aviso en el grupo sería ruido en cada mensaje.
   if (msg.chat.type !== "private") {
+    // Bot-B21: el log de un grupo también gasta el cupo de desconocidos (contador
+    // aparte: a un vinculado no le toca el suyo). Pasado el tope, ni se loguea.
+    if (!(await consumirCupoDesconocido(getServiceRoleClient(), tgUser.id)).ok) return;
     await logEvent({
       telegram_user_id: tgUser.id,
       tipo: "mensaje",
@@ -160,9 +184,17 @@ export async function handleUpdate(update: TelegramUpdate): Promise<void> {
 
   // Un no vinculado tiene un cupo propio, antes de cualquier log o respuesta
   // (Bot-B21, #1690): sin tope, cada mensaje suyo escribía una fila en
-  // `bot_audit_log` y una invocación. Pasado el tope, silencio total.
-  if (!user && !(await consumirCupoDesconocido(getServiceRoleClient(), tgUser.id)).ok) {
-    return;
+  // `bot_audit_log` y una invocación. Pasado el tope, sin log; el primero que
+  // se pasa en su ventana recibe UN aviso y después, silencio (decisión del
+  // dueño, 03/12). `/vincular` pasa siempre: si no, quien se equivocó tipeando
+  // quedaba mudo justo para vincularse, y el canje ya tiene su freno de
+  // intentos (mig 237).
+  if (!user && !esVincular(msg.text)) {
+    const cupo = await consumirCupoDesconocido(getServiceRoleClient(), tgUser.id);
+    if (!cupo.ok) {
+      if (cupo.avisar) await sendMessage(chatId, MENSAJE_CUPO_DESCONOCIDO).catch(() => {});
+      return;
+    }
   }
 
   // SEG-06 (ola 3): sin ninguna sucursal activa asignada no se opera, tampoco
@@ -241,7 +273,7 @@ export async function handleUpdate(update: TelegramUpdate): Promise<void> {
       const file = await getFile(audio.file_id);
       const audioData = await downloadTelegramFile(file.file_path);
       const mime = audio.mime_type ?? "audio/ogg";
-      text = (await transcriber.transcribe(audioData, mime)).trim();
+      text = (await transcriber.transcribe(audioData, mime, { vence })).trim();
       // El audio entra en el techo del mes (#1311, BOT-9): antes sólo sumaban
       // los turnos del modelo. Se cobra aunque la transcripción venga vacía.
       await registrarCosto(
@@ -297,7 +329,7 @@ export async function handleUpdate(update: TelegramUpdate): Promise<void> {
     rol: user?.rol,
     tipo: "mensaje",
     // Un no vinculado puede mandar cualquier cosa: se guarda recortado (B21).
-    texto_usuario: user ? text : text.slice(0, TEXTO_DESCONOCIDO_MAX),
+    texto_usuario: user ? text : textoDeDesconocido(text),
     // source voz/texto (#977): para medir cuánto se usa la voz.
     parametros: transcriptionMeta ?? { source: "texto" },
   });
@@ -430,6 +462,8 @@ export async function handleUpdate(update: TelegramUpdate): Promise<void> {
       user,
       telegram_user_id: tgUser.id,
       userMessage: text,
+      // Bot-B13: el mismo plazo del update, no uno nuevo después de transcribir.
+      vence,
     });
     // Si la última tool call relevante devolvió una lista de clientes o
     // productos, adjuntamos un inline keyboard al mensaje de respuesta —
@@ -843,6 +877,9 @@ export async function handleCallbackQuery(cb: TelegramCallbackQuery): Promise<vo
       text: "Acción no reconocida.",
       show_alert: false,
     });
+    // Bot-B21: un callback inventado tampoco escribe el log sin tope (contador
+    // aparte del de los vinculados).
+    if (!(await consumirCupoDesconocido(getServiceRoleClient(), tgUser.id)).ok) return;
     await logEvent({
       telegram_user_id: tgUser.id,
       tipo: "error",

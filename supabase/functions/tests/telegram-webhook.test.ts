@@ -1921,7 +1921,8 @@ Deno.test("296: en un grupo el bot no resuelve al usuario ni contesta", async ()
         text: "/saldo 42",
       },
     });
-    assertEquals(spy.rpcCalls.length, 0, "no debió llamar a ninguna RPC");
+    // Sólo el cupo de desconocidos (Bot-B21, contador aparte): no resuelve al usuario.
+    assertEquals(spy.rpcCalls.map((c) => c.fn), ["bot_consumir_cupo_desconocido"]);
     assertEquals(textosEnviados(fetchMock.sent).length, 0, "no debió contestar en el grupo");
     const audit = spy.inserts.find((i) => i.table === "bot_audit_log");
     assertEquals(
@@ -2019,7 +2020,7 @@ Deno.test("296: un audio de alguien sin vincular no se transcribe", async () => 
     );
     // Un no vinculado sólo gasta el cupo propio de desconocidos (Bot-B21), nunca el del modelo.
     assertEquals(
-      spy.rpcCalls.filter((c) => c.fn === "bot_consumir_cupo" && c.params.p_max_por_minuto !== 3).length,
+      spy.rpcCalls.filter((c) => c.fn === "bot_consumir_cupo").length,
       0,
     );
     assert(

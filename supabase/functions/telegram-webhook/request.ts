@@ -16,10 +16,13 @@
 //     se desordena el procesamiento de updates. Errores internos se logean
 //     pero igual respondemos 200.
 
-import { logEvent } from "../_shared/audit.ts";
+import { logEvent, textoDeDesconocido } from "../_shared/audit.ts";
+import { consumirCupoDesconocido } from "../_shared/cupo.ts";
+import { getServiceRoleClient } from "../_shared/supabase.ts";
+import { TURNO_AGENTE_MS } from "../_shared/plazos.ts";
 import { parseUpdate, timingSafeEqual } from "../_shared/telegram.ts";
 import type { TelegramCallbackQuery, TelegramUpdate } from "../_shared/types.ts";
-import { handleCallbackQuery, handleUpdate } from "./handlers.ts";
+import { handleCallbackQuery, handleUpdate, type OpcionesUpdate } from "./handlers.ts";
 import { esUpdateNuevo } from "./dedup.ts";
 
 /**
@@ -27,17 +30,28 @@ import { esUpdateNuevo } from "./dedup.ts";
  * update llegó (o no) al agente; en producción se usan los defaults.
  */
 export interface WebhookDeps {
-  handleUpdate: (update: TelegramUpdate) => Promise<void>;
+  handleUpdate: (update: TelegramUpdate, opciones?: OpcionesUpdate) => Promise<void>;
   handleCallbackQuery: (cb: TelegramCallbackQuery) => Promise<void>;
   esUpdateNuevo: (updateId: number) => Promise<boolean>;
+  /** Bot-B21: el cupo de desconocidos, antes de loguear un update que no se procesa. */
+  cupoDesconocido?: (telegramUserId: number) => Promise<boolean>;
 }
 
-const DEFAULT_DEPS: WebhookDeps = { handleUpdate, handleCallbackQuery, esUpdateNuevo };
+const DEFAULT_DEPS: WebhookDeps = {
+  handleUpdate,
+  handleCallbackQuery,
+  esUpdateNuevo,
+  cupoDesconocido: async (id) => (await consumirCupoDesconocido(getServiceRoleClient(), id)).ok,
+};
 
 export async function handleWebhookRequest(
   req: Request,
   deps: WebhookDeps = DEFAULT_DEPS,
 ): Promise<Response> {
+  // Bot-B13: el plazo del update arranca acá, al entrar, no después de
+  // transcribir: la transcripción y el agente corren dentro del mismo.
+  const vence = Date.now() + TURNO_AGENTE_MS;
+
   if (req.method !== "POST") {
     return new Response("method not allowed", { status: 405 });
   }
@@ -79,7 +93,9 @@ export async function handleWebhookRequest(
       await logEvent({
         telegram_user_id: update.message?.from?.id ?? update.callback_query?.from.id,
         tipo: "duplicado",
-        texto_usuario: update.message?.text ?? null,
+        // Bot-B7: recortado y con lo que parezca un código tapado (acá no se
+        // sabe si el que escribe está vinculado).
+        texto_usuario: update.message?.text != null ? textoDeDesconocido(update.message.text) : null,
         resultado_meta: {
           update_id: update.update_id,
           reason: "reintento_de_telegram",
@@ -123,6 +139,12 @@ export async function handleWebhookRequest(
   const msg = update?.message;
   const hasContent = !!(msg?.text || msg?.voice || msg?.audio);
   if (!msg || !hasContent || !msg.from) {
+    // Bot-B21: el log de un update que no se procesa también gasta el cupo de
+    // desconocidos (contador aparte del de los vinculados). Pasado, ni se loguea.
+    const de = msg?.from?.id;
+    if (de !== undefined && deps.cupoDesconocido && !(await deps.cupoDesconocido(de))) {
+      return new Response("ok");
+    }
     try {
       await logEvent({
         telegram_user_id: msg?.from?.id,
@@ -143,14 +165,14 @@ export async function handleWebhookRequest(
 
   // ---------- 4) Handler con catch defensivo --------------------------
   try {
-    await deps.handleUpdate(update);
+    await deps.handleUpdate(update, { vence });
   } catch (err) {
     console.error("telegram-webhook handler error", err);
     try {
       await logEvent({
         telegram_user_id: msg.from!.id,
         tipo: "error",
-        texto_usuario: msg.text ?? null,
+        texto_usuario: msg.text != null ? textoDeDesconocido(msg.text) : null,
         resultado_meta: { error: err instanceof Error ? err.message : String(err) },
       });
     } catch (auditErr) {

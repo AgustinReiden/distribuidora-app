@@ -29,6 +29,7 @@ import {
   decidirModelo,
   estadoPresupuesto,
   MENSAJE_SOLO_BOTONES,
+  MENSAJE_SOLO_BOTONES_CHAT,
   registrarCosto,
   textoAviso,
 } from "../_shared/llm/presupuesto.ts";
@@ -515,23 +516,50 @@ Deno.test("estadoPresupuesto: pregunta por el chat y lee si agotó su parte", as
   assertEquals(e.chatAgotado, true);
 });
 
-Deno.test("decidirModelo: el chat que agotó su parte pasa al barato; sin barato, sólo botones por chat", async () => {
+// Decisión del dueño (03/12): el chat agotado queda en sólo botones aunque haya barato.
+Deno.test("decidirModelo: el chat que agotó su parte queda en sólo botones, aunque haya modelo barato", async () => {
   await conEnv({ BOT_LLM_MODEL: "gemini-2.5-flash", BOT_LLM_MODEL_FALLBACK: "gemini-2.5-flash-lite" }, () => {
     assertEquals(decidirModelo({ usd: 3, techo: 10, nivel: "ok", chatAgotado: true }), {
+      modo: "solo_botones",
+      porChat: true,
+    });
+    // Con el mes agotado también: el mensaje es el del chat.
+    assertEquals(decidirModelo({ usd: 10, techo: 10, nivel: "agotado", chatAgotado: true }), {
+      modo: "solo_botones",
+      porChat: true,
+    });
+    // El que no agotó su parte sigue con el modelo, y con el mes agotado, con el barato.
+    assertEquals(decidirModelo({ usd: 3, techo: 10, nivel: "ok", chatAgotado: false }).modo, "modelo");
+    assertEquals(decidirModelo({ usd: 10, techo: 10, nivel: "agotado", chatAgotado: false }), {
       modo: "modelo",
       modelo: "gemini-2.5-flash-lite",
       degradado: true,
     });
-    assertEquals(decidirModelo({ usd: 3, techo: 10, nivel: "ok", chatAgotado: false }).modo, "modelo");
   })();
   await conEnv({ BOT_LLM_MODEL: "gemini-2.5-flash", BOT_LLM_MODEL_FALLBACK: "ninguno" }, () => {
     assertEquals(decidirModelo({ usd: 3, techo: 10, nivel: "ok", chatAgotado: true }), {
       modo: "solo_botones",
       porChat: true,
     });
-    // El mes agotado gana: el mensaje es el del mes.
-    assertEquals(decidirModelo({ usd: 10, techo: 10, nivel: "agotado", chatAgotado: true }), { modo: "solo_botones" });
+    assertEquals(decidirModelo({ usd: 10, techo: 10, nivel: "agotado" }), { modo: "solo_botones" });
   })();
+});
+
+Deno.test("runAgent: un chat agotado no llama al modelo aunque haya barato", async () => {
+  setupAgente();
+  Deno.env.set("BOT_LLM_MODEL", "gemini-2.5-flash");
+  Deno.env.set("BOT_LLM_MODEL_FALLBACK", "gemini-2.5-flash-lite");
+  const { client } = sbPresupuesto({ estado: { usd: 3, techo: 10, nivel: "ok", nivel_chat: "agotado" } });
+  _setServiceRoleClientForTests(client as never);
+  const f = stubFetch(() => json(geminiTexto("no debería")));
+  try {
+    const r = await runAgent({ supabase: client, user: makeUser(), telegram_user_id: 42, userMessage: "ventas?" });
+    assertEquals(r.text, MENSAJE_SOLO_BOTONES_CHAT);
+    assertEquals(f.llamadas.filter((l) => l.url.includes("generativelanguage")).length, 0);
+  } finally {
+    f.restore();
+    teardownAgente();
+  }
 });
 
 Deno.test("registrarCosto: con el chat, lo manda para su parte del techo", async () => {

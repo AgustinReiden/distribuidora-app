@@ -28,6 +28,35 @@ export const TURNO_AGENTE_MS = 100_000;
 /** Lo mínimo que tiene que quedar del turno para arrancar otra vuelta del modelo. */
 export const TURNO_MINIMO_VUELTA_MS = 5_000;
 
+/** Por debajo de esto no vale la pena arrancar una llamada al modelo ni un reintento. */
+export const LLAMADA_MINIMA_MS = 2_000;
+
+/**
+ * El plazo de una llamada dentro del plazo del update: lo que pide la llamada
+ * (`maxMs`), pero nunca más de lo que le queda al update (`vence`, absoluto,
+ * en ms de Date.now()). Sin `vence`, `maxMs`.
+ */
+export function plazoDentroDe(vence: number | undefined, maxMs: number): number {
+  if (vence === undefined) return maxMs;
+  return Math.max(1, Math.min(maxMs, vence - Date.now()));
+}
+
+/** ¿Queda tiempo para otra llamada (o un reintento tras `esperaMs`)? */
+export function quedaTiempo(vence: number | undefined, esperaMs = 0): boolean {
+  return vence === undefined || vence - Date.now() - esperaMs >= LLAMADA_MINIMA_MS;
+}
+
+/**
+ * Un error de plazo vencido. Lleva `name = "TimeoutError"` aunque lo envuelva
+ * otro mensaje (el de Telegram reemplaza el token): quien decide qué hacer con
+ * un envío que quizás salió (no soltar una reserva, B12/B13) lo distingue así.
+ */
+export function errorDePlazo(mensaje: string): Error {
+  const e = new Error(mensaje);
+  e.name = "TimeoutError";
+  return e;
+}
+
 /** ¿El error es el de un plazo vencido (AbortSignal.timeout)? */
 export function esPlazoVencido(err: unknown): boolean {
   return err instanceof DOMException

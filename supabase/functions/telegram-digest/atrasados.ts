@@ -18,6 +18,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { sendMessage } from "../_shared/telegram.ts";
+import { cierreTrasFalloDeEnvio } from "./marca.ts";
 import { logEvent } from "../_shared/audit.ts";
 import { buildVisitaKeyboard } from "../_shared/telegram-keyboards.ts";
 import { formatListaAtrasados, normalizarDatos } from "./preventista.ts";
@@ -175,7 +176,11 @@ export async function runAvisoAtrasados(
     await sendMessage(d.telegram_user_id, texto, reply_markup ? { reply_markup } : {});
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    await registrar(sb, d, fecha, "error", { stage: "telegram", error: msg });
+    // Como el resumen (marca.ts): un plazo vencido deja la marca en 'enviando',
+    // que no se retoma (no se sabe si salió, B12/B13), y un chat inaccesible
+    // (403, o 400 «chat not found») se cierra 'skipped', sin reintentar.
+    const cierre = cierreTrasFalloDeEnvio(err);
+    if (cierre) await registrar(sb, d, fecha, cierre, { stage: "telegram", error: msg });
     return { perfil_id: d.perfil_id, status: "error", reason: msg };
   }
 

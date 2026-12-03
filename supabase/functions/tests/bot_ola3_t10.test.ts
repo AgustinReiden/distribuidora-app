@@ -18,6 +18,12 @@ import { buildKeyboardForContext, textoConfirmacionPedido } from "../_shared/tel
 import { sendMessage } from "../_shared/telegram.ts";
 import { promosSinCupo } from "../_shared/tools/preventista/previsualizar_pedido.ts";
 import type { TelegramUpdate } from "../_shared/types.ts";
+import { TEXTO_LOG_MAX, textoDeDesconocido } from "../_shared/audit.ts";
+import { MENSAJE_CUPO_DESCONOCIDO } from "../_shared/cupo.ts";
+import { handleWebhookRequest } from "../telegram-webhook/request.ts";
+import { callGemini, GeminiError } from "../_shared/gemini/client.ts";
+import { GroqTranscriber } from "../_shared/transcribe/groq.ts";
+import { cierreTrasFalloDeEnvio } from "../telegram-digest/marca.ts";
 
 // ----------------------------------------------------------------------------
 // B15 · el dedup por bot
@@ -273,4 +279,236 @@ Deno.test("PRM-6 · si entra, o si la base no contesta, no se frena", async () =
   const { client, llamadas } = sbCupo([]);
   assertEquals(await promosSinCupo(client, 3, [RESUMEN[0]], [null]), []);
   assertEquals(llamadas.length, 0);
+});
+
+// ----------------------------------------------------------------------------
+// Revisión de #1757
+// ----------------------------------------------------------------------------
+
+/** Mock para los caminos del no vinculado: registra RPCs e inserts; el cupo de desconocidos, agotado. */
+function mockDesconocido(cupoOk = false, avisos: boolean[] = []) {
+  const rpcs: string[] = [];
+  const inserts: Array<{ table: string; row: Record<string, unknown> }> = [];
+  const builder = (table: string) => {
+    // deno-lint-ignore no-explicit-any
+    const b: any = {
+      insert(row: Record<string, unknown>) {
+        inserts.push({ table, row });
+        return Promise.resolve({ error: null });
+      },
+      select: () => b,
+      eq: () => b,
+      maybeSingle: () => Promise.resolve({ data: null, error: null }),
+    };
+    return b;
+  };
+  const client = {
+    from: builder,
+    rpc(fn: string) {
+      rpcs.push(fn);
+      if (fn === "bot_resolver_usuario") {
+        return Promise.resolve({ data: { ok: false, motivo: "no_vinculado" }, error: null });
+      }
+      if (fn === "bot_consumir_cupo_desconocido") {
+        const avisar = avisos.shift() === true;
+        return Promise.resolve({
+          data: cupoOk ? { ok: true } : { ok: false, motivo: "por_minuto", ...(avisar ? { avisar } : {}) },
+          error: null,
+        });
+      }
+      if (fn === "canjear_codigo_vinculacion_bot") {
+        return Promise.resolve({ data: { ok: false, error: "no_encontrado" }, error: null });
+      }
+      return Promise.resolve({ data: null, error: null });
+    },
+  };
+  _setServiceRoleClientForTests(client as never);
+  return { rpcs, inserts };
+}
+
+Deno.test("B7 · textoDeDesconocido recorta y tapa lo que tiene forma de código", () => {
+  assertEquals(textoDeDesconocido("ABCD2345"), "AB******");
+  assertEquals(textoDeDesconocido("hola K7QX2M9P chau"), "hola K7****** chau");
+  assertEquals(textoDeDesconocido("hola, quiero vincularme"), "hola, quiero vincularme");
+  assertEquals(textoDeDesconocido("x".repeat(600)).length, TEXTO_LOG_MAX);
+});
+
+Deno.test("B21 · /vincular pasa aunque el cupo de desconocidos esté agotado", async () => {
+  const mod = await handlersFrescos();
+  const { rpcs } = mockDesconocido(false);
+  const f = mockFetch();
+  Deno.env.set("TELEGRAM_BOT_TOKEN", "1:t");
+  try {
+    await mod.handleUpdate(mensaje("/vincular ABCD2345"));
+    assert(rpcs.includes("canjear_codigo_vinculacion_bot"));
+    assertEquals(rpcs.includes("bot_consumir_cupo_desconocido"), false);
+    assertEquals(f.sent.filter((s) => s.method === "sendMessage").length, 1);
+  } finally {
+    f.restore();
+    Deno.env.delete("TELEGRAM_BOT_TOKEN");
+    _setServiceRoleClientForTests(null);
+  }
+});
+
+Deno.test("B21 · en un grupo, pasado el cupo de desconocidos, ni se loguea", async () => {
+  const mod = await handlersFrescos();
+  const { inserts } = mockDesconocido(false);
+  const f = mockFetch();
+  try {
+    const u = mensaje("hola");
+    u.message!.chat = { id: -100, type: "group" } as never;
+    await mod.handleUpdate(u);
+    assertEquals(inserts.filter((i) => i.table === "bot_audit_log").length, 0);
+  } finally {
+    f.restore();
+    _setServiceRoleClientForTests(null);
+  }
+});
+
+Deno.test("B21 · un callback inventado, pasado el cupo, no se loguea", async () => {
+  const mod = await handlersFrescos();
+  const { inserts } = mockDesconocido(false);
+  const f = mockFetch();
+  Deno.env.set("TELEGRAM_BOT_TOKEN", "1:t");
+  try {
+    await mod.handleCallbackQuery({
+      id: "cb-x",
+      from: { id: 999, is_bot: false, first_name: "Tito" },
+      message: { message_id: 1, date: 1700000000, chat: { id: 555, type: "private" } },
+      data: "basura",
+      chat_instance: "x",
+    } as never);
+    assertEquals(inserts.filter((i) => i.table === "bot_audit_log").length, 0);
+  } finally {
+    f.restore();
+    Deno.env.delete("TELEGRAM_BOT_TOKEN");
+    _setServiceRoleClientForTests(null);
+  }
+});
+
+function pedido(body: unknown): Request {
+  return new Request("http://x/", {
+    method: "POST",
+    headers: { "X-Telegram-Bot-Api-Secret-Token": "s" },
+    body: JSON.stringify(body),
+  });
+}
+
+Deno.test("B21 · request: un update sin texto, pasado el cupo, no se loguea; B13 · el plazo arranca al entrar", async () => {
+  const { inserts } = mockDesconocido(false);
+  Deno.env.set("TELEGRAM_WEBHOOK_SECRET", "s");
+  let vence: number | undefined;
+  const antes = Date.now();
+  try {
+    const deps = {
+      handleUpdate: (_u: TelegramUpdate, o?: { vence?: number }) => {
+        vence = o?.vence;
+        return Promise.resolve();
+      },
+      handleCallbackQuery: () => Promise.resolve(),
+      esUpdateNuevo: () => Promise.resolve(true),
+      cupoDesconocido: () => Promise.resolve(false),
+    };
+    await handleWebhookRequest(
+      pedido({ update_id: 1, message: { message_id: 1, date: 1, chat: { id: 5, type: "private" }, from: { id: 9, is_bot: false, first_name: "X" }, sticker: {} } }),
+      deps,
+    );
+    assertEquals(inserts.filter((i) => i.table === "bot_audit_log").length, 0);
+    await handleWebhookRequest(
+      pedido({ update_id: 2, message: { message_id: 2, date: 1, chat: { id: 5, type: "private" }, from: { id: 9, is_bot: false, first_name: "X" }, text: "hola" } }),
+      deps,
+    );
+    assert(vence !== undefined && vence >= antes + 90_000 && vence <= Date.now() + 100_000);
+  } finally {
+    Deno.env.delete("TELEGRAM_WEBHOOK_SECRET");
+    _setServiceRoleClientForTests(null);
+  }
+});
+
+Deno.test("B13 · callGemini: sin tiempo no llama; con un 500 y sin tiempo para esperar, no reintenta", async () => {
+  Deno.env.set("GEMINI_API_KEY", "g");
+  const original = globalThis.fetch;
+  let llamadas = 0;
+  globalThis.fetch = (() => {
+    llamadas++;
+    return Promise.resolve(new Response("caído", { status: 500 }));
+  }) as typeof fetch;
+  try {
+    const req = { contents: [{ role: "user" as const, parts: [{ text: "hola" }] }] };
+    const e1 = await callGemini(req, { vence: Date.now() + 500 }).catch((e) => e);
+    assert(e1 instanceof GeminiError && e1.status === 408);
+    assertEquals(llamadas, 0);
+    const e2 = await callGemini(req, { vence: Date.now() + 2_300 }).catch((e) => e);
+    assert(e2 instanceof GeminiError && e2.status === 500);
+    assertEquals(llamadas, 1);
+  } finally {
+    globalThis.fetch = original;
+    Deno.env.delete("GEMINI_API_KEY");
+  }
+});
+
+Deno.test("B13 · el transcriptor corre dentro del plazo del update", async () => {
+  Deno.env.set("GROQ_API_KEY", "k");
+  const original = globalThis.fetch;
+  let llamadas = 0;
+  globalThis.fetch = (() => {
+    llamadas++;
+    return Promise.resolve(new Response("hola"));
+  }) as typeof fetch;
+  try {
+    const err = await new GroqTranscriber().transcribe(new Uint8Array([1]), "audio/ogg", { vence: Date.now() + 100 })
+      .catch((e) => e);
+    assertEquals((err as Error).name, "TimeoutError");
+    assertEquals(llamadas, 0);
+  } finally {
+    globalThis.fetch = original;
+    Deno.env.delete("GROQ_API_KEY");
+  }
+});
+
+Deno.test("B12/B13 · un envío vencido por plazo sale como TimeoutError y no se cierra como 'error'", async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = (() => Promise.reject(new DOMException("se venció", "TimeoutError"))) as typeof fetch;
+  Deno.env.set("TELEGRAM_BOT_TOKEN", "1:t");
+  try {
+    const err = await sendMessage(1, "hola").catch((e) => e);
+    assertEquals((err as Error).name, "TimeoutError");
+    assertEquals(cierreTrasFalloDeEnvio(err), null);
+    assertEquals(cierreTrasFalloDeEnvio(new Error("Telegram sendMessage failed (status 403, code 403)")), "skipped");
+    assertEquals(cierreTrasFalloDeEnvio(new Error("otra cosa")), "error");
+    // Revisión de #1758: «chat not found» (nunca abrió el chat) es como el 403.
+    assertEquals(
+      cierreTrasFalloDeEnvio(new Error("Telegram sendMessage failed (status 400, code 400): Bad Request: chat not found")),
+      "skipped",
+    );
+    // Otro 400 se sigue reintentando.
+    assertEquals(
+      cierreTrasFalloDeEnvio(new Error("Telegram sendMessage failed (status 400, code 400): Bad Request: can't parse entities")),
+      "error",
+    );
+  } finally {
+    globalThis.fetch = original;
+    Deno.env.delete("TELEGRAM_BOT_TOKEN");
+  }
+});
+
+// Decisión del dueño (03/12): al pasarse, UN aviso por ventana y después silencio.
+Deno.test("B21 · el no vinculado que se pasa recibe un solo aviso por ventana, sin log", async () => {
+  const mod = await handlersFrescos();
+  // La base dice `avisar` sólo al primero que se pasa en la ventana.
+  const { inserts } = mockDesconocido(false, [true, false, false]);
+  const f = mockFetch();
+  Deno.env.set("TELEGRAM_BOT_TOKEN", "1:t");
+  try {
+    await mod.handleUpdate(mensaje("hola"));
+    await mod.handleUpdate(mensaje("hola?"));
+    await mod.handleUpdate(mensaje("holaaa"));
+    const textos = f.sent.filter((s) => s.method === "sendMessage").map((s) => String(s.body.text));
+    assertEquals(textos, [MENSAJE_CUPO_DESCONOCIDO]);
+    assertEquals(inserts.filter((i) => i.table === "bot_audit_log").length, 0);
+  } finally {
+    f.restore();
+    Deno.env.delete("TELEGRAM_BOT_TOKEN");
+    _setServiceRoleClientForTests(null);
+  }
 });

@@ -23,7 +23,7 @@ export interface EstadoPresupuesto {
   nivel: NivelPresupuesto;
   /**
    * Bot-B10: el chat ya gastó su parte del techo (`tope_chat_pct`, 25 % por
-   * defecto). Para ese chat cuenta como el mes agotado; los demás siguen igual.
+   * defecto). Ese chat queda en sólo botones hasta fin de mes (decisión del dueño, 03/12); los demás siguen igual.
    * Ausente (una base de antes, o sin chat), no se mira.
    */
   chatAgotado?: boolean;
@@ -53,13 +53,14 @@ export type DecisionModelo =
   | { modo: "solo_botones"; porChat?: boolean };
 
 export function decidirModelo(estado: EstadoPresupuesto): DecisionModelo {
+  // Bot-B10, decisión del dueño (03/12): el chat que gastó su parte queda en
+  // sólo botones hasta fin de mes, aunque haya un modelo barato. Con el barato
+  // seguiría gastando y podría agotar el techo de todos.
+  if (estado.chatAgotado) return { modo: "solo_botones", porChat: true };
   const activo = modeloActivo();
-  const mesAgotado = estado.nivel === "agotado";
-  if (!mesAgotado && !estado.chatAgotado) return { modo: "modelo", modelo: activo, degradado: false };
+  if (estado.nivel !== "agotado") return { modo: "modelo", modelo: activo, degradado: false };
   const barato = modeloFallback();
-  if (barato === activo || barato.toLowerCase() === "ninguno") {
-    return mesAgotado ? { modo: "solo_botones" } : { modo: "solo_botones", porChat: true };
-  }
+  if (barato === activo || barato.toLowerCase() === "ninguno") return { modo: "solo_botones" };
   return { modo: "modelo", modelo: barato, degradado: true };
 }
 

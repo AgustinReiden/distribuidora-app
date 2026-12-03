@@ -27,7 +27,7 @@ import type {
   GeminiPart,
 } from "../gemini/types.ts";
 import { isFunctionCallPart, isFunctionResponsePart, isTextPart } from "../gemini/types.ts";
-import { esPlazoVencido, LLM_TIMEOUT_MS } from "../plazos.ts";
+import { esPlazoVencido, LLM_TIMEOUT_MS, plazoDentroDe, quedaTiempo } from "../plazos.ts";
 
 const OPENAI_BASE_DEFAULT = "https://api.openai.com/v1";
 
@@ -214,7 +214,9 @@ export async function callOpenAI(
   modelo: string,
   maxRetries = 2,
   /** Bot-B13: plazo de cada intento; uno que se pasa no se reintenta. */
-  timeoutMs = LLM_TIMEOUT_MS,
+  timeoutMaxMs = LLM_TIMEOUT_MS,
+  /** Bot-B13: el plazo del update, absoluto; sin tiempo no se llama ni se reintenta. */
+  vence?: number,
 ): Promise<GeminiGenerateContentResponse> {
   const apiKey = Deno.env.get("OPENAI_API_KEY");
   if (!apiKey) throw new OpenAIError("OPENAI_API_KEY not set");
@@ -224,6 +226,11 @@ export async function callOpenAI(
 
   let ultimo: unknown = null;
   for (let intento = 0; intento <= maxRetries; intento++) {
+    if (!quedaTiempo(vence)) {
+      if (ultimo instanceof OpenAIError) throw ultimo;
+      throw new OpenAIError("OpenAI: no queda tiempo en el plazo del mensaje para llamar al modelo", 408);
+    }
+    const timeoutMs = plazoDentroDe(vence, timeoutMaxMs);
     let res: Response;
     try {
       res = await fetch(`${base}/chat/completions`, {
@@ -237,8 +244,10 @@ export async function callOpenAI(
         throw new OpenAIError(`OpenAI no contestó en ${Math.round(timeoutMs / 1000)} s (plazo vencido)`, 408);
       }
       ultimo = err;
-      if (intento < maxRetries) {
-        await new Promise((r) => setTimeout(r, backoffMs(intento)));
+      const espera = backoffMs(intento);
+      // Bot-B13: sin tiempo para esperar y reintentar, no se reintenta.
+      if (intento < maxRetries && quedaTiempo(vence, espera)) {
+        await new Promise((r) => setTimeout(r, espera));
         continue;
       }
       break;
@@ -256,9 +265,10 @@ export async function callOpenAI(
     }
     const texto = await res.text().catch(() => "<unparseable>");
     const err = new OpenAIError(`OpenAI ${res.status}: ${texto.slice(0, 500)}`, res.status);
-    if ((res.status === 429 || res.status >= 500) && intento < maxRetries) {
+    const espera = backoffMs(intento);
+    if ((res.status === 429 || res.status >= 500) && intento < maxRetries && quedaTiempo(vence, espera)) {
       ultimo = err;
-      await new Promise((r) => setTimeout(r, backoffMs(intento)));
+      await new Promise((r) => setTimeout(r, espera));
       continue;
     }
     throw err;

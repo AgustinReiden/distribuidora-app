@@ -131,6 +131,12 @@ export interface RunAgentOptions {
   capturarResultados?: boolean;
   /** Bot-B13: plazo del turno entero, en ms. Default TURNO_AGENTE_MS (los tests lo achican). */
   turnoMs?: number;
+  /**
+   * Bot-B13: el plazo absoluto (ms de Date.now()) del update que trae este
+   * mensaje, puesto al entrar el request. Gana sobre `turnoMs`: el turno no
+   * arranca un plazo nuevo después de transcribir un audio.
+   */
+  vence?: number;
 }
 
 /** Una llamada a herramienta del turno, para la evaluación y el registro. */
@@ -287,7 +293,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
   const { supabase, user, telegram_user_id, userMessage, ephemeral } = opts;
   // Bot-B13: el turno tiene su plazo, más corto que el de la plataforma. Vencido,
   // se corta como cualquier otro final: se suma lo gastado y se contesta.
-  const vence = Date.now() + (opts.turnoMs ?? TURNO_AGENTE_MS);
+  const vence = opts.vence ?? Date.now() + (opts.turnoMs ?? TURNO_AGENTE_MS);
 
   // 0. Qué modelo contesta. Con `modelo` explícito (la evaluación) no se mira
   // ni se suma el techo; en modo ephemeral (tests) tampoco.
@@ -404,7 +410,7 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
           ? { function_calling_config: { mode: "AUTO" } }
           : undefined,
         generationConfig: { temperature: 0.3, maxOutputTokens: 2048 },
-      }, { modelo, razonamientoAcotado: true, timeoutMs: Math.min(LLM_TIMEOUT_MS, resta) });
+      }, { modelo, razonamientoAcotado: true, timeoutMs: Math.min(LLM_TIMEOUT_MS, resta), vence });
     } catch (err) {
       await cerrarCosto();
       throw err;

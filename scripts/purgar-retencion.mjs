@@ -12,7 +12,9 @@
  *
  * Desde la ola 3 (Bot-B11, #1690) la misma función borra también lo del bot
  * que no es registro: los borradores de pedido, los códigos de vinculación y
- * las conversaciones de más de 30 días, y el contador del cupo de más de 7.
+ * las conversaciones de más de 30 días, los contadores del cupo de más de 7, el
+ * registro del bot (`bot_audit_log`) de más de 90 días y el gasto por chat de
+ * hace más de 13 meses.
  * El script los suma y los informa; si la base todavía no los devuelve, 0.
  *
  * Requiere env: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY (la función es
@@ -56,7 +58,8 @@ async function rpc(nombre, body = {}) {
 
 let avisos = 0;
 let auditoria = 0;
-const BOT = ['bot_pedidos_pendientes', 'bot_codigos_vinculacion', 'bot_conversaciones', 'bot_cupo_uso'];
+const BOT = ['bot_pedidos_pendientes', 'bot_codigos_vinculacion', 'bot_conversaciones', 'bot_cupo_uso',
+  'bot_cupo_desconocido', 'bot_audit_log', 'bot_costo_llm_chat'];
 const bot = Object.fromEntries(BOT.map((k) => [k, 0]));
 let vueltas = 0;
 let r;
@@ -76,7 +79,9 @@ console.log(`purgar_retencion(): ${avisos} aviso(s) de antes del ${r.corte_notif
   `${auditoria} fila(s) de auditoría de antes del ${r.corte_audit_logs}, en ${vueltas} vuelta(s).`);
 console.log(`Bot: ${bot.bot_pedidos_pendientes} borrador(es), ${bot.bot_codigos_vinculacion} código(s) y ` +
   `${bot.bot_conversaciones} conversación(es) de antes del ${r.corte_bot ?? '(sin corte)'}; ` +
-  `${bot.bot_cupo_uso} contador(es) de cupo viejos.`);
+  `${bot.bot_cupo_uso + bot.bot_cupo_desconocido} contador(es) de cupo viejos; ` +
+  `${bot.bot_audit_log} fila(s) del registro del bot de antes del ${r.corte_bot_audit_log ?? '(sin corte)'} y ` +
+  `${bot.bot_costo_llm_chat} mes(es) de gasto por chat de antes del ${r.corte_bot_costo_llm_chat ?? '(sin corte)'}.`);
 if (r.quedan) {
   console.log(`Quedan filas para borrar: las borra la próxima corrida (tope de ${MAX_VUELTAS} vueltas).`);
 }

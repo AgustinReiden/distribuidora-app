@@ -16,6 +16,8 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { sendMessage } from "../_shared/telegram.ts";
+import { esPlazoVencido } from "../_shared/plazos.ts";
+import { esChatInaccesible } from "./marca.ts";
 
 export interface VencimientoRow {
   producto_nombre: string;
@@ -277,6 +279,16 @@ export async function enviarAvisoVencimiento(
     await sendMessage(telegram_user_id, texto);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
+    // Un plazo vencido no dice si Telegram lo recibió: la marca se queda y no
+    // se reintenta (mejor perder un aviso que mandarlo dos veces, B12/B13).
+    if (esPlazoVencido(err)) {
+      return { ...base, status: "error", reason: msg };
+    }
+    // Un chat inaccesible (403, o 400 «chat not found»: nunca abrió el chat) no
+    // se arregla reintentando: la marca se queda, como el resumen (marca.ts).
+    if (esChatInaccesible(err)) {
+      return { ...base, status: "skipped", reason: msg };
+    }
     // No salió: se suelta la marca propia para que la próxima corrida reintente.
     const { error: errBorrar } = await sb
       .from("bot_avisos_vencimiento_enviados")

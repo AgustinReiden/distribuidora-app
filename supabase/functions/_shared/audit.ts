@@ -42,6 +42,20 @@ export function redactCodigo(codigo: string): string {
  * mayúsculas o minúsculas y con espacios alrededor; cualquier otro texto
  * queda tal cual.
  */
+/** Largo máximo del texto en el log cuando no se sabe (o no es) un vinculado (Bot-B7/B21). */
+export const TEXTO_LOG_MAX = 500;
+
+/**
+ * El texto de alguien que no está vinculado (o de un update que no se resolvió:
+ * el duplicado y el error de request.ts), para el log: recortado a
+ * TEXTO_LOG_MAX y con todo lo que tiene forma de código de vinculación (8 letras
+ * o números seguidos) tapado, aunque venga sin `/vincular`: quien todavía no se
+ * vinculó suele mandar el código solo (revisión de #1757).
+ */
+export function textoDeDesconocido(texto: string): string {
+  return texto.slice(0, TEXTO_LOG_MAX).replace(/(?<![A-Za-z0-9])[A-Za-z0-9]{8}(?![A-Za-z0-9])/g, redactCodigo);
+}
+
 export function redactarTextoUsuario<T extends string | null | undefined>(texto: T): T {
   if (typeof texto !== "string") return texto;
   const m = /^(\s*\/vincular(?:@\w+)?\s+)(\S+)/i.exec(texto);

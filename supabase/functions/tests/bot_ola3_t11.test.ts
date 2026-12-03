@@ -80,10 +80,11 @@ function mockHandlers(opts: {
           error: null,
         });
       }
+      if (fn === "bot_consumir_cupo_desconocido") {
+        return Promise.resolve({ data: opts.cupoDesconocido ?? { ok: true }, error: null });
+      }
       if (fn === "bot_consumir_cupo") {
-        const esDesconocido = params.p_max_por_minuto === CUPO_DESCONOCIDO_POR_MINUTO;
-        const r = esDesconocido ? opts.cupoDesconocido : undefined;
-        return Promise.resolve({ data: r ?? { ok: true }, error: null });
+        return Promise.resolve({ data: { ok: true }, error: null });
       }
       return Promise.resolve({ data: null, error: null });
     },
@@ -374,6 +375,48 @@ Deno.test("Bot-B12: si el envío falla suelta la marca para que la próxima corr
   }
 });
 
+// Revisión de #1757: un plazo vencido no dice si Telegram lo recibió: la marca se queda.
+Deno.test("Bot-B12/B13: con el envío vencido por plazo no suelta la marca", async () => {
+  const { cliente, eventos } = mockVencimientos({});
+  const original = globalThis.fetch;
+  Deno.env.set("TELEGRAM_BOT_TOKEN", "test-token");
+  globalThis.fetch = (() => {
+    eventos.push("send");
+    return Promise.reject(new DOMException("se venció", "TimeoutError"));
+  }) as typeof fetch;
+  try {
+    const r = await enviarAvisoVencimiento(cliente, DEST, "2026-09-15");
+    assertEquals(r.status, "error");
+    assertEquals(eventos, ["insert", "send"]);
+  } finally {
+    globalThis.fetch = original;
+    Deno.env.delete("TELEGRAM_BOT_TOKEN");
+  }
+});
+
+// Revisión de #1758: «chat not found» no se reintenta: la marca se queda y sale como skipped.
+Deno.test("Bot-B12: con «chat not found» no suelta la marca", async () => {
+  const { cliente, eventos } = mockVencimientos({});
+  const original = globalThis.fetch;
+  Deno.env.set("TELEGRAM_BOT_TOKEN", "test-token");
+  globalThis.fetch = (() => {
+    eventos.push("send");
+    return Promise.resolve(
+      new Response(JSON.stringify({ ok: false, error_code: 400, description: "Bad Request: chat not found" }), {
+        status: 400,
+      }),
+    );
+  }) as typeof fetch;
+  try {
+    const r = await enviarAvisoVencimiento(cliente, DEST, "2026-09-15");
+    assertEquals(r.status, "skipped");
+    assertEquals(eventos, ["insert", "send"]);
+  } finally {
+    globalThis.fetch = original;
+    Deno.env.delete("TELEGRAM_BOT_TOKEN");
+  }
+});
+
 // ============================================================================
 // B18 · filtro .or() de productos
 // ============================================================================
@@ -384,6 +427,8 @@ Deno.test("Bot-B18: el patrón va entre comillas, con \\ y \" escapados y los co
   // 50% → LIKE `50\%` → entre comillas `50\\%`.
   assertEquals(patronContieneOr("50%"), '"%50\\\\%%"');
   assertEquals(patronContieneOr("a_b"), '"%a\\\\_b%"');
+  // Revisión de #1757: el * también (PostgREST lo convierte en comodín).
+  assertEquals(patronContieneOr("2*3"), '"%2\\\\*3%"');
   assertEquals(patronContieneOr('co"ca'), '"%co\\"ca%"');
   assertEquals(patronContieneOr("a\\b"), '"%a\\\\\\\\b%"');
 });
@@ -476,7 +521,7 @@ Deno.test("Bot-B21: un no vinculado pasado del cupo no deja log ni respuesta", a
     } finally {
       f.restore();
     }
-    const cupo = spy.rpcCalls.find((c) => c.fn === "bot_consumir_cupo");
+    const cupo = spy.rpcCalls.find((c) => c.fn === "bot_consumir_cupo_desconocido");
     assertEquals(cupo?.params.p_max_por_minuto, CUPO_DESCONOCIDO_POR_MINUTO);
     assertEquals(cupo?.params.p_max_por_dia, CUPO_DESCONOCIDO_POR_DIA);
     assertEquals(spy.inserts.filter((i) => i.table === "bot_audit_log").length, 0);

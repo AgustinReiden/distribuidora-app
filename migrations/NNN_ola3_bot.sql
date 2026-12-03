@@ -19,7 +19,14 @@
 --       · `bot_pedidos_pendientes` de más de 30 días (un borrador vence a los 10 minutos);
 --       · `bot_codigos_vinculacion` de más de 30 días (un código vence a los 10 minutos);
 --       · `bot_conversaciones` sin actividad hace más de 30 días (la memoria del chat);
---       · `bot_cupo_uso` con su día de hace más de 7 (el contador del cupo; se reinicia solo).
+--       · `bot_cupo_uso` y `bot_cupo_desconocido` con su día de hace más de 7 (los contadores del cupo;
+--         se reinician solos);
+--       · `bot_audit_log` de más de 90 días: el plazo de la 016, que lo programaba con pg_cron, y en prod
+--         no hay pg_cron (#661). Lo que quedó corriendo es el trigger `trg_bot_audit_log_retencion`, que
+--         borra hasta 200 filas viejas en cada INSERT: un bot callado no purga nada. Ahora lo hace también
+--         la purga diaria, en lotes;
+--       · `bot_costo_llm_chat` de los meses de hace más de 13 (alcanza para comparar con el mismo mes
+--         del año anterior; el total del mes, `bot_costo_llm_mensual`, no se toca).
 --     Y `generar_codigo_vinculacion_bot` tiene tope: 5 códigos por persona en la última hora. El sexto
 --     se rechaza con el motivo. Dos pedidos a la vez se ordenan por un lock de la persona.
 -- 4 · Bot-B15 · El dedup de updates era global y de 7 días: con un bot nuevo (los update_id vuelven a
@@ -29,30 +36,43 @@
 --     `bot_marcar_update(p_update_id, p_bot_id DEFAULT 0)` reemplaza a la de un argumento.
 -- 5 · Bot-B19 · El aviso semanal de atrasados se recupera al día siguiente, como el resumen (#1387):
 --     `bot_aviso_atrasados_destinatarios` devuelve además, desde la hora de la persona, el aviso que le
---     tocaba AYER y no salió (sin marca, o con marca 'error'), con `fecha` = ayer y `atrasado` = true. Si
---     hoy también le toca, no: el de hoy ya lleva la lista al día. Una marca 'enviando' no se reintenta.
---     Cada fila trae su `fecha` y `atrasado`; la edge function reserva con esa fecha.
+--     tocaba AYER y no salió, con `fecha` = ayer y `atrasado` = true. Sólo sin ninguna marca de ayer (un
+--     'error' de ayer no se reintenta: ya se intentó en su día) ni de hoy (la edge function de antes
+--     reserva el recuperado con la fecha de hoy: sin esto, el día del deploy salía dos veces). Si hoy
+--     también le toca, no: el de hoy ya lleva la lista al día. Y sólo si ayer ya estaba vinculado
+--     (`bot_usuarios.vinculado_at` antes de hoy) y su configuración no cambió hoy
+--     (`bot_digest_config.actualizado_at`): lo que tenía configurado ayer no se guarda, así que una
+--     configuración tocada hoy no se recupera. Cada fila trae su `fecha` y `atrasado`; la edge function
+--     reserva con esa fecha.
 -- 6 · Bot-B10 · Cupo de gasto por chat (a confirmar con el dueño; recomendación: 25 % del techo). El
 --     techo del mes era sólo de la empresa y un chat lo podía gastar entero. Ahora cada chat suma su
 --     gasto en `bot_costo_llm_chat` (mes, chat) y `bot_presupuesto_llm.tope_chat_pct` (25 por defecto)
 --     dice qué parte del techo puede usar: con el techo de USD 10, USD 2,50 por chat. El que se pasa
---     queda como si el mes estuviera agotado (el modelo barato, o sólo botones) y los demás siguen igual.
+--     queda en sólo botones hasta fin de mes, nunca en el modelo barato (decisión del dueño del 03/12: con el
+--     barato seguiría gastando y podría agotar el techo de todos), y los demás siguen igual.
 --     `bot_costo_llm_sumar(p_usd, p_llamadas, p_telegram_user_id DEFAULT NULL)` y
 --     `bot_costo_llm_estado(p_telegram_user_id DEFAULT NULL)` reemplazan a las de antes y devuelven además
 --     `usd_chat`, `tope_chat` y `nivel_chat`. Sin chat, lo de siempre.
 -- 7 · PRM-6 · `bot_promos_cupo(p_sucursal_id)`: el cupo de las promos con límite de una sucursal, con la
 --     misma cuenta del trigger (`_promo_usos`), para la vista previa del bot, que corre con service_role
 --     (`promos_cupo`, la de la app, mira auth.uid()). Sólo de server.
+-- 8 · Bot-B21 · El cupo de quien no está vinculado va aparte: `bot_cupo_desconocido` y
+--     `bot_consumir_cupo_desconocido`. Compartir `bot_cupo_uso` le gastaba el cupo del día a quien recién
+--     se vinculaba. Al pasarse, el primer mensaje de la ventana (el minuto o el día) recibe UN aviso
+--     (`avisar`) y el resto, silencio (decisión del dueño, 03/12). Sólo de server.
 --
--- Orden: la migración puede ir antes del deploy. La edge function de antes llama `bot_marcar_update`,
--- `bot_costo_llm_sumar` y `bot_costo_llm_estado` con los argumentos de siempre y caen en los DEFAULT
--- (bot 0, sin chat); ignora `fecha`, `atrasado` y `nivel_chat`, y reserva el aviso recuperado con la
--- fecha de hoy (sale una vez, marcado hoy).
+-- ORDEN: LA MIGRACIÓN VA PRIMERO, OBLIGATORIO, y después el deploy de las edge functions. La edge
+-- function nueva llama `bot_marcar_update` con `p_bot_id`, `bot_costo_llm_*` con el chat,
+-- `bot_promos_cupo` y `bot_consumir_cupo_desconocido`: sin la migración, el dedup cae en su fail-open
+-- (los reintentos de Telegram se procesan dos veces) y el resto también falla abierto. Al revés sí anda:
+-- la edge function de antes cae en los DEFAULT (bot 0, sin chat), ignora `fecha`, `atrasado` y
+-- `nivel_chat`, y el aviso recuperado lo reserva con la fecha de hoy (sale una vez).
 --
 -- Revertir: los cuerpos de la premisa están en el ledger. `bot_marcar_update`, `bot_costo_llm_sumar` y
 -- `bot_costo_llm_estado` a sus firmas de antes (DROP y CREATE con esos cuerpos, y sus REVOKE); la PK de
 -- `bot_updates_procesados` a (update_id) después de borrar las filas de bot_id <> 0 y DROP COLUMN
--- bot_id; DROP TABLE `bot_costo_llm_chat`; DROP COLUMN `bot_presupuesto_llm.tope_chat_pct`. Lo que la
+-- bot_id; DROP TABLE `bot_costo_llm_chat` y `bot_cupo_desconocido`, DROP FUNCTION `bot_promos_cupo` y
+-- `bot_consumir_cupo_desconocido`; DROP COLUMN `bot_presupuesto_llm.tope_chat_pct`. Lo que la
 -- purga ya borró no vuelve.
 -- =========================================================================
 
@@ -100,6 +120,8 @@ BEGIN
   END IF;
   IF to_regclass('public.bot_costo_llm_chat') IS NOT NULL
      OR to_regprocedure('public.bot_promos_cupo(bigint)') IS NOT NULL
+     OR to_regprocedure('public.bot_consumir_cupo_desconocido(bigint,integer,integer)') IS NOT NULL
+     OR to_regclass('public.bot_cupo_desconocido') IS NOT NULL
      OR to_regprocedure('public._promo_usos(bigint,bigint)') IS NULL
      OR EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.bot_updates_procesados'::regclass AND attname = 'bot_id')
      OR EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.bot_presupuesto_llm'::regclass AND attname = 'tope_chat_pct') THEN
@@ -208,14 +230,22 @@ DECLARE
   v_claves         integer;
   -- Bot-B11 (ola 3, T10): el bot. Un borrador de pedido y un código de vinculación vencen a los 10
   -- minutos; la memoria del chat es el contexto de la conversación, no un registro (el registro es
-  -- bot_audit_log, con su retención de 90 días). 30 días: plazo a confirmar con el dueño.
+  -- bot_audit_log). 30 días: plazo a confirmar con el dueño.
   v_corte_bot      timestamptz := now() - interval '30 days';
-  -- El contador del cupo se reinicia solo cada día: la fila de un chat que no volvió no sirve.
+  -- Los contadores del cupo se reinician solos cada día: la fila de un chat que no volvió no sirve.
   v_corte_cupo     date := public._tablero_hoy() - 7;
+  -- El registro del bot: 90 días, el plazo de la 016 (que lo programaba con pg_cron, que prod no tiene) y
+  -- el que promete el /start.
+  v_corte_bot_log  timestamptz := now() - interval '90 days';
+  -- El gasto por chat: 13 meses (el mismo mes del año anterior todavía se ve).
+  v_corte_costo    date := (date_trunc('month', public._tablero_hoy()) - interval '13 months')::date;
   v_borradores     integer;
   v_codigos        integer;
   v_conversaciones integer;
   v_cupos          integer;
+  v_cupos_desc     integer;
+  v_bot_log        integer;
+  v_costo_chat     integer;
 BEGIN
   DELETE FROM notificaciones
    WHERE id IN (SELECT n.id FROM notificaciones n
@@ -266,6 +296,27 @@ BEGIN
                                LIMIT v_lote);
   GET DIAGNOSTICS v_cupos = ROW_COUNT;
 
+  DELETE FROM bot_cupo_desconocido
+   WHERE telegram_user_id IN (SELECT u.telegram_user_id FROM bot_cupo_desconocido u
+                               WHERE u.dia < v_corte_cupo
+                               ORDER BY u.dia, u.telegram_user_id
+                               LIMIT v_lote);
+  GET DIAGNOSTICS v_cupos_desc = ROW_COUNT;
+
+  DELETE FROM bot_audit_log
+   WHERE id IN (SELECT l.id FROM bot_audit_log l
+                 WHERE l.created_at < v_corte_bot_log
+                 ORDER BY l.created_at, l.id
+                 LIMIT v_lote);
+  GET DIAGNOSTICS v_bot_log = ROW_COUNT;
+
+  DELETE FROM bot_costo_llm_chat
+   WHERE (mes, telegram_user_id) IN (SELECT c.mes, c.telegram_user_id FROM bot_costo_llm_chat c
+                                      WHERE c.mes < v_corte_costo
+                                      ORDER BY c.mes, c.telegram_user_id
+                                      LIMIT v_lote);
+  GET DIAGNOSTICS v_costo_chat = ROW_COUNT;
+
   RETURN jsonb_build_object(
     'notificaciones', v_avisos,
     'audit_logs', v_auditoria,
@@ -274,12 +325,18 @@ BEGIN
     'bot_codigos_vinculacion', v_codigos,
     'bot_conversaciones', v_conversaciones,
     'bot_cupo_uso', v_cupos,
+    'bot_cupo_desconocido', v_cupos_desc,
+    'bot_audit_log', v_bot_log,
+    'bot_costo_llm_chat', v_costo_chat,
     'quedan', v_avisos = v_lote OR v_auditoria = v_lote OR v_claves = v_lote
               OR v_borradores = v_lote OR v_codigos = v_lote OR v_conversaciones = v_lote
-              OR v_cupos = v_lote,
+              OR v_cupos = v_lote OR v_cupos_desc = v_lote OR v_bot_log = v_lote
+              OR v_costo_chat = v_lote,
     'corte_notificaciones', v_corte_avisos,
     'corte_audit_logs', v_corte_auditoria,
-    'corte_bot', v_corte_bot);
+    'corte_bot', v_corte_bot,
+    'corte_bot_audit_log', v_corte_bot_log,
+    'corte_bot_costo_llm_chat', v_corte_costo);
 END
 $function$;
 
@@ -409,14 +466,29 @@ AS $function$
          AND f.dow::SMALLINT = ANY (COALESCE(c.aviso_atrasados_dias, ARRAY[1]::SMALLINT[]))
          -- El de ayer, sólo si hoy no le toca: el de hoy ya lleva la lista al día.
          AND NOT (f.atrasado AND p_dow::SMALLINT = ANY (COALESCE(c.aviso_atrasados_dias, ARRAY[1]::SMALLINT[])))
-         -- Sin marca, o con 'error'. Una 'enviando' es una corrida que murió en el medio: no se
-         -- reintenta, como el resumen (#1309).
-         AND NOT EXISTS (
+         -- El de hoy: sin marca, o con 'error'. Una 'enviando' es una corrida que murió en el medio: no
+         -- se reintenta, como el resumen (#1309).
+         AND (f.atrasado OR NOT EXISTS (
            SELECT 1 FROM bot_avisos_atrasados_enviados a
             WHERE a.perfil_id = bu.perfil_id
               AND a.fecha = f.fecha
               AND a.status <> 'error'
-         )
+         ))
+         -- El de ayer: sin ninguna marca de ayer (un 'error' de ayer ya se reintentó en su día) ni de
+         -- hoy (la edge function de antes lo reserva con la fecha de hoy: sin esto, el día del deploy
+         -- salía dos veces).
+         AND (NOT f.atrasado OR NOT EXISTS (
+           SELECT 1 FROM bot_avisos_atrasados_enviados a
+            WHERE a.perfil_id = bu.perfil_id
+              AND a.fecha IN (f.fecha, public._tablero_hoy())
+         ))
+         -- El de ayer, sólo si ayer ya estaba vinculado y lo que tenía configurado sigue igual: la
+         -- configuración de ayer no se guarda, así que una tocada hoy no se recupera.
+         AND (NOT f.atrasado OR (
+           bu.vinculado_at < (public._tablero_hoy()::timestamp AT TIME ZONE 'America/Argentina/Buenos_Aires')
+           AND (c.perfil_id IS NULL
+                OR c.actualizado_at < (public._tablero_hoy()::timestamp AT TIME ZONE 'America/Argentina/Buenos_Aires'))
+         ))
        ORDER BY bu.perfil_id, s.id, f.atrasado, bu.vinculado_at DESC, bu.telegram_user_id DESC
     ) d;
 $function$;
@@ -428,8 +500,8 @@ ALTER TABLE public.bot_presupuesto_llm
   ADD COLUMN tope_chat_pct numeric(5,2) NOT NULL DEFAULT 25
   CONSTRAINT bot_presupuesto_llm_tope_chat_pct_check CHECK (tope_chat_pct > 0 AND tope_chat_pct <= 100);
 COMMENT ON COLUMN public.bot_presupuesto_llm.tope_chat_pct IS
-  'Bot-B10: qué parte del techo del mes (en %) puede gastar un solo chat. El que se pasa queda como si '
-  'el mes estuviera agotado; los demás siguen igual.';
+  'Bot-B10: qué parte del techo del mes (en %) puede gastar un solo chat. El que se pasa queda en sólo botones '
+  'hasta fin de mes (decisión del dueño, 03/12); los demás siguen igual.';
 
 CREATE TABLE public.bot_costo_llm_chat (
   mes              date    NOT NULL CONSTRAINT bot_costo_llm_chat_mes_check CHECK (EXTRACT(day FROM mes) = 1),
@@ -581,6 +653,67 @@ REVOKE ALL ON FUNCTION public.bot_promos_cupo(bigint) FROM PUBLIC, anon, authent
 GRANT EXECUTE ON FUNCTION public.bot_promos_cupo(bigint) TO service_role;
 
 -- -------------------------------------------------------------------------
+-- 8 · Bot-B21 · El cupo de quien no está vinculado, aparte
+-- -------------------------------------------------------------------------
+-- La misma cuenta que `bot_consumir_cupo` (por minuto y por día argentino), en su propia tabla: con la
+-- de los vinculados, lo que alguien mandaba antes de vincularse le gastaba el cupo del día.
+CREATE TABLE public.bot_cupo_desconocido (
+  telegram_user_id bigint      PRIMARY KEY,
+  minuto_inicio    timestamptz NOT NULL,
+  conteo_minuto    integer     NOT NULL CONSTRAINT bot_cupo_desconocido_minuto_check CHECK (conteo_minuto >= 0),
+  dia              date        NOT NULL,
+  conteo_dia       integer     NOT NULL CONSTRAINT bot_cupo_desconocido_dia_check CHECK (conteo_dia >= 0)
+);
+COMMENT ON TABLE public.bot_cupo_desconocido IS
+  'Bot-B21: el cupo de mensajes de quien no está vinculado al bot. Sólo de server (bot_consumir_cupo_desconocido).';
+ALTER TABLE public.bot_cupo_desconocido ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.bot_cupo_desconocido FROM PUBLIC, anon, authenticated;
+-- purgar_retencion es INVOKER y la corre service_role.
+GRANT SELECT, DELETE ON TABLE public.bot_cupo_desconocido TO service_role;
+GRANT SELECT, DELETE ON TABLE public.bot_costo_llm_chat TO service_role;
+
+CREATE FUNCTION public.bot_consumir_cupo_desconocido(
+  p_telegram_user_id bigint, p_max_por_minuto integer, p_max_por_dia integer
+)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE
+  v_minuto TIMESTAMPTZ := date_trunc('minute', now());
+  v_dia    DATE        := public._tablero_hoy();
+  v_min    INTEGER;
+  v_dia_n  INTEGER;
+BEGIN
+  INSERT INTO bot_cupo_desconocido AS c (telegram_user_id, minuto_inicio, conteo_minuto, dia, conteo_dia)
+  VALUES (p_telegram_user_id, v_minuto, 1, v_dia, 1)
+  ON CONFLICT (telegram_user_id) DO UPDATE
+     SET conteo_minuto = CASE WHEN c.minuto_inicio = v_minuto THEN c.conteo_minuto + 1 ELSE 1 END,
+         minuto_inicio = v_minuto,
+         conteo_dia    = CASE WHEN c.dia = v_dia THEN c.conteo_dia + 1 ELSE 1 END,
+         dia           = v_dia
+  RETURNING c.conteo_minuto, c.conteo_dia INTO v_min, v_dia_n;
+
+  -- `avisar`: el primer mensaje que se pasa en su ventana (el minuto o el día) recibe UN aviso; los
+  -- siguientes de esa ventana, silencio (decisión del dueño, 03/12). Como el contador sigue sumando,
+  -- sale una sola vez por ventana y no sirve para hacer hablar al bot.
+  IF v_dia_n > p_max_por_dia THEN
+    RETURN jsonb_build_object('ok', false, 'motivo', 'por_dia', 'conteo', v_dia_n,
+                              'avisar', v_dia_n = p_max_por_dia + 1);
+  END IF;
+  IF v_min > p_max_por_minuto THEN
+    RETURN jsonb_build_object('ok', false, 'motivo', 'por_minuto', 'conteo', v_min,
+                              'avisar', v_min = p_max_por_minuto + 1);
+  END IF;
+  RETURN jsonb_build_object('ok', true, 'conteo_dia', v_dia_n);
+END;
+$function$;
+
+REVOKE ALL ON FUNCTION public.bot_consumir_cupo_desconocido(bigint, integer, integer) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.bot_consumir_cupo_desconocido(bigint, integer, integer) TO service_role;
+
+-- -------------------------------------------------------------------------
 -- POSCONDICIONES
 -- -------------------------------------------------------------------------
 DO $pos$
@@ -602,7 +735,8 @@ BEGIN
     ('public.bot_aviso_atrasados_destinatarios(integer,integer)', true, false),
     ('public.bot_costo_llm_sumar(numeric,integer,bigint)', true, false),
     ('public.bot_costo_llm_estado(bigint)', true, false),
-    ('public.bot_promos_cupo(bigint)', true, false)
+    ('public.bot_promos_cupo(bigint)', true, false),
+    ('public.bot_consumir_cupo_desconocido(bigint,integer,integer)', true, false)
   ) AS t(f, definer, auth) LOOP
     IF (SELECT prosecdef FROM pg_proc WHERE oid = r.f::regprocedure) IS DISTINCT FROM r.definer
        OR NOT EXISTS (SELECT 1 FROM pg_proc p, unnest(p.proconfig) c
@@ -629,7 +763,9 @@ BEGIN
 
   IF has_table_privilege('authenticated', 'public.bot_costo_llm_chat', 'SELECT')
      OR has_table_privilege('anon', 'public.bot_costo_llm_chat', 'SELECT')
-     OR has_table_privilege('authenticated', 'public.bot_costo_llm_chat', 'INSERT') THEN
+     OR has_table_privilege('authenticated', 'public.bot_costo_llm_chat', 'INSERT')
+     OR has_table_privilege('authenticated', 'public.bot_cupo_desconocido', 'SELECT')
+     OR has_table_privilege('anon', 'public.bot_cupo_desconocido', 'SELECT') THEN
     RAISE EXCEPTION 'mig NNN · bot_costo_llm_chat quedó al alcance del REST';
   END IF;
 

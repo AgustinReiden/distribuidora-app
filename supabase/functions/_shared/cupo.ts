@@ -23,7 +23,17 @@ export const CUPO_DESCONOCIDO_POR_DIA = 20;
 
 export type ResultadoCupo =
   | { ok: true }
-  | { ok: false; motivo: "por_minuto" | "por_dia" };
+  /**
+   * `avisar` (sólo el de desconocidos): es el primer mensaje que se pasa en su
+   * ventana (el minuto o el día) y recibe el aviso; los demás, silencio.
+   */
+  | { ok: false; motivo: "por_minuto" | "por_dia"; avisar?: boolean };
+
+/**
+ * Bot-B21, decisión del dueño (03/12): lo que recibe un no vinculado, UNA vez
+ * por ventana, cuando se pasa del cupo.
+ */
+export const MENSAJE_CUPO_DESCONOCIDO = "Demasiados mensajes, probá más tarde.";
 
 /**
  * Consume una unidad del cupo del chat. Si la RPC falla, deja pasar: el
@@ -39,8 +49,12 @@ export function consumirCupo(
 
 /**
  * Cupo propio de un chat no vinculado. Mismo contrato (fail-open si la RPC
- * falla); sólo cambian los topes. Quien se pasa no recibe respuesta ni queda
- * en el log: contestar o auditar es justo lo que el tope evita.
+ * falla); cambian los topes y el contador, que va aparte
+ * (`bot_consumir_cupo_desconocido`, mig NNN_ola3_bot): con el de los
+ * vinculados, lo que alguien mandaba antes de vincularse le gastaba el cupo
+ * del día. Quien se pasa no queda en el log y recibe UNA vez por ventana
+ * MENSAJE_CUPO_DESCONOCIDO (`avisar`, decisión del dueño 03/12); después,
+ * silencio. `/vincular` no pasa por acá: tiene su propio freno de intentos.
  */
 export function consumirCupoDesconocido(
   supabase: SupabaseClient,
@@ -51,6 +65,7 @@ export function consumirCupoDesconocido(
     telegram_user_id,
     CUPO_DESCONOCIDO_POR_MINUTO,
     CUPO_DESCONOCIDO_POR_DIA,
+    "bot_consumir_cupo_desconocido",
   );
 }
 
@@ -59,19 +74,24 @@ async function consumir(
   telegram_user_id: number,
   maxPorMinuto: number,
   maxPorDia: number,
+  rpc = "bot_consumir_cupo",
 ): Promise<ResultadoCupo> {
-  const { data, error } = await supabase.rpc("bot_consumir_cupo", {
+  const { data, error } = await supabase.rpc(rpc, {
     p_telegram_user_id: telegram_user_id,
     p_max_por_minuto: maxPorMinuto,
     p_max_por_dia: maxPorDia,
   });
   if (error) {
-    console.error("[cupo] bot_consumir_cupo falló, se deja pasar:", error.message);
+    console.error(`[cupo] ${rpc} falló, se deja pasar:`, error.message);
     return { ok: true };
   }
-  const r = (data ?? {}) as { ok?: unknown; motivo?: unknown };
+  const r = (data ?? {}) as { ok?: unknown; motivo?: unknown; avisar?: unknown };
   if (r.ok === false) {
-    return { ok: false, motivo: r.motivo === "por_dia" ? "por_dia" : "por_minuto" };
+    return {
+      ok: false,
+      motivo: r.motivo === "por_dia" ? "por_dia" : "por_minuto",
+      ...(r.avisar === true ? { avisar: true } : {}),
+    };
   }
   return { ok: true };
 }

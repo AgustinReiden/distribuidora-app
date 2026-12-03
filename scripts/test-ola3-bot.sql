@@ -12,21 +12,31 @@
 --   M1 · 1545-b2: bot_metricas_admin_dia no nombra 'en_reparto' y cuenta igual lo pendiente de entregar.
 --   R1 · Bot-B11: purgar_retencion borra el borrador, el código y la conversación de hace 31 días y el cupo de
 --        hace 8; deja los de hace 29 días y el cupo de hace 6. R2 · con lote 1, dice que quedan.
---   C1 · Bot-B11: el sexto código de vinculación en una hora se rechaza con el motivo; los cinco primeros, no.
+--   R3 · Corriendo como service_role (como el workflow): borra el registro del bot de hace 91 días y deja el de 89,
+--        el gasto por chat de hace 14 meses y deja el de 12, y el cupo de desconocidos de hace 8 días.
+--   K1 · Bot-B21: el cupo del no vinculado corta al cuarto mensaje del minuto y no toca el del vinculado; el
+--        primero que se pasa en su ventana (minuto o día) avisa una vez, el siguiente no.
+--   C1 · Bot-B11: el sexto código de vinculación en una hora se rechaza con el motivo; los cinco primeros, no. Dos
+--        pedidos a la vez: scripts/concurrencia/t10-tope-codigos.sh.
 --   D1 · Bot-B15: el mismo update_id de otro bot es nuevo; del mismo bot, repetido; la marca de 49 horas se va y
 --        la de 47 se queda. La firma de antes (sin bot) sigue andando.
---   T1 · Bot-B19: un preventista con aviso los lunes, el martes desde su hora recibe el del lunes (fecha de ayer,
---        atrasado); con la marca 'ok' o 'enviando' de ayer no, con 'error' sí; antes de su hora no; el lunes, el de
---        hoy; con lunes y martes, sólo el de hoy.
---   P1 · PRM-6: bot_promos_cupo da el cupo de las promos con límite de la sucursal (no las de otra).
+--   T1 · Bot-B19: un preventista con aviso los lunes, vinculado y configurado desde antes de ayer, el martes desde
+--        su hora recibe el del lunes (fecha de ayer, atrasado); antes de su hora no; el lunes, el de hoy. Con
+--        cualquier marca de ayer ('ok', 'enviando', 'error') o una de hoy, no. Vinculado hoy o con la
+--        configuración tocada hoy, no. Con aviso los domingos, el lunes recupera el del domingo. Con lunes y
+--        martes, el martes sólo el de hoy.
+--   P1 · PRM-6: bot_promos_cupo da el cupo de las promos con límite de la sucursal (no las de otra), restando los
+--        regalos ya dados (límite 5, usados 2: quedan 3).
 --   B1 · Bot-B10: con techo USD 10 y 25 %, el chat A gasta 2,40 (ok) y 0,20 más (agotado para A); el chat B sigue
 --        ok y el mes también; sin chat, suma sólo al mes. El tope no acepta NaN.
 --
 -- Mutantes (cada uno saca una pieza dentro de un bloque que se deshace, y el caso que la cubre deja de dar lo que
 -- da con ella): MV1 el top con JOIN interno, MH1 el historial con JOIN interno, MR1 el corte del bot a 3000 días,
--- MC1 sin el tope de códigos, MD1 la marca sin el bot, MD2 la marca de 7 días, MT1 sin la fila de ayer, MT2 el de
--- ayer aunque hoy también le toque, MB1 el estado del chat sin filtrar por chat, MB2 sumar sin anotar el chat, MP1 el cupo sin filtrar por
--- sucursal.
+-- MR2 el registro del bot a 9000 días, MR3 sin el DELETE de service_role, MK1 el cupo del desconocido en la tabla
+-- del vinculado, MK2 el aviso en todo mensaje pasado, MC1 sin el tope de códigos, MD1 la marca sin el bot, MD2 la marca de 7 días, MT1 sin la fila de
+-- ayer, MT2 el de ayer aunque hoy también le toque, MT3 el de ayer con 'error' y sin mirar la marca de hoy, MT4 sin
+-- mirar desde cuándo está vinculado, MT5 «el día anterior» como p_dow − 1, MB1 el estado del chat sin filtrar por
+-- chat, MB2 sumar sin anotar el chat, MP1 el cupo sin filtrar por sucursal, MP2 quedan sin restar los usos.
 -- (1545-b2 no tiene mutante: 'en_reparto' no es un estado posible y sacarlo no cambia ningún número.)
 
 DO $ensayo$
@@ -49,6 +59,7 @@ BEGIN
  BEGIN
   -- ------------------------------------------------------------------ A0 ---
   IF to_regclass('public.bot_costo_llm_chat') IS NULL
+     OR to_regclass('public.bot_cupo_desconocido') IS NULL
      OR to_regprocedure('public.bot_marcar_update(bigint,bigint)') IS NULL
      OR to_regprocedure('public.bot_costo_llm_sumar(numeric,integer,bigint)') IS NULL
      OR to_regprocedure('public.bot_costo_llm_estado(bigint)') IS NULL
@@ -220,6 +231,99 @@ BEGIN
   END;
   IF v_txt <> '1' THEN v_fallas := v_fallas || ('MR1 · R1 no muerde: ' || v_txt); END IF;
 
+  -- R3 · el registro del bot (90 días), el gasto por chat (13 meses) y el cupo de desconocidos (7 días).
+  -- La fila vieja del registro se envejece con un UPDATE: el trigger de la 016 borra al insertar.
+  INSERT INTO bot_audit_log (telegram_user_id, tipo, texto_usuario)
+  VALUES (900000000003, 'mensaje', v_tag || ' log viejo'), (900000000003, 'mensaje', v_tag || ' log nuevo');
+  UPDATE bot_audit_log SET created_at = now() - interval '91 days' WHERE texto_usuario = v_tag || ' log viejo';
+  UPDATE bot_audit_log SET created_at = now() - interval '89 days' WHERE texto_usuario = v_tag || ' log nuevo';
+  INSERT INTO bot_costo_llm_chat (mes, telegram_user_id, usd, llamadas)
+  VALUES ((date_trunc('month', v_hoy) - interval '14 months')::date, 900000000003, 1, 1),
+         ((date_trunc('month', v_hoy) - interval '12 months')::date, 900000000003, 1, 1);
+  INSERT INTO bot_cupo_desconocido (telegram_user_id, minuto_inicio, conteo_minuto, dia, conteo_dia)
+  VALUES (900000000003, now() - interval '8 days', 1, v_hoy - 8, 1), (900000000004, now() - interval '6 days', 1, v_hoy - 6, 1);
+  -- Como la corre el workflow: service_role, que no es dueño de nada.
+  BEGIN
+    EXECUTE 'SET LOCAL ROLE service_role';
+    v_j := public.purgar_retencion(5000)::json;
+    EXECUTE 'RESET ROLE';
+    v_txt := (SELECT string_agg(texto_usuario, ',' ORDER BY texto_usuario) FROM bot_audit_log WHERE texto_usuario LIKE v_tag || ' log%')
+          || '|' || (SELECT string_agg(mes::text, ',') FROM bot_costo_llm_chat WHERE telegram_user_id = 900000000003)
+          || '|' || (SELECT string_agg(telegram_user_id::text, ',') FROM bot_cupo_desconocido
+                      WHERE telegram_user_id IN (900000000003, 900000000004));
+  EXCEPTION WHEN OTHERS THEN
+    EXECUTE 'RESET ROLE';
+    v_txt := 'como service_role: ' || SQLERRM;
+  END;
+  IF v_txt IS DISTINCT FROM (v_tag || ' log nuevo|' || (date_trunc('month', v_hoy) - interval '12 months')::date || '|900000000004') THEN
+    v_fallas := v_fallas || ('R3 · registro, gasto y cupo: ' || COALESCE(v_txt, '(null)'));
+  END IF;
+  -- MR2 · con el registro a 9000 días, la fila vieja queda.
+  BEGIN
+    INSERT INTO bot_audit_log (telegram_user_id, tipo, texto_usuario) VALUES (900000000003, 'mensaje', v_tag || ' log mutante');
+    UPDATE bot_audit_log SET created_at = now() - interval '91 days' WHERE texto_usuario = v_tag || ' log mutante';
+    PERFORM pg_temp.mutar('public.purgar_retencion(integer)',
+                          $m$v_corte_bot_log  timestamptz := now() - interval '90 days';$m$,
+                          $m$v_corte_bot_log  timestamptz := now() - interval '9000 days';$m$);
+    PERFORM public.purgar_retencion(5000);
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU',
+      MESSAGE = (SELECT count(*) FROM bot_audit_log WHERE texto_usuario = v_tag || ' log mutante')::text;
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt <> '1' THEN v_fallas := v_fallas || ('MR2 · R3 no muerde: ' || v_txt); END IF;
+  -- MR3 · sin el DELETE para service_role, la purga del workflow falla.
+  BEGIN
+    REVOKE DELETE ON TABLE public.bot_cupo_desconocido FROM service_role;
+    EXECUTE 'SET LOCAL ROLE service_role';
+    PERFORM public.purgar_retencion(5000);
+    EXECUTE 'RESET ROLE';
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = 'pasó';
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN EXECUTE 'RESET ROLE'; v_txt := SQLSTATE;
+  END;
+  IF v_txt <> '42501' THEN v_fallas := v_fallas || ('MR3 · R3 no muerde: ' || v_txt); END IF;
+
+  -- K1 · Bot-B21: el cupo del no vinculado va en su tabla; el del vinculado no se toca.
+  -- El cuarto del minuto avisa (una vez) y el quinto calla.
+  v_txt := '';
+  FOR v_n IN 1 .. 5 LOOP
+    v_j := public.bot_consumir_cupo_desconocido(900000000005, 3, 20)::json;
+    v_txt := v_txt || (v_j ->> 'ok') || COALESCE('/' || (v_j ->> 'avisar'), '') || ',';
+  END LOOP;
+  v_txt := v_txt || (SELECT count(*) FROM bot_cupo_uso WHERE telegram_user_id = 900000000005)::text;
+  IF v_txt <> 'true,true,true,false/true,false/false,0' THEN v_fallas := v_fallas || ('K1 · el cupo del desconocido: ' || v_txt); END IF;
+  BEGIN
+    PERFORM pg_temp.mutar('public.bot_consumir_cupo_desconocido(bigint,integer,integer)',
+                          'INSERT INTO bot_cupo_desconocido AS c', 'INSERT INTO bot_cupo_uso AS c');
+    PERFORM public.bot_consumir_cupo_desconocido(900000000006, 3, 20);
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU',
+      MESSAGE = (SELECT count(*) FROM bot_cupo_uso WHERE telegram_user_id = 900000000006)::text;
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt <> '1' THEN v_fallas := v_fallas || ('MK1 · K1 no muerde: ' || v_txt); END IF;
+  -- MK2 · con el aviso en todo mensaje pasado (`>` en vez de `=`), el quinto también avisa.
+  BEGIN
+    PERFORM pg_temp.mutar('public.bot_consumir_cupo_desconocido(bigint,integer,integer)',
+                          '''avisar'', v_min = p_max_por_minuto + 1', '''avisar'', v_min > p_max_por_minuto');
+    FOR v_n IN 1 .. 4 LOOP PERFORM public.bot_consumir_cupo_desconocido(900000000007, 3, 20); END LOOP;
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU',
+      MESSAGE = public.bot_consumir_cupo_desconocido(900000000007, 3, 20) ->> 'avisar';
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt <> 'true' THEN v_fallas := v_fallas || ('MK2 · K1 no muerde: ' || v_txt); END IF;
+  -- El del día: 20 en el día, el 21 avisa y el 22 calla (en otro minuto, para que no corte el del minuto).
+  UPDATE bot_cupo_desconocido SET conteo_dia = 20, conteo_minuto = 0, minuto_inicio = now() - interval '5 minutes',
+         dia = v_hoy
+   WHERE telegram_user_id = 900000000005;
+  v_j := public.bot_consumir_cupo_desconocido(900000000005, 3, 20)::json;
+  v_txt := (v_j ->> 'motivo') || '/' || (v_j ->> 'avisar');
+  v_j := public.bot_consumir_cupo_desconocido(900000000005, 3, 20)::json;
+  v_txt := v_txt || ',' || (v_j ->> 'motivo') || '/' || (v_j ->> 'avisar');
+  IF v_txt <> 'por_dia/true,por_dia/false' THEN v_fallas := v_fallas || ('K1 · el aviso del día: ' || v_txt); END IF;
+
   -- ------------------------------------------- C1 · Bot-B11 tope de códigos ---
   -- Los dos códigos de R1 no cuentan: son de hace un mes y de otro perfil.
   v_txt := '';
@@ -273,16 +377,18 @@ BEGIN
   IF v_txt <> '1' THEN v_fallas := v_fallas || ('MD2 · D1 no muerde: ' || v_txt); END IF;
 
   -- -------------------------------------------- T1 · Bot-B19 atrasados ---
-  INSERT INTO bot_usuarios (telegram_user_id, perfil_id, rol, sucursal_id, activo)
-  VALUES (900000000010, v_pv, 'preventista', 1, true);
-  INSERT INTO bot_digest_config (perfil_id, aviso_atrasados_activo, aviso_atrasados_hora, aviso_atrasados_dias)
-  VALUES (v_pv, true, 8, ARRAY[1]::smallint[]);
+  -- Vinculado y configurado desde hace dos días: ayer ya lo tenía así.
+  INSERT INTO bot_usuarios (telegram_user_id, perfil_id, rol, sucursal_id, activo, vinculado_at)
+  VALUES (900000000010, v_pv, 'preventista', 1, true, now() - interval '2 days');
+  INSERT INTO bot_digest_config (perfil_id, aviso_atrasados_activo, aviso_atrasados_hora, aviso_atrasados_dias, actualizado_at)
+  VALUES (v_pv, true, 8, ARRAY[1]::smallint[], now() - interval '2 days');
   -- El martes (2) a las 10: el del lunes, que no salió. A las 7, nada. El lunes (1) a las 10: el de hoy.
   v_txt := pg_temp.avisos(v_pv, 10, 2) || '|' || pg_temp.avisos(v_pv, 7, 2) || '|' || pg_temp.avisos(v_pv, 10, 1);
   IF v_txt <> format('%s:true||%s:false', v_hoy - 1, v_hoy) THEN
     v_fallas := v_fallas || ('T1 · el aviso de ayer: ' || v_txt);
   END IF;
-  -- Con la marca de ayer: 'ok' y 'enviando' no se reintentan; 'error', sí.
+  -- Con cualquier marca de ayer ('ok', 'enviando' y también 'error') no se recupera; con una de hoy
+  -- (la edge function de antes reservaba el recuperado con la fecha de hoy), tampoco.
   INSERT INTO bot_avisos_atrasados_enviados (perfil_id, fecha, telegram_user_id, status, sent_at)
   VALUES (v_pv, v_hoy - 1, 900000000010, 'ok', now());
   v_txt := pg_temp.avisos(v_pv, 10, 2);
@@ -290,10 +396,42 @@ BEGIN
   v_txt := v_txt || '|' || pg_temp.avisos(v_pv, 10, 2);
   UPDATE bot_avisos_atrasados_enviados SET status = 'error' WHERE perfil_id = v_pv AND fecha = v_hoy - 1;
   v_txt := v_txt || '|' || pg_temp.avisos(v_pv, 10, 2);
-  IF v_txt <> format('||%s:true', v_hoy - 1) THEN
-    v_fallas := v_fallas || ('T1 · con la marca de ayer: ' || v_txt);
+  UPDATE bot_avisos_atrasados_enviados SET fecha = v_hoy, status = 'enviando' WHERE perfil_id = v_pv;
+  v_txt := v_txt || '|' || pg_temp.avisos(v_pv, 10, 2);
+  IF v_txt <> '|||' THEN
+    v_fallas := v_fallas || ('T1 · con una marca de ayer o de hoy: ' || v_txt);
   END IF;
+  -- MT3 · aceptando un 'error' de ayer y sin mirar la marca de hoy (como estaba), sale dos veces.
+  UPDATE bot_avisos_atrasados_enviados SET fecha = v_hoy - 1, status = 'error' WHERE perfil_id = v_pv;
+  BEGIN
+    PERFORM pg_temp.mutar('public.bot_aviso_atrasados_destinatarios(integer,integer)',
+                          'AND a.fecha IN (f.fecha, public._tablero_hoy())',
+                          'AND a.fecha = f.fecha AND a.status <> ''error''');
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = '[' || pg_temp.avisos(v_pv, 10, 2) || ']';
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt <> format('[%s:true]', v_hoy - 1) THEN v_fallas := v_fallas || ('MT3 · T1 no muerde: ' || v_txt); END IF;
   DELETE FROM bot_avisos_atrasados_enviados WHERE perfil_id = v_pv;
+  -- Vinculado hoy, o con la configuración tocada hoy: lo de ayer no se sabe y no se recupera.
+  UPDATE bot_usuarios SET vinculado_at = now() WHERE telegram_user_id = 900000000010;
+  v_txt := pg_temp.avisos(v_pv, 10, 2);
+  UPDATE bot_usuarios SET vinculado_at = now() - interval '2 days' WHERE telegram_user_id = 900000000010;
+  UPDATE bot_digest_config SET actualizado_at = now() WHERE perfil_id = v_pv;
+  v_txt := v_txt || '|' || pg_temp.avisos(v_pv, 10, 2);
+  UPDATE bot_digest_config SET actualizado_at = now() - interval '2 days' WHERE perfil_id = v_pv;
+  IF v_txt <> '|' THEN v_fallas := v_fallas || ('T1 · vinculado o configurado hoy: ' || v_txt); END IF;
+  -- MT4 · sin mirar desde cuándo está vinculado, sale.
+  UPDATE bot_usuarios SET vinculado_at = now() WHERE telegram_user_id = 900000000010;
+  BEGIN
+    PERFORM pg_temp.mutar('public.bot_aviso_atrasados_destinatarios(integer,integer)',
+                          'bu.vinculado_at < (public._tablero_hoy()', 'now() > (public._tablero_hoy()');
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = '[' || pg_temp.avisos(v_pv, 10, 2) || ']';
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt <> format('[%s:true]', v_hoy - 1) THEN v_fallas := v_fallas || ('MT4 · T1 no muerde: ' || v_txt); END IF;
+  UPDATE bot_usuarios SET vinculado_at = now() - interval '2 days' WHERE telegram_user_id = 900000000010;
   -- MT1 · sin la fila de ayer, el martes no hay nada.
   BEGIN
     PERFORM pg_temp.mutar('public.bot_aviso_atrasados_destinatarios(integer,integer)',
@@ -303,8 +441,23 @@ BEGIN
             WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
   END;
   IF v_txt <> '[]' THEN v_fallas := v_fallas || ('MT1 · T1 no muerde: ' || v_txt); END IF;
+  -- El cruce de la semana: con aviso los domingos (7), el lunes (1) se recupera el del domingo.
+  UPDATE bot_digest_config SET aviso_atrasados_dias = ARRAY[7]::smallint[], actualizado_at = now() - interval '2 days'
+   WHERE perfil_id = v_pv;
+  v_txt := pg_temp.avisos(v_pv, 10, 1);
+  IF v_txt <> format('%s:true', v_hoy - 1) THEN v_fallas := v_fallas || ('T1 · lunes → domingo: ' || v_txt); END IF;
+  -- MT5 · con «el día anterior» como p_dow − 1, el lunes da 0 y el domingo no se recupera.
+  BEGIN
+    PERFORM pg_temp.mutar('public.bot_aviso_atrasados_destinatarios(integer,integer)',
+                          '((p_dow + 5) % 7) + 1)', 'p_dow - 1)');
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = '[' || pg_temp.avisos(v_pv, 10, 1) || ']';
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt <> '[]' THEN v_fallas := v_fallas || ('MT5 · T1 no muerde: ' || v_txt); END IF;
   -- Lunes y martes: el martes sólo sale el de hoy.
-  UPDATE bot_digest_config SET aviso_atrasados_dias = ARRAY[1, 2]::smallint[] WHERE perfil_id = v_pv;
+  UPDATE bot_digest_config SET aviso_atrasados_dias = ARRAY[1, 2]::smallint[], actualizado_at = now() - interval '2 days'
+   WHERE perfil_id = v_pv;
   v_txt := pg_temp.avisos(v_pv, 10, 2);
   IF v_txt <> format('%s:false', v_hoy) THEN
     v_fallas := v_fallas || ('T1 · lunes y martes: ' || v_txt);
@@ -361,12 +514,27 @@ BEGIN
 
   -- --------------------------------------------- P1 · PRM-6 cupo de promos ---
   -- Una promo con límite 5 en la sucursal del ensayo y otra en la 1: la de la 1 no sale; la del ensayo,
-  -- con la cuenta del trigger (_promo_usos), sin usos: quedan 5.
+  -- con la cuenta del trigger (_promo_usos): un pedido vivo ya regaló 2, así que quedan 3.
   INSERT INTO promociones (nombre, tipo, fecha_inicio, sucursal_id, limite_usos)
   VALUES (v_tag || ' promo', 'bonificacion', v_hoy, v_suc, 5), (v_tag || ' promo 1', 'bonificacion', v_hoy, 1, 7);
+  INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, sucursal_id)
+  VALUES (v_cli, v_hoy, 'pendiente', 0, 0, 'pendiente', 'app', v_suc) RETURNING id INTO v_ped;
+  INSERT INTO pedido_items (pedido_id, producto_id, cantidad, precio_unitario, subtotal, sucursal_id,
+                            es_bonificacion, promocion_id)
+  SELECT v_ped, v_p1, 2, 0, 0, v_suc, true, pr.id FROM promociones pr WHERE pr.nombre = v_tag || ' promo';
   SELECT string_agg((e->>'limite_usos') || '/' || (e->>'usos') || '/' || (e->>'quedan'), ',')
     INTO v_txt FROM json_array_elements(public.bot_promos_cupo(v_suc)) e;
-  IF v_txt IS DISTINCT FROM '5/0/5' THEN v_fallas := v_fallas || ('P1 · el cupo: ' || COALESCE(v_txt, '(vacío)')); END IF;
+  IF v_txt IS DISTINCT FROM '5/2/3' THEN v_fallas := v_fallas || ('P1 · el cupo: ' || COALESCE(v_txt, '(vacío)')); END IF;
+  -- MP2 · con quedan = el límite (sin restar los usos), da 5.
+  BEGIN
+    PERFORM pg_temp.mutar('public.bot_promos_cupo(bigint)',
+                          'GREATEST(pr.limite_usos - (u.usos - u.del_pedido), 0)', 'pr.limite_usos');
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU',
+      MESSAGE = (SELECT e->>'quedan' FROM json_array_elements(public.bot_promos_cupo(v_suc)) e LIMIT 1);
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt <> '5' THEN v_fallas := v_fallas || ('MP2 · P1 no muerde: ' || v_txt); END IF;
   BEGIN
     PERFORM pg_temp.mutar('public.bot_promos_cupo(bigint)', 'WHERE pr.sucursal_id = p_sucursal_id', 'WHERE true');
     RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = (SELECT count(*) FROM json_array_elements(public.bot_promos_cupo(v_suc)) e
@@ -390,7 +558,7 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = 'ENSAYO FALLÓ · ' || array_to_string(v_fallas, ' | ');
   END IF;
   RAISE EXCEPTION USING ERRCODE = 'ZZ0OK',
-    MESSAGE = format('ENSAYO OK · A0 V1 H1 M1 R1 R2 C1 D1 T1 B1 P1 G1 MV1 MH1 MR1 MC1 MD1 MD2 MT1 MT2 MB1 MB2 MP1 (hoy %s)', v_hoy);
+    MESSAGE = format('ENSAYO OK · A0 V1 H1 M1 R1 R2 R3 K1 C1 D1 T1 B1 P1 G1 MV1 MH1 MR1 MR2 MR3 MK1 MK2 MC1 MD1 MD2 MT1 MT2 MT3 MT4 MT5 MB1 MB2 MP1 MP2 (hoy %s)', v_hoy);
  END;
 END
 $ensayo$;

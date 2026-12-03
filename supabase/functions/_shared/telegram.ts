@@ -8,7 +8,12 @@ import type {
   TelegramUser,
   TelegramVoice,
 } from "./types.ts";
-import { TELEGRAM_ARCHIVO_TIMEOUT_MS, TELEGRAM_TIMEOUT_MS } from "./plazos.ts";
+import {
+  errorDePlazo,
+  esPlazoVencido,
+  TELEGRAM_ARCHIVO_TIMEOUT_MS,
+  TELEGRAM_TIMEOUT_MS,
+} from "./plazos.ts";
 
 const TELEGRAM_API_BASE = "https://api.telegram.org";
 
@@ -103,7 +108,10 @@ export async function fetchSinFiltrarToken(
     return await fetch(url, { ...init, signal: init?.signal ?? AbortSignal.timeout(timeoutMs) });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    throw new Error(`Telegram fetch falló: ${msg.split(token).join("<token>")}`);
+    const texto = `Telegram fetch falló: ${msg.split(token).join("<token>")}`;
+    // Un plazo vencido no dice si Telegram lo recibió: el error lo marca para
+    // que quien reservó un envío no lo suelte (B12/B13).
+    throw esPlazoVencido(err) ? errorDePlazo(texto) : new Error(texto);
   }
 }
 
