@@ -30,14 +30,17 @@
 --   M1 · PD: cancelar un cobro redondeado lo deja a favor por lo que entró ($ 3.550).
 --   L1 · Revertir esa cancelación lo devuelve como estaba (monto 3.571, redondeo −21).
 --   PN · pedido_nuevo: el cobro redondeado pasa a la boleta nueva con su redondeo.
+--   PN2 · N1 en el excedente: con una boleta nueva más chica, el cobro que quedaría sin plata se mueve
+--         entero a favor, por lo que entró.
 --   K2a · La salvedad que borra el cobro guarda su redondeo y anularla lo repone.
 --   K2b · N1: un recorte que deja el cobro sin plata lo borra entero (con monto y redondeo); anularla lo
 --         repone; y un recorte a plata 0 seguido de una cancelación anda.
 --   I1 · Idempotencia.   R1 · La foto guarda monto + redondeo.   R2 · El detalle de los redondeos.
 --   R3 · N2: el detalle no cuesta una llamada a _rendicion_pagos por fila (bloques por fila de más).
 --   K1 · Los CHECK.   K3 · B1: corregir a otra forma un efectivo con redondeo, con el motivo.
---   Q1-Q7 · PE: «Quitar redondeo»: −21 y +9, caja abierta y cerrada, el +9 queda a favor o paga otra
+--   Q1-Q4 · PE: «Quitar redondeo»: −21 y +9, caja abierta y cerrada, el +9 queda a favor o paga otra
 --         boleta, sin motivo, chofer, encargado de otra sucursal y desactivado.
+--   Q5 · El +9 no paga una boleta pendiente (PA): queda a favor.
 --   M0 · El margen.   CC · CC-A cierra, nada cobrado de más, ningún pago suelto o a cuenta con redondeo.
 --
 -- Mutantes (cada uno saca una pieza dentro de un bloque que se deshace, y el caso que la cubre deja de
@@ -46,7 +49,8 @@
 -- contenido de la solicitud, MM10 una transferencia, MM11 por_fifo, MM12 trigger de la forma, MM13
 -- siempre se redondea, MM14 cobrable, MM15 día del recorrido, MM16 lo de más primero, MM18 el trigger
 -- que suelta, MM19 anular repone, MM20 N1, MM21 la foto en el detalle, MM22 N3 a cuenta, ML1 revertir,
--- MPN pedido_nuevo, MN2 una llamada por fila, MQ1 rol, MQ2 el +9 a favor, MQ3 la caja cerrada.
+-- MPN pedido_nuevo, MPN2 N1 en el excedente, MN2 una llamada por fila, MQ1 rol, MQ2 el +9 a favor, MQ3
+-- la caja cerrada, MQ4 el +9 y la pendiente.
 
 DO $ensayo$
 DECLARE
@@ -123,8 +127,8 @@ BEGIN
   INSERT INTO productos (nombre, precio, stock, costo_promedio, sucursal_id)
   VALUES (v_tag || ' prod2', 1, 100000, 1, 1) RETURNING id INTO v_prod2;
 
-  -- Treinta clientes (C1..C30).
-  FOR v_n IN 1 .. 30 LOOP
+  -- Treinta y un clientes (C1..C31).
+  FOR v_n IN 1 .. 31 LOOP
     INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id)
     VALUES (v_tag || ' C' || v_n, v_tag || ' C' || v_n, 'Calle R1699 ' || v_n, 1) RETURNING id INTO v_id;
     v_c := v_c || v_id;
@@ -498,8 +502,9 @@ BEGIN
   END IF;
   -- MM22 · sin la marca, lo de más que paga la boleta no elegida es un cobro común.
   BEGIN
-    PERFORM pg_temp.mutar('public.cobrar_en_reparto_impl(bigint,bigint[],jsonb,date,text,text,uuid)',
-                          'p_acu   := p_acu || NOT b_elegida[i];', 'p_acu   := p_acu || false;');
+    PERFORM pg_temp.mutar('public._cobro_reparto_pagar_otras(bigint,bigint,bigint[],numeric,text,date,text,text,uuid,uuid,bigint)',
+                          'p_sucursal_id, p_cobrador, true, p_origen, p_origen)',
+                          'p_sucursal_id, p_cobrador, false, p_origen, p_origen)');
     v_q1 := pg_temp.boleta(v_c[21], 300, v_t2, 'entregado', 2, v_ad);
     v_q2 := pg_temp.boleta(v_c[21], 500, v_t, 'asignado', 0, v_ad);
     v_txt := pg_temp.r(v_t, pg_temp.cr(v_c[21], ARRAY[v_q2], pg_temp.ef(800)));
@@ -556,7 +561,7 @@ BEGIN
   -- MM11 · sin mirar los pagos de lo de más, por_fifo sale vacío.
   BEGIN
     PERFORM pg_temp.mutar('public.cobrar_en_reparto_impl(bigint,bigint[],jsonb,date,text,text,uuid)',
-                          'WHERE u.pb <> ALL (b_id[1:v_n_eleg])', 'WHERE false');
+                          'FROM unnest(o_b, o_monto) AS u(pb, pm)', 'FROM unnest(o_b, o_monto) AS u(pb, pm) WHERE false');
     v_bv := pg_temp.boleta(v_c[14], 800, v_t2, 'entregado', 4, v_ad);
     v_bp := pg_temp.boleta(v_c[14], 500, v_t, 'asignado', 0, v_ad);
     v_txt := pg_temp.r(v_t, pg_temp.cr(v_c[14], ARRAY[v_bv], pg_temp.ef(1300)));
@@ -747,8 +752,7 @@ BEGIN
   -- MM16 · sin pagar las otras cobrables con lo de más, los $ 9 se redondean.
   BEGIN
     PERFORM pg_temp.mutar('public.cobrar_en_reparto_impl(bigint,bigint[],jsonb,date,text,text,uuid)',
-                          E'AND public._cobro_reparto_cobrable(id, estado)\n     ORDER BY fecha, id',
-                          E'AND false\n     ORDER BY fecha, id');
+                          'b_id, x_monto[j], x_forma[j],', 'b_id, 0, x_forma[j],');
     v_txt := pg_temp.r(v_t, pg_temp.cr(v_c[17], ARRAY[v_q2], pg_temp.ef(3580)));
     RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = pg_temp.falta(v_q1)::text;
   EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
@@ -863,6 +867,39 @@ BEGIN
          FROM pagos p WHERE p.cliente_id IN (v_c[26], v_c[27])));
   END IF;
 
+  -- PN2 · N1 en el excedente: C29 tiene una boleta de $ 1.000 (1.000 × $ 1) que T cobra con $ 990 (monto
+  -- 1.000, redondeo −10); el admin la pasa a C30 con «pedido_nuevo» y la boleta nueva es de $ 5. Recortar
+  -- el cobro a $ 5 lo dejaba sin plata (5 − 10): se mueve entero a favor de C30 por lo que entró ($ 990).
+  -- Entre lo que C30 tiene a favor y lo que pagó de la nueva suman $ 990, ningún cobro vivo queda sin
+  -- plata ni con redondeo, y la caja de T no cambia.
+  v_q2 := pg_temp.boleta_items(v_ad, v_c[29], v_prod2, 1000, 1, v_t);
+  v_txt := pg_temp.r(v_t, pg_temp.cr(v_c[29], ARRAY[v_q2], pg_temp.ef(990)));
+  v_caja := pg_temp.caja(v_t);
+  v_j := jsonb_build_array(jsonb_build_object('producto_id', v_prod2, 'cantidad', 5, 'precio_unitario', 1));
+  -- MPN2 · sin N1 en el excedente, el recorte choca con pagos_redondeo_plata_no_negativa.
+  BEGIN
+    PERFORM pg_temp.mutar('public._pagos_excedente_a_favor(bigint)',
+                          'IF v_mover < v_pago.monto - 0.005 AND (v_pago.monto - v_mover) + v_pago.redondeo <= 0.005 THEN',
+                          'IF false THEN');
+    v_txt := pg_temp.r(v_ad, format('SELECT public.cambiar_cliente_pedido(%s, %s, %L::uuid, %L::jsonb, 5, NULL, 0, ''ensayo R1699'', ''pedido_nuevo'')::text',
+                                    v_q2, v_c[30], v_ad, v_j));
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = v_txt;
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt !~ '^23514.*pagos_redondeo_plata_no_negativa' THEN v_fallas := v_fallas || ('MPN2 · PN2 no muerde: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_ad, format('SELECT public.cambiar_cliente_pedido(%s, %s, %L::uuid, %L::jsonb, 5, NULL, 0, ''ensayo R1699'', ''pedido_nuevo'')::text',
+                                  v_q2, v_c[30], v_ad, v_j));
+  v_id := (SELECT max(id) FROM pedidos WHERE cliente_id = v_c[30]);
+  IF v_txt NOT LIKE 'PASA%' OR v_id IS NULL OR pg_temp.caja(v_t) <> v_caja
+     OR pg_temp.a_favor(v_c[30]) + (5 - pg_temp.falta(v_id)) <> 990
+     OR EXISTS (SELECT 1 FROM pagos WHERE cliente_id IN (v_c[29], v_c[30]) AND monto + redondeo <= 0)
+     OR EXISTS (SELECT 1 FROM pagos WHERE cliente_id IN (v_c[29], v_c[30]) AND redondeo <> 0) THEN
+    v_fallas := v_fallas || format('PN2 · pedido_nuevo a una boleta más chica: %s (%s)', v_txt,
+      (SELECT jsonb_agg(jsonb_build_object('pedido', p.pedido_id, 'monto', p.monto, 'redondeo', p.redondeo))
+         FROM pagos p WHERE p.cliente_id IN (v_c[29], v_c[30])));
+  END IF;
+
   -- ------------------------------------- M3 · la salvedad recorta y repone el redondeo -
   -- K2a (borrado entero): C20, una boleta de $ 1.000 (10 × $ 100) que T cobra con $ 990 (redondeo −10).
   -- Una salvedad de las 10 unidades borra el cobro; anularla lo repone con su redondeo: la caja de T
@@ -970,19 +1007,22 @@ BEGIN
 
   -- ----------------------------- R3 · N2: el detalle no cuesta una llamada por fila -
   -- T tiene cobros en cada uno de los 20 días anteriores (C28). El resumen de 20 días tiene 15 filas más
-  -- que el de 5: lo que cuesta cada fila de más (en bloques) tiene que ser menos que un quinto de una
-  -- llamada a _rendicion_pagos de un día (antes costaba una de esas por fila). Se mide en caliente (la 2.ª
-  -- vuelta). En la base de CI: unos 7 bloques por fila con N2 y unos 72 con una llamada por fila (b1 ≈ 186).
+  -- que el de 5: lo que cuesta cada fila de más (en bloques) tiene que ser menos que la mitad de lo que
+  -- cuesta cada llamada de más a _rendicion_pagos de un día (antes costaba una de esas por fila). Las dos
+  -- son costos marginales (16 llamadas menos una, sin lo fijo de planear la consulta), en caliente (la
+  -- 2.ª vuelta) y con pagos analizado: el plan sale de las estadísticas, no del ensayo anterior.
   FOR v_n IN 1 .. 20 LOOP
     INSERT INTO pagos (cliente_id, pedido_id, monto, forma_pago, fecha, usuario_id, sucursal_id, a_cuenta, cobrado_por)
     VALUES (v_c[28], NULL, 100, 'efectivo', v_hoy - v_n, v_ad, 1, true, v_t);
   END LOOP;
+  ANALYZE public.pagos;
   FOR v_n IN 1 .. 2 LOOP
     v_b5  := pg_temp.bloques(v_ad, format('SELECT count(*) FROM public.obtener_resumen_rendiciones(%L::date, %L::date, %L::uuid)', v_hoy - 5, v_hoy, v_t));
     v_b20 := pg_temp.bloques(v_ad, format('SELECT count(*) FROM public.obtener_resumen_rendiciones(%L::date, %L::date, %L::uuid)', v_hoy - 20, v_hoy, v_t));
-    v_b1  := pg_temp.bloques(NULL, format('SELECT count(*) FROM public._rendicion_pagos(1, %L::date, %L::date)', v_hoy - 1, v_hoy - 1));
+    v_b1  := (pg_temp.bloques(NULL, format('SELECT count(*) FROM generate_series(1, 16) g, LATERAL public._rendicion_pagos(1, %L::date - g, %L::date - g)', v_hoy, v_hoy))
+              - pg_temp.bloques(NULL, format('SELECT count(*) FROM generate_series(1, 1) g, LATERAL public._rendicion_pagos(1, %L::date - g, %L::date - g)', v_hoy, v_hoy))) / 15;
   END LOOP;
-  IF (v_b20 - v_b5) / 15.0 >= v_b1 / 5.0 THEN
+  IF (v_b20 - v_b5) / 15.0 >= v_b1 / 2.0 THEN
     v_fallas := v_fallas || format('R3 · N2: cada fila de más cuesta %s bloques (una llamada a _rendicion_pagos, %s)',
                                    round((v_b20 - v_b5) / 15.0, 1), v_b1);
   END IF;
@@ -995,7 +1035,7 @@ BEGIN
       v_b5  := pg_temp.bloques(v_ad, format('SELECT count(*) FROM public.obtener_resumen_rendiciones(%L::date, %L::date, %L::uuid)', v_hoy - 5, v_hoy, v_t));
       v_b20 := pg_temp.bloques(v_ad, format('SELECT count(*) FROM public.obtener_resumen_rendiciones(%L::date, %L::date, %L::uuid)', v_hoy - 20, v_hoy, v_t));
     END LOOP;
-    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = ((v_b20 - v_b5) / 15.0 >= v_b1 / 5.0)::text
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = ((v_b20 - v_b5) / 15.0 >= v_b1 / 2.0)::text
       || format(' (b5 %s, b20 %s, b1 %s)', v_b5, v_b20, v_b1);
   EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
             WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
@@ -1046,8 +1086,8 @@ BEGIN
   -- MQ2 · si el +9 se suma al cobro en vez de quedar a favor, la boleta queda cobrada de más.
   BEGIN
     PERFORM pg_temp.mutar('public.quitar_redondeo_cobro(bigint,text)',
-                          E'       SET redondeo = 0, notas = trim(COALESCE(notas, \'\') || v_nota)\n     WHERE id = p_pago_id;\n    INSERT',
-                          E'       SET monto = monto + redondeo, redondeo = 0\n     WHERE id = p_pago_id;\n    INSERT');
+                          E'       SET redondeo = 0, notas = trim(COALESCE(notas, \'\') || v_nota)\n     WHERE id = p_pago_id;\n    FOR v_o IN',
+                          E'       SET monto = monto + redondeo, redondeo = 0\n     WHERE id = p_pago_id;\n    FOR v_o IN');
     v_txt := pg_temp.r(v_ad, format('SELECT public.quitar_redondeo_cobro(%s, ''pidió el vuelto'')::text', v_pago));
     RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = pg_temp.falta(v_q2)::text;
   EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
@@ -1094,6 +1134,34 @@ BEGIN
                                    v_n, v_caja, pg_temp.caja(v_t2));
   END IF;
 
+  -- Q5 · El +9 no paga una boleta que no salió (PA): C31 tiene una pendiente de $ 500 (anterior) y T le
+  -- cobra $ 3.580 por la de hoy de $ 3.571 (redondeo +9: la pendiente no es cobrable). Quitarlo deja los
+  -- $ 9 a favor y la pendiente sigue debiendo $ 500.
+  v_q1 := pg_temp.boleta(v_c[31], 500, NULL, 'pendiente', 3, v_ad);
+  v_q2 := pg_temp.boleta(v_c[31], 3571, v_t, 'asignado', 0, v_ad);
+  v_txt := pg_temp.r(v_t, pg_temp.cr(v_c[31], ARRAY[v_q2], pg_temp.ef(3580)));
+  v_pago := (SELECT id FROM pagos WHERE pedido_id = v_q2 AND redondeo = 9);
+  IF v_txt NOT LIKE 'PASA%' OR v_pago IS NULL THEN
+    v_fallas := v_fallas || ('Q5 · el cobro de C31: ' || v_txt);
+  END IF;
+  -- MQ4 · si lo de más no mira si la boleta es cobrable, el +9 paga la pendiente.
+  BEGIN
+    PERFORM pg_temp.mutar('public._cobro_reparto_pagar_otras(bigint,bigint,bigint[],numeric,text,date,text,text,uuid,uuid,bigint)',
+                          'AND public._cobro_reparto_cobrable(pd.id, pd.estado)', '');
+    v_txt := pg_temp.r(v_ad, format('SELECT public.quitar_redondeo_cobro(%s, ''pidió el vuelto'')::text', v_pago));
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = pg_temp.falta(v_q1)::text;
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt <> '491.00' THEN v_fallas := v_fallas || ('MQ4 · Q5 no muerde: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_ad, format('SELECT public.quitar_redondeo_cobro(%s, ''pidió el vuelto'')::text', v_pago));
+  IF v_txt NOT LIKE 'PASA%' OR pg_temp.falta(v_q1) <> 500 OR pg_temp.falta(v_q2) <> 0
+     OR pg_temp.a_favor(v_c[31]) <> 9
+     OR (substr(v_txt, 6)::jsonb->>'credito_aplicado')::numeric <> 0 THEN
+    v_fallas := v_fallas || format('Q5 · el +9 y la pendiente: %s (pendiente %s, a favor %s)', v_txt,
+                                   pg_temp.falta(v_q1), pg_temp.a_favor(v_c[31]));
+  END IF;
+
   -- ------------------------------------------------- M0 · el margen ------
   v_txt := pg_temp.r(v_e, 'SELECT public.actualizar_margen_redondeo_cobro(50)::text');
   IF v_txt NOT LIKE '42501%' THEN v_fallas := v_fallas || ('M0 · el encargado cambia el margen: ' || v_txt); END IF;
@@ -1127,7 +1195,7 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = 'ENSAYO FALLÓ · ' || array_to_string(v_fallas, ' | ');
   END IF;
   RAISE EXCEPTION USING ERRCODE = 'ZZ0OK',
-    MESSAGE = format('ENSAYO OK · A0-A12 T1 T2 S1 P1-P6 P4b PA1 PA2 PB1 PB2 O1 M1 L1 PN K2a K2b I1 R1-R3 K1 K3 Q1-Q4 M0 CC MM1-MM7 MM9-MM16 MM18-MM22 ML1 MPN MN2 MQ1-MQ3 (hoy %s)', v_hoy);
+    MESSAGE = format('ENSAYO OK · A0-A12 T1 T2 S1 P1-P6 P4b PA1 PA2 PB1 PB2 O1 M1 L1 PN PN2 K2a K2b I1 R1-R3 K1 K3 Q1-Q5 M0 CC MM1-MM7 MM9-MM16 MM18-MM22 ML1 MPN MPN2 MN2 MQ1-MQ4 (hoy %s)', v_hoy);
  END;
 END
 $ensayo$;
