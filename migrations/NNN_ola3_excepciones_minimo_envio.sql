@@ -57,6 +57,8 @@ BEGIN
     ('public.crear_pedido_completo(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid)', '18a774b42cba9bcb9cbfb7fbee0f0680'),
     ('public.crear_pedido_idempotente(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid,text)', '153a687adf8278c7a5c1ae9c3872e4ed'),
     ('public.guardar_cliente(jsonb)', '4e291fa6c77c1406bad58400b493d70b'),
+    ('public.cambiar_tipo_factura_pedido(bigint,character varying,uuid)', 'b22c82d8d45127b50e0d70e8999c55be'),
+    ('public.auditoria_definer_sin_rol()', '33af32ca1e9116e6dca510a20d00704a'),
     -- Por ancla: Bot-B8 (la migración de antes) lo acaba de cambiar.
     ('public.crear_pedido_completo_bot(uuid,uuid)', NULL)
   ) AS t(f, h) LOOP
@@ -395,6 +397,53 @@ $a$    CASE WHEN v_exc_envio IS NOT NULL THEN 'no_aplica' -- #1656
 END
 $bot$;
 
+-- =========================================================================
+-- cambiar_tipo_factura_pedido · VB → ZZ/FC respeta la excepción del envío
+-- =========================================================================
+-- El paso de VB a ZZ/FC recalcula el envío con la política de hoy (#1520 VTA-10). Un pedido
+-- que nació exceptuado del envío (excepcion_envio) y pasó a VB vuelve sin envío: si no,
+-- cargo_envio > 0 con excepcion_envio rompe pedidos_excepcion_envio_sin_cargo y el pedido
+-- queda trabado en VB.
+DO $tipo$
+DECLARE
+  v_def text := pg_get_functiondef('public.cambiar_tipo_factura_pedido(bigint,character varying,uuid)'::regprocedure);
+BEGIN
+  v_def := pg_temp.parche(v_def,
+$a$      v_cargo_estado := public._cargo_envio_estado_alta(v_cargo_envio, v_sucursal);
+$a$,
+$a$      v_cargo_estado := public._cargo_envio_estado_alta(v_cargo_envio, v_sucursal);
+      -- #1656: el pedido exceptuado del envío vuelve sin envío.
+      IF (SELECT pe.excepcion_envio FROM pedidos pe WHERE pe.id = p_pedido_id) IS NOT NULL THEN
+        v_cargo_envio  := 0;
+        v_cargo_estado := 'no_aplica';
+      END IF;
+$a$,
+    1, 'cambiar_tipo_factura_pedido (VB a ZZ/FC con excepción del envío)');
+  EXECUTE v_def;
+END
+$tipo$;
+
+-- =========================================================================
+-- SEG-A · la excepción de crear_pedido_idempotente sigue a su firma y su cuerpo nuevos
+-- =========================================================================
+-- auditoria_definer_sin_rol exime por firma + md5(prosrc). La idempotente delega el rol en
+-- crear_pedido_completo; cambió de firma (p_excepcion) y de cuerpo.
+DO $sega$
+DECLARE
+  v_def text := pg_get_functiondef('public.auditoria_definer_sin_rol()'::regprocedure);
+  v_md5 text := (SELECT md5(prosrc) FROM pg_proc
+                  WHERE oid = 'public.crear_pedido_idempotente(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid,text,jsonb)'::regprocedure);
+BEGIN
+  v_def := pg_temp.parche(v_def,
+    'crear_pedido_idempotente(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid,text)''',
+    'crear_pedido_idempotente(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid,text,jsonb)''',
+    1, 'auditoria_definer_sin_rol (firma)');
+  v_def := pg_temp.parche(v_def, '''153a687adf8278c7a5c1ae9c3872e4ed''', quote_literal(v_md5),
+    1, 'auditoria_definer_sin_rol (md5)');
+  EXECUTE v_def;
+END
+$sega$;
+
 -- ---------------------------------------------------------------------------
 -- Poscondiciones
 -- ---------------------------------------------------------------------------
@@ -451,6 +500,15 @@ BEGIN
      OR has_column_privilege('authenticated', 'public.pedidos', 'excepcion_motivo', 'UPDATE')
      OR has_column_privilege('anon', 'public.pedidos', 'excepcion_envio', 'SELECT') THEN
     RAISE EXCEPTION 'mig NNN · las columnas de la excepción del pedido quedaron escribibles por la API';
+  END IF;
+
+  -- SEG-A no ve ninguna definer sin guard de rol.
+  IF (SELECT count(*) FROM public.auditoria_definer_sin_rol()) <> 0 THEN
+    RAISE EXCEPTION 'mig NNN · SEG-A ve definers sin guard de rol';
+  END IF;
+  IF (SELECT (length(prosrc) - length(replace(prosrc, 'excepción del envío vuelve sin envío', ''))) / length('excepción del envío vuelve sin envío')
+        FROM pg_proc WHERE oid = 'public.cambiar_tipo_factura_pedido(bigint,character varying,uuid)'::regprocedure) <> 1 THEN
+    RAISE EXCEPTION 'mig NNN · el parche de cambiar_tipo_factura_pedido no entró';
   END IF;
 
   -- PRECIO-A sigue en 0 (el alta recreada conserva el piso).

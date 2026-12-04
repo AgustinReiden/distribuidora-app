@@ -303,6 +303,34 @@ BEGIN
   END;
 
   -- =======================================================================
+  -- T1 · ZZ exceptuado del envío → VB → ZZ vuelve sin envío
+  -- =======================================================================
+  -- Sin el parche, el VB → ZZ recalculaba $ 300 y el CHECK
+  -- pedidos_excepcion_envio_sin_cargo dejaba el pedido trabado en VB.
+  BEGIN
+    v_j := pg_temp.alta(v_adm, v_sinenv, pg_temp.items(v_a, 20));
+    v_ped := (v_j->>'pedido_id')::bigint;
+    UPDATE clientes SET tipo_factura_default = 'VB' WHERE id = v_sinenv;
+    PERFORM pg_temp.como(v_adm, 1);
+    v_j := public.cambiar_tipo_factura_pedido(v_ped, 'VB', v_adm);
+    IF NOT pg_temp.ok(v_j) THEN
+      v_fallas := v_fallas || format('T1 · ZZ → VB: %s', v_j);
+    END IF;
+    v_j := public.cambiar_tipo_factura_pedido(v_ped, 'ZZ', v_adm);
+    PERFORM pg_temp.como(NULL, NULL);
+    SELECT * INTO v_r FROM pedidos WHERE id = v_ped;
+    IF NOT pg_temp.ok(v_j) OR v_r.tipo_factura IS DISTINCT FROM 'ZZ' OR v_r.cargo_envio <> 0
+       OR v_r.cargo_envio_estado <> 'no_aplica' OR v_r.total <> 2000 THEN
+      v_fallas := v_fallas || format('T1 · VB → ZZ: %s · tipo %s cargo %s estado %s total %s',
+        v_j, v_r.tipo_factura, v_r.cargo_envio, v_r.cargo_envio_estado, v_r.total);
+    END IF;
+    UPDATE clientes SET tipo_factura_default = 'ZZ' WHERE id = v_sinenv;
+  EXCEPTION WHEN OTHERS THEN
+    PERFORM pg_temp.como(NULL, NULL);
+    v_fallas := v_fallas || format('T1 · error: %s', SQLERRM);
+  END;
+
+  -- =======================================================================
   -- B1 · el bot aplica las marcas del cliente
   -- =======================================================================
   BEGIN
