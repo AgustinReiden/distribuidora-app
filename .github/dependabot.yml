@@ -1,0 +1,42 @@
+# Dependabot (Var-B13b de #1690).
+#
+# github-actions: los `uses:` de .github/workflows van fijados a su SHA completo con el tag
+# en un comentario (`@<sha> # v4.4.0`). Un tag se puede mover; un SHA no. Dependabot sube el
+# SHA y el comentario juntos, y agrupado en un solo PR por semana para no llenar la lista.
+#
+# npm: sólo mensual, sólo menores y parches, y agrupado. Los cambios de versión mayor se
+# hacen a mano (React, Vite, exceljs...) porque rompen cosas que ningún test cubre (la
+# regla de CLAUDE.md contra `npm audit fix --force` es de la misma familia). Cada PR corre
+# el CI entero (typecheck, lint, tests, build), así que un parche que rompe algo se ve rojo
+# antes de mergear. Un aviso de seguridad (alto o crítico) abre su propio PR aparte de este
+# calendario si "Dependabot security updates" está prendido en Settings > Code security.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '09:00'
+      timezone: America/Argentina/Buenos_Aires
+    open-pull-requests-limit: 3
+    groups:
+      github-actions:
+        patterns: ['*']
+    commit-message:
+      prefix: 'ci'
+
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+      timezone: America/Argentina/Buenos_Aires
+    open-pull-requests-limit: 3
+    groups:
+      npm-menores-y-parches:
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+    commit-message:
+      prefix: 'deps'

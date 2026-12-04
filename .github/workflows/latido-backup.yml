@@ -1,0 +1,69 @@
+name: Latido del backup del servidor
+
+# Var-B16 de #1690. El backup diario no corre acá: lo hace una tarea programada en una PC
+# de la oficina (scripts/backup/windows/), que guarda en una carpeta de red. Si esa PC se
+# apaga o la tarea se borra, no falla nada visible: sólo deja de llegar el mensaje.
+#
+# Al terminar bien, la tarea llama a una URL de latido (un chequeo de healthchecks.io, con
+# `HeartbeatUrl` en su config). Este workflow lee ese chequeo una vez por día y FALLA si el
+# último latido tiene más de 26 horas, o si el último fue un fallo. Así el silencio se ve
+# en Actions aunque nadie esté mirando Telegram. El chequeo avisa además por su cuenta.
+#
+# Secrets (los carga el dueño; pasos en scripts/backup/windows/setup-windows.md, Paso 7):
+#   BACKUP_LATIDO_CHECK_ID  el uuid del chequeo (la parte final de la URL de ping)
+#   BACKUP_LATIDO_API_KEY   una API key de SÓLO LECTURA de healthchecks.io
+# Sin ellos falla a propósito: un chequeo que no puede mirar no puede salir verde.
+#
+# Sólo lee. No toca la base ni el backup.
+
+on:
+  schedule:
+    # 10:41 ART, bastante después de la tarea de las 03:00. Un minuto "raro" a propósito:
+    # los cron en punto son los que GitHub más demora.
+    - cron: '41 13 * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  latido:
+    name: Último latido del backup
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Mirar el último latido
+        env:
+          CHECK_ID: ${{ secrets.BACKUP_LATIDO_CHECK_ID }}
+          API_KEY: ${{ secrets.BACKUP_LATIDO_API_KEY }}
+          MAX_HORAS: '26'
+        run: |
+          set -euo pipefail
+          if [ -z "${CHECK_ID:-}" ] || [ -z "${API_KEY:-}" ]; then
+            echo "::error::Faltan los secrets BACKUP_LATIDO_CHECK_ID / BACKUP_LATIDO_API_KEY: el latido del backup NO se puede mirar y por eso falla."
+            exit 1
+          fi
+          curl -fsS --max-time 30 -H "X-Api-Key: ${API_KEY}" \
+            "https://healthchecks.io/api/v3/checks/${CHECK_ID}" -o chequeo.json
+          node - <<'JS'
+          const c = JSON.parse(require('fs').readFileSync('chequeo.json', 'utf8'))
+          const max = Number(process.env.MAX_HORAS)
+          if (!c.last_ping) {
+            console.log('::error::El backup del servidor nunca mandó un latido.')
+            process.exit(1)
+          }
+          const horas = (Date.now() - Date.parse(c.last_ping)) / 3600e3
+          console.log(`Estado del chequeo: ${c.status} | último latido hace ${horas.toFixed(1)} h (máximo ${max} h)`)
+          if (c.status === 'paused') {
+            console.log('::error::El chequeo está en pausa: nadie vigila el backup.')
+            process.exit(1)
+          }
+          if (horas > max) {
+            console.log(`::error::El backup del servidor no manda latido hace ${horas.toFixed(1)} h (máximo ${max} h): revisar la PC del backup.`)
+            process.exit(1)
+          }
+          if (c.status === 'down') {
+            console.log('::error::El último aviso del backup del servidor fue un fallo (o el chequeo está caído).')
+            process.exit(1)
+          }
+          JS

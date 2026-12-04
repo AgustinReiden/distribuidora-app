@@ -12,8 +12,10 @@ project_id = "distribuidora-app"
 [functions.telegram-webhook]
 verify_jwt = false
 
-# `verify_jwt = false` también acá: la auth se hace manualmente con bearer token
-# == SUPABASE_SERVICE_ROLE_KEY (validado dentro del handler). pg_cron via
-# pg_net es el caller esperado y manda esa key.
+# `verify_jwt = false` también acá: la función no usa el JWT de Supabase, se autentica
+# sola con el header `X-Digest-Key`, que compara en tiempo constante contra el secret
+# TELEGRAM_DIGEST_KEY (ver supabase/functions/telegram-digest/index.ts). Quien la llama es
+# el workflow `.github/workflows/telegram-digest.yml`, cada hora; pg_cron y pg_net nunca
+# se habilitaron en este proyecto (#661).
 [functions.telegram-digest]
 verify_jwt = false

@@ -7,7 +7,8 @@
  * y octubre de 2026. `cerrar_recorridos_vencidos()` (mig 183, corregida en las
  * migs 330 y 334) pasa a `completado` los de días pasados (día argentino) sin
  * ninguna parada todavía 'asignado'; los que tienen pendientes quedan abiertos
- * y se cuentan. En prod no hay pg_cron (#661): este script, corrido por
+ * y se cuentan (el script sale con 3 y el workflow queda rojo hasta que una
+ * persona los resuelva). En prod no hay pg_cron (#661): este script, corrido por
  * `.github/workflows/cerrar-recorridos.yml`, es quien la llama.
  *
  * Requiere env: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY (la función es
@@ -53,6 +54,11 @@ if (!fila || !Number.isInteger(fila.cerrados) || !Number.isInteger(fila.con_pend
 }
 console.log(`cerrar_recorridos_vencidos(): ${fila.cerrados} cerrado(s).`);
 if (fila.con_pendientes > 0) {
-  // No es un error del cierre: es trabajo para una persona.
+  // Rut-B1 / Var-B17: el cierre en sí anduvo, pero un recorrido de un día pasado con una
+  // parada todavía 'asignado' traba la fecha de ese chofer (uq_recorrido_vigente) hasta que
+  // una persona la resuelva. Salir verde lo escondía: sale rojo (exit 3, distinto del 2 de
+  // "no pudo correr") y con una anotación, para que alguien lo vea en Actions.
   console.log(`Quedan ${fila.con_pendientes} recorrido(s) de días pasados con paradas todavía asignadas: resolverlas a mano.`);
+  console.log(`::error title=Recorridos trabados::${fila.con_pendientes} recorrido(s) de días pasados con paradas todavía asignadas: hay que resolverlas a mano.`);
+  process.exit(3);
 }
