@@ -139,3 +139,52 @@ describe('ModalAnularSalvedad — la caja de ese día está cerrada', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
   })
 })
+
+// #1760: el pedido se editó después de la salvedad: sólo se puede anular la marca.
+describe('ModalAnularSalvedad — pedido editado después de la salvedad', () => {
+  const pedidoEditado = () => Object.assign(new Error('El pedido se editó'), { pedidoEditado: true })
+
+  it('pasa al paso "sólo la marca" y pide el motivo antes de anular', async () => {
+    const onAnular = vi.fn().mockRejectedValue(pedidoEditado())
+    const onAnularSoloMarca = vi.fn().mockResolvedValue(undefined)
+    const onClose = vi.fn()
+    render(<ModalAnularSalvedad salvedad={salvedad({})} onAnular={onAnular} onAnularSoloMarca={onAnularSoloMarca} onClose={onClose} />)
+    fireEvent.change(screen.getByPlaceholderText(/se cargó por error/i), { target: { value: 'cargada de más' } })
+    fireEvent.click(screen.getByRole('button', { name: /^anular salvedad$/i }))
+
+    expect(await screen.findByText(/anular de la forma común las sumaría otra vez/i)).toBeInTheDocument()
+    expect(screen.queryByText(/anular mueve stock y plata/i)).not.toBeInTheDocument()
+    expect(onAnularSoloMarca).not.toHaveBeenCalled()
+
+    // Motivo vacío: no guarda.
+    fireEvent.change(screen.getByPlaceholderText(/se cargó por error/i), { target: { value: '' } })
+    expect(screen.getByRole('button', { name: /^anular sólo la marca$/i })).toBeDisabled()
+
+    fireEvent.change(screen.getByPlaceholderText(/se cargó por error/i), { target: { value: 'la edición ya lo corrigió' } })
+    fireEvent.click(screen.getByRole('button', { name: /^anular sólo la marca$/i }))
+    await waitFor(() => expect(onAnularSoloMarca).toHaveBeenCalledWith('la edición ya lo corrigió'))
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+    expect(onAnular).toHaveBeenCalledTimes(1)
+  })
+
+  it('si el server rechaza la marca (merma_viva), muestra el error tal cual y no se cierra', async () => {
+    const onAnular = vi.fn().mockRejectedValue(pedidoEditado())
+    const onAnularSoloMarca = vi.fn().mockRejectedValue(new Error('La merma sigue viva'))
+    const onClose = vi.fn()
+    render(<ModalAnularSalvedad salvedad={salvedad({})} onAnular={onAnular} onAnularSoloMarca={onAnularSoloMarca} onClose={onClose} />)
+    fireEvent.change(screen.getByPlaceholderText(/se cargó por error/i), { target: { value: 'cargada de más' } })
+    fireEvent.click(screen.getByRole('button', { name: /^anular salvedad$/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /^anular sólo la marca$/i }))
+    expect(await screen.findByText('La merma sigue viva')).toBeInTheDocument()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('sin onAnularSoloMarca, el rechazo se muestra como cualquier error', async () => {
+    const onAnular = vi.fn().mockRejectedValue(pedidoEditado())
+    render(<ModalAnularSalvedad salvedad={salvedad({})} onAnular={onAnular} onClose={vi.fn()} />)
+    fireEvent.change(screen.getByPlaceholderText(/se cargó por error/i), { target: { value: 'cargada de más' } })
+    fireEvent.click(screen.getByRole('button', { name: /^anular salvedad$/i }))
+    expect(await screen.findByText('El pedido se editó')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /sólo la marca/i })).not.toBeInTheDocument()
+  })
+})

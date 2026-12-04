@@ -24,7 +24,7 @@
  * no debe esa plata). COB-A (#1595): el hook los devuelve y el modal avisa lo que
  * quedo sin reponer, en vez de descartarlos.
  */
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { supabase } from '../supabase/base'
 import { mermasReporteKeys } from './useMermasReporteQuery'
 import { salvedadesKeys } from './useSalvedadesQuery'
@@ -38,6 +38,14 @@ import { invalidarCuposPromo } from './cuposPromoCache'
  */
 export class AnularSalvedadPideDestino extends Error {
   readonly pideDestino = true
+}
+
+/**
+ * #1760: una edición posterior del pedido ya corrigió cantidades, stock y plata; anular de la forma
+ * común las sumaría otra vez. El admin puede anular sólo la marca (`anular_salvedad_solo_marca`).
+ */
+export class AnularSalvedadPedidoEditado extends Error {
+  readonly pedidoEditado = true
 }
 
 /** Lo que devuelve `anular_salvedad` cuando anula, ya como numeros. */
@@ -75,6 +83,9 @@ async function anularSalvedad(input: AnularSalvedadInput): Promise<ResultadoAnul
     if (raw.codigo === 'caja_cerrada' && raw.puede_elegir) {
       throw new AnularSalvedadPideDestino(raw.error || 'La caja de ese día está cerrada: elegí a dónde va la diferencia')
     }
+    if (raw.codigo === 'pedido_editado') {
+      throw new AnularSalvedadPedidoEditado(raw.error || 'El pedido se editó después de esta salvedad')
+    }
     throw new Error(raw.error || 'No se pudo anular la salvedad')
   }
   return {
@@ -92,21 +103,53 @@ async function anularSalvedad(input: AnularSalvedadInput): Promise<ResultadoAnul
  * la anulada cambia de estado. Las claves van por prefijo porque la mutation no conoce la sucursal
  * ni el rango del reporte.
  */
+function invalidarTrasAnular(queryClient: QueryClient): void {
+  queryClient.invalidateQueries({ queryKey: ['pedidos'] })
+  // FRT-2: anular restituye la línea y sube el total de la boleta: cambia el
+  // saldo del cliente.
+  queryClient.invalidateQueries({ queryKey: ['clientes'] })
+  queryClient.invalidateQueries({ queryKey: ['productos'] })
+  queryClient.invalidateQueries({ queryKey: ['mermas'] })
+  queryClient.invalidateQueries({ queryKey: mermasReporteKeys.all })
+  queryClient.invalidateQueries({ queryKey: salvedadesKeys.all })
+  // Anular restituye la línea: puede devolver un cupo de promo (1543-b4).
+  void invalidarCuposPromo(queryClient)
+}
+
 export function useAnularSalvedadMutation() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: anularSalvedad,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['pedidos'] })
-      // FRT-2: anular restituye la línea y sube el total de la boleta: cambia el
-      // saldo del cliente.
-      queryClient.invalidateQueries({ queryKey: ['clientes'] })
-      queryClient.invalidateQueries({ queryKey: ['productos'] })
-      queryClient.invalidateQueries({ queryKey: ['mermas'] })
-      queryClient.invalidateQueries({ queryKey: mermasReporteKeys.all })
-      queryClient.invalidateQueries({ queryKey: salvedadesKeys.all })
-      // Anular restituye la línea: puede devolver un cupo de promo (1543-b4).
-      void invalidarCuposPromo(queryClient)
-    },
+    onSuccess: () => invalidarTrasAnular(queryClient),
+  })
+}
+
+export interface AnularSalvedadSoloMarcaInput {
+  salvedadId: string
+  motivo: string
+}
+
+/**
+ * #1760: `anular_salvedad_solo_marca` (sólo admin) marca la salvedad anulada sin tocar la línea, el
+ * stock, el total ni los cobros: para cuando una edición posterior del pedido ya corrigió todo eso.
+ * El server rechaza con `motivo_obligatorio`, `pedido_no_editado`, `merma_viva` o `rotura_viva`; el
+ * mensaje llega tal cual.
+ */
+async function anularSalvedadSoloMarca(input: AnularSalvedadSoloMarcaInput): Promise<{ soloMarca: true }> {
+  const { data, error } = await supabase.rpc('anular_salvedad_solo_marca', {
+    p_salvedad_id: Number(input.salvedadId),
+    p_motivo: input.motivo,
+  })
+  if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar la anulación de la salvedad. Revisá si quedó hecho antes de reintentar.')
+  const raw = (data ?? {}) as { success?: boolean; error?: string }
+  if (!raw.success) throw new Error(raw.error || 'No se pudo anular la marca de la salvedad')
+  return { soloMarca: true }
+}
+
+export function useAnularSalvedadSoloMarcaMutation() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: anularSalvedadSoloMarca,
+    onSuccess: () => invalidarTrasAnular(queryClient),
   })
 }

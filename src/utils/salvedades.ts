@@ -66,3 +66,15 @@ export function mensajeEntregaConSalvedades(
 export function totalRecargoCombos(lista: readonly { recargo_combo?: number | null }[] | undefined | null): number {
   return Math.round((lista ?? []).reduce((suma, s) => suma + (Number(s.recargo_combo) || 0), 0) * 100) / 100
 }
+
+/**
+ * #1760: un pedido con una salvedad vigente no se revierte ni se edita: hay que anularla primero
+ * (el server también lo frena). Devuelve el aviso, o null si no hay ninguna vigente.
+ */
+export function avisoSalvedadesVigentes(
+  lista: readonly ConEstado[] | undefined | null,
+): string | null {
+  const n = salvedadesVigentes(lista).length
+  if (n === 0) return null
+  return `Este pedido tiene ${n} ${n === 1 ? 'salvedad vigente' : 'salvedades vigentes'}: ${n === 1 ? 'anulala' : 'anulalas'} primero desde el detalle del pedido o desde Salvedades.`
+}

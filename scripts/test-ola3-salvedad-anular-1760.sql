@@ -18,6 +18,7 @@
 --   R2 · #1751, +9 ($ 2.000 + $ 1.009, monto 1.000): lo mismo; los $ 9 pagan la boleta por FIFO (debe $ 1.991,
 --        nada a favor) como un pedazo hijo del cobro repuesto. «Apareció la plata» borra el pedazo y repone el +9.
 --   R3 · Control: sin «No entró», anular repone con el redondeo, como siempre (debe 0, −21).
+--   R4 · La salvedad borra también la transferencia: el cobro se reconoce por su recorte; repone 979 sin el −21.
 --   E1 · #1760: un pedido entregado con una salvedad viva no vuelve a asignado; anulada, sí.
 --   E2 · #1760: un pedido en camino con una salvedad viva no se edita ('salvedades_vigentes').
 --   S1 · anular_salvedad_solo_marca sobre el caso trabado (una edición posterior): anular_salvedad lo rechaza con
@@ -276,6 +277,34 @@ BEGIN
     v_fallas := v_fallas || format('R3 · anular sin «No entró»: %s (falta %s)', v_txt, pg_temp.falta(v_b));
   END IF;
 
+  -- --------------------- R4 · la salvedad borra también la transferencia (−21) -
+  -- La salvedad de las 12 u. borra el efectivo y la transferencia enteros: la transferencia «No entró» no tiene
+  -- pagos vivos y el cobro se reconoce por el recorte de la transferencia en la salvedad. Anular repone el
+  -- efectivo sin su −21 (la transferencia, de una «la debe el cliente», no vuelve).
+  v_b := pg_temp.boleta(v_ad, v_c[9], v_prod, v_t);
+  v_txt := pg_temp.cobro(v_t, v_c[9], v_b, 979);
+  v_tv := pg_temp.tv(v_b);
+  v_txt := v_txt || ' | ' || pg_temp.salvedad(v_ad, v_b, 12, 'cliente_rechaza');
+  v_sal := (SELECT max(id) FROM salvedades_items WHERE pedido_id = v_b);
+  IF v_txt NOT LIKE 'PASA%| PASA%' OR EXISTS (SELECT 1 FROM pagos WHERE pedido_id = v_b) THEN
+    v_fallas := v_fallas || ('R4 · armado (la salvedad tenía que borrar los dos cobros): ' || v_txt);
+  ELSE
+    v_txt := pg_temp.no_entro(v_ad, v_tv);
+    IF v_txt NOT LIKE 'PASA%' THEN
+      v_fallas := v_fallas || ('R4 · armado («No entró» sin pagos vivos): ' || v_txt);
+    ELSE
+      v_txt := pg_temp.anular(v_ad, v_sal);
+      v_ef := pg_temp.ef(v_b);
+      IF v_txt NOT LIKE 'PASA%' OR pg_temp.falta(v_b) <> 2021
+         OR (SELECT monto::text || '/' || redondeo::text FROM pagos WHERE id = v_ef) IS DISTINCT FROM '979.00/0.00'
+         OR NOT EXISTS (SELECT 1 FROM transferencias_verificacion t, jsonb_array_elements(t.redondeos_anulados) r
+                         WHERE t.id = v_tv AND (r->>'pago_id')::bigint = v_ef AND (r->>'redondeo')::numeric = -21) THEN
+        v_fallas := v_fallas || format('R4 · anular con la transferencia borrada: %s (falta %s, efectivo %s)', v_txt,
+          pg_temp.falta(v_b), (SELECT monto || '/' || redondeo FROM pagos WHERE id = v_ef));
+      END IF;
+    END IF;
+  END IF;
+
   -- --------------------------------------------- E1 · revertir con una salvedad -
   v_b := pg_temp.boleta(v_ad, v_c[4], v_prod, v_t);
   UPDATE pedidos SET estado = 'entregado', fecha_entrega = now() WHERE id = v_b;
@@ -392,7 +421,7 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = 'ENSAYO FALLÓ · ' || array_to_string(v_fallas, ' | ');
   END IF;
   RAISE EXCEPTION USING ERRCODE = 'ZZ0OK',
-    MESSAGE = format('ENSAYO OK · A0 R1 R2 R3 E1 E2 S1 S2 S3 MR1 ME1 ME2 MS1 (hoy %s)', v_hoy);
+    MESSAGE = format('ENSAYO OK · A0 R1 R2 R3 R4 E1 E2 S1 S2 S3 MR1 ME1 ME2 MS1 (hoy %s)', v_hoy);
  END;
 END
 $ensayo$;

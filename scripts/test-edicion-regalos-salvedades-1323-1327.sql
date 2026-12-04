@@ -600,12 +600,16 @@ BEGIN
   f := pg_temp.er_si(f, pg_temp.er_stock(p) = v_antes + 9,
                      format('la salvedad devolvio %s de P, esperado 9', pg_temp.er_stock(p) - v_antes));
 
-  -- La edicion manda la raiz con la cantidad de la promo y la linea sigue igual.
+  -- Desde #1760 la edición con una salvedad vigente se frena (decisión del dueño): no cambia nada, y la
+  -- línea sigue igual (antes la edición mandaba la raíz con la cantidad de la promo).
   v_antes := pg_temp.er_stock(p);
   v_res := pg_temp.er_editar(v_ped, p_adm, jsonb_build_array(pg_temp.er_v(v, 19), pg_temp.er_r(a, 2, v_promo)));
-  f := pg_temp.er_si(f, pg_temp.er_ok(v_res), format('edicion: %s', v_res));
-  f := pg_temp.er_si(f, pg_temp.er_cant(v_ped, p) = 10 AND pg_temp.er_stock(p) = v_antes,
-                     format('la edicion dejo P x%s y movio %s', pg_temp.er_cant(v_ped, p), pg_temp.er_stock(p) - v_antes));
+  f := pg_temp.er_si(f, NOT pg_temp.er_ok(v_res) AND v_res->>'codigo' = 'salvedades_vigentes',
+                     format('la edicion con la salvedad viva dio %s, esperado salvedades_vigentes', v_res));
+  f := pg_temp.er_si(f, pg_temp.er_cant(v_ped, p) = 10 AND pg_temp.er_cant(v_ped, v, false) = 19
+                        AND pg_temp.er_stock(p) = v_antes,
+                     format('la edicion frenada dejo P x%s, venta x%s y movio %s', pg_temp.er_cant(v_ped, p),
+                            pg_temp.er_cant(v_ped, v, false), pg_temp.er_stock(p) - v_antes));
 
   -- La segunda: la linea ya se movio despues de su eslabon, y sigue valiendo 2.
   v_linea := pg_temp.er_linea(v_ped, v, false);

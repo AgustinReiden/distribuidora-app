@@ -221,6 +221,13 @@ BEGIN
       'error', 'El pedido no se editó después de esta salvedad: anulala de la forma común, que repone la línea, el stock y el cobro.');
   END IF;
 
+  -- Un rechazo de un combo es una entrada de _combo_rehacer (rearma los combos con los rechazos vivos): sacarlo
+  -- sin rehacer podría rearmar el combo en la próxima anulación común del pedido. Se corrige a mano.
+  IF v_salvedad.combo_id IS NOT NULL THEN
+    RETURN jsonb_build_object('success', false, 'codigo', 'salvedad_de_combo',
+      'error', 'Esta salvedad es sobre un combo: anular sólo la marca cambiaría cómo se rearman los combos del pedido. Corregir a mano.');
+  END IF;
+
   -- PENDIENTE DE LA DECISIÓN DEL DUEÑO (#1760): la merma y la rotura de empleado que dejó la salvedad.
   IF EXISTS (SELECT 1 FROM mermas_stock m
               WHERE m.salvedad_id = p_salvedad_id AND m.sucursal_id = v_sucursal AND m.anulada_at IS NULL) THEN
@@ -254,8 +261,12 @@ COMMENT ON FUNCTION public.anular_salvedad_solo_marca(bigint, text) IS
 -- -------------------------------------------------------------------------
 -- 4 · #1751 · la salvedad no repone el redondeo de un cobro cuya transferencia no entró
 -- -------------------------------------------------------------------------
--- La transferencia «No entró · la debe el cliente» de un cobro del reparto, del cliente y la sucursal: por la foto
--- de sus pagos anulados (to_jsonb de cada pago, con su cobro_id). NULL si no hay.
+-- La transferencia «No entró · la debe el cliente» de un cobro del reparto, del cliente y la sucursal. NULL si no
+-- hay. Se la reconoce por:
+--   · la foto de sus pagos anulados (to_jsonb de cada pago, con su cobro_id), o
+--   · B2 de la revisión: un pago suyo que una salvedad de una boleta del cliente borró o recortó antes de marcarla
+--     (cobro_recortado guarda el pago_id y el cobro_id de cada recorte, 570/571): ese pago no estaba vivo al
+--     marcarla y no está en la foto.
 CREATE FUNCTION public._cobro_no_entro_cliente(p_cliente bigint, p_sucursal bigint, p_cobro_id bigint)
  RETURNS bigint
  LANGUAGE sql
@@ -267,8 +278,17 @@ AS $f$
    WHERE p_cobro_id IS NOT NULL
      AND tv.cliente_id = p_cliente AND tv.sucursal_id = p_sucursal
      AND tv.estado = 'no_entro' AND tv.decision = 'cliente'
-     AND EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(tv.pagos_anulados, '[]'::jsonb)) x
-                  WHERE (x->>'cobro_id')::bigint = p_cobro_id)
+     AND (EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(tv.pagos_anulados, '[]'::jsonb)) x
+                   WHERE (x->>'cobro_id')::bigint = p_cobro_id)
+          OR EXISTS (SELECT 1
+                       FROM transferencia_pagos tp
+                       JOIN salvedades_items s ON s.sucursal_id = p_sucursal
+                       JOIN pedidos pd ON pd.id = s.pedido_id AND pd.cliente_id = p_cliente
+                       CROSS JOIN LATERAL jsonb_array_elements(COALESCE(s.cobro_recortado, '[]'::jsonb)) x
+                      WHERE tp.transferencia_id = tv.id
+                        AND x->>'forma_pago' = 'transferencia'
+                        AND (x->>'cobro_id')::bigint = p_cobro_id
+                        AND tp.pago_id = (x->>'pago_id')::bigint))
    ORDER BY tv.id
    LIMIT 1;
 $f$;
@@ -292,6 +312,8 @@ BEGIN$o$, $n$  v_sin_rastro    BOOLEAN;
   v_rn_o          RECORD;
   v_rn_pieza      BIGINT;
   v_rn_nota       TEXT;
+  v_rn_pend       JSONB := '[]'::jsonb;
+  v_rn_p          JSONB;
 BEGIN$n$);
 
   -- Un +9 que vuelve por FIFO toma las boletas, sus rutas y los créditos del cliente antes de los productos,
@@ -305,6 +327,15 @@ BEGIN$n$);
   v_rn_mas := EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(v_salvedad.cobro_recortado, '[]'::jsonb)) e
                        WHERE e->>'forma_pago' = 'efectivo' AND COALESCE((e->>'redondeo')::numeric, 0) > 0
                          AND public._cobro_no_entro_cliente(v_tv_cliente, v_sucursal, (e->>'cobro_id')::bigint) IS NOT NULL);
+  -- B3 de la revisión: el FIFO del +9 escribe en otras boletas del cliente; se toman acá, por id, antes de sus
+  -- rutas y de los productos (como marcar_transferencia con un redondeo de más).
+  IF v_rn_mas THEN
+    PERFORM 1 FROM pedidos pd
+     WHERE pd.cliente_id = v_tv_cliente AND pd.sucursal_id = v_sucursal
+       AND pd.estado <> 'cancelado' AND pd.total > COALESCE(pd.monto_pagado, 0)
+     ORDER BY pd.id
+       FOR UPDATE;
+  END IF;
   IF v_rn_mas OR EXISTS (SELECT 1 FROM transferencias_verificacion tv
               WHERE tv.cliente_id = v_tv_cliente AND tv.sucursal_id = v_sucursal AND tv.decision_revertida = 'cliente'
                 AND EXISTS (SELECT 1 FROM public._transferencia_pagos_vivos(tv.id) v WHERE v.pedido_id IS NULL)) THEN$n$);
@@ -326,7 +357,7 @@ $o$, $n$    v_rep := CASE WHEN r_rec.e->>'accion' = 'nada' THEN 0
       SELECT tv.id INTO v_rn_tv
         FROM transferencias_verificacion tv
        WHERE tv.id = public._cobro_no_entro_cliente(v_tv_cliente, v_sucursal,
-                       COALESCE((r_rec.e->>'cobro_id')::bigint, (r_rec.e->'marcas'->>'cobro_id')::bigint))
+                       COALESCE(r_rec.e->>'cobro_id', r_rec.e->'marcas'->>'cobro_id')::bigint)
          AND tv.estado = 'no_entro' AND tv.decision = 'cliente'
          FOR UPDATE;
       IF v_rn_tv IS NOT NULL THEN
@@ -336,8 +367,13 @@ $o$, $n$    v_rep := CASE WHEN r_rec.e->>'accion' = 'nada' THEN 0
           RAISE EXCEPTION 'La transferencia del cobro cambió mientras se anulaba la salvedad: volvé a intentar'
             USING ERRCODE = '40001';
         END IF;
-        IF v_rn_red < 0 THEN
+        IF v_rn_red < 0 AND v_rep + v_rn_red > 0 THEN
           v_rep := v_rep + v_rn_red;
+        ELSIF v_rn_red < 0 THEN
+          -- B4 de la revisión: lo que vuelve es sólo lo redondeado (el tope de lo que la boleta debe): sin plata
+          -- que reponer no hay cobro que anotar, así que se repone como siempre, con su redondeo.
+          v_rn_tv := NULL;
+          v_rn_red := 0;
         END IF;
       END IF;
     END IF;
@@ -357,41 +393,60 @@ $o$, $n$        FROM pedidos p
       RETURNING id, cobrado_por INTO v_rn_pago, v_rn_cobrador;
       PERFORM set_config('app.transferencia_repone', '', true);
 
-      -- #1751: lo que se anuló del redondeo queda en la transferencia, para que «Apareció la plata» lo reponga
-      -- (deshacer_no_entro_transferencia), y un +9 paga por FIFO como en marcar_transferencia.
+      -- #1751: se anota; el FIFO del +9 y la anotación en la transferencia van después de reponer todo el plan
+      -- (B1 de la revisión: en medio del plan, el +9 le quitaba a los recortes siguientes lo que la boleta debe).
       IF v_rn_tv IS NOT NULL THEN
-        v_rn_nota := format(' [redondeo de %s anulado: la transferencia #%s no entró y la debe el cliente]',
-                            to_char(v_rn_red, 'FMS999999990.00'), v_rn_tv);
-        UPDATE pagos SET notas = trim(COALESCE(notas, '') || v_rn_nota) WHERE id = v_rn_pago;
-        v_rn_piezas := '[]'::jsonb;
-        IF v_rn_red > 0 THEN
-          v_rn_aplicado := 0;
-          FOR v_rn_o IN
-            SELECT * FROM public._cobro_reparto_pagar_otras(v_tv_cliente, v_sucursal, '{}'::bigint[], v_rn_red,
-                                                             'efectivo', (r_rec.e->>'fecha_reposicion')::date,
-                                                             r_rec.e->>'referencia', trim(v_rn_nota), auth.uid(),
-                                                             v_rn_cobrador, v_rn_pago)
-          LOOP
-            v_rn_aplicado := v_rn_aplicado + v_rn_o.o_monto;
-            v_rn_piezas := v_rn_piezas || jsonb_build_array(jsonb_build_object(
-                             'pago_id', v_rn_o.o_pago_id, 'pedido_id', v_rn_o.o_pedido_id, 'monto', v_rn_o.o_monto));
-          END LOOP;
-          IF v_rn_red - v_rn_aplicado > 0 THEN
-            INSERT INTO pagos (cliente_id, pedido_id, monto, forma_pago, fecha, referencia, notas, usuario_id,
-                               sucursal_id, a_cuenta, cobrado_por, pago_origen_id, pago_padre_id)
-            VALUES (v_tv_cliente, NULL, v_rn_red - v_rn_aplicado, 'efectivo', (r_rec.e->>'fecha_reposicion')::date,
-                    r_rec.e->>'referencia', trim('[saldo a favor]' || v_rn_nota), auth.uid(), v_sucursal, true,
-                    v_rn_cobrador, v_rn_pago, v_rn_pago)
-            RETURNING id INTO v_rn_pieza;
-            v_rn_piezas := v_rn_piezas || jsonb_build_array(jsonb_build_object(
-                             'pago_id', v_rn_pieza, 'pedido_id', NULL, 'monto', v_rn_red - v_rn_aplicado));
-          END IF;
-        END IF;
-        UPDATE transferencias_verificacion
-           SET redondeos_anulados = COALESCE(redondeos_anulados, '[]'::jsonb) || jsonb_build_array(jsonb_build_object(
-                 'pago_id', v_rn_pago, 'pedido_id', v_salvedad.pedido_id, 'redondeo', v_rn_red, 'piezas', v_rn_piezas))
-         WHERE id = v_rn_tv;
+        v_rn_pend := v_rn_pend || jsonb_build_array(jsonb_build_object(
+                       'tv', v_rn_tv, 'pago_id', v_rn_pago, 'redondeo', v_rn_red, 'cobrador', v_rn_cobrador,
+                       'fecha', r_rec.e->>'fecha_reposicion', 'referencia', r_rec.e->>'referencia'));
       END IF;
+$n$);
+
+  -- Con todo el plan repuesto: lo anulado de cada redondeo queda en su transferencia, para que «Apareció la
+  -- plata» lo reponga (deshacer_no_entro_transferencia), y un +9 paga por FIFO como en marcar_transferencia.
+  v := pg_temp.parche(v, $o$    v_resultado   := v_resultado || jsonb_build_array(r_rec.e || jsonb_build_object('repuesto', v_rep));
+  END LOOP;
+$o$, $n$    v_resultado   := v_resultado || jsonb_build_array(r_rec.e || jsonb_build_object('repuesto', v_rep));
+  END LOOP;
+
+  -- #1751
+  FOR v_rn_p IN SELECT x FROM jsonb_array_elements(v_rn_pend) x LOOP
+    v_rn_tv := (v_rn_p->>'tv')::bigint;
+    v_rn_pago := (v_rn_p->>'pago_id')::bigint;
+    v_rn_red := (v_rn_p->>'redondeo')::numeric;
+    v_rn_cobrador := (v_rn_p->>'cobrador')::uuid;
+    v_rn_nota := format(' [redondeo de %s anulado: la transferencia #%s no entró y la debe el cliente]',
+                        to_char(v_rn_red, 'FMS999999990.00'), v_rn_tv);
+    UPDATE pagos SET notas = trim(COALESCE(notas, '') || v_rn_nota) WHERE id = v_rn_pago;
+    v_rn_piezas := '[]'::jsonb;
+    IF v_rn_red > 0 THEN
+      v_rn_aplicado := 0;
+      FOR v_rn_o IN
+        SELECT * FROM public._cobro_reparto_pagar_otras(v_tv_cliente, v_sucursal, '{}'::bigint[], v_rn_red,
+                                                         'efectivo', (v_rn_p->>'fecha')::date,
+                                                         v_rn_p->>'referencia', trim(v_rn_nota), auth.uid(),
+                                                         v_rn_cobrador, v_rn_pago)
+      LOOP
+        v_rn_aplicado := v_rn_aplicado + v_rn_o.o_monto;
+        v_rn_piezas := v_rn_piezas || jsonb_build_array(jsonb_build_object(
+                         'pago_id', v_rn_o.o_pago_id, 'pedido_id', v_rn_o.o_pedido_id, 'monto', v_rn_o.o_monto));
+      END LOOP;
+      IF v_rn_red - v_rn_aplicado > 0 THEN
+        INSERT INTO pagos (cliente_id, pedido_id, monto, forma_pago, fecha, referencia, notas, usuario_id,
+                           sucursal_id, a_cuenta, cobrado_por, pago_origen_id, pago_padre_id)
+        VALUES (v_tv_cliente, NULL, v_rn_red - v_rn_aplicado, 'efectivo', (v_rn_p->>'fecha')::date,
+                v_rn_p->>'referencia', trim('[saldo a favor]' || v_rn_nota), auth.uid(), v_sucursal, true,
+                v_rn_cobrador, v_rn_pago, v_rn_pago)
+        RETURNING id INTO v_rn_pieza;
+        v_rn_piezas := v_rn_piezas || jsonb_build_array(jsonb_build_object(
+                         'pago_id', v_rn_pieza, 'pedido_id', NULL, 'monto', v_rn_red - v_rn_aplicado));
+      END IF;
+    END IF;
+    UPDATE transferencias_verificacion
+       SET redondeos_anulados = COALESCE(redondeos_anulados, '[]'::jsonb) || jsonb_build_array(jsonb_build_object(
+             'pago_id', v_rn_pago, 'pedido_id', v_salvedad.pedido_id, 'redondeo', v_rn_red, 'piezas', v_rn_piezas))
+     WHERE id = v_rn_tv;
+  END LOOP;
 $n$);
   EXECUTE v;
 END
