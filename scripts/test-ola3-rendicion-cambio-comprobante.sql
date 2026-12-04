@@ -118,8 +118,8 @@ BEGIN
                           = public._rendicion_clave(p_t, public._tablero_hoy(), 1));
   $f$;
   CREATE OR REPLACE FUNCTION pg_temp.entregado(p_t uuid) RETURNS numeric LANGUAGE sql AS $f$
-    SELECT COALESCE(sum(total), 0) FROM public._rendicion_entregas(1, public._tablero_hoy(), public._tablero_hoy())
-     WHERE transportista_id = p_t;
+    SELECT COALESCE(sum(tot_entregado), 0) FROM public._rendicion_entregas(1, public._tablero_hoy(), public._tablero_hoy())
+     WHERE t_id = p_t;
   $f$;
   CREATE OR REPLACE FUNCTION pg_temp.mutar(p_f text, p_de text, p_a text, p_veces int DEFAULT 1) RETURNS void
   LANGUAGE plpgsql AS $f$

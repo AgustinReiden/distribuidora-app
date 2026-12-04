@@ -52,8 +52,10 @@
 --   5  sigue al pago: a 7000 deja +3000; partido (4000 + pedazo de 3000) la
 --      familia da -7000; borrar el pedazo y la raiz la deja en 0
 --   5b el pedazo va a su cliente: FIFO, aplicar_credito_cliente y
---      cambiar_cliente_pedido (con _pagos_excedente_a_favor) reales, y al
---      reves a mano; cada empleado termina en -(lo vivo de sus fichas)
+--      cambiar_cliente_pedido reales (desde la 564, #1721, el cambio de
+--      cliente le devuelve al empleado el adelanto de la boleta: el pedazo se
+--      borra y no viaja), y al reves a mano; cada empleado termina en -(lo
+--      vivo de sus fichas)
 --   5c el pedazo nuevo va al dueño de los pagos vivos de la familia en su
 --      cliente, aunque la ficha se haya revinculado y la ultima foto sea otra
 --   6  historicos: con un cliente vinculado (C9, con tres adelantos de antes de la migracion que arma el
@@ -662,8 +664,9 @@ BEGIN
   -- ==================================== 5b · el pedazo va a su cliente ===
   -- Con las funciones de cobro reales: la FIFO deja S a favor en C5 (ficha de
   -- E6); aplicar_credito_cliente parte S y nace Z sobre la boleta P;
-  -- cambiar_cliente_pedido pasa P a C6 (ficha de E8) y, con el pedido nuevo
-  -- mas barato, _pagos_excedente_a_favor parte Z y nace W en C6, colgado de S.
+  -- cambiar_cliente_pedido pasa P a C6 (ficha de E8): desde la 564 (#1721,
+  -- decision del dueño) un adelanto no viaja a la boleta nueva, se le devuelve
+  -- al empleado (_adelanto_devolver_a_cuenta borra Z) y no nace nada en C6.
   -- Al reves, a mano: la raiz S2 pasa a C6 y se parte el pedazo Z2 que quedo
   -- en C5. Cada empleado termina en -(lo vivo de sus fichas).
   BEGIN
@@ -691,9 +694,10 @@ BEGIN
       RAISE EXCEPTION 'cambiar_cliente_pedido no anduvo: %', v_j;
     END IF;
     SELECT id INTO v_w FROM pagos WHERE pago_origen_id = v_s AND cliente_id = c6 AND id <> v_z ORDER BY id DESC LIMIT 1;
-    v_fallas := v_fallas || pg_temp.chk(v_z IS NOT NULL AND v_w IS NOT NULL
-                                        AND (SELECT cliente_id FROM pagos WHERE id = v_z) = c6,
-                  format('5b no se armo la familia: S %s, Z %s, W %s', v_s, v_z, v_w));
+    v_fallas := v_fallas || pg_temp.chk(v_z IS NOT NULL AND v_w IS NULL
+                                        AND NOT EXISTS (SELECT 1 FROM pagos WHERE id = v_z),
+                  format('5b el adelanto de la boleta no se devolvio al empleado: S %s, Z %s (vive: %s), W %s', v_s, v_z,
+                         EXISTS (SELECT 1 FROM pagos WHERE id = v_z), v_w));
     -- Al reves, a mano.
     v_j := pg_temp.como(v_a1, v_t, pg_temp.fifo(c5, 3000, 'adelanto_sueldo'))::jsonb;
     v_s2 := (v_j->'pago_ids'->>(jsonb_array_length(v_j->'pago_ids') - 1))::bigint;
@@ -709,7 +713,7 @@ BEGIN
     v_fallas := v_fallas || pg_temp.chk(
                   pg_temp.saldo(e6) = -(SELECT COALESCE(sum(monto), 0) FROM pagos WHERE cliente_id = c5 AND forma_pago = 'adelanto_sueldo')
                   AND pg_temp.saldo(e8) = -(SELECT COALESCE(sum(monto), 0) FROM pagos WHERE cliente_id = c6 AND forma_pago = 'adelanto_sueldo')
-                  AND pg_temp.de_pagos(ARRAY[v_w2], e6) = -600 AND pg_temp.de_pagos(ARRAY[v_w], e8) <> 0,
+                  AND pg_temp.de_pagos(ARRAY[v_w2], e6) = -600,
                   format('5b E6 %s (vivo en C5 %s) y E8 %s (vivo en C6 %s)', pg_temp.saldo(e6),
                          (SELECT sum(monto) FROM pagos WHERE cliente_id = c5 AND forma_pago = 'adelanto_sueldo'), pg_temp.saldo(e8),
                          (SELECT sum(monto) FROM pagos WHERE cliente_id = c6 AND forma_pago = 'adelanto_sueldo')));

@@ -203,9 +203,10 @@ jobs:
           CONTENEDOR=ci-sql bash scripts/concurrencia/r1744-comprobante-y-cierre.sh; ok=$?
           docker exec -i ci-sql psql -U postgres -h localhost -d postgres -X -v ON_ERROR_STOP=1 < scripts/concurrencia/controles-negativos-r1744.sql
           echo "=== control negativo (sin la toma): tiene que FALLAR"
-          CONTENEDOR=ci-sql bash scripts/concurrencia/r1744-comprobante-y-cierre.sh; neg=$?
-          echo "con el arreglo: exit $ok · sin la toma: exit $neg"
-          [ "$ok" = 0 ] && [ "$neg" = 1 ]
+          CONTENEDOR=ci-sql bash scripts/concurrencia/r1744-comprobante-y-cierre.sh | tee /tmp/r1744-neg.txt
+          neg=$(grep -c "FALLA: la rendición congeló" /tmp/r1744-neg.txt)
+          echo "con el arreglo: exit $ok · sin la toma: $neg de 2 escenarios con la foto distinta de lo vivo"
+          [ "$ok" = 0 ] && [ "$neg" = 2 ]
 
       - name: Apagar Postgres local
         if: always() && steps.foto.outputs.cache-matched-key != ''
