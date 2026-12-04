@@ -1,0 +1,68 @@
+{
+  "_doc": "#1656: casos de las excepciones POR CLIENTE a la compra mínima y al envío. Los corren la app (src/utils/excepcionesMinimoEnvio.test.ts) y el bot (supabase/functions/tests/cargoEnvio.test.ts). Si cambiás la regla, cambiá las dos copias y el SQL (crear_pedido_completo y crear_pedido_completo_bot).",
+  "cliente": [
+    {
+      "caso": "bloquear, bajo el mínimo, cliente sin marcas: rechaza",
+      "total": 3000,
+      "regla": { "modo": "bloquear", "monto_minimo": 5000, "monto_envio_gratis": 0, "cargo_envio": 500 },
+      "cliente": { "sin_compra_minima": false, "sin_cargo_envio": false },
+      "esperado": { "rechaza": true, "cargo": 0 }
+    },
+    {
+      "caso": "bloquear, bajo el mínimo, cliente sin compra mínima: no rechaza",
+      "total": 3000,
+      "regla": { "modo": "bloquear", "monto_minimo": 5000, "monto_envio_gratis": 0, "cargo_envio": 500 },
+      "cliente": { "sin_compra_minima": true, "sin_cargo_envio": false },
+      "esperado": { "rechaza": false, "cargo": 0 }
+    },
+    {
+      "caso": "bloquear, bajo el mínimo, cliente sin envío: sigue rechazando (son independientes)",
+      "total": 3000,
+      "regla": { "modo": "bloquear", "monto_minimo": 5000, "monto_envio_gratis": 0, "cargo_envio": 500 },
+      "cliente": { "sin_compra_minima": false, "sin_cargo_envio": true },
+      "esperado": { "rechaza": true, "cargo": 0 }
+    },
+    {
+      "caso": "cargo, bajo el mínimo, cliente sin marcas: paga el envío",
+      "total": 3000,
+      "regla": { "modo": "cargo", "monto_minimo": 15000, "monto_envio_gratis": 0, "cargo_envio": 500 },
+      "cliente": { "sin_compra_minima": false, "sin_cargo_envio": false },
+      "esperado": { "rechaza": false, "cargo": 500 }
+    },
+    {
+      "caso": "cargo, bajo el mínimo, cliente sin envío: no paga",
+      "total": 3000,
+      "regla": { "modo": "cargo", "monto_minimo": 15000, "monto_envio_gratis": 0, "cargo_envio": 500 },
+      "cliente": { "sin_compra_minima": false, "sin_cargo_envio": true },
+      "esperado": { "rechaza": false, "cargo": 0 }
+    },
+    {
+      "caso": "cargo, bajo el mínimo, cliente sin compra mínima: sigue pagando el envío (son independientes)",
+      "total": 3000,
+      "regla": { "modo": "cargo", "monto_minimo": 15000, "monto_envio_gratis": 0, "cargo_envio": 500 },
+      "cliente": { "sin_compra_minima": true, "sin_cargo_envio": false },
+      "esperado": { "rechaza": false, "cargo": 500 }
+    },
+    {
+      "caso": "escalas, bajo el mínimo, cliente con las dos marcas: ni rechaza ni cobra",
+      "total": 3000,
+      "regla": { "modo": "escalas", "monto_minimo": 5000, "monto_envio_gratis": 15000, "cargo_envio": 500 },
+      "cliente": { "sin_compra_minima": true, "sin_cargo_envio": true },
+      "esperado": { "rechaza": false, "cargo": 0 }
+    },
+    {
+      "caso": "escalas, entre el mínimo y el gratis, cliente sin envío: no paga",
+      "total": 6000,
+      "regla": { "modo": "escalas", "monto_minimo": 5000, "monto_envio_gratis": 15000, "cargo_envio": 500 },
+      "cliente": { "sin_compra_minima": false, "sin_cargo_envio": true },
+      "esperado": { "rechaza": false, "cargo": 0 }
+    },
+    {
+      "caso": "escalas, entre el mínimo y el gratis, cliente sin marcas: paga",
+      "total": 6000,
+      "regla": { "modo": "escalas", "monto_minimo": 5000, "monto_envio_gratis": 15000, "cargo_envio": 500 },
+      "cliente": {},
+      "esperado": { "rechaza": false, "cargo": 500 }
+    }
+  ]
+}

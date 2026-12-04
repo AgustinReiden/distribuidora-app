@@ -172,6 +172,12 @@ interface ClienteCreateInput {
    * con `preventista_ids`. Solo admin lo escribe.
    */
   reservado_admin?: boolean
+  /**
+   * #1656: sin compra mínima / sin cargo de envío (dos marcas). Sólo las cambia el admin
+   * (`trg_clientes_excepciones_solo_admin`): quien no es admin no las manda.
+   */
+  sin_compra_minima?: boolean
+  sin_cargo_envio?: boolean
   descuentos_categoria?: { categoria: string; descuento_porcentaje: number }[]
   /**
    * FC/ZZ/VB por defecto al crear pedidos de este cliente (mig 116). 'VB' = cliente de
@@ -267,6 +273,9 @@ async function createCliente(cliente: ClienteCreateInput, sucursalId: number | n
       // "Solo administradores" (mig 214): la marca no se pierde en el alta. El trigger la acepta
       // en true sólo si el que crea es admin.
       reservado_admin: clienteFields.reservado_admin ?? false,
+      // #1656: las dos marcas sólo viajan si el admin las mandó (el trigger rechaza a otro rol).
+      ...(clienteFields.sin_compra_minima !== undefined ? { sin_compra_minima: clienteFields.sin_compra_minima } : {}),
+      ...(clienteFields.sin_cargo_envio !== undefined ? { sin_cargo_envio: clienteFields.sin_cargo_envio } : {}),
     },
     ...(preventista_ids !== undefined ? { preventista_ids } : {}),
     ...(descuentos_categoria !== undefined ? { descuentos_categoria } : {}),

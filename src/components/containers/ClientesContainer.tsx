@@ -584,6 +584,11 @@ export default function ClientesContainer(): React.ReactElement {
         // (cliente de consumo interno) además lo exige el trigger clientes_vb_solo_admin:
         // un no-admin que lo mandara recibiría 42501, por eso la clave no viaja sin admin.
         tipo_factura_default: data.tipoFacturaDefault ?? 'ZZ',
+        // Sin compra mínima / sin cargo de envío (#1656, D4a): sólo las cambia el admin
+        // (trg_clientes_excepciones_solo_admin rechaza a otro rol), así que la clave no
+        // viaja sin admin.
+        sin_compra_minima: data.sinCompraMinima ?? false,
+        sin_cargo_envio: data.sinCargoEnvio ?? false,
         descuentos_categoria: data.descuentosPorCategoria
           .filter(d => d.categoria && d.categoria.trim() !== '')
           .map(d => ({ categoria: d.categoria.trim(), descuento_porcentaje: d.porcentaje })),
