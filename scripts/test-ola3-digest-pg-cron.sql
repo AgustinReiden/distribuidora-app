@@ -1,4 +1,4 @@
--- Ensayo del #1454 (migración NNN_ola3_digest_pg_cron): el resumen de Telegram sale desde la base.
+-- Ensayo del #1454 (migración 573_ola3_digest_pg_cron): el resumen de Telegram sale desde la base.
 --   A0 · Están el job, la función que dispara, su tabla y la auditoría.
 --   A1 · Permisos: el disparo no lo ejecuta nadie más que postgres (pg_cron); la auditoría, sólo
 --        service_role; las dos con search_path = public, pg_temp.
