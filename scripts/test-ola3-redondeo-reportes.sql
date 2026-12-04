@@ -31,6 +31,7 @@ DECLARE
   v_tag    text := 'R1747 ' || left(gen_random_uuid()::text, 8);
   v_ad     uuid := gen_random_uuid();
   v_p      uuid := gen_random_uuid();
+  v_t      uuid := gen_random_uuid();
   v_c      bigint[] := '{}';
   v_b      bigint[] := '{}';
   v_id     bigint;
@@ -60,7 +61,7 @@ BEGIN
          'r1747-' || u.id || '@ensayo.invalid',
          jsonb_build_object('rol', u.rol, 'sucursal_id', 1),
          jsonb_build_object('nombre', v_tag || ' ' || u.que), now(), now()
-    FROM (VALUES (v_ad, 'admin', 'AD'), (v_p, 'preventista', 'P')) AS u(id, rol, que);
+    FROM (VALUES (v_ad, 'admin', 'AD'), (v_p, 'preventista', 'P'), (v_t, 'transportista', 'T')) AS u(id, rol, que);
 
   INSERT INTO politicas_comerciales (sucursal_id, margen_redondeo_cobro) VALUES (1, 70)
   ON CONFLICT (sucursal_id) DO UPDATE SET margen_redondeo_cobro = 70;
@@ -144,8 +145,8 @@ BEGIN
 
   FOR v_n IN 1 .. 2 LOOP
     INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id,
-                         creado_por, sucursal_id, fecha_entrega)
-    VALUES (v_c[v_n], v_hoy, 'entregado', 3571, 0, 'pendiente', 'app', v_p, v_ad, 1, now())
+                         creado_por, sucursal_id, transportista_id, fecha_entrega)
+    VALUES (v_c[v_n], v_hoy, 'entregado', 3571, 0, 'pendiente', 'app', v_p, v_ad, 1, v_t, now())
     RETURNING id INTO v_id;
     v_b := v_b || v_id;
   END LOOP;
