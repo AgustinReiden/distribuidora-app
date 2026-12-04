@@ -140,11 +140,11 @@ DECLARE
 BEGIN
   v_def := pg_temp.cc_parche(v_def,
     E'  -- Sin chofer y sin fecha de entrega, el control de la rendición de ese día se\n'
-    E'  -- borraría (anular_control_por_cambio_fecha_entrega).\n',
+    '  -- borraría (anular_control_por_cambio_fecha_entrega).\n',
     E'  -- Un pedido con fecha de entrega fue de lo entregado de ese día: revertir la cancelación lo deja\n'
-    E'  -- sin chofer y sin fecha de entrega, y cambiaría lo que ese día cuenta. Se carga un pedido nuevo.\n'
-    E'  -- (anular_control_por_cambio_fecha_entrega ya no borra una rendición cerrada desde la 567: frena\n'
-    E'  -- el cambio. La guarda sigue siendo ésta, con su mensaje: #1746.)\n', 1);
+    '  -- sin chofer y sin fecha de entrega, y cambiaría lo que ese día cuenta. Se carga un pedido nuevo.\n'
+    '  -- (anular_control_por_cambio_fecha_entrega ya no borra una rendición cerrada desde la 567: frena\n'
+    '  -- el cambio. La guarda sigue siendo ésta, con su mensaje: #1746.)\n', 1);
   EXECUTE v_def;
 END
 $revertir$;
