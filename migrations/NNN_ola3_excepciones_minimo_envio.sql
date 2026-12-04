@@ -506,7 +506,7 @@ BEGIN
   IF (SELECT count(*) FROM public.auditoria_definer_sin_rol()) <> 0 THEN
     RAISE EXCEPTION 'mig NNN · SEG-A ve definers sin guard de rol';
   END IF;
-  IF (SELECT (length(prosrc) - length(replace(prosrc, 'excepción del envío vuelve sin envío', ''))) / length('excepción del envío vuelve sin envío')
+  IF (SELECT (length(prosrc) - length(replace(prosrc, 'exceptuado del envío vuelve sin envío', ''))) / length('exceptuado del envío vuelve sin envío')
         FROM pg_proc WHERE oid = 'public.cambiar_tipo_factura_pedido(bigint,character varying,uuid)'::regprocedure) <> 1 THEN
     RAISE EXCEPTION 'mig NNN · el parche de cambiar_tipo_factura_pedido no entró';
   END IF;
