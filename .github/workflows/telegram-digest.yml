@@ -2,16 +2,19 @@ name: Digest ejecutivo Telegram
 
 # Dispara el digest ejecutivo diario para admins (edge function telegram-digest).
 #
-# POR QUÉ EXISTE
-# --------------
-# La migración 018 programaba el disparo con pg_cron + pg_net (SELECT
-# cron.schedule(...) a las 10:00 UTC). Esas dos extensiones nunca estuvieron
-# habilitadas en prod, así que el bloque quedó como no-op desde el día uno: el
-# digest jamás corrió, ni una vez (`bot_digests_enviados` vacía). Ver #661.
+# ES EL RESPALDO (#1454)
+# ----------------------
+# Desde #1454 (decisión del dueño D5, 03/12) el disparo principal es de la
+# base: el job `telegram-digest` de pg_cron llama cada hora en punto a
+# `telegram_digest_disparar()`, que hace el POST con pg_net y la clave de
+# Vault. Este cron de GitHub llega tarde o se saltea horas (corre unas cuatro
+# veces por día): queda como respaldo por si pg_cron se cae. No manda dos
+# veces: la marca de bot_digests_enviados se toma antes de mandar.
 #
-# Decisión: no instalar pg_cron. Este workflow reemplaza el cron de Postgres
-# usando infraestructura que ya existe y que sí falla visible — como
-# `backup.yml` e `integridad.yml`.
+# Historia: la migración 018 programaba el disparo con pg_cron + pg_net, pero
+# esas extensiones nunca se habilitaron y el digest no corrió nunca (#661). Ahí
+# se decidió no instalar pg_cron y disparar desde acá; #1454 reabrió esa
+# decisión porque el resumen de las 7 llegaba al mediodía.
 #
 # AUTENTICACIÓN
 # --------------
@@ -28,6 +31,8 @@ name: Digest ejecutivo Telegram
 #
 # CÓMO DETECTAR QUE DEJÓ DE CORRER
 # ---------------------------------
+# El disparo de pg_cron lo vigila el mismo gate (auditoria_digest_cron(): el
+# job, Vault, las corridas y lo que contestó la edge function). El respaldo:
 #   gh run list --workflow=telegram-digest.yml
 # Un run rojo, o la ausencia de runs por varias horas, es la señal. También se
 # puede confirmar contra la tabla `bot_digests_enviados` (1 fila por admin ×
