@@ -438,7 +438,7 @@ BEGIN
        '_fecha_pedido_fuera_de_rango(date,bigint)=622d138415e27e21724f5a15fd2269ee {postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres} false'
        || ' | actualizar_dias_atras_fecha_pedido(integer)=0559dc1913f61f2725165847fc1ba485 {postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres} true'
      OR NOT EXISTS (SELECT 1 FROM pg_proc
-                     WHERE oid = 'public.crear_pedido_completo(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid)'::regprocedure
+                     WHERE oid = 'public.crear_pedido_completo(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid,jsonb)'::regprocedure
                        AND prosrc LIKE '%v_motivo_fecha := public._fecha_pedido_fuera_de_rango(v_fecha_pedido, v_sucursal);%'
                        AND prosrc NOT LIKE '%v_fecha_pedido > public._tablero_hoy() THEN%'
                        AND prosecdef
@@ -460,7 +460,7 @@ BEGIN
   IF EXISTS (SELECT 1 FROM public.auditoria_definer_sin_rol() h
               WHERE h.firma ~ '^(crear_pedido_idempotente|crear_pedido_completo|actualizar_dias_atras_fecha_pedido)\(')
      OR (SELECT md5(prosrc) FROM pg_proc
-          WHERE oid = 'public.crear_pedido_idempotente(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid,text)'::regprocedure)
+          WHERE oid = 'public.crear_pedido_idempotente(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid,text,jsonb)'::regprocedure)
         -- Ola 2 del plan #1603 (B4, 1559-b4): el replay sólo de quien cargó; antes, 63f0759223a668afdd04ce684aee18ef.
         IS DISTINCT FROM '153a687adf8278c7a5c1ae9c3872e4ed'
      OR to_regprocedure('public.actualizar_dias_atras_fecha_pedido(integer)') IS NULL THEN
