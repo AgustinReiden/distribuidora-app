@@ -102,7 +102,7 @@ import {
   useDepositoCoords,
   useDestinoCoords,
   useCrearPedidoCambioEnRutaMutation,
-  useAplicarCambioParadaMutation,
+  useCompletarCambioParadaMutation,
   useZonasEstandarizadasQuery,
   type RegistrarCambioInput,
 } from '../../hooks/queries'
@@ -122,6 +122,7 @@ import { useNotification } from '../../contexts/NotificationContext'
 import { useOptimizarRuta, horarioParaRutear, type RepartidorParam } from '../../hooks/useOptimizarRuta'
 import { barridasEfectivas, clasificarBarrida, intercalarSinCoordenadas, type Barrida } from '../../utils/barridas'
 import { repartirPedidosSinRuta } from '../../utils/repartoRutaMulti'
+import { barridasDe, barridasSinMarcar } from '../../utils/rutasGuardado'
 import { usePromocionPedido, type RegaloOverride } from '../../hooks/usePromocionPedido'
 import type { ParteReparto } from '../../utils/repartoRegalo'
 import { indexarRegaloMueveStock } from '../../utils/stockDelPedido'
@@ -453,7 +454,7 @@ export default function PedidosContainer(): React.ReactElement {
   const crearClienteMut = useCrearClienteMutation()
   const actualizarClienteMut = useActualizarClienteMutation()
   const crearCambioEnRutaMut = useCrearPedidoCambioEnRutaMutation()
-  const aplicarCambioParadaMut = useAplicarCambioParadaMutation()
+  const completarCambioParadaMut = useCompletarCambioParadaMutation()
 
   // Route optimization
   const { loading: loadingOptimizacion, rutaOptimizada, error: errorOptimizacion, optimizarRuta, optimizarRutaMulti, setRutaOptimizada, limpiarRuta } = useOptimizarRuta()
@@ -942,10 +943,10 @@ export default function PedidosContainer(): React.ReactElement {
 
   const continuarEntrega = useCallback(async (pedido: PedidoDB) => {
     // Parada de cambio/devolución (canal='cambio'): al completarla se ajusta
-    // el stock (aplicar_cambio_de_parada, idempotente) y recién después se
-    // marca el pedido entregado. No hay cobro (total 0). #1343: la RPC recibe el
-    // chofer y el día de la entrega y no aplica nada si esa rendición ya fue
-    // controlada (el server tampoco deja entregar un canje sin aplicar).
+    // el stock y se marca el pedido entregado en UNA llamada
+    // (completar_cambio_de_parada, idempotente; #1677). No hay cobro (total 0).
+    // #1343: la RPC recibe el chofer y el día de la entrega y no aplica nada si
+    // esa rendición ya fue controlada.
     if (pedido.canal === 'cambio') {
       setConfirmConfig({
         visible: true, titulo: 'Confirmar cambio/devolución',
@@ -954,12 +955,11 @@ export default function PedidosContainer(): React.ReactElement {
         campoFecha: campoFechaEntrega({ esAdmin: isAdmin, diasAtras: politicas.diasAtrasFechaPedido }),
         onConfirm: async (fechaEntrega?: string) => {
           try {
-            await aplicarCambioParadaMut.mutateAsync({
+            await completarCambioParadaMut.mutateAsync({
               pedidoId: String(pedido.id),
               transportistaId: pedido.transportista_id ?? null,
               fecha: fechaEntrega || fechaLocalISO(),
             })
-            await cambiarEstado.mutateAsync({ pedidoId: pedido.id, nuevoEstado: 'entregado', fechaEntrega })
             notify.success('Cambio/devolución completado')
           } catch (e) { notify.error((e as Error).message) }
           setConfirmConfig({ visible: false })
@@ -992,7 +992,7 @@ export default function PedidosContainer(): React.ReactElement {
     setPagosPreviosFallaron(false)
     setModalPagoPedidoOpen(true)
     await refreshPagosPedido(String(pedido.id))
-  }, [cambiarEstado, notify, refreshPagosPedido, aplicarCambioParadaMut, isAdmin, politicas.diasAtrasFechaPedido])
+  }, [cambiarEstado, notify, refreshPagosPedido, completarCambioParadaMut, isAdmin, politicas.diasAtrasFechaPedido])
 
   const handleMarcarEntregado = useCallback(async (pedido: PedidoDB) => {
     // Sin chofer y sin cobro de por medio: la confirmación trae el chofer. Con
@@ -1009,19 +1009,22 @@ export default function PedidosContainer(): React.ReactElement {
     if (!pedido) return
     try {
       if (pedido.canal === 'cambio') {
-        await aplicarCambioParadaMut.mutateAsync({
+        // El cambio y la entrega van juntos (#1677): si la entrega no entra, el stock no se mueve.
+        await completarCambioParadaMut.mutateAsync({
           pedidoId: String(pedido.id),
           transportistaId: eleccion.tipo === 'chofer' ? eleccion.transportistaId : null,
+          retiroDeposito: eleccion.tipo === 'retiro',
           fecha: fechaEntrega,
         })
+      } else {
+        await cambiarEstado.mutateAsync({
+          pedidoId: pedido.id, nuevoEstado: 'entregado', fechaEntrega, ...datosDeEntrega(eleccion),
+        })
       }
-      await cambiarEstado.mutateAsync({
-        pedidoId: pedido.id, nuevoEstado: 'entregado', fechaEntrega, ...datosDeEntrega(eleccion),
-      })
       setPedidoSinChofer(null)
       notify.success(pedido.canal === 'cambio' ? 'Cambio/devolución completado' : 'Pedido entregado')
     } catch (e) { notify.error((e as Error).message) }
-  }, [pedidoSinChofer, aplicarCambioParadaMut, cambiarEstado, notify])
+  }, [pedidoSinChofer, completarCambioParadaMut, cambiarEstado, notify])
 
   const handleDesmarcarEntregado = useCallback((pedido: PedidoDB) => {
     setConfirmConfig({
@@ -2435,28 +2438,37 @@ export default function PedidosContainer(): React.ReactElement {
   }, [notify, perfil?.rol, nombresCombos])
 
   // ModalGestionRutas handlers
-  // Aplica el orden optimizado y persiste el recorrido del día (RPC
-  // aplicar_orden_ruta, mig 081): actualiza pedidos.orden_entrega, cancela el
-  // recorrido en_curso anterior del transportista y crea el nuevo con
-  // distancia/duración. Un recorrido vigente por transportista por día.
+  // Aplica el orden optimizado y persiste el recorrido del día
+  // (aplicar_ordenes_rutas, #1677, con la lógica de aplicar_orden_ruta): actualiza
+  // pedidos.orden_entrega, edita en el lugar el recorrido en_curso del
+  // transportista o crea uno, y marca las barridas, en UNA llamada. Un recorrido
+  // vigente por transportista por día.
   // Las polylines se pasan por argumento (no se leen de rutaOptimizada del
   // closure) para evitar usar un valor viejo cuando se encadena optimizar→aplicar.
-  const aplicarOrden = useCallback(async (data: { ordenOptimizado: Array<{ pedido_id: string; orden: number }>; transportistaId: string; distancia: number | null; duracion: number | null; polylines: string[] | null; fecha: string }): Promise<boolean> => {
+  const aplicarOrden = useCallback(async (data: { ordenOptimizado: Array<{ pedido_id: string; orden: number; barrida?: Barrida }>; transportistaId: string; distancia: number | null; duracion: number | null; polylines: string[] | null; fecha: string }): Promise<boolean> => {
     setGuardando(true)
     let ok = false
     try {
-      const { error } = await supabase.rpc('aplicar_orden_ruta', {
-        p_transportista_id: data.transportistaId,
-        p_pedidos: data.ordenOptimizado.map(p => ({ pedido_id: p.pedido_id, orden_entrega: p.orden })),
-        p_distancia: data.distancia,
-        p_duracion: data.duracion != null ? Math.round(data.duracion) : null,
-        // Ruta real sobre las calles (encoded polylines de Google) para
-        // dibujarla en el mapa del transportista y del admin.
-        p_polylines: data.polylines ?? null,
+      const { data: res, error } = await supabase.rpc('aplicar_ordenes_rutas', {
+        p_rutas: [{
+          transportista_id: data.transportistaId,
+          pedidos: data.ordenOptimizado.map(p => ({ pedido_id: p.pedido_id, orden_entrega: p.orden })),
+          distancia: data.distancia,
+          duracion: data.duracion != null ? Math.round(data.duracion) : null,
+          // Ruta real sobre las calles (encoded polylines de Google) para
+          // dibujarla en el mapa del transportista y del admin.
+          polylines: data.polylines ?? null,
+        }],
         // Fecha de entrega elegida por el admin (default mañana en la UI).
-        p_fecha: data.fecha
+        p_fecha: data.fecha,
+        // La barrida de cada parada (mig 142): un dato informativo. Va en la misma
+        // llamada, y si no se puede marcar la ruta se guarda igual (barridas_ok).
+        // Incluye las paradas sin coordenadas: la hoja de ruta separa por barrida y
+        // sin este dato la despensa que cierra a las 14 salía sin etiqueta de bloque.
+        p_barridas: barridasDe(data.ordenOptimizado),
       })
       if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar que la ruta se guardó. Revisá antes de reintentar.')
+      if (barridasSinMarcar(res)) console.error('[rutas] la ruta se guardó pero no se pudieron marcar las barridas')
 
       // Refresca lista paginada + pool rutable (prefijo 'pedidos'), recorridos,
       // la ruta del transportista, la ruta existente (para re-editar) y el
@@ -2474,7 +2486,7 @@ export default function PedidosContainer(): React.ReactElement {
     return ok
   }, [notify, queryClient])
 
-  const handleAplicarOrden = useCallback(async (data: { ordenOptimizado: Array<{ pedido_id: string; orden: number }>; transportistaId: string; distancia: number | null; duracion: number | null; polylines: string[] | null; fecha: string }): Promise<boolean> => {
+  const handleAplicarOrden = useCallback(async (data: { ordenOptimizado: Array<{ pedido_id: string; orden: number; barrida?: Barrida }>; transportistaId: string; distancia: number | null; duracion: number | null; polylines: string[] | null; fecha: string }): Promise<boolean> => {
     if (!data.ordenOptimizado?.length || !data.transportistaId) return false
     // Sin confirm de reemplazo: si ya hay una ruta para ese transportista+fecha,
     // el modal la cargó pre-tildada y el RPC (mig 088) la edita in-place (no
@@ -2527,21 +2539,6 @@ export default function PedidosContainer(): React.ReactElement {
       fecha,
     })
 
-    // Marcar la barrida de cada parada. Va aparte de aplicar_orden_ruta a
-    // propósito (ver mig 142): es un dato informativo y de medición, así que si
-    // falla no se rompe la ruta ya armada — solo se pierden las etiquetas.
-    // Incluye las paradas sin coordenadas: la hoja de ruta separa por barrida y
-    // sin este dato la despensa que cierra a las 14 salía sin etiqueta de bloque.
-    const conBarrida = ordenFinal
-      .filter(o => o.barrida != null)
-      .map(o => ({ pedido_id: o.pedido_id, barrida: o.barrida }))
-    if (conBarrida.length > 0) {
-      const { error: errBarridas } = await supabase.rpc('actualizar_barridas_recorrido', {
-        p_items: conBarrida,
-      })
-      if (errBarridas) console.error('[rutas] no se pudieron marcar las barridas:', errBarridas)
-    }
-
     // Reflejar en el resultado la ruta REALMENTE armada (optimizadas + sin
     // coordenadas). El optimizador no devuelve las paradas sin coordenadas, así
     // que sin esto el modal no cambiaba a la vista de resultado (ni mostraba los
@@ -2564,7 +2561,7 @@ export default function PedidosContainer(): React.ReactElement {
   }, [optimizarRutaConDeposito, handleAplicarOrden, setRutaOptimizada])
 
   // Split multi-repartidor: optimiza dividiendo los pedidos entre N choferes y
-  // persiste un recorrido por chofer (aplicar_orden_ruta una vez por cada uno).
+  // persiste un recorrido por chofer, todos en una llamada (aplicar_ordenes_rutas, #1677).
   // Los pedidos sin coordenadas (que el optimizador no rutea) se reparten por
   // zona preferida o round-robin antes de persistir.
   const handleArmarRutaMulti = useCallback(async (repartidores: RepartidorParam[], pedidosSeleccionados: PedidoDB[], fecha: string, horaInicio: string, horaFin: string) => {
@@ -2671,19 +2668,34 @@ export default function PedidosContainer(): React.ReactElement {
     setGuardando(true)
     const recorridosUI: RutaMultiResultadoUI['recorridos'] = []
     try {
-      for (const rep of repartidores) {
+      // Todas las rutas y sus barridas en UNA llamada (#1677): si la de un chofer se
+      // rechaza (lo desactivaron mientras se armaba), no se guarda ninguna y el
+      // mensaje lo nombra (todo o nada; PENDIENTE: D1 del dueño). Antes iba un
+      // aplicar_orden_ruta por chofer y el primero quedaba armado aunque fallara el
+      // segundo (#1549).
+      const conPedidos = repartidores.filter(rep => (ordenPorRep.get(rep.transportista_id) ?? []).length > 0)
+      const { data: res, error } = await supabase.rpc('aplicar_ordenes_rutas', {
+        p_rutas: conPedidos.map(rep => {
+          const lista = ordenPorRep.get(rep.transportista_id) ?? []
+          const m = metricsByRep.get(rep.transportista_id)
+          return {
+            transportista_id: rep.transportista_id,
+            pedidos: lista.map(o => ({ pedido_id: o.pedido_id, orden_entrega: o.orden })),
+            distancia: m?.distancia_total ?? null,
+            duracion: m?.duracion_total != null ? Math.round(m.duracion_total) : null,
+            polylines: m?.polylines ?? null,
+          }
+        }),
+        p_fecha: fecha,
+        // Barridas de todos los choferes en la misma llamada. Informativo: si no se
+        // pueden marcar, las rutas se guardan igual (barridas_ok).
+        p_barridas: barridasDe([...ordenPorRep.values()].flat()),
+      })
+      if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar que las rutas se guardaron. Revisá si quedaron armadas antes de reintentar.')
+      if (barridasSinMarcar(res)) console.error('[rutas] las rutas se guardaron pero no se pudieron marcar las barridas')
+      for (const rep of conPedidos) {
         const lista = ordenPorRep.get(rep.transportista_id) ?? []
-        if (lista.length === 0) continue
         const m = metricsByRep.get(rep.transportista_id)
-        const { error } = await supabase.rpc('aplicar_orden_ruta', {
-          p_transportista_id: rep.transportista_id,
-          p_pedidos: lista.map(o => ({ pedido_id: o.pedido_id, orden_entrega: o.orden })),
-          p_distancia: m?.distancia_total ?? null,
-          p_duracion: m?.duracion_total != null ? Math.round(m.duracion_total) : null,
-          p_polylines: m?.polylines ?? null,
-          p_fecha: fecha,
-        })
-        if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar que las rutas se guardaron. Revisá cuáles quedaron armadas antes de reintentar.')
         recorridosUI.push({
           transportista_id: rep.transportista_id,
           transportista_nombre: transportistas.find(t => t.id === rep.transportista_id)?.nombre || 'Transportista',
@@ -2692,19 +2704,6 @@ export default function PedidosContainer(): React.ReactElement {
           duracion_formato: m?.duracion_formato,
           pedido_ids: lista.slice().sort((a, b) => a.orden - b.orden).map(o => o.pedido_id),
         })
-      }
-
-      // Barridas de todos los choferes en una sola llamada. Igual que en el modo
-      // de un chofer: informativo, si falla no se rompe la ruta ya guardada.
-      const conBarrida = [...ordenPorRep.values()]
-        .flat()
-        .filter(o => o.barrida != null)
-        .map(o => ({ pedido_id: o.pedido_id, barrida: o.barrida }))
-      if (conBarrida.length > 0) {
-        const { error: errBarridas } = await supabase.rpc('actualizar_barridas_recorrido', {
-          p_items: conBarrida,
-        })
-        if (errBarridas) console.error('[rutas] no se pudieron marcar las barridas:', errBarridas)
       }
 
       // `skipped` del resultado son sólo los que de verdad quedaron sin chofer; los
@@ -2717,8 +2716,8 @@ export default function PedidosContainer(): React.ReactElement {
     } catch (e) {
       notify.error('Error al guardar las rutas: ' + (e as Error).message)
     } finally {
-      // Aunque `aplicar_orden_ruta` falle en el 2.º chofer, el 1.º ya quedó armado:
-      // sin refrescar, la pantalla seguía con la lista de antes (#1549).
+      // Con la respuesta perdida las rutas pueden haber quedado guardadas: sin
+      // refrescar, la pantalla seguía con la lista de antes (#1549).
       queryClient.invalidateQueries({ queryKey: ['pedidos'] })
       queryClient.invalidateQueries({ queryKey: ['recorrido-activo'] })
       queryClient.invalidateQueries({ queryKey: ['recorrido-existente'] })

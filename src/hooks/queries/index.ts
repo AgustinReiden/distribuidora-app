@@ -246,10 +246,10 @@ export {
   cambiosProductosKeys,
   useRegistrarCambioProductoMutation,
   useCrearPedidoCambioEnRutaMutation,
-  useAplicarCambioParadaMutation,
+  useCompletarCambioParadaMutation,
   useCambiosProductosClienteQuery,
 } from './useCambiosProductosQuery'
-export type { RegistrarCambioInput, AplicarCambioParadaInput, CambioProductoCliente } from './useCambiosProductosQuery'
+export type { RegistrarCambioInput, CompletarCambioParadaInput, CambioProductoCliente } from './useCambiosProductosQuery'
 
 // Grupos de Precio Mayorista
 export {
