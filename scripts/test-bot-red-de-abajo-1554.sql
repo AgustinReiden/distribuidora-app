@@ -79,10 +79,21 @@ BEGIN
   -- A1 · el perfil dado de baja
   -- =======================================================================
   BEGIN
-    UPDATE perfiles SET activo = false WHERE id = v_pre;
+    -- La base de CI no tiene auth.users.banned_until, que escribe el trigger del ban al
+    -- desactivar: ahí se apaga para este UPDATE (el ban de Auth no es lo que se prueba).
+    -- Se deshace con el resto del ensayo.
+    IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'auth.users'::regclass AND attname = 'banned_until') THEN
+      ALTER TABLE public.perfiles DISABLE TRIGGER trg_perfiles_sync_acceso_auth;
+      UPDATE perfiles SET activo = false WHERE id = v_pre;
+      ALTER TABLE public.perfiles ENABLE TRIGGER trg_perfiles_sync_acceso_auth;
+    ELSE
+      UPDATE perfiles SET activo = false WHERE id = v_pre;
+    END IF;
     v_conf := gen_random_uuid();
     v_j := pg_temp.bot(v_pre, 1, v_cli, jsonb_build_array(pg_temp.venta(v_a, 2, 100)), v_conf);
+    ALTER TABLE public.perfiles DISABLE TRIGGER trg_perfiles_sync_acceso_auth;
     UPDATE perfiles SET activo = true WHERE id = v_pre;
+    ALTER TABLE public.perfiles ENABLE TRIGGER trg_perfiles_sync_acceso_auth;
     IF pg_temp.ok(v_j) OR v_j->>'error' IS DISTINCT FROM 'No tiene permisos para crear pedidos' THEN
       v_fallas := v_fallas || format('A1 · un preventista dado de baja: %s', v_j);
     END IF;
