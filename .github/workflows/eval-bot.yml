@@ -50,7 +50,11 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           MODELOS: ${{ inputs.modelos }}
           CASOS: ${{ inputs.casos }}
+        # Los inputs llegan sólo por env y van entre comillas, en un array: sin
+        # `${{ inputs.* }}` en el script ni `${ARGS}` pelado, un input con
+        # espacios o `;` es un solo argumento y no se parte ni se ejecuta
+        # (Var-B19 = Bot-B17).
         run: |
-          ARGS="--modelos=${MODELOS}"
-          if [ -n "${CASOS}" ]; then ARGS="${ARGS} --casos=${CASOS}"; fi
-          deno run -A --config=deno.json _eval/correr.ts ${ARGS}
+          args=("--modelos=${MODELOS}")
+          if [ -n "${CASOS}" ]; then args+=("--casos=${CASOS}"); fi
+          deno run -A --config=deno.json _eval/correr.ts "${args[@]}"
