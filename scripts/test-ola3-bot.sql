@@ -1,4 +1,4 @@
--- Ensayo de la migración NNN_ola3_bot (T10 de #1690): lo que el bot cuenta, lo que guarda y lo que gasta.
+-- Ensayo de la migración 572_ola3_bot (T10 de #1690): lo que el bot cuenta, lo que guarda y lo que gasta.
 --
 -- Un único DO que arma sus propios datos (una sucursal nueva para las ventas; gente nueva en la 1) y termina
 -- SIEMPRE en una excepción (ENSAYO OK / ENSAYO FALLÓ): no deja rastro. Corre sobre la base de CI sin datos. Sin la

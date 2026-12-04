@@ -10,7 +10,7 @@
 // memoria del isolate: Supabase lo recicla entre invocaciones y un reintento
 // puede caer en otro isolate, así que un Set en memoria no dedupea nada.
 
-// ORDEN DE DEPLOY (ola 3, #1690): la migración NNN_ola3_bot va PRIMERO, obligatorio.
+// ORDEN DE DEPLOY (ola 3, #1690): la migración 572_ola3_bot va PRIMERO, obligatorio.
 // Esta versión llama `bot_marcar_update` con `p_bot_id`; contra una base sin la
 // migración la RPC no existe con esa firma, el dedup cae en su fail-open y cada
 // reintento de Telegram se procesa dos veces. Lo mismo, con menos daño, para

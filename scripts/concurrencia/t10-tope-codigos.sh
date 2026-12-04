@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # El tope de códigos de vinculación del bot con dos pedidos a la vez (Bot-B11, ola 3, tarjeta T10 de #1690). Dos
-# sesiones psql reales contra una base DESCARTABLE de Docker con la migración NNN_ola3_bot. NUNCA contra prod.
+# sesiones psql reales contra una base DESCARTABLE de Docker con la migración 572_ola3_bot. NUNCA contra prod.
 #
 #   CONTENEDOR=<contenedor> bash scripts/concurrencia/t10-tope-codigos.sh
 #
@@ -14,13 +14,13 @@
 #      está probando nada (el lock no es lo que hace que S2 vea a S1). Al terminar se vuelve a poner la función.
 # Sale con 1 si algún escenario no da lo esperado. Al final borra lo que creó.
 set -u
-C="${CONTENEDOR:?Falta CONTENEDOR (una base descartable de docker con la migración NNN_ola3_bot)}"
+C="${CONTENEDOR:?Falta CONTENEDOR (una base descartable de docker con la migración 572_ola3_bot)}"
 SLEEP="${SLEEP:-5}"
 TMP="${TMPDIR:-/tmp}"
 psqlc() { docker exec -i "$C" psql -U postgres -h localhost -d postgres -X -At -v ON_ERROR_STOP=1 "$@"; }
 
 psqlc -c "SELECT prosrc ~ 'pg_advisory_xact_lock' FROM pg_proc WHERE oid = 'public.generar_codigo_vinculacion_bot()'::regprocedure" \
-  | grep -q t || { echo "la base no tiene la migración NNN_ola3_bot (el tope de códigos)"; exit 2; }
+  | grep -q t || { echo "la base no tiene la migración 572_ola3_bot (el tope de códigos)"; exit 2; }
 
 U=$(psqlc -c "SELECT gen_random_uuid()")
 psqlc -q <<SQL

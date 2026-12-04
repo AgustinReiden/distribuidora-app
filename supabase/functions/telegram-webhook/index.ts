@@ -4,7 +4,7 @@
 // `request.ts` (handleWebhookRequest) para poder testearlo sin levantar un
 // servidor; acá sólo queda el binding HTTP.
 //
-// ORDEN DE DEPLOY: la migración NNN_ola3_bot (#1690) se aplica ANTES de
+// ORDEN DE DEPLOY: la migración 572_ola3_bot (#1690) se aplica ANTES de
 // desplegar esta versión. Sin ella el dedup falla abierto: ver dedup.ts.
 //
 // Variables de entorno requeridas (set en Supabase Dashboard):

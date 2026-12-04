@@ -50,7 +50,7 @@ export function consumirCupo(
 /**
  * Cupo propio de un chat no vinculado. Mismo contrato (fail-open si la RPC
  * falla); cambian los topes y el contador, que va aparte
- * (`bot_consumir_cupo_desconocido`, mig NNN_ola3_bot): con el de los
+ * (`bot_consumir_cupo_desconocido`, mig 572_ola3_bot): con el de los
  * vinculados, lo que alguien mandaba antes de vincularse le gastaba el cupo
  * del día. Quien se pasa no queda en el log y recibe UNA vez por ventana
  * MENSAJE_CUPO_DESCONOCIDO (`avisar`, decisión del dueño 03/12); después,

@@ -1,5 +1,5 @@
 // Tests de la ola 3 del bot (#1690, tandas 10 y 11): lo de la edge function que
-// acompaña a la migración NNN_ola3_bot y lo que no tiene SQL.
+// acompaña a la migración 572_ola3_bot y lo que no tiene SQL.
 // Correr con: deno task test (desde supabase/functions/).
 //
 //   B15    · el dedup marca el update con el número del bot.
