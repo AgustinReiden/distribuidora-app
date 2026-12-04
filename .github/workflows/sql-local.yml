@@ -195,6 +195,18 @@ jobs:
         if: always() && steps.migr.outcome == 'success'
         run: node scripts/ci/ensayos-sql.mjs
 
+      # TEMPORAL (#1744, se saca antes de pasar el PR a listo): la carrera con dos sesiones y su control negativo.
+      - name: TEMPORAL r1744 carrera comprobante y cierre
+        if: always() && steps.migr.outcome == 'success'
+        run: |
+          set -u
+          CONTENEDOR=ci-sql bash scripts/concurrencia/r1744-comprobante-y-cierre.sh; ok=$?
+          docker exec -i ci-sql psql -U postgres -h localhost -d postgres -X -v ON_ERROR_STOP=1 < scripts/concurrencia/controles-negativos-r1744.sql
+          echo "=== control negativo (sin la toma): tiene que FALLAR"
+          CONTENEDOR=ci-sql bash scripts/concurrencia/r1744-comprobante-y-cierre.sh; neg=$?
+          echo "con el arreglo: exit $ok · sin la toma: exit $neg"
+          [ "$ok" = 0 ] && [ "$neg" = 1 ]
+
       - name: Apagar Postgres local
         if: always() && steps.foto.outputs.cache-matched-key != ''
         run: node scripts/concurrencia/docker-local.mjs down

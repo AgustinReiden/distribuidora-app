@@ -56,8 +56,8 @@
 --      reves a mano; cada empleado termina en -(lo vivo de sus fichas)
 --   5c el pedazo nuevo va al dueño de los pagos vivos de la familia en su
 --      cliente, aunque la ficha se haya revinculado y la ultima foto sea otra
---   6  historicos: con el cliente 376 vinculado, cambiar el 7777, borrar el
---      7776 y partir el 7775 no deja nada ni rechaza nada
+--   6  historicos: con un cliente vinculado (C9, con tres adelantos de antes de la migracion que arma el
+--      ensayo), cambiar el tercero, borrar el segundo y partir el primero no deja nada ni rechaza nada
 --   6b authenticated no inserta en pagos (42501): el pedazo lo arma el server
 --   7  cambio de cliente: a CX se rechaza; a C3 (de E4) pasa el movimiento, y
 --      un cambio de monto despues lo sigue en E4
@@ -138,6 +138,10 @@ DECLARE
   v_pe3     bigint;
   c7        bigint;
   c8        bigint;
+  c9        bigint;
+  h1        bigint;
+  h2        bigint;
+  h3        bigint;
   e10       bigint;
   e11       bigint;
   e12       bigint;
@@ -753,38 +757,59 @@ BEGIN
 
   -- ===================================================== 6 · historicos ===
   BEGIN
-    e7 := pg_temp.como(v_ad, v_t, pg_temp.ge(v_emp || '{"nombre": "ZZ Ensayo E7", "puesto": "preventista", "cliente_id": 376}'))::bigint;
+    -- 1427-b (#1427): los historicos de prod (cliente 376, pagos 7775 a 7777) no existen en la base de CI y
+    -- el vinculo al 376 daba «El cliente tiene que ser de la sucursal del empleado». Los arma el ensayo: un
+    -- cliente C9 de T y tres adelantos sueltos de antes de la migracion, cargados con el trigger de la
+    -- cuenta apagado (no tienen movimientos, como los de prod) y, como fifo_adelanto_legado, sin el freno
+    -- de la 564. El RAISE del final lo deshace todo.
+    INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id)
+    VALUES ('ZZ ensayo gastos 4 C9', 'ZZ ensayo gastos 4 C9', 'Ensayo gastos 4', v_t) RETURNING id INTO c9;
+    IF EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_pagos_adelanto_con_boleta') THEN
+      ALTER TABLE public.pagos DISABLE TRIGGER trg_pagos_adelanto_con_boleta;
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'pagos_adelanto_con_boleta') THEN
+      ALTER TABLE public.pagos DROP CONSTRAINT pagos_adelanto_con_boleta;
+    END IF;
+    ALTER TABLE public.pagos DISABLE TRIGGER trg_pagos_cuenta_empleado;
+    INSERT INTO pagos (cliente_id, pedido_id, monto, forma_pago, fecha, notas, usuario_id, sucursal_id, a_cuenta, cobrado_por)
+    VALUES (c9, NULL, 1000, 'adelanto_sueldo', v_hoy, '[historico 1]', v_a1, v_t, true, v_a1) RETURNING id INTO h1;
+    INSERT INTO pagos (cliente_id, pedido_id, monto, forma_pago, fecha, notas, usuario_id, sucursal_id, a_cuenta, cobrado_por)
+    VALUES (c9, NULL, 1000, 'adelanto_sueldo', v_hoy, '[historico 2]', v_a1, v_t, true, v_a1) RETURNING id INTO h2;
+    INSERT INTO pagos (cliente_id, pedido_id, monto, forma_pago, fecha, notas, usuario_id, sucursal_id, a_cuenta, cobrado_por)
+    VALUES (c9, NULL, 1000, 'adelanto_sueldo', v_hoy, '[historico 3]', v_a1, v_t, true, v_a1) RETURNING id INTO h3;
+    ALTER TABLE public.pagos ENABLE TRIGGER trg_pagos_cuenta_empleado;
+    e7 := pg_temp.como(v_ad, v_t, pg_temp.ge(v_emp || jsonb_build_object('nombre', 'ZZ Ensayo E7', 'puesto', 'preventista', 'cliente_id', c9)))::bigint;
     -- Como lo hace una reimputacion: si la caja de esos dias se cerro, el
     -- cambio igual tiene que llegar al trigger.
     PERFORM set_config('app.reimputacion_pagos', 'on', true);
     BEGIN
-      UPDATE pagos SET monto = monto - 10 WHERE id = 7777;
-    EXCEPTION WHEN OTHERS THEN v_fallas := v_fallas || format('6 cambiar el 7777: %s', SQLERRM);
+      UPDATE pagos SET monto = monto - 10 WHERE id = h3;
+    EXCEPTION WHEN OTHERS THEN v_fallas := v_fallas || format('6 cambiar el historico 3: %s', SQLERRM);
     END;
     BEGIN
-      DELETE FROM pagos WHERE id = 7776;
-    EXCEPTION WHEN OTHERS THEN v_fallas := v_fallas || format('6 borrar el 7776: %s', SQLERRM);
+      DELETE FROM pagos WHERE id = h2;
+    EXCEPTION WHEN OTHERS THEN v_fallas := v_fallas || format('6 borrar el historico 2: %s', SQLERRM);
     END;
     BEGIN
-      UPDATE pagos SET monto = monto - 100 WHERE id = 7775;
+      UPDATE pagos SET monto = monto - 100 WHERE id = h1;
       INSERT INTO pagos (cliente_id, pedido_id, monto, forma_pago, fecha, usuario_id, sucursal_id, pago_origen_id, pago_padre_id)
-      SELECT cliente_id, NULL, 100, forma_pago, fecha, usuario_id, sucursal_id, id, id FROM pagos WHERE id = 7775
+      SELECT cliente_id, NULL, 100, forma_pago, fecha, usuario_id, sucursal_id, id, id FROM pagos WHERE id = h1
       RETURNING id INTO pz;
-    EXCEPTION WHEN OTHERS THEN v_fallas := v_fallas || format('6 partir el 7775: %s', SQLERRM);
+    EXCEPTION WHEN OTHERS THEN v_fallas := v_fallas || format('6 partir el historico 1: %s', SQLERRM);
     END;
     PERFORM set_config('app.reimputacion_pagos', '', true);
     -- 6b · Sin INSERT REST (cobros_4) nadie cuelga un pedazo de un historico o de
     --      un adelanto ajeno desde el front.
     v_txt := pg_temp.estado(v_a1, v_t,
                format('INSERT INTO pagos (cliente_id, monto, forma_pago, fecha, sucursal_id, pago_origen_id) '
-                      || 'VALUES (%s, 100, %L, %L::date, %s, 7777) RETURNING id', cx, 'adelanto_sueldo', v_hoy, v_t));
+                      || 'VALUES (%s, 100, %L, %L::date, %s, %s) RETURNING id', cx, 'adelanto_sueldo', v_hoy, v_t, h3));
     v_fallas := v_fallas || pg_temp.chk(v_txt = '42501', format('6b un INSERT en pagos como authenticated da %s (esperado 42501)', v_txt));
-    v_fallas := v_fallas || pg_temp.chk((SELECT forma_pago FROM pagos WHERE id = 7777) = 'adelanto_sueldo'
-                                        AND (SELECT cliente_id FROM empleados WHERE id = e7) = 376
+    v_fallas := v_fallas || pg_temp.chk((SELECT forma_pago FROM pagos WHERE id = h3) = 'adelanto_sueldo'
+                                        AND (SELECT cliente_id FROM empleados WHERE id = e7) = c9
                                         AND NOT EXISTS (SELECT 1 FROM empleado_movimientos
-                                                         WHERE pago_id IN (7775, 7776, 7777, pz) OR empleado_id = e7),
+                                                         WHERE pago_id IN (h1, h2, h3, pz) OR empleado_id = e7),
                   format('6 los historicos dejaron movimientos: %s',
-                         (SELECT jsonb_agg(to_jsonb(m)) FROM empleado_movimientos m WHERE pago_id IN (7775, 7776, 7777, pz) OR empleado_id = e7)));
+                         (SELECT jsonb_agg(to_jsonb(m)) FROM empleado_movimientos m WHERE pago_id IN (h1, h2, h3, pz) OR empleado_id = e7)));
   EXCEPTION WHEN OTHERS THEN v_fallas := v_fallas || format('6 · error: %s', SQLERRM);
   END;
 
