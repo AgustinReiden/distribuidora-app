@@ -316,6 +316,32 @@ BEGIN$o$, $n$  v_sin_rastro    BOOLEAN;
   v_rn_p          JSONB;
 BEGIN$n$);
 
+  -- #1751: un cobro en efectivo con redondeo de más que esta salvedad borró y cuya transferencia no entró
+  -- vuelve por FIFO a las otras boletas del cliente. Se decide sin lock y, si hace falta, el pedido y las boletas
+  -- abiertas del cliente se toman en UNA sentencia por id, antes que nada (como v_tomadas en marcar_transferencia;
+  -- tomarlas después del pedido daba 40P01 contra un cobro en el reparto que toma las dos por id). Si cambia
+  -- después, el 40001 de abajo lo cubre.
+  v := pg_temp.parche(v, $o$  PERFORM public._edicion_bloquea_boletas(v_salvedad.pedido_id, v_sucursal);
+  PERFORM 1 FROM pedidos
+   WHERE id = v_salvedad.pedido_id AND sucursal_id = v_sucursal
+     FOR UPDATE;$o$, $n$  SELECT pd.cliente_id INTO v_tv_cliente FROM pedidos pd WHERE pd.id = v_salvedad.pedido_id;
+  v_rn_mas := EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(v_salvedad.cobro_recortado, '[]'::jsonb)) e
+                       WHERE e->>'forma_pago' = 'efectivo' AND COALESCE((e->>'redondeo')::numeric, 0) > 0
+                         AND public._cobro_no_entro_cliente(v_tv_cliente, v_sucursal,
+                               COALESCE(e->>'cobro_id', e->'marcas'->>'cobro_id')::bigint) IS NOT NULL);
+  IF v_rn_mas THEN
+    PERFORM 1 FROM pedidos pd
+     WHERE pd.sucursal_id = v_sucursal
+       AND (pd.id = v_salvedad.pedido_id
+            OR (pd.cliente_id = v_tv_cliente AND pd.estado <> 'cancelado' AND pd.total > COALESCE(pd.monto_pagado, 0)))
+     ORDER BY pd.id
+       FOR UPDATE;
+  END IF;
+  PERFORM public._edicion_bloquea_boletas(v_salvedad.pedido_id, v_sucursal);
+  PERFORM 1 FROM pedidos
+   WHERE id = v_salvedad.pedido_id AND sucursal_id = v_sucursal
+     FOR UPDATE;$n$);
+
   -- Un +9 que vuelve por FIFO toma las boletas, sus rutas y los créditos del cliente antes de los productos,
   -- como los sueltos de una transferencia que volvió (R16).
   v := pg_temp.parche(v, $o$  SELECT pd.cliente_id INTO v_tv_cliente FROM pedidos pd WHERE pd.id = v_salvedad.pedido_id;
@@ -323,19 +349,6 @@ BEGIN$n$);
               WHERE tv.cliente_id = v_tv_cliente AND tv.sucursal_id = v_sucursal AND tv.decision_revertida = 'cliente'
                 AND EXISTS (SELECT 1 FROM public._transferencia_pagos_vivos(tv.id) v WHERE v.pedido_id IS NULL)) THEN$o$,
     $n$  SELECT pd.cliente_id INTO v_tv_cliente FROM pedidos pd WHERE pd.id = v_salvedad.pedido_id;
-  -- #1751: un cobro en efectivo con redondeo de más que esta salvedad borró y cuya transferencia no entró.
-  v_rn_mas := EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(v_salvedad.cobro_recortado, '[]'::jsonb)) e
-                       WHERE e->>'forma_pago' = 'efectivo' AND COALESCE((e->>'redondeo')::numeric, 0) > 0
-                         AND public._cobro_no_entro_cliente(v_tv_cliente, v_sucursal, (e->>'cobro_id')::bigint) IS NOT NULL);
-  -- B3 de la revisión: el FIFO del +9 escribe en otras boletas del cliente; se toman acá, por id, antes de sus
-  -- rutas y de los productos (como marcar_transferencia con un redondeo de más).
-  IF v_rn_mas THEN
-    PERFORM 1 FROM pedidos pd
-     WHERE pd.cliente_id = v_tv_cliente AND pd.sucursal_id = v_sucursal
-       AND pd.estado <> 'cancelado' AND pd.total > COALESCE(pd.monto_pagado, 0)
-     ORDER BY pd.id
-       FOR UPDATE;
-  END IF;
   IF v_rn_mas OR EXISTS (SELECT 1 FROM transferencias_verificacion tv
               WHERE tv.cliente_id = v_tv_cliente AND tv.sucursal_id = v_sucursal AND tv.decision_revertida = 'cliente'
                 AND EXISTS (SELECT 1 FROM public._transferencia_pagos_vivos(tv.id) v WHERE v.pedido_id IS NULL)) THEN$n$);
