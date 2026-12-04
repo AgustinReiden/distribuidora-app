@@ -18,7 +18,8 @@
 --   R2 · #1751, +9 ($ 2.000 + $ 1.009, monto 1.000): lo mismo; los $ 9 pagan la boleta por FIFO (debe $ 1.991,
 --        nada a favor) como un pedazo hijo del cobro repuesto. «Apareció la plata» borra el pedazo y repone el +9.
 --   R3 · Control: sin «No entró», anular repone con el redondeo, como siempre (debe 0, −21).
---   R4 · La salvedad borra también la transferencia: el cobro se reconoce por su recorte; repone 979 sin el −21.
+--   R4 · La salvedad borra también la transferencia: hoy «No entró» ya no se puede marcar (no queda nada cobrado);
+--        si se pudiera, el cobro se reconoce por su recorte y repone 979 sin el −21.
 --   E1 · #1760: un pedido entregado con una salvedad viva no vuelve a asignado; anulada, sí.
 --   E2 · #1760: un pedido en camino con una salvedad viva no se edita ('salvedades_vigentes').
 --   S1 · anular_salvedad_solo_marca sobre el caso trabado (una edición posterior): anular_salvedad lo rechaza con
@@ -290,8 +291,12 @@ BEGIN
     v_fallas := v_fallas || ('R4 · armado (la salvedad tenía que borrar los dos cobros): ' || v_txt);
   ELSE
     v_txt := pg_temp.no_entro(v_ad, v_tv);
+    -- Hoy marcar_transferencia no deja marcar una transferencia sin nada cobrado: el caso no se arma y la rama
+    -- del recorte de _cobro_no_entro_cliente queda de defensa. Si algún día se puede, el resto lo prueba.
     IF v_txt NOT LIKE 'PASA%' THEN
-      v_fallas := v_fallas || ('R4 · armado («No entró» sin pagos vivos): ' || v_txt);
+      IF v_txt NOT LIKE '%ya no queda nada cobrado%' THEN
+        v_fallas := v_fallas || ('R4 · «No entró» sin pagos vivos: ' || v_txt);
+      END IF;
     ELSE
       v_txt := pg_temp.anular(v_ad, v_sal);
       v_ef := pg_temp.ef(v_b);
