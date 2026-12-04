@@ -8,14 +8,14 @@
 # Lo que la rendición congela al cerrarse (rendiciones_control.total_entregado_confirmado, que toma su trigger
 # de _rendicion_entregas) tiene que ser lo que queda vivo después de los dos COMMIT. Cada escenario arma su
 # propia sucursal (la guarda de caja del vale blanco es de toda la sucursal: un cierre de otro escenario, o de
-# otra corrida, la cerraría), con un admin, un chofer y una boleta ZZ de $ 1.000 entregada hoy, de un cliente
-# habilitado para vale blanco.
+# otra corrida, la cerraría), con un admin, un chofer y dos boletas ZZ de $ 1.000 entregadas hoy, de un cliente
+# habilitado para vale blanco; el escenario cambia una.
 #   E1 el cierre primero: S1 cierra la rendición de hoy del chofer (confirmar_rendicion) y espera antes del
 #      COMMIT; S2 (el admin) pasa la boleta a vale blanco. Con el arreglo S2 da 40001 («volvé a intentar») y la
-#      foto ($ 1.000) es lo vivo. Sin él, S2 entra (la guarda de caja no ve el cierre sin COMMIT): la foto dice
-#      $ 1.000 y lo vivo $ 0.
+#      foto ($ 2.000) es lo vivo. Sin él, S2 entra (la guarda de caja no ve el cierre sin COMMIT): la foto dice
+#      $ 2.000 y lo vivo $ 1.000.
 #   E2 el cambio primero: S1 pasa la boleta a vale blanco y espera antes del COMMIT; S2 cierra. Con el arreglo
-#      S2 espera el COMMIT de S1 y congela $ 0. Sin él, no espera y congela la boleta como estaba ($ 1.000).
+#      S2 espera el COMMIT de S1 y congela $ 1.000. Sin él, no espera y congela la boleta como estaba ($ 2.000).
 # Control negativo: scripts/concurrencia/controles-negativos-r1744.sql saca la toma; con eso los dos tienen que
 # dar FALLA (si no, el guion no está probando nada).
 # Sale con 1 si algún escenario no da lo esperado. Al final borra lo que creó (si la base lo deja).
@@ -27,13 +27,14 @@ psqlc() { docker exec -i "$C" psql -U postgres -h localhost -d postgres -X -At -
 
 TAG="R1744 $(date +%s)"
 # Una sucursal nueva con su política, un admin y un chofer de ella, un cliente habilitado para vale blanco, un
-# producto y una boleta ZZ de $ 1.000 entregada hoy por el chofer. Imprime «sucursal admin chofer boleta».
+# producto y dos boletas ZZ de $ 1.000 entregadas hoy por el chofer (la segunda no se toca: sin ella, pasar la
+# primera a vale blanco deja la rendición sin nada que rendir). Imprime «sucursal admin chofer boleta».
 datos() {
   psqlc <<SQL | tail -1
 DO \$d\$
 DECLARE
   v_suc bigint; v_ad uuid := gen_random_uuid(); v_t uuid := gen_random_uuid();
-  v_cli bigint; v_prod bigint; v_p bigint;
+  v_cli bigint; v_prod bigint; v_p bigint; v_p2 bigint;
 BEGIN
   INSERT INTO sucursales (nombre, activa) VALUES ('$TAG $1', true) RETURNING id INTO v_suc;
   INSERT INTO politicas_comerciales (sucursal_id) SELECT v_suc
@@ -48,9 +49,11 @@ BEGIN
   RETURNING id INTO v_prod;
   INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por, sucursal_id, transportista_id)
   VALUES (v_cli, public._tablero_hoy(), 'asignado', 1000, 0, 'pendiente', 'app', v_ad, v_ad, v_suc, v_t) RETURNING id INTO v_p;
+  INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por, sucursal_id, transportista_id)
+  VALUES (v_cli, public._tablero_hoy(), 'asignado', 1000, 0, 'pendiente', 'app', v_ad, v_ad, v_suc, v_t) RETURNING id INTO v_p2;
   INSERT INTO pedido_items (pedido_id, producto_id, cantidad, precio_unitario, subtotal, sucursal_id)
-  VALUES (v_p, v_prod, 10, 100, 1000, v_suc);
-  UPDATE pedidos SET estado = 'entregado', fecha_entrega = now() WHERE id = v_p;
+  VALUES (v_p, v_prod, 10, 100, 1000, v_suc), (v_p2, v_prod, 10, 100, 1000, v_suc);
+  UPDATE pedidos SET estado = 'entregado', fecha_entrega = now() WHERE id IN (v_p, v_p2);
   PERFORM set_config('r1744.datos', concat_ws(' ', v_suc, v_ad, v_t, v_p), false);
 END
 \$d\$;

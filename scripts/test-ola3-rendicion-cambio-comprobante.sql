@@ -55,27 +55,27 @@ BEGIN
   VALUES (v_tag || ' producto', 100, 1000, 60, 1) RETURNING id INTO v_prod;
 
   -- p1 de A, pm de M (ZZ, $ 1.000, entregadas hoy), p3 de D (ZZ, pendiente), p4 de A (ZZ, entregada hoy) y
-  -- p2 de B (vale blanco entregado hoy, $ 600 a costo, saldado). Cada una con su línea de 10 u.
+  -- p2 de B (vale blanco entregado hoy, $ 600 a costo, saldado). Cada una con su línea de 10 u. Las entregadas
+  -- nacen entregadas: entregarlas con un UPDATE ya tomaría la rendición de su chofer (el trigger de la entrega,
+  -- desde la 567), y K1, K2 y M1 no medirían nada. Un INSERT no dispara ese trigger.
   INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por,
-                       sucursal_id, transportista_id)
-  VALUES (v_cli, v_hoy, 'asignado', 1000, 0, 'pendiente', 'app', v_ad, v_ad, 1, v_a) RETURNING id INTO v_p1;
+                       sucursal_id, transportista_id, fecha_entrega)
+  VALUES (v_cli, v_hoy, 'entregado', 1000, 0, 'pendiente', 'app', v_ad, v_ad, 1, v_a, now()) RETURNING id INTO v_p1;
   INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por,
-                       sucursal_id, transportista_id)
-  VALUES (v_cli, v_hoy, 'asignado', 1000, 0, 'pendiente', 'app', v_ad, v_ad, 1, v_m) RETURNING id INTO v_pm;
+                       sucursal_id, transportista_id, fecha_entrega)
+  VALUES (v_cli, v_hoy, 'entregado', 1000, 0, 'pendiente', 'app', v_ad, v_ad, 1, v_m, now()) RETURNING id INTO v_pm;
   INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por,
                        sucursal_id, transportista_id)
   VALUES (v_cli, v_hoy, 'pendiente', 1000, 0, 'pendiente', 'app', v_ad, v_ad, 1, v_d) RETURNING id INTO v_p3;
   INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por,
-                       sucursal_id, transportista_id)
-  VALUES (v_cli, v_hoy, 'asignado', 1000, 0, 'pendiente', 'app', v_ad, v_ad, 1, v_a) RETURNING id INTO v_p4;
+                       sucursal_id, transportista_id, fecha_entrega)
+  VALUES (v_cli, v_hoy, 'entregado', 1000, 0, 'pendiente', 'app', v_ad, v_ad, 1, v_a, now()) RETURNING id INTO v_p4;
   INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por,
                        sucursal_id, transportista_id, tipo_factura, fecha_entrega)
   VALUES (v_cli, v_hoy, 'entregado', 600, 600, 'pagado', 'app', v_ad, v_ad, 1, v_b, 'VB', now()) RETURNING id INTO v_p2;
   INSERT INTO pedido_items (pedido_id, producto_id, cantidad, precio_unitario, subtotal, sucursal_id)
   SELECT x.p, v_prod, 10, CASE WHEN x.p = v_p2 THEN 60 ELSE 100 END, CASE WHEN x.p = v_p2 THEN 600 ELSE 1000 END, 1
     FROM unnest(ARRAY[v_p1, v_pm, v_p3, v_p4, v_p2]) AS x(p);
-  -- Entregadas hoy, por el server (todavía no hay rendición cerrada).
-  UPDATE pedidos SET estado = 'entregado', fecha_entrega = now() WHERE id IN (v_p1, v_pm, v_p4);
 
   -- ---------------------------------------------------------------- helpers -
   CREATE OR REPLACE FUNCTION pg_temp.como(p_uid uuid) RETURNS void LANGUAGE plpgsql AS $f$
