@@ -8,7 +8,7 @@
 --   R0 · (regresión) sin excepción: $ 500 se rechaza por el mínimo; $ 2.000 paga $ 300 ('cobrado').
 --   C1 · cliente «sin cargo de envío»: $ 2.000 del preventista nace con cargo 0, 'no_aplica' y
 --        excepcion_envio = 'cliente'; el mínimo sigue rigiendo ($ 500 se rechaza).
---   C2 · cliente «sin compra mínima»: $ 500 entra, excepcion_minimo = 'cliente', y paga el envío.
+--   C2 · cliente «sin compra mínima»: $ 500 entra, excepcion_minimo = 'cliente'; con escalas, bajo el mínimo no hay envío.
 --   C3 · la marca la cambia sólo el admin: el encargado por REST da 42501; el admin, sí.
 --   V1 · el admin exceptúa la venta (mínimo y envío) con motivo: $ 500 entra con cargo 0, anotada
 --        con quién, cuándo y el motivo.
@@ -173,8 +173,10 @@ BEGIN
       v_fallas := v_fallas || format('C2 · $ 500 de un cliente sin mínimo no entró: %s', v_j);
     ELSE
       SELECT * INTO v_r FROM pedidos WHERE id = (v_j->>'pedido_id')::bigint;
+      -- Con escalas el envío se cobra entre el mínimo y el envío gratis: bajo el mínimo,
+      -- exceptuado, no paga envío (cargo_envio_pedido_puro, y su espejo en el front).
       IF v_r.excepcion_minimo IS DISTINCT FROM 'cliente' OR v_r.excepcion_envio IS NOT NULL
-         OR v_r.cargo_envio <> 300 OR v_r.total <> 800 THEN
+         OR v_r.cargo_envio <> 0 OR v_r.total <> 500 THEN
         v_fallas := v_fallas || format('C2 · exc_minimo %s exc_envio %s cargo %s total %s',
           v_r.excepcion_minimo, v_r.excepcion_envio, v_r.cargo_envio, v_r.total);
       END IF;
@@ -268,10 +270,11 @@ BEGIN
   BEGIN
     v_j := pg_temp.alta(v_pre, v_sinenv, pg_temp.items(v_a, 20));
     v_ped := (v_j->>'pedido_id')::bigint;
-    PERFORM pg_temp.como(v_pre, 1);
-    v_j := public.actualizar_pedido_items(v_ped, pg_temp.items(v_a, 60), v_pre);
+    -- Edita el admin: el preventista sólo edita hasta cierta hora del día y el CI corre de noche.
+    PERFORM pg_temp.como(v_adm, 1);
+    v_j := public.actualizar_pedido_items(v_ped, pg_temp.items(v_a, 60), v_adm);
     IF pg_temp.ok(v_j) THEN
-      v_j := public.actualizar_pedido_items(v_ped, pg_temp.items(v_a, 20), v_pre);
+      v_j := public.actualizar_pedido_items(v_ped, pg_temp.items(v_a, 20), v_adm);
     END IF;
     PERFORM pg_temp.como(NULL, NULL);
     SELECT * INTO v_r FROM pedidos WHERE id = v_ped;
