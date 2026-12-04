@@ -1,6 +1,6 @@
 {
   "SupabaseDbUrl": "postgresql://postgres.hmuchlzmuqqxcldbzkgc:PASSWORD@aws-0-sa-east-1.pooler.supabase.com:5432/postgres",
-  "BackupRoot": "\\\\SERVIDOR\\Compartida\\Backups Sistemas\\Distribuidora",
+  "BackupRoot": "\\\\<IP-del-servidor>\\<carpeta-compartida>\\Distribuidora",
   "PgBinDir": "C:\\Program Files\\PostgreSQL\\17\\bin",
   "GpgExe": "C:\\Program Files\\GnuPG\\bin\\gpg.exe",
   "TelegramBotToken": "",
