@@ -1,4 +1,4 @@
--- Ensayo de la migración NNN_ola3_digest_sin_url_literal (sobre la 573, #1454): telegram_digest_disparar()
+-- Ensayo de la migración 574_ola3_digest_sin_url_literal (sobre la 573, #1454): telegram_digest_disparar()
 -- sin el literal de una URL en su cuerpo, para que el volcado del esquema pase scripts/ci/escanear-volcado.sh.
 --   A1 · El cuerpo no tiene ninguna URL literal (la regex del escáner: https?:// sin mirar mayúsculas).
 --   A2 · El ACL ({postgres=X/postgres}: sin EXECUTE para nadie más), INVOKER y search_path = public, pg_temp.
