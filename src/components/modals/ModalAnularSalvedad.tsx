@@ -49,12 +49,19 @@ export interface ModalAnularSalvedadProps {
    * (`cobroSinReponer`, COB-A #1595), el modal lo muestra y no se cierra solo.
    */
   onAnular: (notas: string, destinoCobro?: DestinoCobroSalvedad) => Promise<{ cobroSinReponer?: number } | void>;
+  /**
+   * #1760: anula sólo la marca (`anular_salvedad_solo_marca`, sólo admin) cuando una edición posterior
+   * del pedido ya corrigió cantidades, stock y plata. Sin esta prop, el modal muestra el rechazo del
+   * server como cualquier otro error.
+   */
+  onAnularSoloMarca?: (motivo: string) => Promise<void>;
   onClose: () => void;
 }
 
 export default function ModalAnularSalvedad({
   salvedad,
   onAnular,
+  onAnularSoloMarca,
   onClose
 }: ModalAnularSalvedadProps): React.ReactElement {
   const [notas, setNotas] = useState<string>('')
@@ -66,6 +73,8 @@ export default function ModalAnularSalvedad({
   // diferencia que recortó la salvedad. Se pide cuando el server lo avisa.
   const [pideDestino, setPideDestino] = useState<boolean>(false)
   const [destino, setDestino] = useState<DestinoCobroSalvedad | null>(null)
+  // #1760: el pedido se editó después de la salvedad; sólo se puede anular la marca.
+  const [soloMarca, setSoloMarca] = useState<boolean>(false)
 
   // El faltante sobre un regalo no movio stock, asi que no dejo merma (#847).
   const dejoMerma = (MOTIVOS_CON_MERMA as readonly string[]).includes(salvedad.motivo)
@@ -78,6 +87,19 @@ export default function ModalAnularSalvedad({
     const parsed = anularSalvedadSchema.safeParse({ notas })
     if (!parsed.success) {
       setError(parsed.error.issues[0]?.message ?? 'Datos inválidos')
+      return
+    }
+
+    if (soloMarca && onAnularSoloMarca) {
+      setGuardando(true)
+      try {
+        await onAnularSoloMarca(parsed.data.notas)
+        onClose()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'No se pudo anular la marca de la salvedad')
+      } finally {
+        setGuardando(false)
+      }
       return
     }
 
@@ -98,6 +120,11 @@ export default function ModalAnularSalvedad({
       onClose()
     } catch (err) {
       if (err instanceof Error && (err as { pideDestino?: boolean }).pideDestino) setPideDestino(true)
+      if (onAnularSoloMarca && err instanceof Error && (err as { pedidoEditado?: boolean }).pedidoEditado) {
+        setSoloMarca(true)
+        setError('')
+        return
+      }
       setError(err instanceof Error ? err.message : 'No se pudo anular la salvedad')
     } finally {
       setGuardando(false)
@@ -138,7 +165,19 @@ export default function ModalAnularSalvedad({
             </p>
           </div>
 
+          {soloMarca && (
+            <div role="status" className="p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg text-sm text-amber-800 dark:text-amber-300 space-y-2">
+              <p className="font-medium">El pedido se editó después de esta salvedad</p>
+              <p>
+                La edición ya corrigió las cantidades, el stock y la plata. Anular de la forma común las
+                sumaría otra vez. Podés anular sólo la marca: la salvedad queda anulada sin mover stock,
+                total ni cobros.
+              </p>
+            </div>
+          )}
+
           {/* La confirmacion: que mueve, en concreto */}
+          {!soloMarca && (
           <div className="p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
             <div className="flex items-start gap-2">
               <AlertTriangle className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
@@ -181,6 +220,7 @@ export default function ModalAnularSalvedad({
               </div>
             </div>
           </div>
+          )}
 
           {/* Notas */}
           <div>
@@ -248,7 +288,7 @@ export default function ModalAnularSalvedad({
                   className="flex-1"
                 >
                   <Undo2 className="w-4 h-4" />
-                  {guardando ? 'Anulando...' : 'Anular salvedad'}
+                  {guardando ? 'Anulando...' : soloMarca ? 'Anular sólo la marca' : 'Anular salvedad'}
                 </Button>
               </>
             )}

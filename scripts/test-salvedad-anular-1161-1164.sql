@@ -391,6 +391,19 @@ BEGIN
 END
 $fn$;
 
+-- La misma edicion, pero devuelve la respuesta (el rechazo no tira excepcion). Desde #1760 una edicion con
+-- una salvedad vigente se frena con codigo 'salvedades_vigentes' (decision del dueño).
+CREATE OR REPLACE FUNCTION pg_temp.t_editar_res(p_ped bigint, p_adm uuid, p_items jsonb)
+RETURNS jsonb LANGUAGE plpgsql AS $fn$
+DECLARE
+  v_res jsonb;
+BEGIN
+  v_res := public.actualizar_pedido_items(p_ped, p_items, p_adm);
+  PERFORM pg_temp.t_reset();
+  RETURN v_res;
+END
+$fn$;
+
 -- Partir un regalo (dividir_regalo_pedido).
 CREATE OR REPLACE FUNCTION pg_temp.t_dividir_regalo(p_item bigint, p_partes jsonb)
 RETURNS void LANGUAGE plpgsql AS $fn$
@@ -492,26 +505,31 @@ BEGIN
 END
 $fn$;
 
--- D2 · #1161. S rechaza 15 de 20 (la linea queda en 5). Una edicion SIN
---      cambios borra y reinserta las lineas (pedido_item_id de la salvedad
---      queda NULL) y no deja historial. Anular reasocia a la linea
---      reinsertada: una linea de 20, total 2000, foto f0, huella 20.
+-- D2 · #1161. S rechaza 15 de 20 (la linea queda en 5). Antes una edicion SIN
+--      cambios borraba y reinsertaba las lineas (pedido_item_id de la salvedad
+--      quedaba NULL) y no dejaba historial; desde #1760 (decision del dueño) la
+--      edicion con una salvedad vigente se frena ('salvedades_vigentes') y no
+--      cambia nada. Anular suma a la linea: una linea de 20, total 2000, foto
+--      f0, huella 20.
 CREATE OR REPLACE FUNCTION pg_temp.caso_d2(p_cli bigint, p_adm uuid, p_suc bigint)
 RETURNS jsonb LANGUAGE plpgsql AS $fn$
 DECLARE
   b jsonb; v_prod bigint; v_ped bigint; v_item bigint; v_s bigint;
-  f text[] := '{}'; v_f0 jsonb; v_f jsonb; v_hist int;
+  f text[] := '{}'; v_f0 jsonb; v_f jsonb; v_hist int; v_res jsonb;
 BEGIN
   b := pg_temp.t_base_l1(p_cli, p_adm, p_suc);
   v_prod := b->>'prod'; v_ped := b->>'pedido'; v_item := b->>'item';
   v_f0 := pg_temp.t_foto(v_prod);
   v_s := pg_temp.t_salvedad(v_ped, v_item, 15, 'cliente_rechaza');
-  PERFORM pg_temp.t_editar_ped(v_ped, p_adm, jsonb_build_array(pg_temp.t_x(v_prod, 5)));
+  -- Desde #1760 la edicion con una salvedad vigente se frena (decision del dueño): ya no borra ni reinserta
+  -- la linea, no deja historial y no cambia nada. Anular sigue sumando lo rechazado a la linea.
+  v_res := pg_temp.t_editar_res(v_ped, p_adm, jsonb_build_array(pg_temp.t_x(v_prod, 5)));
   SELECT count(*) INTO v_hist FROM public.pedido_historial WHERE pedido_id = v_ped AND campo_modificado = 'items';
-  f := pg_temp.t_si(f, v_hist = 0 AND pg_temp.t_cant(v_item) IS NULL AND pg_temp.t_cant_ped(v_ped, v_prod) = 5
-                       AND (SELECT pedido_item_id FROM public.salvedades_items WHERE id = v_s) IS NULL,
-                    format('la edicion sin cambios: historial %s, linea vieja %s, %s u.; esperado 0, borrada, 5',
-                           v_hist, pg_temp.t_cant(v_item), pg_temp.t_cant_ped(v_ped, v_prod)));
+  f := pg_temp.t_si(f, pg_temp.t_rechaza(v_res, 'salvedades_vigentes') AND v_hist = 0
+                       AND pg_temp.t_cant(v_item) = 5 AND pg_temp.t_cant_ped(v_ped, v_prod) = 5
+                       AND pg_temp.t_lineas(v_ped, v_prod) = 1 AND pg_temp.t_total(v_ped) = 500,
+                    format('la edicion con la salvedad viva dio %s: historial %s, linea vieja %s, %s u., total %s; esperado el rechazo salvedades_vigentes sin cambios (0, 5, 5, 500)',
+                           v_res, v_hist, pg_temp.t_cant(v_item), pg_temp.t_cant_ped(v_ped, v_prod), pg_temp.t_total(v_ped)));
   PERFORM pg_temp.t_anular(v_s);
   v_f := pg_temp.t_foto(v_prod);
   f := pg_temp.t_si(f, pg_temp.t_lineas(v_ped, v_prod) = 1 AND pg_temp.t_cant_ped(v_ped, v_prod) = 20,
@@ -527,8 +545,13 @@ $fn$;
 
 -- D3 · #1161. S rechaza 5 (20 -> 15). Despues (se retrasa la salvedad un
 --      minuto: en la transaccion now() es el mismo) una edicion con cambios
---      lleva la linea a 16. Anular rechaza con 'pedido_editado' y no mueve
---      cantidades, total ni stock. Antes sumaba 5 de mas.
+--      habria llevado la linea a 16. Desde #1760 (decision del dueño) esa
+--      edicion se frena ('salvedades_vigentes') y no cambia nada; el estado de
+--      lo ya editado (lo que dejo la edicion antes de esa migracion) se arma
+--      como en el caso S1 de test-ola3-salvedad-anular-1760.sql: una fila de
+--      pedido_historial ('items') posterior a la salvedad. Anular rechaza con
+--      'pedido_editado' y no mueve cantidades, total ni stock. Antes sumaba 5
+--      de mas.
 CREATE OR REPLACE FUNCTION pg_temp.caso_d3(p_cli bigint, p_adm uuid, p_suc bigint)
 RETURNS jsonb LANGUAGE plpgsql AS $fn$
 DECLARE
@@ -539,15 +562,23 @@ BEGIN
   v_prod := b->>'prod'; v_ped := b->>'pedido'; v_item := b->>'item';
   v_s := pg_temp.t_salvedad(v_ped, v_item, 5, 'cliente_rechaza');
   UPDATE public.salvedades_items SET created_at = created_at - interval '1 minute' WHERE id = v_s;
-  PERFORM pg_temp.t_editar_ped(v_ped, p_adm, jsonb_build_array(pg_temp.t_x(v_prod, 16)));
+  -- Desde #1760 la edicion con una salvedad vigente se frena (decision del dueño): no cambia nada.
   v_f := pg_temp.t_foto(v_prod); v_total := pg_temp.t_total(v_ped);
-  f := pg_temp.t_si(f, pg_temp.t_cant_ped(v_ped, v_prod) = 16 AND v_total = 1600,
-                    format('la edicion dejo %s u. y total %s, esperado 16 y 1600',
-                           pg_temp.t_cant_ped(v_ped, v_prod), v_total));
+  v_res := pg_temp.t_editar_res(v_ped, p_adm, jsonb_build_array(pg_temp.t_x(v_prod, 16)));
+  f := pg_temp.t_si(f, pg_temp.t_rechaza(v_res, 'salvedades_vigentes')
+                       AND pg_temp.t_cant_ped(v_ped, v_prod) = 15 AND v_total = 1500
+                       AND pg_temp.t_total(v_ped) = v_total AND pg_temp.t_foto(v_prod) = v_f
+                       AND NOT EXISTS (SELECT 1 FROM public.pedido_historial
+                                        WHERE pedido_id = v_ped AND campo_modificado = 'items'),
+                    format('la edicion con la salvedad viva dio %s, %s u. y total %s; esperado el rechazo salvedades_vigentes sin cambios (15 y 1500)',
+                           v_res, pg_temp.t_cant_ped(v_ped, v_prod), pg_temp.t_total(v_ped)));
+  -- El pedido ya editado despues de la salvedad: su rastro en pedido_historial, como lo dejaba la edicion.
+  INSERT INTO public.pedido_historial (pedido_id, usuario_id, campo_modificado, valor_anterior, valor_nuevo, created_at, sucursal_id)
+  VALUES (v_ped, p_adm, 'items', 'ensayo 1161', 'ensayo 1161', now(), p_suc);
   v_res := public.anular_salvedad(v_s, 'ensayo 1161');
   f := pg_temp.t_si(f, pg_temp.t_rechaza(v_res, 'pedido_editado'),
                     format('anular tendria que rechazar con pedido_editado: %s', v_res));
-  f := pg_temp.t_si(f, pg_temp.t_cant_ped(v_ped, v_prod) = 16 AND pg_temp.t_lineas(v_ped, v_prod) = 1
+  f := pg_temp.t_si(f, pg_temp.t_cant_ped(v_ped, v_prod) = 15 AND pg_temp.t_lineas(v_ped, v_prod) = 1
                        AND pg_temp.t_total(v_ped) = v_total AND pg_temp.t_foto(v_prod) = v_f
                        AND (SELECT estado_resolucion FROM public.salvedades_items WHERE id = v_s) = 'resuelto_otro', -- #1700: la cargó el admin, nació resuelta
                     format('el rechazo movio algo: %s u. en %s lineas, total %s, foto %s (antes %s)',
