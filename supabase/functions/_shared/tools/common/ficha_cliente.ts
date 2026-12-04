@@ -159,10 +159,10 @@ export const fichaClienteTool: Tool<FichaClienteParams, FichaClienteResult> = {
       throw new Error("cliente_id inválido");
     }
 
-    // Multi-tenancy guardrail: solo admin puede operar sin sucursal asignada
-    // (multi-sucursal). Cualquier otro rol con sucursal_id NULL es un data
-    // error y NO debe ver datos cross-sucursal.
-    if (ctx.sucursal_id == null && ctx.rol !== "admin") {
+    // Multi-tenancy guardrail: nadie opera sin sucursal asignada.
+    // SEG-06 (ola 3): tampoco el admin. Sin sucursal activa, la consulta iba sin
+    // filtro de sucursal con service_role: veía toda la red.
+    if (ctx.sucursal_id == null) {
       throw new Error("Sucursal no asignada en bot_usuarios — contactá al administrador");
     }
 

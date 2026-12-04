@@ -9,6 +9,7 @@
 
 import type { Tool } from "../base.ts";
 import { stockBajo, stockMinimoEfectivo } from "../../utils/stockMinimo.ts";
+import { filtroOrNombreCodigo } from "../../utils/postgrestFiltro.ts";
 import {
   aplicarFiltroCatalogo,
   fetchMostrarSinStock,
@@ -79,10 +80,10 @@ export const buscarProductoTool: Tool<BuscarProductoParams, BuscarProductoResult
       throw new Error("Límite fuera de rango (1-25)");
     }
 
-    // Multi-tenancy guardrail: solo admin puede operar sin sucursal asignada
-    // (multi-sucursal). Cualquier otro rol con sucursal_id NULL es un data
-    // error y NO debe ver datos cross-sucursal.
-    if (ctx.sucursal_id == null && ctx.rol !== "admin") {
+    // Multi-tenancy guardrail: nadie opera sin sucursal asignada.
+    // SEG-06 (ola 3): tampoco el admin. Sin sucursal activa, la consulta iba sin
+    // filtro de sucursal con service_role: veía toda la red.
+    if (ctx.sucursal_id == null) {
       throw new Error("Sucursal no asignada en bot_usuarios — contactá al administrador");
     }
 
@@ -106,13 +107,9 @@ export const buscarProductoTool: Tool<BuscarProductoParams, BuscarProductoResult
       query = query.eq("sucursal_id", ctx.sucursal_id);
     }
 
-    // Caracteres especiales en filtros PostgREST: %, _ (LIKE wildcards),
-    // ',' separa términos en .or(), '(' ')' agrupan, ',', '.', ':' separan
-    // op/col/val. Los escapamos todos para evitar inyección de filtro.
-    const escaped = trimmed.replace(/[%_,()\.:]/g, "\\$&");
-    query = query.or(
-      `nombre.ilike.%${escaped}%,codigo.ilike.%${escaped}%`,
-    );
+    // Valor entre comillas y con los comodines de LIKE escapados: ver
+    // `postgrestFiltro.ts` (el escape con barra sin comillas rompía con comas).
+    query = query.or(filtroOrNombreCodigo(trimmed));
 
     const { data, error, count } = await query;
     if (error) {

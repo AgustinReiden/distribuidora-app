@@ -7,7 +7,7 @@
 
 import { callGemini } from "../gemini/client.ts";
 import { isTextPart } from "../gemini/types.ts";
-import type { Transcriber } from "./types.ts";
+import type { OpcionesTranscripcion, Transcriber } from "./types.ts";
 
 const PROMPT = "Transcribí literalmente el audio. Devolvé solo el texto " +
   "transcripto, sin explicaciones, sin comillas, sin prefijos. Si el audio " +
@@ -16,7 +16,7 @@ const PROMPT = "Transcribí literalmente el audio. Devolvé solo el texto " +
 export class GeminiTranscriber implements Transcriber {
   readonly name = "gemini";
 
-  async transcribe(audio: Uint8Array, mimeType: string): Promise<string> {
+  async transcribe(audio: Uint8Array, mimeType: string, opciones: OpcionesTranscripcion = {}): Promise<string> {
     const base64 = bytesToBase64(audio);
 
     const response = await callGemini({
@@ -28,7 +28,8 @@ export class GeminiTranscriber implements Transcriber {
         ],
       }],
       generationConfig: { temperature: 0.0, maxOutputTokens: 1024 },
-    });
+      // Bot-B13: dentro del plazo del update (sin reintentos si no queda tiempo).
+    }, { vence: opciones.vence });
 
     const candidate = response.candidates?.[0];
     if (!candidate) {

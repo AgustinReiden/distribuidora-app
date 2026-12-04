@@ -11,6 +11,7 @@
 
 import type { Tool } from "../base.ts";
 import { stockBajo, stockMinimoEfectivo } from "../../utils/stockMinimo.ts";
+import { filtroOrNombreCodigo } from "../../utils/postgrestFiltro.ts";
 import {
   aplicarFiltroCatalogo,
   fetchMostrarSinStock,
@@ -96,7 +97,9 @@ export const productosPorCategoriaTool: Tool<
       throw new Error("Límite fuera de rango (1-25)");
     }
 
-    if (ctx.sucursal_id == null && ctx.rol !== "admin") {
+    // SEG-06 (ola 3): tampoco el admin. Sin sucursal activa, la consulta iba sin
+    // filtro de sucursal con service_role: veía toda la red.
+    if (ctx.sucursal_id == null) {
       throw new Error(
         "Sucursal no asignada en bot_usuarios — contactá al administrador",
       );
@@ -108,9 +111,8 @@ export const productosPorCategoriaTool: Tool<
     // query (no en memoria) para que count y limit sean ciertos.
     const mostrarSinStock = await fetchMostrarSinStock(sb, ctx.sucursal_id);
 
-    // Escape de metacaracteres PostgREST. Se aplica a la categoría (que
-    // entra al ilike) y al q (que entra al .or() con ILIKE doble). Mismo
-    // set que buscar_producto / buscar_cliente.
+    // Escape de la categoría, que entra a un `.ilike()` directo (no a un
+    // `.or()`): ahí la barra sí llega a LIKE como escape. El `q` va aparte.
     const escapeFilter = (s: string) => s.replace(/[%_,()\.:]/g, "\\$&");
 
     let query = sb.from("productos")
@@ -129,10 +131,9 @@ export const productosPorCategoriaTool: Tool<
     }
 
     if (typeof q === "string" && q.trim().length > 0) {
-      const escaped = escapeFilter(q.trim());
-      query = query.or(
-        `nombre.ilike.%${escaped}%,codigo.ilike.%${escaped}%`,
-      );
+      // Entre comillas (ver `postgrestFiltro.ts`): el escape con barra sin
+      // comillas rompía el filtro con una coma.
+      query = query.or(filtroOrNombreCodigo(q.trim()));
     }
 
     const { data, error, count } = await query;

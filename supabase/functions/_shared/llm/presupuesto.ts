@@ -21,13 +21,24 @@ export interface EstadoPresupuesto {
   usd: number;
   techo: number;
   nivel: NivelPresupuesto;
+  /**
+   * Bot-B10: el chat ya gastó su parte del techo (`tope_chat_pct`, 25 % por
+   * defecto). Ese chat queda en sólo botones hasta fin de mes (decisión del dueño, 03/12); los demás siguen igual.
+   * Ausente (una base de antes, o sin chat), no se mira.
+   */
+  chatAgotado?: boolean;
 }
 
 const ESTADO_DESCONOCIDO: EstadoPresupuesto = { usd: 0, techo: 10, nivel: "ok" };
 
-export async function estadoPresupuesto(sb: SupabaseClient): Promise<EstadoPresupuesto> {
+export async function estadoPresupuesto(
+  sb: SupabaseClient,
+  telegram_user_id?: number,
+): Promise<EstadoPresupuesto> {
   try {
-    const { data, error } = await sb.rpc("bot_costo_llm_estado");
+    const { data, error } = telegram_user_id == null
+      ? await sb.rpc("bot_costo_llm_estado")
+      : await sb.rpc("bot_costo_llm_estado", { p_telegram_user_id: telegram_user_id });
     if (error) throw new Error(error.message);
     return normalizar(data);
   } catch (err) {
@@ -38,15 +49,30 @@ export async function estadoPresupuesto(sb: SupabaseClient): Promise<EstadoPresu
 
 export type DecisionModelo =
   | { modo: "modelo"; modelo: string; degradado: boolean }
-  | { modo: "solo_botones" };
+  /** `porChat`: lo agotado es la parte de este chat, no el mes (Bot-B10). */
+  | { modo: "solo_botones"; porChat?: boolean };
 
 export function decidirModelo(estado: EstadoPresupuesto): DecisionModelo {
+  // Bot-B10, decisión del dueño (03/12): el chat que gastó su parte queda en
+  // sólo botones hasta fin de mes, aunque haya un modelo barato. Con el barato
+  // seguiría gastando y podría agotar el techo de todos.
+  if (estado.chatAgotado) return { modo: "solo_botones", porChat: true };
   const activo = modeloActivo();
   if (estado.nivel !== "agotado") return { modo: "modelo", modelo: activo, degradado: false };
   const barato = modeloFallback();
   if (barato === activo || barato.toLowerCase() === "ninguno") return { modo: "solo_botones" };
   return { modo: "modelo", modelo: barato, degradado: true };
 }
+
+/**
+ * Bot-B10: a quien ya gastó su parte del mes. Los demás siguen con el asistente;
+ * esta persona, con los comandos, hasta el mes que viene.
+ */
+export const MENSAJE_SOLO_BOTONES_CHAT =
+  "Este mes ya usaste tu parte del presupuesto del asistente, así que por " +
+  "ahora no puedo contestarte preguntas libres. Los comandos siguen andando: " +
+  "/menu, /atrasados, /misclientes, /cliente, /producto. El mes que viene " +
+  "vuelvo a contestar normalmente.";
 
 export const MENSAJE_SOLO_BOTONES =
   "Este mes el asistente ya usó todo su presupuesto, así que por ahora no " +
@@ -71,12 +97,15 @@ export async function registrarCosto(
   sb: SupabaseClient,
   usd: number,
   llamadas: number,
+  /** Bot-B10: el chat que lo gastó (su parte del techo). */
+  telegram_user_id?: number,
 ): Promise<void> {
   if (!(usd > 0) && llamadas === 0) return;
   try {
     const { data, error } = await sb.rpc("bot_costo_llm_sumar", {
       p_usd: Number(usd.toFixed(6)),
       p_llamadas: llamadas,
+      ...(telegram_user_id == null ? {} : { p_telegram_user_id: telegram_user_id }),
     });
     if (error) throw new Error(error.message);
     const avisar = (data as { avisar?: string | null } | null)?.avisar;
@@ -137,5 +166,10 @@ async function avisarAdmins(
 function normalizar(data: unknown): EstadoPresupuesto {
   const d = (data ?? {}) as Record<string, unknown>;
   const nivel = d.nivel === "agotado" || d.nivel === "aviso" ? d.nivel : "ok";
-  return { usd: Number(d.usd ?? 0), techo: Number(d.techo ?? 10), nivel };
+  return {
+    usd: Number(d.usd ?? 0),
+    techo: Number(d.techo ?? 10),
+    nivel,
+    ...(d.nivel_chat === undefined ? {} : { chatAgotado: d.nivel_chat === "agotado" }),
+  };
 }

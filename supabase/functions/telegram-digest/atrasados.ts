@@ -18,6 +18,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { sendMessage } from "../_shared/telegram.ts";
+import { cierreTrasFalloDeEnvio } from "./marca.ts";
 import { logEvent } from "../_shared/audit.ts";
 import { buildVisitaKeyboard } from "../_shared/telegram-keyboards.ts";
 import { formatListaAtrasados, normalizarDatos } from "./preventista.ts";
@@ -32,6 +33,13 @@ export interface DestinatarioAviso {
    * de un mismo perfil van en un solo mensaje. Sin esto, la de `sucursal_id`.
    */
   sucursales?: Array<{ id: number; nombre: string | null }>;
+  /**
+   * Bot-B19: el día del aviso. Hoy, o ayer si es uno que no salió a tiempo y se
+   * recupera hoy (como el resumen, #1387). La marca se toma con esta fecha. Sin
+   * ella (una RPC de antes), la de hoy.
+   */
+  fecha?: string;
+  atrasado?: boolean;
 }
 
 export interface ResultadoAviso {
@@ -57,24 +65,29 @@ export async function runAvisosAtrasados(
     console.error("[aviso atrasados] destinatarios failed:", error.message);
     return [];
   }
-  // Una fila por perfil y sucursal viva (#1552, B-3): se juntan por perfil,
-  // porque la marca de enviado es por perfil y día.
+  // Una fila por perfil y sucursal viva (#1552, B-3): se juntan por perfil y
+  // día, porque la marca de enviado es por perfil y día. El de ayer que se
+  // recupera (Bot-B19) es otro mensaje, con su fecha.
   const porPerfil = new Map<string, DestinatarioAviso>();
   for (const d of (data ?? []) as Array<Record<string, unknown>>) {
     const perfil_id = String(d.perfil_id);
+    const fechaAviso = typeof d.fecha === "string" ? d.fecha : fecha;
+    const clave = `${perfil_id}|${fechaAviso}`;
     const sucursal = {
       id: Number(d.sucursal_id),
       nombre: typeof d.sucursal_nombre === "string" ? d.sucursal_nombre : null,
     };
-    const previo = porPerfil.get(perfil_id);
+    const previo = porPerfil.get(clave);
     if (previo) {
       if (!previo.sucursales!.some((s) => s.id === sucursal.id)) previo.sucursales!.push(sucursal);
     } else {
-      porPerfil.set(perfil_id, {
+      porPerfil.set(clave, {
         telegram_user_id: Number(d.telegram_user_id),
         perfil_id,
         sucursal_id: sucursal.id,
         sucursales: [sucursal],
+        fecha: fechaAviso,
+        atrasado: d.atrasado === true,
       });
     }
   }
@@ -94,8 +107,9 @@ export async function runAvisosAtrasados(
 export async function runAvisoAtrasados(
   sb: SupabaseClient,
   d: DestinatarioAviso,
-  fecha: string,
+  hoy: string,
 ): Promise<ResultadoAviso> {
+  const fecha = d.fecha ?? hoy;
   // La marca se toma antes de mandar (#1309): de dos corridas a la vez, una
   // sola manda. Un 'error' anterior se retoma; 'enviando', 'ok' y 'skipped', no.
   // Si la base no contesta, no se manda: sin marca, la próxima corrida lo haría
@@ -150,7 +164,8 @@ export async function runAvisoAtrasados(
     const lista = formatListaAtrasados(s.lista);
     return conNombre ? `🏢 ${s.sucursal.nombre ?? `Sucursal ${s.sucursal.id}`}\n${lista}` : lista;
   });
-  const texto = encabezadoAviso() + textos.join("\n\n");
+  const encabezado = encabezadoAviso(d.atrasado ? fecha : undefined);
+  const texto = encabezado + textos.join("\n\n");
   const clientes = secciones.flatMap((s) => s.lista.clientes);
   const reply_markup = clientes.length > 0
     ? buildVisitaKeyboard(clientes.map((c) => ({ cliente_id: c.cliente_id, nombre: c.nombre })))
@@ -161,7 +176,11 @@ export async function runAvisoAtrasados(
     await sendMessage(d.telegram_user_id, texto, reply_markup ? { reply_markup } : {});
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    await registrar(sb, d, fecha, "error", { stage: "telegram", error: msg });
+    // Como el resumen (marca.ts): un plazo vencido deja la marca en 'enviando',
+    // que no se retoma (no se sabe si salió, B12/B13), y un chat inaccesible
+    // (403, o 400 «chat not found») se cierra 'skipped', sin reintentar.
+    const cierre = cierreTrasFalloDeEnvio(err);
+    if (cierre) await registrar(sb, d, fecha, cierre, { stage: "telegram", error: msg });
     return { perfil_id: d.perfil_id, status: "error", reason: msg };
   }
 
@@ -175,10 +194,11 @@ export async function runAvisoAtrasados(
         perfil_id: d.perfil_id,
         rol: "preventista",
         tipo: "respuesta",
-        texto_bot: secciones.length === 1 ? texto : encabezadoAviso() + textos[i],
+        texto_bot: secciones.length === 1 ? texto : encabezado + textos[i],
         resultado_meta: {
           aviso_atrasados: true,
           fecha,
+          atrasado: d.atrasado === true,
           sucursal_id: secciones[i].sucursal.id,
           atrasados: secciones[i].lista.atrasados,
         },
@@ -190,9 +210,25 @@ export async function runAvisoAtrasados(
   return { perfil_id: d.perfil_id, status: "ok" };
 }
 
-function encabezadoAviso(): string {
-  return `📋 Clientes que dejaron de comprar\n━━━━━━━━━━━━━━\n\n` +
+/**
+ * Con `atrasadoDe` (Bot-B19), el aviso que tocaba ese día y no salió: lo dice
+ * arriba. La lista es la de hoy, que es la que sirve.
+ */
+export function encabezadoAviso(atrasadoDe?: string): string {
+  const atraso = atrasadoDe
+    ? `(Es el aviso del ${fechaCorta(atrasadoDe)}, que no salió a tiempo. La lista es la de hoy.)\n\n`
+    : "";
+  return `📋 Clientes que dejaron de comprar\n━━━━━━━━━━━━━━\n\n` + atraso +
     `Son los de tu cartera que llevan el doble de lo que suelen tardar en comprarte.\n\n`;
+}
+
+const DIAS = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
+
+/** "2026-11-30" → "lun 30/11" (aritmética de fechas, sin TZ). */
+function fechaCorta(fecha: string): string {
+  const d = new Date(`${fecha}T12:00:00Z`);
+  if (Number.isNaN(d.getTime())) return fecha;
+  return `${DIAS[d.getUTCDay()]} ${fecha.slice(8, 10)}/${fecha.slice(5, 7)}`;
 }
 
 export function formatAvisoAtrasados(

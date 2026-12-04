@@ -14,7 +14,7 @@
 //  10. tools rechazan ctx.sucursal_id == null para roles no-admin
 //  11. ficha_cliente: preventista no puede leer cliente NO asignado a él
 
-import { assert, assertEquals, assertStringIncludes } from "std/assert/mod.ts";
+import { assert, assertEquals, assertRejects, assertStringIncludes } from "std/assert/mod.ts";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import {
@@ -1397,8 +1397,9 @@ Deno.test("productos_por_categoria filtra por categoria y refina con q", async (
 
   const orFilter = q!.filters.find((f) => f.type === "or");
   assert(orFilter, "no se aplicó .or() para refinar con q");
-  assertStringIncludes(orFilter!.args[0] as string, "nombre.ilike.%naranja%");
-  assertStringIncludes(orFilter!.args[0] as string, "codigo.ilike.%naranja%");
+  // Bot-B18: el patrón va entre comillas dobles.
+  assertStringIncludes(orFilter!.args[0] as string, 'nombre.ilike."%naranja%"');
+  assertStringIncludes(orFilter!.args[0] as string, 'codigo.ilike."%naranja%"');
 
   // Sucursal scoping.
   const eqFilters = q!.filters.filter((f) => f.type === "eq");
@@ -1479,7 +1480,7 @@ Deno.test("productos_por_categoria rechaza transportista sin sucursal asignada",
 // 27. productos_por_categoria: escapa metacaracteres PostgREST en q
 // ============================================================================
 
-Deno.test("productos_por_categoria escapa metacaracteres PostgREST en q", async () => {
+Deno.test("productos_por_categoria deja los metacaracteres PostgREST de q entre comillas", async () => {
   const { client, spy } = createMockSupabase({
     selectResponse: { data: [], error: null, count: 0 },
   });
@@ -1495,7 +1496,8 @@ Deno.test("productos_por_categoria escapa metacaracteres PostgREST en q", async 
   const orFilter = q!.filters.find((f) => f.type === "or");
   assert(orFilter, "no se aplicó .or()");
   const expr = orFilter!.args[0] as string;
-  assertStringIncludes(expr, "nombre.ilike.%foo\\.bar\\:baz\\(x\\)%");
+  // Bot-B18: entre comillas dobles no hace falta escapar `. : ( )` ni la coma.
+  assertStringIncludes(expr, 'nombre.ilike."%foo.bar:baz(x)%"');
 });
 
 // ============================================================================
@@ -2604,14 +2606,16 @@ for (
     assert(q.filters.some((f) => f.type === "eq" && f.args[0] === "activo"));
   });
 
-  Deno.test(`${nombre}: admin sin sucursal usa el default y no consulta la política`, async () => {
+  // SEG-06 (ola 3): antes el admin sin sucursal consultaba toda la red.
+  Deno.test(`${nombre}: admin sin sucursal no consulta nada (SEG-06)`, async () => {
     const { client, spy } = clientePolitica(false);
-    // deno-lint-ignore no-explicit-any
-    await (tool as any).handler(params, makeCtx(client, { rol: "admin", sucursal_id: null }));
-    assertEquals(spy.queries.some((qq) => qq.table === "politicas_comerciales"), false);
-    const q = spy.queries.find((qq) => qq.table === "productos")!;
-    assertEquals(q.filters.filter((f) => f.type === "gt" && f.args[0] === "stock").length, 0);
-    assert(q.filters.some((f) => f.type === "eq" && f.args[0] === "activo"));
+    await assertRejects(
+      // deno-lint-ignore no-explicit-any
+      () => (tool as any).handler(params, makeCtx(client, { rol: "admin", sucursal_id: null })),
+      Error,
+      "Sucursal no asignada",
+    );
+    assertEquals(spy.queries.length, 0);
   });
 }
 

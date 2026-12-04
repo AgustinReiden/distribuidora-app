@@ -83,7 +83,9 @@ export const fichaProductoTool: Tool<FichaProductoParams, FichaProductoResult> =
     if (!Number.isInteger(producto_id) || producto_id <= 0) {
       throw new Error("producto_id debe ser un entero positivo");
     }
-    if (ctx.sucursal_id == null && ctx.rol !== "admin") {
+    // SEG-06 (ola 3): tampoco el admin. Sin sucursal activa, la consulta iba sin
+    // filtro de sucursal con service_role: veía toda la red.
+    if (ctx.sucursal_id == null) {
       throw new Error(
         "Sucursal no asignada en bot_usuarios — contactá al administrador",
       );

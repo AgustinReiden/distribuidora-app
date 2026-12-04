@@ -8,6 +8,12 @@ import type {
   TelegramUser,
   TelegramVoice,
 } from "./types.ts";
+import {
+  errorDePlazo,
+  esPlazoVencido,
+  TELEGRAM_ARCHIVO_TIMEOUT_MS,
+  TELEGRAM_TIMEOUT_MS,
+} from "./plazos.ts";
 
 const TELEGRAM_API_BASE = "https://api.telegram.org";
 
@@ -94,12 +100,18 @@ export async function fetchSinFiltrarToken(
   url: string,
   token: string,
   init?: RequestInit,
+  timeoutMs: number = TELEGRAM_TIMEOUT_MS,
 ): Promise<Response> {
   try {
-    return await fetch(url, init);
+    // Bot-B13: un plazo propio. Sin él, una llamada colgada la corta la
+    // plataforma a mitad del turno y nada lo registra.
+    return await fetch(url, { ...init, signal: init?.signal ?? AbortSignal.timeout(timeoutMs) });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    throw new Error(`Telegram fetch falló: ${msg.split(token).join("<token>")}`);
+    const texto = `Telegram fetch falló: ${msg.split(token).join("<token>")}`;
+    // Un plazo vencido no dice si Telegram lo recibió: el error lo marca para
+    // que quien reservó un envío no lo suelte (B12/B13).
+    throw esPlazoVencido(err) ? errorDePlazo(texto) : new Error(texto);
   }
 }
 
@@ -268,7 +280,7 @@ export async function downloadTelegramFile(file_path: string): Promise<Uint8Arra
     throw new Error("TELEGRAM_BOT_TOKEN not set in Edge Function environment");
   }
   const url = `${TELEGRAM_API_BASE}/file/bot${token}/${file_path}`;
-  const res = await fetchSinFiltrarToken(url, token);
+  const res = await fetchSinFiltrarToken(url, token, undefined, TELEGRAM_ARCHIVO_TIMEOUT_MS);
   if (!res.ok) {
     throw new Error(
       `downloadTelegramFile failed (status ${res.status}): ${

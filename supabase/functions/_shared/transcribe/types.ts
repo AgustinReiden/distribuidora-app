@@ -13,5 +13,11 @@ export interface Transcriber {
    * Lanza si la red falla o el provider rechaza. El caller decide si
    * reintentar o degradar a "no pude transcribir".
    */
-  transcribe(audio: Uint8Array, mimeType: string): Promise<string>;
+  transcribe(audio: Uint8Array, mimeType: string, opciones?: OpcionesTranscripcion): Promise<string>;
+}
+
+/** Bot-B13: la transcripción corre dentro del plazo del update. */
+export interface OpcionesTranscripcion {
+  /** El plazo del update, absoluto (ms de Date.now()). Sin él, el de cada proveedor. */
+  vence?: number;
 }

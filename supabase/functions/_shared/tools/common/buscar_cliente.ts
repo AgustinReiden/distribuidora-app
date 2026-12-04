@@ -83,12 +83,14 @@ export const buscarClienteTool: Tool<BuscarClienteParams, BuscarClienteResult> =
       throw new Error("Límite fuera de rango (1-25)");
     }
 
-    // Multi-tenancy guardrail: solo admin puede operar sin sucursal asignada.
+    // Multi-tenancy guardrail: nadie opera sin sucursal asignada.
     // Defense-in-depth: la RPC también requiere sucursal_id no-null para que
     // el filtro `c.sucursal_id = p_sucursal_id` no devuelva todo el universo
     // de la BD (un null = igualdad nunca matchea, así que sería 0 filas
     // accidentalmente — pero el guard explícito da mejor mensaje de error).
-    if (ctx.sucursal_id == null && ctx.rol !== "admin") {
+    // SEG-06 (ola 3): tampoco el admin. Sin sucursal activa, la consulta iba sin
+    // filtro de sucursal con service_role: veía toda la red.
+    if (ctx.sucursal_id == null) {
       throw new Error("Sucursal no asignada en bot_usuarios — contactá al administrador");
     }
 
