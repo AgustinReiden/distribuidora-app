@@ -42,16 +42,32 @@ export function contribucionEstimada(k: PiezasContribucion, comision: number): n
 /**
  * Cobranza del período en sus tres partes (#845): plata cobrada, crédito no
  * dinerario aplicado (NC y adelantos de sueldo) y pendiente. `pctCobrado` es
- * SÓLO plata sobre lo cobrado + aplicado + pendiente (Σ total, con el envío). `credito_aplicado` opcional por compat con cache.
+ * SÓLO plata sobre lo cancelado con plata + aplicado + pendiente (Σ total, con el envío).
+ * `credito_aplicado` y `redondeo` opcionales por compat con cache.
+ *
+ * `cobrado` es la plata que ENTRÓ; `redondeo` (#1747, signo de `pagos.redondeo`: + entró de más,
+ * − entró de menos) es la diferencia con lo que cancelaron. La identidad es
+ * `cobrado − redondeo + credito_aplicado + pendiente = Σ total`.
  */
 export function resumenCobranza(
-  c: { cobrado: number; pendiente: number; credito_aplicado?: number },
-): { cobrado: number; creditoAplicado: number; pendiente: number; pctCobrado: number } {
+  c: { cobrado: number; pendiente: number; credito_aplicado?: number; redondeo?: number },
+): { cobrado: number; creditoAplicado: number; pendiente: number; redondeo: number; pctCobrado: number } {
   const cobrado = Number(c.cobrado) || 0
   const creditoAplicado = Number(c.credito_aplicado) || 0
   const pendiente = Number(c.pendiente) || 0
-  // El denominador es lo que se cobró, se aplicó o falta: igual a Σ total de los pedidos, con el
-  // envío cobrado adentro. `venta` (sólo productos) lo dejaría pasar de 100 %.
-  const base = cobrado + creditoAplicado + pendiente
-  return { cobrado, creditoAplicado, pendiente, pctCobrado: base ? cobrado / base : 0 }
+  const redondeo = Number(c.redondeo) || 0
+  // El denominador es lo que se canceló con plata, se aplicó o falta: igual a Σ total de los
+  // pedidos, con el envío cobrado adentro. `venta` (sólo productos) lo dejaría pasar de 100 %.
+  const cancelado = cobrado - redondeo
+  const base = cancelado + creditoAplicado + pendiente
+  return { cobrado, creditoAplicado, pendiente, redondeo, pctCobrado: base ? cancelado / base : 0 }
+}
+
+/**
+ * Rótulo de una fila de `cobranza.formas`. La fila `redondeo` (#1747) es lo que cubrió el
+ * redondeo de los cobros en efectivo: va como «Redondeo», no «redondeo (no dinerario)».
+ */
+export function etiquetaFormaCobranza(f: { forma_pago: string; no_dineraria?: boolean }): string {
+  if (f.forma_pago === 'redondeo') return 'Redondeo'
+  return f.no_dineraria ? `${f.forma_pago} (no dinerario)` : f.forma_pago
 }

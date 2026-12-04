@@ -1805,9 +1805,40 @@ Deno.test("historico_pagos_cliente invoca RPC con cliente_id correcto", async ()
   assertEquals(result.pagos[0].forma_pago, "efectivo");
   assertEquals(result.pagos[1].referencia, "ABC");
 
+  // Respuesta sin redondeo (anterior a #1747): la plata es el monto y el redondeo 0.
+  assertEquals(result.total_redondeo, 0);
+  assertEquals(result.pagos[0].redondeo, 0);
+  assertEquals(result.pagos[0].plata, 3000);
+
   assertEquals(spy.rpcCalls[0].fn, "bot_historico_pagos_cliente");
   assertEquals(spy.rpcCalls[0].params.p_cliente_id, 42);
   assertEquals(spy.rpcCalls[0].params.p_sucursal_id, 2);
+});
+
+Deno.test("historico_pagos_cliente mapea redondeo, plata y total_redondeo (#1747)", async () => {
+  const { client } = createMockSupabase({
+    rpcResponse: {
+      data: {
+        cliente_id: 42,
+        pagos_count: 2,
+        total_ultimos: "4021",
+        total_redondeo: "21",
+        pagos: [
+          { id: 1, monto: "3000", redondeo: "21", plata: "3021", forma_pago: "efectivo", fecha: "2026-04-20", referencia: null, notas: null, pedido_id: 100 },
+          { id: 2, monto: 1000, redondeo: 0, plata: 1000, forma_pago: "transferencia", fecha: "2026-04-15", referencia: null, notas: null, pedido_id: null },
+        ],
+      },
+      error: null,
+    },
+  });
+  const ctx = makeCtx(client, { rol: "admin", sucursal_id: 2 });
+  const result = await historicoPagosClienteTool.handler({ cliente_id: 42 }, ctx);
+
+  assertEquals(result.total_ultimos, 4021);
+  assertEquals(result.total_redondeo, 21);
+  assertEquals(result.pagos[0].monto, 3000);
+  assertEquals(result.pagos[0].redondeo, 21);
+  assertEquals(result.pagos[0].plata, 3021);
 });
 
 // ============================================================================
