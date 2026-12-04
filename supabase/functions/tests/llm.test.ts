@@ -29,6 +29,7 @@ import {
   decidirModelo,
   estadoPresupuesto,
   MENSAJE_SOLO_BOTONES,
+  MENSAJE_SOLO_BOTONES_CHAT,
   registrarCosto,
   textoAviso,
 } from "../_shared/llm/presupuesto.ts";
@@ -507,6 +508,126 @@ Deno.test("registrarCosto: sin cruce no avisa, y sin costo ni llamadas no consul
   }
 });
 
+// Bot-B10 (ola 3): la parte del techo de cada chat.
+Deno.test("estadoPresupuesto: pregunta por el chat y lee si agotó su parte", async () => {
+  const { client, rpcs } = sbPresupuesto({ estado: { usd: 3, techo: 10, nivel: "ok", nivel_chat: "agotado" } });
+  const e = await estadoPresupuesto(client, 42);
+  assertEquals(rpcs[0], { fn: "bot_costo_llm_estado", params: { p_telegram_user_id: 42 } });
+  assertEquals(e.chatAgotado, true);
+});
+
+// Decisión del dueño (03/12): el chat agotado queda en sólo botones aunque haya barato.
+Deno.test("decidirModelo: el chat que agotó su parte queda en sólo botones, aunque haya modelo barato", async () => {
+  await conEnv({ BOT_LLM_MODEL: "gemini-2.5-flash", BOT_LLM_MODEL_FALLBACK: "gemini-2.5-flash-lite" }, () => {
+    assertEquals(decidirModelo({ usd: 3, techo: 10, nivel: "ok", chatAgotado: true }), {
+      modo: "solo_botones",
+      porChat: true,
+    });
+    // Con el mes agotado también: el mensaje es el del chat.
+    assertEquals(decidirModelo({ usd: 10, techo: 10, nivel: "agotado", chatAgotado: true }), {
+      modo: "solo_botones",
+      porChat: true,
+    });
+    // El que no agotó su parte sigue con el modelo, y con el mes agotado, con el barato.
+    assertEquals(decidirModelo({ usd: 3, techo: 10, nivel: "ok", chatAgotado: false }).modo, "modelo");
+    assertEquals(decidirModelo({ usd: 10, techo: 10, nivel: "agotado", chatAgotado: false }), {
+      modo: "modelo",
+      modelo: "gemini-2.5-flash-lite",
+      degradado: true,
+    });
+  })();
+  await conEnv({ BOT_LLM_MODEL: "gemini-2.5-flash", BOT_LLM_MODEL_FALLBACK: "ninguno" }, () => {
+    assertEquals(decidirModelo({ usd: 3, techo: 10, nivel: "ok", chatAgotado: true }), {
+      modo: "solo_botones",
+      porChat: true,
+    });
+    assertEquals(decidirModelo({ usd: 10, techo: 10, nivel: "agotado" }), { modo: "solo_botones" });
+  })();
+});
+
+Deno.test("runAgent: un chat agotado no llama al modelo aunque haya barato", async () => {
+  setupAgente();
+  Deno.env.set("BOT_LLM_MODEL", "gemini-2.5-flash");
+  Deno.env.set("BOT_LLM_MODEL_FALLBACK", "gemini-2.5-flash-lite");
+  const { client } = sbPresupuesto({ estado: { usd: 3, techo: 10, nivel: "ok", nivel_chat: "agotado" } });
+  _setServiceRoleClientForTests(client as never);
+  const f = stubFetch(() => json(geminiTexto("no debería")));
+  try {
+    const r = await runAgent({ supabase: client, user: makeUser(), telegram_user_id: 42, userMessage: "ventas?" });
+    assertEquals(r.text, MENSAJE_SOLO_BOTONES_CHAT);
+    assertEquals(f.llamadas.filter((l) => l.url.includes("generativelanguage")).length, 0);
+  } finally {
+    f.restore();
+    teardownAgente();
+  }
+});
+
+Deno.test("registrarCosto: con el chat, lo manda para su parte del techo", async () => {
+  const { client, rpcs } = sbPresupuesto({ sumar: { usd: 1, techo: 10, nivel: "ok", avisar: null } });
+  await registrarCosto(client, 0.001, 1, 77);
+  assertEquals(rpcs[0], { fn: "bot_costo_llm_sumar", params: { p_usd: 0.001, p_llamadas: 1, p_telegram_user_id: 77 } });
+});
+
+// Bot-B13 (ola 3): plazos propios.
+Deno.test("callGemini: un intento que se pasa del plazo no se reintenta y falla con 408", async () => {
+  limpiarEnv();
+  Deno.env.set("GEMINI_API_KEY", "g");
+  const original = globalThis.fetch;
+  let llamadas = 0;
+  globalThis.fetch = ((_u: string | URL | Request, init?: RequestInit) => {
+    llamadas++;
+    return new Promise<Response>((_res, rej) => {
+      init?.signal?.addEventListener("abort", () => rej(init.signal!.reason));
+    });
+  }) as typeof fetch;
+  try {
+    const err = await assertRejects(
+      () => generar({ contents: [{ role: "user", parts: [{ text: "hola" }] }] }, { timeoutMs: 30 }),
+      Error,
+      "plazo vencido",
+    );
+    assertEquals((err as { status?: number }).status, 408);
+    assertEquals(llamadas, 1);
+  } finally {
+    globalThis.fetch = original;
+    limpiarEnv();
+  }
+});
+
+Deno.test("runAgent: sin tiempo para otra vuelta corta, contesta y suma lo gastado", async () => {
+  setupAgente();
+  const { client, rpcs } = sbPresupuesto({ estado: { usd: 1, techo: 10, nivel: "ok" } });
+  _setServiceRoleClientForTests(client as never);
+  // La primera vuelta pide una herramienta; el plazo del turno ya no deja otra.
+  const f = stubFetch(() =>
+    json({
+      candidates: [{ content: { role: "model", parts: [{ functionCall: { name: "eco", args: { q: "x" } } }] } }],
+      usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 100 },
+    })
+  );
+  const ahora = Date.now;
+  let t = ahora();
+  // Cada lectura del reloj avanza 3 s: a la segunda vuelta quedan menos de 5 s de los 8 del turno.
+  Date.now = () => (t += 3000);
+  try {
+    const r = await runAgent({
+      supabase: client,
+      user: makeUser(),
+      telegram_user_id: 42,
+      userMessage: "eco",
+      turnoMs: 8000,
+    });
+    assertEquals(r.finishReason, "PLAZO_VENCIDO");
+    assertStringIncludes(r.text, "Tardé demasiado");
+    assertEquals(f.llamadas.filter((l) => l.url.includes("generativelanguage")).length, 1);
+    assert(rpcs.some((x) => x.fn === "bot_costo_llm_sumar"));
+  } finally {
+    Date.now = ahora;
+    f.restore();
+    teardownAgente();
+  }
+});
+
 Deno.test("textoAviso: el de agotado dice qué pasa hasta fin de mes", () => {
   assertStringIncludes(textoAviso("agotado", { usd: 10.02, techo: 10, nivel: "agotado" }), "modelo más barato");
 });
@@ -620,7 +741,8 @@ Deno.test("runAgent: con el mes agotado pasa al barato y suma lo gastado", async
     assertEquals(r.modelo, "gemini-2.5-flash-lite");
     const suma = rpcs.find((x) => x.fn === "bot_costo_llm_sumar");
     // flash-lite: 1000*0,10 + 100*0,40 = 140 / 1e6
-    assertEquals(suma?.params, { p_usd: 0.00014, p_llamadas: 1 });
+    // Bot-B10: con el chat, para su parte del techo.
+    assertEquals(suma?.params, { p_usd: 0.00014, p_llamadas: 1, p_telegram_user_id: 42 });
   } finally {
     f.restore();
     teardownAgente();

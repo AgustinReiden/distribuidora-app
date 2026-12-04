@@ -16,6 +16,7 @@
 //   * error   — se retoma en la próxima corrida.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { esPlazoVencido } from "../_shared/plazos.ts";
 
 export interface MarcaDigest {
   perfil_id: string;
@@ -52,10 +53,26 @@ export async function reservarDigest(sb: SupabaseClient, m: MarcaDigest): Promis
  * nunca abrió el chat): reintentar no cambia nada. Se cierra como 'skipped' y no
  * como 'error', que se retomaría en cada corrida del día y dejaría el gate rojo
  * para siempre. Lo vuelve a intentar el resumen del día siguiente.
+ *
+ * Un 400 «chat not found» es lo mismo: alguien que nunca abrió el chat con el
+ * bot. Antes quedaba en 'error' y se reintentaba en cada corrida, armando el
+ * resumen cada vez (con pg_cron, unas 24 por día; revisión de #1758).
  */
 export function esChatInaccesible(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
-  return /status 403\b/.test(msg);
+  return /status 403\b/.test(msg) || /status 400\b[\s\S]*chat not found/i.test(msg);
+}
+
+/**
+ * Cómo se cierra la marca cuando el envío falló. Un chat inaccesible (403, o
+ * 400 «chat not found») no se reintenta
+ * ('skipped'); un error común, sí ('error'). Un plazo vencido (B12/B13) no
+ * dice si Telegram lo recibió: la marca queda en 'enviando', que no se retoma,
+ * como una corrida que murió en el medio (null: no se registra nada).
+ */
+export function cierreTrasFalloDeEnvio(err: unknown): "skipped" | "error" | null {
+  if (esPlazoVencido(err)) return null;
+  return esChatInaccesible(err) ? "skipped" : "error";
 }
 
 /** Cierra la marca. Nunca lanza: el mensaje ya salió (o no) y eso no cambia. */
