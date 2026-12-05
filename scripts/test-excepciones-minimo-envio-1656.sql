@@ -346,9 +346,11 @@ BEGIN
       v_fallas := v_fallas || format('B1 · bot, cliente sin envío: %s', v_j);
     END IF;
     INSERT INTO bot_pedidos_pendientes (id, perfil_id, sucursal_id, cliente_id, items, total, cargo_mostrado)
-    VALUES ('00000000-0000-0000-0000-000000016561', v_pre, 1, v_sinmin, pg_temp.items(v_a, 5), 500, 300);
+    -- Escalas: bajo el mínimo, exceptuado, el envío es 0 (como C2).
+    VALUES ('00000000-0000-0000-0000-000000016561', v_pre, 1, v_sinmin, pg_temp.items(v_a, 5), 500, 0);
     v_j := public.crear_pedido_completo_bot(v_pre, '00000000-0000-0000-0000-000000016561');
-    IF NOT pg_temp.ok(v_j) OR (pg_temp.ped(v_j)).excepcion_minimo IS DISTINCT FROM 'cliente' THEN
+    IF NOT pg_temp.ok(v_j) OR (pg_temp.ped(v_j)).excepcion_minimo IS DISTINCT FROM 'cliente'
+       OR (pg_temp.ped(v_j)).cargo_envio <> 0 THEN
       v_fallas := v_fallas || format('B1 · bot, cliente sin mínimo: %s', v_j);
     END IF;
   EXCEPTION WHEN OTHERS THEN v_fallas := v_fallas || format('B1 · error: %s', SQLERRM);
