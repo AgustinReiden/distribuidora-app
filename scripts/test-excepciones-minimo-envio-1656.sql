@@ -8,7 +8,7 @@
 --   R0 · (regresión) sin excepción: $ 500 se rechaza por el mínimo; $ 2.000 paga $ 300 ('cobrado').
 --   C1 · cliente «sin cargo de envío»: $ 2.000 del preventista nace con cargo 0, 'no_aplica' y
 --        excepcion_envio = 'cliente'; el mínimo sigue rigiendo ($ 500 se rechaza).
---   C2 · cliente «sin compra mínima»: $ 500 entra, excepcion_minimo = 'cliente'; con escalas, bajo el mínimo no hay envío.
+--   C2 · cliente «sin compra mínima»: $ 500 entra, excepcion_minimo = 'cliente'; el envío bajo el mínimo es la D4d (v_envio_bajo_minimo).
 --   C3 · la marca la cambia sólo el admin: el encargado por REST da 42501; el admin, sí.
 --   V1 · el admin exceptúa la venta (mínimo y envío) con motivo: $ 500 entra con cargo 0, anotada
 --        con quién, cuándo y el motivo.
@@ -42,6 +42,10 @@ DECLARE
   v_r      record;
   v_fallas text[] := '{}';
   v_notas  text[] := '{}';
+  -- D4d (pendiente del dueño): el envío de una venta bajo el mínimo, por escalas, de un
+  -- cliente «sin compra mínima». Opción 1 (lo implementado): 0, la fórmula de escalas sólo
+  -- cobra entre el mínimo y el envío gratis. Si el dueño elige la 2, pasa a 300 (C2 y B1).
+  v_envio_bajo_minimo numeric := 0;
 BEGIN
  BEGIN
   SET LOCAL lock_timeout = '5s';
@@ -173,10 +177,9 @@ BEGIN
       v_fallas := v_fallas || format('C2 · $ 500 de un cliente sin mínimo no entró: %s', v_j);
     ELSE
       SELECT * INTO v_r FROM pedidos WHERE id = (v_j->>'pedido_id')::bigint;
-      -- Con escalas el envío se cobra entre el mínimo y el envío gratis: bajo el mínimo,
-      -- exceptuado, no paga envío (cargo_envio_pedido_puro, y su espejo en el front).
+      -- D4d: ver v_envio_bajo_minimo.
       IF v_r.excepcion_minimo IS DISTINCT FROM 'cliente' OR v_r.excepcion_envio IS NOT NULL
-         OR v_r.cargo_envio <> 0 OR v_r.total <> 500 THEN
+         OR v_r.cargo_envio <> v_envio_bajo_minimo OR v_r.total <> 500 + v_envio_bajo_minimo THEN
         v_fallas := v_fallas || format('C2 · exc_minimo %s exc_envio %s cargo %s total %s',
           v_r.excepcion_minimo, v_r.excepcion_envio, v_r.cargo_envio, v_r.total);
       END IF;
@@ -346,11 +349,11 @@ BEGIN
       v_fallas := v_fallas || format('B1 · bot, cliente sin envío: %s', v_j);
     END IF;
     INSERT INTO bot_pedidos_pendientes (id, perfil_id, sucursal_id, cliente_id, items, total, cargo_mostrado)
-    -- Escalas: bajo el mínimo, exceptuado, el envío es 0 (como C2).
-    VALUES ('00000000-0000-0000-0000-000000016561', v_pre, 1, v_sinmin, pg_temp.items(v_a, 5), 500, 0);
+    -- D4d: ver v_envio_bajo_minimo (como C2).
+    VALUES ('00000000-0000-0000-0000-000000016561', v_pre, 1, v_sinmin, pg_temp.items(v_a, 5), 500, v_envio_bajo_minimo);
     v_j := public.crear_pedido_completo_bot(v_pre, '00000000-0000-0000-0000-000000016561');
     IF NOT pg_temp.ok(v_j) OR (pg_temp.ped(v_j)).excepcion_minimo IS DISTINCT FROM 'cliente'
-       OR (pg_temp.ped(v_j)).cargo_envio <> 0 THEN
+       OR (pg_temp.ped(v_j)).cargo_envio <> v_envio_bajo_minimo THEN
       v_fallas := v_fallas || format('B1 · bot, cliente sin mínimo: %s', v_j);
     END IF;
   EXCEPTION WHEN OTHERS THEN v_fallas := v_fallas || format('B1 · error: %s', SQLERRM);
