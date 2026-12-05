@@ -28,6 +28,7 @@ import { errorDeSupabase } from '../../utils/errorDeSupabase'
 import { PEDIDO_ITEM_COLUMNAS } from '../../lib/pedidoItemColumnas'
 import { camposComboRPC, type CamposCombo } from '../../utils/combosPedido'
 import { mismoTotalDelAlta } from '../../utils/totalDelAlta'
+import type { ExcepcionVentaPayload } from '../../utils/montoMinimo'
 import { invalidarMora, invalidarNotasCreditoYMora } from './invalidacionesDeuda'
 import type { ResultadoRevertirCancelacion } from '../../utils/revertirCancelacion'
 
@@ -87,6 +88,11 @@ interface CrearPedidoInput {
   // el RPC usa auth.uid() (comportamiento histórico). Si difiere, el RPC
   // exige que el actor sea admin (mig 060).
   preventistaId?: string | null
+  /**
+   * #1656 (D4a): la excepción de LA VENTA a la compra mínima y/o al envío, sólo de un admin y
+   * con motivo (`p_excepcion`). Las marcas del cliente no se mandan: las lee el server.
+   */
+  excepcion?: ExcepcionVentaPayload
   /**
    * Clave de idempotencia del alta (mig 071, columna `pedidos.offline_id` con
    * índice único parcial). Sin esto, el alta NO es idempotente: las mutations de
@@ -554,7 +560,9 @@ async function crearPedido(input: CrearPedidoInput): Promise<CrearPedidoResult> 
     ...(input.fechaEntregaProgramada ? { p_fecha_entrega_programada: input.fechaEntregaProgramada } : {}),
     p_preventista_id: input.preventistaId && input.preventistaId !== input.usuarioId
       ? input.preventistaId
-      : null
+      : null,
+    // Sin excepción no se manda: un server anterior a #1656 no conoce el parámetro.
+    ...(input.excepcion ? { p_excepcion: input.excepcion } : {}),
   }), input)
 
   if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar el alta del pedido. Revisá si quedó hecho antes de reintentar.')

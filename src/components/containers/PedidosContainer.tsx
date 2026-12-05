@@ -24,7 +24,7 @@ import { fechaReferenciaPromo } from '../../utils/fechaReferenciaPromo'
 import { motivoDatosDePrecio } from '../../utils/datosDePrecio'
 import { camposCombo, camposComboRPC } from '../../utils/combosPedido'
 import { CODIGO_PEDIDO_EDITADO_POR_OTRO, esRechazoDeCombo, RechazoDeNegocioError } from '../../utils/rechazoDeNegocio'
-import { cargoEnvioPedido, reglaMinimoDe, type DecisionEnvio } from '../../utils/montoMinimo'
+import { cargoEnvioConExcepcion, excepcionesDelPedido, payloadExcepcionVenta, reglaMinimoDe, type DecisionEnvio } from '../../utils/montoMinimo'
 import { usePoliticasComercialesQuery } from '../../hooks/queries/usePoliticasComercialesQuery'
 import { useNombresCombosQuery } from '../../hooks/queries/useCombosQuery'
 import { useClienteAdmiteAdelantoQuery } from '../../hooks/queries/usePersonalQuery'
@@ -656,6 +656,10 @@ export default function PedidosContainer(): React.ReactElement {
     tipoFactura: 'ZZ' as TipoComprobanteVenta,
     fechaEntregaProgramada: undefined as string | undefined,
     preventistaId: undefined as string | undefined,
+    // #1656 (D4a): excepción de ESTA venta, sólo admin. Ver `excepcionesDelPedido`.
+    excepcionMinimo: false,
+    excepcionEnvio: false,
+    excepcionMotivo: '',
   })
 
   // frv-B1 (tanda 6): el formulario del alta nace al montar la pantalla. Abierta de un día para el
@@ -719,6 +723,9 @@ export default function PedidosContainer(): React.ReactElement {
       tipoFactura: 'ZZ' as TipoComprobanteVenta,
       fechaEntregaProgramada: undefined,
       preventistaId: undefined,
+      excepcionMinimo: false,
+      excepcionEnvio: false,
+      excepcionMotivo: '',
     })
     setRegalosOverride({})
     setPromosEliminadas([])
@@ -1876,6 +1883,19 @@ export default function PedidosContainer(): React.ReactElement {
       const tipoFactura = nuevoPedido.tipoFactura || 'ZZ'
       // Lo que identifica a ESTE pedido para su clave de alta. Ver `altaIdRef`.
       const huellaDelAlta = huellaDeAlta(nuevoPedido, itemsFinales)
+      // #1656 (D4a): las marcas del cliente y la excepción de la venta (sólo admin). El VB no
+      // tiene mínimo ni envío y no se exceptúa (su rama de arriba no las usa).
+      const excepciones = excepcionesDelPedido({
+        cliente: clienteNuevoPedido,
+        excepcionVenta: {
+          minimo: nuevoPedido.excepcionMinimo,
+          envio: nuevoPedido.excepcionEnvio,
+          motivo: nuevoPedido.excepcionMotivo,
+        },
+        esAdmin: isAdmin,
+        esVB: esTipoVB(tipoFactura),
+      })
+      const excepcionVenta = payloadExcepcionVenta(excepciones, nuevoPedido.excepcionMotivo)
 
       // VALE BLANCO: el servidor lo precia a costo e ignora total, neto, IVA,
       // forma y estado de pago (el front no ve costos, #974). Van sólo producto
@@ -2082,11 +2102,19 @@ export default function PedidosContainer(): React.ReactElement {
           totalIva,
           preventistaId: nuevoPedido.preventistaId ?? null,
           origenes,
+          // #1656: la excepción de la venta viaja con lo encolado hasta `crear_pedido_idempotente`.
+          ...(excepcionVenta ? { excepcion: excepcionVenta } : {}),
           // #1602: el GPS capturado al confirmar viaja con el pedido encolado y
           // lo registra el replay cuando el pedido entra. Sin esto, todo pedido
           // cargado sin señal quedaba con `gps_status` nulo.
           ...(gps ? { gps, gpsMotivoOmision: motivoOmision } : {}),
-        }, { productos, validarStock: true, claveDeAlta: altaId })
+        }, {
+          productos,
+          validarStock: true,
+          claveDeAlta: altaId,
+          // #1656: la marca del cliente, de la lista que tiene la pantalla (la cola no la cachea).
+          clienteSinCompraMinima: excepciones.origenMinimo === 'cliente',
+        })
 
         if (!resultado.success) {
           // El motivo más común es stock: el hook reserva contra los pedidos
@@ -2131,6 +2159,7 @@ export default function PedidosContainer(): React.ReactElement {
         totalIva,
         fechaEntregaProgramada: nuevoPedido.fechaEntregaProgramada,
         preventistaId: nuevoPedido.preventistaId ?? null,
+        ...(excepcionVenta ? { excepcion: excepcionVenta } : {}),
       })
       // Check-in GPS: ya tenemos el resultado capturado (sincrono para
       // preventistas, null para admin). Persistimos directo, sin esperar.
@@ -2173,7 +2202,7 @@ export default function PedidosContainer(): React.ReactElement {
       // no puede registrar plata que no entró.
       const saldoMostrado = saldoMostradoAlta({
         saldoCuenta: clientesOperativos.find(c => String(c.id) === String(nuevoPedido.clienteId))?.saldo_cuenta,
-        totalConEnvio: totalConDescuento + cargoEnvioPedido(totalConDescuento, reglaMinimoDe(politicas)),
+        totalConEnvio: totalConDescuento + cargoEnvioConExcepcion(totalConDescuento, reglaMinimoDe(politicas), excepciones),
         puedeVerDeuda: puedeVerDeudaCliente(perfil?.rol),
         esVB: esTipoVB(nuevoPedido.tipoFactura || 'ZZ'),
         isOffline: !isOnline,
@@ -2186,7 +2215,7 @@ export default function PedidosContainer(): React.ReactElement {
         total: totalConDescuento,
         tipoFactura: nuevoPedido.tipoFactura,
         // El total final que el carrito mostró: productos + el envío que mostraba (N2 de la revisión de C7).
-        cargoMostrado: cargoEnvioPedido(totalConDescuento, reglaMinimoDe(politicas)),
+        cargoMostrado: cargoEnvioConExcepcion(totalConDescuento, reglaMinimoDe(politicas), excepciones),
       })
       const montoDelAlta = montoCobroDelAlta({
         estadoPago: nuevoPedido.estadoPago,
@@ -2202,7 +2231,7 @@ export default function PedidosContainer(): React.ReactElement {
       // cambió mientras se armaba el pedido): el cobro ya sigue al servidor, pero
       // quien cobra tiene que enterarse.
       if (typeof pedidoCreado?.cargoEnvio === 'number' && !avisoYaEntro) {
-        const cargoMostrado = cargoEnvioPedido(totalConDescuento, reglaMinimoDe(politicas))
+        const cargoMostrado = cargoEnvioConExcepcion(totalConDescuento, reglaMinimoDe(politicas), excepciones)
         if (Math.abs(pedidoCreado.cargoEnvio - cargoMostrado) >= 0.01) {
           notify.warning(
             pedidoCreado.cargoEnvio > 0
@@ -2302,7 +2331,7 @@ export default function PedidosContainer(): React.ReactElement {
       if (esRechazoDeCombo(e)) void queryClient.invalidateQueries({ queryKey: ['combos'] })
     }
     setGuardando(false)
-  }, [nuevoPedido, motivoDatosAlta, itemsFinales, preciosResueltos, lineasConCombos, totalConCombos, descuentoClientePct, descuentoPorCategoria, mandarAlta, user, resetNuevoPedido, acuniarIdDeAlta, notify, productos, registrarGpsPedido, registrarPago, requestIdAlta, isOnline, guardarPedidoOffline, clienteNuevoPedido, regaloMueveStockPorPromo, queryClient, politicas, clientesOperativos, perfil?.rol])
+  }, [nuevoPedido, motivoDatosAlta, itemsFinales, preciosResueltos, lineasConCombos, totalConCombos, descuentoClientePct, descuentoPorCategoria, mandarAlta, user, resetNuevoPedido, acuniarIdDeAlta, notify, productos, registrarGpsPedido, registrarPago, requestIdAlta, isOnline, guardarPedidoOffline, clienteNuevoPedido, regaloMueveStockPorPromo, queryClient, politicas, clientesOperativos, perfil?.rol, isAdmin])
 
   // D56: la oferta vale mientras el formulario sea el del intento que falló.
   // Sin el cobro (H4): la cola lo descarta, así que tocarlo no hace otro pedido.
@@ -3192,6 +3221,12 @@ export default function PedidosContainer(): React.ReactElement {
             onTipoFacturaChange={(tipo: TipoComprobanteVenta) => setNuevoPedido(prev => ({ ...prev, tipoFactura: tipo }))}
             onFechaEntregaProgramadaChange={(fecha: string) => setNuevoPedido(prev => ({ ...prev, fechaEntregaProgramada: fecha }))}
             onPreventistaChange={(preventistaId: string) => setNuevoPedido(prev => ({ ...prev, preventistaId }))}
+            onExcepcionChange={(c: { minimo?: boolean; envio?: boolean; motivo?: string }) => setNuevoPedido(prev => ({
+              ...prev,
+              ...(c.minimo !== undefined ? { excepcionMinimo: c.minimo } : {}),
+              ...(c.envio !== undefined ? { excepcionEnvio: c.envio } : {}),
+              ...(c.motivo !== undefined ? { excepcionMotivo: c.motivo } : {}),
+            }))}
             currentUserId={user?.id}
             isOffline={!isOnline}
             puedeVerDeuda={puedeVerDeudaCliente(perfil?.rol)}

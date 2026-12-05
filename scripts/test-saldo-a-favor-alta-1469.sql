@@ -416,7 +416,7 @@ BEGIN
     v_fallas := v_fallas || 'L1 trg_pagos_marcar_saldo_a_favor no está prendido'::text;
   END IF;
   IF (SELECT prosrc FROM pg_proc
-       WHERE oid = 'public.crear_pedido_completo(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid)'::regprocedure)
+       WHERE oid = 'public.crear_pedido_completo(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid,jsonb)'::regprocedure)
        !~ '_alta_aplicar_saldo_a_favor'
      OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.crear_pedido_completo_bot(uuid,uuid)'::regprocedure)
        !~ '_alta_aplicar_saldo_a_favor' THEN

@@ -602,8 +602,8 @@ DECLARE
   f text[] := '{}';
   f_fue regprocedure := 'public.regalo_fuera_de_promo(jsonb,jsonb,bigint,bigint,date)'::regprocedure;
   f_bot regprocedure := 'public.crear_pedido_completo_bot(uuid,uuid)'::regprocedure;
-  f_cre regprocedure := 'public.crear_pedido_completo(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid)'::regprocedure;
-  f_idm regprocedure := 'public.crear_pedido_idempotente(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid,text)'::regprocedure;
+  f_cre regprocedure := 'public.crear_pedido_completo(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid,jsonb)'::regprocedure;
+  f_idm regprocedure := 'public.crear_pedido_idempotente(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid,text,jsonb)'::regprocedure;
   r text; g regprocedure;
 BEGIN
   FOREACH r IN ARRAY ARRAY['anon', 'authenticated'] LOOP

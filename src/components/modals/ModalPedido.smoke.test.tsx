@@ -39,6 +39,12 @@ const { estadoMock } = vi.hoisted(() => ({
   estadoMock: {
     /** Compra mínima de la sucursal (migs 204/205). 0 = sin política. */
     montoMinimoPedido: 0,
+    /** #1656: modo y cargo de la compra mínima (por defecto: bloquear, sin envío). */
+    modoMinimoPedido: 'bloquear' as 'bloquear' | 'cargo' | 'escalas',
+    montoEnvioGratis: 0,
+    cargoEnvioPedido: 0,
+    /** #1656: clientes de más para los casos de excepciones. */
+    clientesExtra: [] as Array<Record<string, unknown>>,
     /** Política `mostrarSinStock` (default true = lo de siempre). */
     mostrarSinStock: true,
     /** Días hacia atrás de la fecha del pedido (#1514). undefined = la política no lo trae. */
@@ -103,6 +109,9 @@ vi.mock('../../hooks/queries/usePoliticasComercialesQuery', () => ({
   usePoliticasComercialesQuery: () => ({
     politicas: {
       montoMinimoPedido: estadoMock.montoMinimoPedido,
+      modoMinimoPedido: estadoMock.modoMinimoPedido,
+      montoEnvioGratis: estadoMock.montoEnvioGratis,
+      cargoEnvioPedido: estadoMock.cargoEnvioPedido,
       comisionPctPreventista: 2,
       comisionPctOtros: 0,
       diasAlertaVencimiento: 60,
@@ -326,7 +335,7 @@ function Harness({
   puedeVerDeuda,
   promosEliminadas,
 }: HarnessProps) {
-  const [clientes, setClientes] = useState<ClienteDB[]>(CLIENTES)
+  const [clientes, setClientes] = useState<ClienteDB[]>([...CLIENTES, ...(estadoMock.clientesExtra as unknown as ClienteDB[])])
   const [pedido, setPedido] = useState<NuevoPedidoState>({
     clienteId: '',
     items: [],
@@ -439,6 +448,12 @@ function Harness({
       onMontoPagadoChange={(montoPagado) => setPedido(prev => ({ ...prev, montoPagado }))}
       onTipoFacturaChange={(tipoFactura) => setPedido(prev => ({ ...prev, tipoFactura }))}
       onPreventistaChange={(preventistaId) => setPedido(prev => ({ ...prev, preventistaId }))}
+      onExcepcionChange={(c) => setPedido(prev => ({
+        ...prev,
+        ...(c.minimo !== undefined ? { excepcionMinimo: c.minimo } : {}),
+        ...(c.envio !== undefined ? { excepcionEnvio: c.envio } : {}),
+        ...(c.motivo !== undefined ? { excepcionMotivo: c.motivo } : {}),
+      }))}
       onEliminarPromoCreacion={onEliminarPromoSpy}
       onRestaurarPromoCreacion={onRestaurarPromoSpy}
     />
@@ -529,6 +544,10 @@ async function tabHasta(user: ReturnType<typeof userEvent.setup>, destino: HTMLE
 
 beforeEach(() => {
   estadoMock.montoMinimoPedido = 0
+  estadoMock.modoMinimoPedido = 'bloquear'
+  estadoMock.montoEnvioGratis = 0
+  estadoMock.cargoEnvioPedido = 0
+  estadoMock.clientesExtra = []
   estadoMock.mostrarSinStock = true
   estadoMock.diasAtrasFechaPedido = undefined
   estadoMock.productosExtra = []
@@ -2244,5 +2263,108 @@ describe('ModalPedido (escritorio) — comercio nuevo a medio cargar y guardado 
 
     expect(screen.queryByRole('button', { name: 'Salir igual' })).not.toBeInTheDocument()
     expect(onCloseSpy).not.toHaveBeenCalled()
+  })
+})
+
+describe('ModalPedido — excepciones a la compra mínima y al envío (#1656, D4a)', () => {
+  const CLIENTE_SIN_MINIMO = { id: '15', nombre_fantasia: 'Kiosco Sin Minimo', razon_social: 'SM SRL', direccion: 'Alsina 1', horarios_atencion: '08:00-18:00', sin_compra_minima: true }
+  const CLIENTE_SIN_ENVIO = { id: '16', nombre_fantasia: 'Kiosco Sin Envio', razon_social: 'SE SRL', direccion: 'Alsina 2', horarios_atencion: '08:00-18:00', sin_cargo_envio: true }
+
+  /** Modo «cargo»: bajo $ 15.000 paga $ 500 de envío. 1 Gaseosa ($ 1.250) queda bajo el mínimo. */
+  function politicaConEnvio() {
+    estadoMock.modoMinimoPedido = 'cargo'
+    estadoMock.montoMinimoPedido = 15000
+    estadoMock.cargoEnvioPedido = 500
+    estadoMock.clientesExtra = [CLIENTE_SIN_MINIMO, CLIENTE_SIN_ENVIO]
+  }
+
+  it('el admin ve las dos casillas; el preventista no', async () => {
+    politicaConEnvio()
+    const admin = montar({ isAdmin: true })
+    await elegirCliente(admin.user, 'Kiosco El Sol')
+    await agregarProducto(admin.user, 'Gaseosa')
+    await admin.user.click(botonCarrito())
+    expect(screen.getByRole('checkbox', { name: /Sin compra mínima/ })).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: /Sin cargo de envío/ })).toBeInTheDocument()
+    cleanup()
+
+    const prev = montar({ isAdmin: false })
+    await elegirCliente(prev.user, 'Kiosco El Sol')
+    await agregarProducto(prev.user, 'Gaseosa')
+    await prev.user.click(botonCarrito())
+    expect(screen.queryByRole('checkbox', { name: /Sin compra mínima/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: /Sin cargo de envío/ })).not.toBeInTheDocument()
+  })
+
+  it('«sin envío»: el cargo mostrado baja a 0, pide el motivo en rojo y no deja confirmar sin él', async () => {
+    politicaConEnvio()
+    const { user, onGuardarSpy } = montar({ isAdmin: true })
+    await elegirCliente(user, 'Kiosco El Sol')
+    await agregarProducto(user, 'Gaseosa')
+    await user.click(botonCarrito())
+
+    expect(screen.getAllByText(/Este pedido paga \$ 500,00 de envío/).length).toBeGreaterThan(0)
+
+    await user.click(screen.getByRole('checkbox', { name: /Sin cargo de envío/ }))
+    expect(screen.queryByText(/Este pedido paga/)).not.toBeInTheDocument()
+
+    const motivo = screen.getByLabelText(/Motivo de la excepción/)
+    expect(motivo).toHaveAttribute('aria-invalid', 'true')
+    expect(botonConfirmar()).toBeDisabled()
+
+    await user.type(motivo, 'Pedido de cortesía')
+    expect(motivo).toHaveAttribute('aria-invalid', 'false')
+    expect(botonConfirmar()).toBeEnabled()
+    await user.click(botonConfirmar())
+    expect(onGuardarSpy).toHaveBeenCalledWith(expect.objectContaining({
+      excepcionEnvio: true, excepcionMotivo: 'Pedido de cortesía',
+    }))
+  })
+
+  it('«sin envío» no saca el mínimo: en modo bloquear sigue sin dejar confirmar', async () => {
+    estadoMock.montoMinimoPedido = 100000
+    const { user } = montar({ isAdmin: true })
+    await elegirCliente(user, 'Kiosco El Sol')
+    await agregarProducto(user, 'Gaseosa')
+    await user.click(botonCarrito())
+    await user.click(screen.getByRole('checkbox', { name: /Sin cargo de envío/ }))
+    await user.type(screen.getByLabelText(/Motivo de la excepción/), 'x')
+    expect(screen.getAllByText(/no alcanza la compra mínima/).length).toBeGreaterThan(0)
+    expect(botonConfirmar()).toBeDisabled()
+
+    // «Sin compra mínima» sí: ya no se rechaza.
+    await user.click(screen.getByRole('checkbox', { name: /Sin compra mínima/ }))
+    expect(screen.queryByText(/no alcanza la compra mínima/)).not.toBeInTheDocument()
+    expect(botonConfirmar()).toBeEnabled()
+  })
+
+  it('un cliente sin cargo de envío: aviso para cualquier rol y sin cargo, sin pedir motivo', async () => {
+    politicaConEnvio()
+    const { user } = montar({ isAdmin: false })
+    await elegirCliente(user, 'Kiosco Sin Envio')
+    await agregarProducto(user, 'Gaseosa')
+    await user.click(botonCarrito())
+    expect(screen.getByTestId('aviso-marcas-cliente')).toHaveTextContent('Este cliente no paga envío.')
+    expect(screen.queryByText(/Este pedido paga/)).not.toBeInTheDocument()
+    expect(botonConfirmar()).toBeEnabled()
+  })
+
+  it('un cliente sin compra mínima no se rechaza bajo el mínimo (modo bloquear)', async () => {
+    estadoMock.montoMinimoPedido = 100000
+    estadoMock.clientesExtra = [CLIENTE_SIN_MINIMO]
+    const { user } = montar({ isAdmin: false })
+    await elegirCliente(user, 'Kiosco Sin Minimo')
+    await agregarProducto(user, 'Gaseosa')
+    expect(screen.queryByText(/no alcanza la compra mínima/)).not.toBeInTheDocument()
+    expect(botonConfirmar()).toBeEnabled()
+  })
+
+  it('el vale blanco no ofrece exceptuar nada', async () => {
+    politicaConEnvio()
+    const { user } = montar({ isAdmin: true })
+    await elegirCliente(user, 'Empresa Propia')
+    await agregarProducto(user, 'Gaseosa')
+    await user.click(botonCarrito())
+    expect(screen.queryByRole('checkbox', { name: /Sin cargo de envío/ })).not.toBeInTheDocument()
   })
 })

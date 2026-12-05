@@ -9,8 +9,11 @@
 import { assert, assertEquals } from "std/assert/mod.ts";
 
 import {
+  cargoEnvioConExcepcion,
   cargoEnvioPedido,
+  excepcionesDelCliente,
   type ModoMinimoPedido,
+  motivoRechazoMinimoConExcepcion,
   motivoRechazoMinimo,
   reglaMinimoDeFila,
 } from "../_shared/pricing/cargoEnvio.ts";
@@ -76,3 +79,41 @@ Deno.test("reglaMinimoDeFila: sin política o con un modo desconocido = bloquear
   );
   assertEquals(reglaMinimoDeFila({ modo_minimo_pedido: "otro" }).modo, "bloquear");
 });
+
+// #1656 (D4a): las marcas del cliente, el mismo fixture que la app
+// (src/utils/excepcionesMinimoEnvio.test.ts). Si falla, la vista previa le muestra al preventista
+// un envío o un rechazo distinto del que decide `crear_pedido_completo_bot`.
+interface CasoExcepcionCliente {
+  caso: string;
+  total: number;
+  regla: {
+    modo: ModoMinimoPedido;
+    monto_minimo: number;
+    monto_envio_gratis: number;
+    cargo_envio: number;
+  };
+  cliente: { sin_compra_minima?: boolean; sin_cargo_envio?: boolean };
+  esperado: { rechaza: boolean; cargo: number };
+}
+
+const fixtureExcepciones = JSON.parse(
+  await Deno.readTextFile(`${REPO_ROOT}src/utils/excepcionesMinimoEnvio.espejo.json`),
+) as { cliente: CasoExcepcionCliente[] };
+
+Deno.test("excepcionesDelCliente: el fixture trae casos", () => {
+  assert(fixtureExcepciones.cliente.length > 0, "cliente vacío en el fixture");
+});
+
+for (const c of fixtureExcepciones.cliente) {
+  Deno.test(`excepcionesDelCliente (espejo): ${c.caso}`, () => {
+    const regla = {
+      modo: c.regla.modo,
+      montoMinimo: c.regla.monto_minimo,
+      montoEnvioGratis: c.regla.monto_envio_gratis,
+      cargoEnvio: c.regla.cargo_envio,
+    };
+    const exc = excepcionesDelCliente(c.cliente);
+    assertEquals(motivoRechazoMinimoConExcepcion(c.total, regla, exc) !== null, c.esperado.rechaza);
+    assertEquals(cargoEnvioConExcepcion(c.total, regla, exc), c.esperado.cargo);
+  });
+}
