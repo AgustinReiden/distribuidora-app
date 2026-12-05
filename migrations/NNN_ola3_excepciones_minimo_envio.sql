@@ -13,6 +13,9 @@
 --   · Por venta: el admin, al cargar el pedido, lo exceptúa del mínimo, del envío o de los
 --     dos (p_excepcion de crear_pedido_completo y crear_pedido_idempotente). Queda anotado
 --     quién y cuándo (pedidos.excepcion_por / excepcion_at) y el motivo (D4b).
+--   D4b (motivo obligatorio), D4c (sólo el admin exceptúa una venta) y D4d (una venta bajo el
+--   mínimo por escalas, exceptuada, no paga envío) van según la recomendación y siguen
+--   pendientes del dueño.
 --
 -- Cómo queda en el pedido: pedidos.excepcion_minimo y pedidos.excepcion_envio dicen de dónde
 -- vino cada una ('cliente' o 'venta'; NULL = sin excepción). Un pedido exceptuado del envío
