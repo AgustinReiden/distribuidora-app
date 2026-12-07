@@ -198,11 +198,6 @@ jobs:
         if: always() && steps.migr.outcome == 'success'
         run: node scripts/ci/ensayos-sql.mjs
 
-      # TEMPORAL (#1677), se saca antes del merge: el ensayo de concurrencia de la ruta y el canje.
-      - name: TEMPORAL · concurrencia ruta-canje-atomico
-        if: always() && steps.migr.outcome == 'success'
-        run: CONTENEDOR=ci-sql bash scripts/concurrencia/ruta-canje-atomico.sh
-
       - name: Apagar Postgres local
         if: always() && steps.foto.outputs.cache-matched-key != ''
         run: node scripts/concurrencia/docker-local.mjs down
