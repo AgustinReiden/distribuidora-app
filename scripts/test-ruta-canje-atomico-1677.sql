@@ -336,7 +336,12 @@ BEGIN
   END IF;
 
   -- ------------------------------------------------------------------- R1 ---
+  -- La base local de CI no tiene auth.users.banned_until: el sync de acceso (mig 206) se apaga
+  -- sólo para esta baja, como en test-catalogo-clientes-tanda6-1603.sql. Lo que mira la RPC
+  -- es perfiles.activo, no el ban.
+  ALTER TABLE public.perfiles DISABLE TRIGGER trg_perfiles_sync_acceso_auth;
   UPDATE perfiles SET activo = false WHERE id = v_j;
+  ALTER TABLE public.perfiles ENABLE TRIGGER trg_perfiles_sync_acceso_auth;
   v_txt := pg_temp.r(v_enc, 1, pg_temp.rutas(
              jsonb_build_array(pg_temp.una(v_a, v_p[1:2]), pg_temp.una(v_j, v_p[3:3]), pg_temp.una(v_c, v_p[4:4])),
              v_hoy, NULL));
