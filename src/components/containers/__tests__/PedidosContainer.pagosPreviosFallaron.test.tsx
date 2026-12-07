@@ -22,7 +22,7 @@ import type { PedidoDB } from '../../../types'
 
 // `vi.mock` se hoistea arriba de todo: las factories no pueden capturar consts
 // de este módulo, así que los spies viven en `vi.hoisted`.
-const { supabaseStub, cambiarEstado, aplicarCambioParada, notifyMock, fetchPagosPedido, PEDIDO_A, PEDIDO_B, CHOFERES } = vi.hoisted(() => {
+const { supabaseStub, cambiarEstado, completarCambioParada, notifyMock, fetchPagosPedido, PEDIDO_A, PEDIDO_B, CHOFERES } = vi.hoisted(() => {
   const rpcFn = vi.fn()
   const impago = (id: number) => ({
     id, cliente_id: '9', estado: 'asignado', estado_pago: 'pendiente', canal: 'app', total: 1000, items: [],
@@ -39,7 +39,7 @@ const { supabaseStub, cambiarEstado, aplicarCambioParada, notifyMock, fetchPagos
       },
     },
     cambiarEstado: { mutateAsync: vi.fn(), mutate: vi.fn(), isPending: false },
-    aplicarCambioParada: { mutateAsync: vi.fn(), mutate: vi.fn(), isPending: false },
+    completarCambioParada: { mutateAsync: vi.fn(), mutate: vi.fn(), isPending: false },
     notifyMock: { error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn() },
     fetchPagosPedido: vi.fn(),
     PEDIDO_A: impago(42),
@@ -99,7 +99,7 @@ vi.mock('../../../hooks/queries', async (importOriginal) => ({
   useDepositoCoords: () => ({ data: null }),
   useDestinoCoords: () => ({ data: null }),
   useCrearPedidoCambioEnRutaMutation: () => emptyMutation,
-  useAplicarCambioParadaMutation: () => aplicarCambioParada,
+  useCompletarCambioParadaMutation: () => completarCambioParada,
   useZonasEstandarizadasQuery: () => emptyQuery,
 }))
 

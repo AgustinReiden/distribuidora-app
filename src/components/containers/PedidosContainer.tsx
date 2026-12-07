@@ -46,7 +46,7 @@ import {
   MENSAJE_CLIENTE_NO_HABILITADO_VB,
   MENSAJE_VB_NO_SE_EDITA,
 } from '../../utils/valeBlanco'
-import { puedeVerDeudaCliente, puedeCrearNotaCreditoVenta, puedeImputarCreditoAMano } from '../../lib/permisos'
+import { puedeVerDeudaCliente, puedeCrearNotaCreditoVenta, puedeImputarCreditoAMano, puedeAnularSalvedad } from '../../lib/permisos'
 import { useRequestIdEstable } from '../../hooks/useRequestIdEstable'
 import { mensajeOrigenPendiente, registrarOrigenPrecios } from '../../utils/origenPrecioPendiente'
 import { useTrabajoEnCurso } from '../../hooks/useTrabajoEnCurso'
@@ -102,7 +102,7 @@ import {
   useDepositoCoords,
   useDestinoCoords,
   useCrearPedidoCambioEnRutaMutation,
-  useAplicarCambioParadaMutation,
+  useCompletarCambioParadaMutation,
   useZonasEstandarizadasQuery,
   type RegistrarCambioInput,
 } from '../../hooks/queries'
@@ -122,6 +122,7 @@ import { useNotification } from '../../contexts/NotificationContext'
 import { useOptimizarRuta, horarioParaRutear, type RepartidorParam } from '../../hooks/useOptimizarRuta'
 import { barridasEfectivas, clasificarBarrida, intercalarSinCoordenadas, type Barrida } from '../../utils/barridas'
 import { repartirPedidosSinRuta } from '../../utils/repartoRutaMulti'
+import { avisoRutaFallida, barridasDe, barridasSinMarcar, rutasFallidas } from '../../utils/rutasGuardado'
 import { usePromocionPedido, type RegaloOverride } from '../../hooks/usePromocionPedido'
 import type { ParteReparto } from '../../utils/repartoRegalo'
 import { indexarRegaloMueveStock } from '../../utils/stockDelPedido'
@@ -138,14 +139,15 @@ import { isTransientNetworkError, conPlazoDeRed } from '../../utils/retryWithBac
 import { escrituraIdempotente } from '../../utils/escrituraIdempotente'
 import { importConRecarga, lazyWithReload } from '../../utils/lazyWithReload'
 import { cambioDeVersionDe, versionTrasCambioPropio } from '../../utils/versionPedido'
-import type { PedidoDB, FiltrosPedidosState, PerfilDB, RegistrarSalvedadInput, RegistrarSalvedadResult, PagoDBWithUsuario, TipoComprobanteVenta } from '../../types'
+import type { PedidoDB, PedidoSalvedadResumen, SalvedadItemDBExtended, DestinoCobroSalvedad, FiltrosPedidosState, PerfilDB, RegistrarSalvedadInput, RegistrarSalvedadResult, PagoDBWithUsuario, TipoComprobanteVenta } from '../../types'
 import type { PedidoEditItem } from '../modals/ModalEditarPedido'
 import type { CambiarClientePayload } from '../modals/ModalCambiarCliente'
 import type { RutaMultiResultadoUI } from '../modals/ModalGestionRutas'
 import { PRODUCTO_COLUMNAS } from '../../lib/productoColumnas'
 import { PEDIDO_ITEM_COLUMNAS } from '../../lib/pedidoItemColumnas'
 import { mensajeCobroMasivo, avisoNoCobrados } from '../../utils/avisoCobroMasivo'
-import { mensajeEntregaConSalvedades } from '../../utils/salvedades'
+import { mensajeEntregaConSalvedades, avisoSalvedadesVigentes } from '../../utils/salvedades'
+import { useAnularSalvedadMutation, useAnularSalvedadSoloMarcaMutation } from '../../hooks/queries/useAnularSalvedadMutation'
 import { usePedidosGpsQuery } from '../../hooks/queries/pedidoGps'
 
 // Lazy load de componentes
@@ -168,6 +170,7 @@ const ModalMarcarVisita = lazyWithReload(() => import('../modals/ModalMarcarVisi
 const ModalVisitasHoy = lazyWithReload(() => import('../modals/ModalVisitasHoy'))
 const ModalMotivoSinGps = lazyWithReload(() => import('../modals/ModalMotivoSinGps'))
 const ModalNotaCreditoVenta = lazyWithReload(() => import('../modals/ModalNotaCreditoVenta'))
+const ModalAnularSalvedad = lazyWithReload(() => import('../modals/ModalAnularSalvedad'))
 const ModalQuienRepartio = lazyWithReload(() => import('../modals/ModalQuienRepartio'))
 
 const ITEMS_PER_PAGE = 15
@@ -453,7 +456,7 @@ export default function PedidosContainer(): React.ReactElement {
   const crearClienteMut = useCrearClienteMutation()
   const actualizarClienteMut = useActualizarClienteMutation()
   const crearCambioEnRutaMut = useCrearPedidoCambioEnRutaMutation()
-  const aplicarCambioParadaMut = useAplicarCambioParadaMutation()
+  const completarCambioParadaMut = useCompletarCambioParadaMutation()
 
   // Route optimization
   const { loading: loadingOptimizacion, rutaOptimizada, error: errorOptimizacion, optimizarRuta, optimizarRutaMulti, setRutaOptimizada, limpiarRuta } = useOptimizarRuta()
@@ -602,6 +605,10 @@ export default function PedidosContainer(): React.ReactElement {
   // #833: nota de crédito de venta sobre un pedido entregado.
   const [pedidoParaNotaCredito, setPedidoParaNotaCredito] = useState<PedidoDB | null>(null)
   const [pedidoCancelando, setPedidoCancelando] = useState<PedidoDB | null>(null)
+  // #1760: anular una salvedad desde el detalle del pedido (sólo admin).
+  const [salvedadAnular, setSalvedadAnular] = useState<SalvedadItemDBExtended | null>(null)
+  const anularSalvedadMut = useAnularSalvedadMutation()
+  const anularSalvedadSoloMarcaMut = useAnularSalvedadSoloMarcaMutation()
   const [pedidoNotasEditando, setPedidoNotasEditando] = useState<PedidoDB | null>(null)
   const [guardando, setGuardando] = useState(false)
   // Estado de "entrega con pago pendiente" (declarado aca para poder
@@ -942,10 +949,10 @@ export default function PedidosContainer(): React.ReactElement {
 
   const continuarEntrega = useCallback(async (pedido: PedidoDB) => {
     // Parada de cambio/devolución (canal='cambio'): al completarla se ajusta
-    // el stock (aplicar_cambio_de_parada, idempotente) y recién después se
-    // marca el pedido entregado. No hay cobro (total 0). #1343: la RPC recibe el
-    // chofer y el día de la entrega y no aplica nada si esa rendición ya fue
-    // controlada (el server tampoco deja entregar un canje sin aplicar).
+    // el stock y se marca el pedido entregado en UNA llamada
+    // (completar_cambio_de_parada, idempotente; #1677). No hay cobro (total 0).
+    // #1343: la RPC recibe el chofer y el día de la entrega y no aplica nada si
+    // esa rendición ya fue controlada.
     if (pedido.canal === 'cambio') {
       setConfirmConfig({
         visible: true, titulo: 'Confirmar cambio/devolución',
@@ -954,12 +961,11 @@ export default function PedidosContainer(): React.ReactElement {
         campoFecha: campoFechaEntrega({ esAdmin: isAdmin, diasAtras: politicas.diasAtrasFechaPedido }),
         onConfirm: async (fechaEntrega?: string) => {
           try {
-            await aplicarCambioParadaMut.mutateAsync({
+            await completarCambioParadaMut.mutateAsync({
               pedidoId: String(pedido.id),
               transportistaId: pedido.transportista_id ?? null,
               fecha: fechaEntrega || fechaLocalISO(),
             })
-            await cambiarEstado.mutateAsync({ pedidoId: pedido.id, nuevoEstado: 'entregado', fechaEntrega })
             notify.success('Cambio/devolución completado')
           } catch (e) { notify.error((e as Error).message) }
           setConfirmConfig({ visible: false })
@@ -992,7 +998,7 @@ export default function PedidosContainer(): React.ReactElement {
     setPagosPreviosFallaron(false)
     setModalPagoPedidoOpen(true)
     await refreshPagosPedido(String(pedido.id))
-  }, [cambiarEstado, notify, refreshPagosPedido, aplicarCambioParadaMut, isAdmin, politicas.diasAtrasFechaPedido])
+  }, [cambiarEstado, notify, refreshPagosPedido, completarCambioParadaMut, isAdmin, politicas.diasAtrasFechaPedido])
 
   const handleMarcarEntregado = useCallback(async (pedido: PedidoDB) => {
     // Sin chofer y sin cobro de por medio: la confirmación trae el chofer. Con
@@ -1009,21 +1015,50 @@ export default function PedidosContainer(): React.ReactElement {
     if (!pedido) return
     try {
       if (pedido.canal === 'cambio') {
-        await aplicarCambioParadaMut.mutateAsync({
+        // El cambio y la entrega van juntos (#1677): si la entrega no entra, el stock no se mueve.
+        await completarCambioParadaMut.mutateAsync({
           pedidoId: String(pedido.id),
           transportistaId: eleccion.tipo === 'chofer' ? eleccion.transportistaId : null,
+          retiroDeposito: eleccion.tipo === 'retiro',
           fecha: fechaEntrega,
         })
+      } else {
+        await cambiarEstado.mutateAsync({
+          pedidoId: pedido.id, nuevoEstado: 'entregado', fechaEntrega, ...datosDeEntrega(eleccion),
+        })
       }
-      await cambiarEstado.mutateAsync({
-        pedidoId: pedido.id, nuevoEstado: 'entregado', fechaEntrega, ...datosDeEntrega(eleccion),
-      })
       setPedidoSinChofer(null)
       notify.success(pedido.canal === 'cambio' ? 'Cambio/devolución completado' : 'Pedido entregado')
     } catch (e) { notify.error((e as Error).message) }
-  }, [pedidoSinChofer, aplicarCambioParadaMut, cambiarEstado, notify])
+  }, [pedidoSinChofer, completarCambioParadaMut, cambiarEstado, notify])
+
+  const handleAnularSalvedad = useCallback((pedido: PedidoDB, resumen: PedidoSalvedadResumen) => {
+    if (!puedeAnularSalvedad(perfil?.rol)) return
+    const item = pedido.items?.find(i => String(i.producto_id) === String(resumen.producto_id))
+    setSalvedadAnular({
+      id: resumen.id,
+      pedido_id: String(pedido.id),
+      pedido_item_id: item?.id != null ? String(item.id) : (null as unknown as string),
+      producto_id: resumen.producto_id,
+      cantidad_original: 0,
+      cantidad_afectada: resumen.cantidad_afectada,
+      cantidad_entregada: 0,
+      motivo: resumen.motivo as SalvedadItemDBExtended['motivo'],
+      monto_afectado: resumen.monto_afectado,
+      precio_unitario: item?.precio_unitario ?? 0,
+      estado_resolucion: resumen.estado_resolucion as SalvedadItemDBExtended['estado_resolucion'],
+      // El resumen no dice si devolvió stock: el modal sólo lo usa para un renglón del aviso.
+      stock_devuelto: false,
+      reportado_por: '',
+      es_bonificacion: item?.es_bonificacion ?? false,
+      producto_nombre: item?.producto?.nombre,
+      cliente_nombre: pedido.cliente?.nombre_fantasia,
+    })
+  }, [perfil?.rol])
 
   const handleDesmarcarEntregado = useCallback((pedido: PedidoDB) => {
+    const aviso = avisoSalvedadesVigentes(pedido.salvedades)
+    if (aviso) { notify.warning(aviso); return }
     setConfirmConfig({
       visible: true, titulo: 'Revertir entrega',
       mensaje: `¿Revertir entrega del pedido #${pedido.id}?`, tipo: 'warning',
@@ -1130,6 +1165,12 @@ export default function PedidosContainer(): React.ReactElement {
     // El menú ya no lo ofrece; esto cubre cualquier otro camino.
     if (esTipoVB(pedido.tipo_factura)) {
       notify.warning(MENSAJE_VB_NO_SE_EDITA)
+      return
+    }
+    // #1760: con una salvedad vigente la edición se rechaza en el server; se anula primero.
+    const avisoSalvedades = avisoSalvedadesVigentes(pedido.salvedades)
+    if (avisoSalvedades) {
+      notify.warning(avisoSalvedades)
       return
     }
     versionEdicion.current = pedido.updated_at ?? null
@@ -2435,28 +2476,43 @@ export default function PedidosContainer(): React.ReactElement {
   }, [notify, perfil?.rol, nombresCombos])
 
   // ModalGestionRutas handlers
-  // Aplica el orden optimizado y persiste el recorrido del día (RPC
-  // aplicar_orden_ruta, mig 081): actualiza pedidos.orden_entrega, cancela el
-  // recorrido en_curso anterior del transportista y crea el nuevo con
-  // distancia/duración. Un recorrido vigente por transportista por día.
+  // Aplica el orden optimizado y persiste el recorrido del día
+  // (aplicar_ordenes_rutas, #1677, con la lógica de aplicar_orden_ruta): actualiza
+  // pedidos.orden_entrega, edita en el lugar el recorrido en_curso del
+  // transportista o crea uno, y marca las barridas, en UNA llamada. Un recorrido
+  // vigente por transportista por día.
   // Las polylines se pasan por argumento (no se leen de rutaOptimizada del
   // closure) para evitar usar un valor viejo cuando se encadena optimizar→aplicar.
-  const aplicarOrden = useCallback(async (data: { ordenOptimizado: Array<{ pedido_id: string; orden: number }>; transportistaId: string; distancia: number | null; duracion: number | null; polylines: string[] | null; fecha: string }): Promise<boolean> => {
+  const aplicarOrden = useCallback(async (data: { ordenOptimizado: Array<{ pedido_id: string; orden: number; barrida?: Barrida }>; transportistaId: string; distancia: number | null; duracion: number | null; polylines: string[] | null; fecha: string }): Promise<boolean> => {
     setGuardando(true)
     let ok = false
     try {
-      const { error } = await supabase.rpc('aplicar_orden_ruta', {
-        p_transportista_id: data.transportistaId,
-        p_pedidos: data.ordenOptimizado.map(p => ({ pedido_id: p.pedido_id, orden_entrega: p.orden })),
-        p_distancia: data.distancia,
-        p_duracion: data.duracion != null ? Math.round(data.duracion) : null,
-        // Ruta real sobre las calles (encoded polylines de Google) para
-        // dibujarla en el mapa del transportista y del admin.
-        p_polylines: data.polylines ?? null,
+      const { data: res, error } = await supabase.rpc('aplicar_ordenes_rutas', {
+        p_rutas: [{
+          transportista_id: data.transportistaId,
+          pedidos: data.ordenOptimizado.map(p => ({ pedido_id: p.pedido_id, orden_entrega: p.orden })),
+          distancia: data.distancia,
+          duracion: data.duracion != null ? Math.round(data.duracion) : null,
+          // Ruta real sobre las calles (encoded polylines de Google) para
+          // dibujarla en el mapa del transportista y del admin.
+          polylines: data.polylines ?? null,
+        }],
         // Fecha de entrega elegida por el admin (default mañana en la UI).
-        p_fecha: data.fecha
+        p_fecha: data.fecha,
+        // La barrida de cada parada (mig 142): un dato informativo. Va en la misma
+        // llamada, y si no se puede marcar la ruta se guarda igual (barridas_ok).
+        // Incluye las paradas sin coordenadas: la hoja de ruta separa por barrida y
+        // sin este dato la despensa que cierra a las 14 salía sin etiqueta de bloque.
+        p_barridas: barridasDe(data.ordenOptimizado),
       })
       if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar que la ruta se guardó. Revisá antes de reintentar.')
+      // La ruta de un chofer que ya no reparte (o que el server rechazó) vuelve en
+      // `fallidas` y no deja nada guardado (D1 del dueño).
+      const [fallida] = rutasFallidas(res)
+      if (fallida) {
+        throw new Error(avisoRutaFallida(fallida, transportistas.find(t => t.id === data.transportistaId)?.nombre))
+      }
+      if (barridasSinMarcar(res)) console.error('[rutas] la ruta se guardó pero no se pudieron marcar las barridas')
 
       // Refresca lista paginada + pool rutable (prefijo 'pedidos'), recorridos,
       // la ruta del transportista, la ruta existente (para re-editar) y el
@@ -2472,9 +2528,9 @@ export default function PedidosContainer(): React.ReactElement {
     } catch (e) { notify.error('Error al guardar la ruta: ' + (e as Error).message) }
     setGuardando(false)
     return ok
-  }, [notify, queryClient])
+  }, [notify, queryClient, transportistas])
 
-  const handleAplicarOrden = useCallback(async (data: { ordenOptimizado: Array<{ pedido_id: string; orden: number }>; transportistaId: string; distancia: number | null; duracion: number | null; polylines: string[] | null; fecha: string }): Promise<boolean> => {
+  const handleAplicarOrden = useCallback(async (data: { ordenOptimizado: Array<{ pedido_id: string; orden: number; barrida?: Barrida }>; transportistaId: string; distancia: number | null; duracion: number | null; polylines: string[] | null; fecha: string }): Promise<boolean> => {
     if (!data.ordenOptimizado?.length || !data.transportistaId) return false
     // Sin confirm de reemplazo: si ya hay una ruta para ese transportista+fecha,
     // el modal la cargó pre-tildada y el RPC (mig 088) la edita in-place (no
@@ -2527,21 +2583,6 @@ export default function PedidosContainer(): React.ReactElement {
       fecha,
     })
 
-    // Marcar la barrida de cada parada. Va aparte de aplicar_orden_ruta a
-    // propósito (ver mig 142): es un dato informativo y de medición, así que si
-    // falla no se rompe la ruta ya armada — solo se pierden las etiquetas.
-    // Incluye las paradas sin coordenadas: la hoja de ruta separa por barrida y
-    // sin este dato la despensa que cierra a las 14 salía sin etiqueta de bloque.
-    const conBarrida = ordenFinal
-      .filter(o => o.barrida != null)
-      .map(o => ({ pedido_id: o.pedido_id, barrida: o.barrida }))
-    if (conBarrida.length > 0) {
-      const { error: errBarridas } = await supabase.rpc('actualizar_barridas_recorrido', {
-        p_items: conBarrida,
-      })
-      if (errBarridas) console.error('[rutas] no se pudieron marcar las barridas:', errBarridas)
-    }
-
     // Reflejar en el resultado la ruta REALMENTE armada (optimizadas + sin
     // coordenadas). El optimizador no devuelve las paradas sin coordenadas, así
     // que sin esto el modal no cambiaba a la vista de resultado (ni mostraba los
@@ -2564,7 +2605,7 @@ export default function PedidosContainer(): React.ReactElement {
   }, [optimizarRutaConDeposito, handleAplicarOrden, setRutaOptimizada])
 
   // Split multi-repartidor: optimiza dividiendo los pedidos entre N choferes y
-  // persiste un recorrido por chofer (aplicar_orden_ruta una vez por cada uno).
+  // persiste un recorrido por chofer, todos en una llamada (aplicar_ordenes_rutas, #1677).
   // Los pedidos sin coordenadas (que el optimizador no rutea) se reparten por
   // zona preferida o round-robin antes de persistir.
   const handleArmarRutaMulti = useCallback(async (repartidores: RepartidorParam[], pedidosSeleccionados: PedidoDB[], fecha: string, horaInicio: string, horaFin: string) => {
@@ -2671,19 +2712,39 @@ export default function PedidosContainer(): React.ReactElement {
     setGuardando(true)
     const recorridosUI: RutaMultiResultadoUI['recorridos'] = []
     try {
-      for (const rep of repartidores) {
+      // Todas las rutas y sus barridas en UNA llamada (#1677). Cada chofer es su
+      // unidad (decisión del dueño D1, 07/12): las rutas de los que andan se guardan,
+      // y la del que se rechaza (lo desactivaron mientras se armaba) no deja nada y
+      // vuelve en `fallidas`, para avisarlo con su nombre. Antes iba un
+      // aplicar_orden_ruta por chofer y el error no decía qué había quedado (#1549).
+      const conPedidos = repartidores.filter(rep => (ordenPorRep.get(rep.transportista_id) ?? []).length > 0)
+      const { data: res, error } = await supabase.rpc('aplicar_ordenes_rutas', {
+        p_rutas: conPedidos.map(rep => {
+          const lista = ordenPorRep.get(rep.transportista_id) ?? []
+          const m = metricsByRep.get(rep.transportista_id)
+          return {
+            transportista_id: rep.transportista_id,
+            pedidos: lista.map(o => ({ pedido_id: o.pedido_id, orden_entrega: o.orden })),
+            distancia: m?.distancia_total ?? null,
+            duracion: m?.duracion_total != null ? Math.round(m.duracion_total) : null,
+            polylines: m?.polylines ?? null,
+          }
+        }),
+        p_fecha: fecha,
+        // Barridas de todos los choferes en la misma llamada. Informativo: si no se
+        // pueden marcar, las rutas se guardan igual (barridas_ok).
+        p_barridas: barridasDe([...ordenPorRep.values()].flat()),
+      })
+      if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar que las rutas se guardaron. Revisá si quedaron armadas antes de reintentar.')
+      if (barridasSinMarcar(res)) console.error('[rutas] las rutas se guardaron pero no se pudieron marcar las barridas')
+      const fallidas = rutasFallidas(res)
+      const noGuardados = new Set(fallidas.map(f => f.transportistaId))
+      for (const f of fallidas) {
+        notify.error(avisoRutaFallida(f, transportistas.find(t => t.id === f.transportistaId)?.nombre))
+      }
+      for (const rep of conPedidos.filter(r => !noGuardados.has(r.transportista_id))) {
         const lista = ordenPorRep.get(rep.transportista_id) ?? []
-        if (lista.length === 0) continue
         const m = metricsByRep.get(rep.transportista_id)
-        const { error } = await supabase.rpc('aplicar_orden_ruta', {
-          p_transportista_id: rep.transportista_id,
-          p_pedidos: lista.map(o => ({ pedido_id: o.pedido_id, orden_entrega: o.orden })),
-          p_distancia: m?.distancia_total ?? null,
-          p_duracion: m?.duracion_total != null ? Math.round(m.duracion_total) : null,
-          p_polylines: m?.polylines ?? null,
-          p_fecha: fecha,
-        })
-        if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar que las rutas se guardaron. Revisá cuáles quedaron armadas antes de reintentar.')
         recorridosUI.push({
           transportista_id: rep.transportista_id,
           transportista_nombre: transportistas.find(t => t.id === rep.transportista_id)?.nombre || 'Transportista',
@@ -2694,31 +2755,20 @@ export default function PedidosContainer(): React.ReactElement {
         })
       }
 
-      // Barridas de todos los choferes en una sola llamada. Igual que en el modo
-      // de un chofer: informativo, si falla no se rompe la ruta ya guardada.
-      const conBarrida = [...ordenPorRep.values()]
-        .flat()
-        .filter(o => o.barrida != null)
-        .map(o => ({ pedido_id: o.pedido_id, barrida: o.barrida }))
-      if (conBarrida.length > 0) {
-        const { error: errBarridas } = await supabase.rpc('actualizar_barridas_recorrido', {
-          p_items: conBarrida,
-        })
-        if (errBarridas) console.error('[rutas] no se pudieron marcar las barridas:', errBarridas)
-      }
-
       // `skipped` del resultado son sólo los que de verdad quedaron sin chofer; los
       // que se repartieron en el cupo de alguien ya figuran en su recorrido.
-      setRutaMultiResultado({ recorridos: recorridosUI, skipped: reparto.sinAsignar })
-      notify.success(
-        `Ruta dividida en ${recorridosUI.length} recorrido(s)` +
-        (sinAsignarCount > 0 ? ` · ${sinAsignarCount} pedido(s) sin asignar` : ''),
-      )
+      if (recorridosUI.length > 0) {
+        setRutaMultiResultado({ recorridos: recorridosUI, skipped: reparto.sinAsignar })
+        notify.success(
+          `Ruta dividida en ${recorridosUI.length} recorrido(s)` +
+          (sinAsignarCount > 0 ? ` · ${sinAsignarCount} pedido(s) sin asignar` : ''),
+        )
+      }
     } catch (e) {
       notify.error('Error al guardar las rutas: ' + (e as Error).message)
     } finally {
-      // Aunque `aplicar_orden_ruta` falle en el 2.º chofer, el 1.º ya quedó armado:
-      // sin refrescar, la pantalla seguía con la lista de antes (#1549).
+      // Con la respuesta perdida las rutas pueden haber quedado guardadas: sin
+      // refrescar, la pantalla seguía con la lista de antes (#1549).
       queryClient.invalidateQueries({ queryKey: ['pedidos'] })
       queryClient.invalidateQueries({ queryKey: ['recorrido-activo'] })
       queryClient.invalidateQueries({ queryKey: ['recorrido-existente'] })
@@ -3049,6 +3099,7 @@ export default function PedidosContainer(): React.ReactElement {
           onMarcarEntregado={handleMarcarEntregado}
           onMarcarEntregadoConSalvedad={handleMarcarEntregadoConSalvedad}
           onDesmarcarEntregado={handleDesmarcarEntregado}
+          onAnularSalvedad={isAdmin ? handleAnularSalvedad : undefined}
           onNotaCreditoVenta={puedeCrearNotaCreditoVenta(perfil?.rol) ? setPedidoParaNotaCredito : undefined}
           onCancelarPedido={handleCancelarPedido}
           onRevertirCancelacion={handleRevertirCancelacion}
@@ -3387,6 +3438,21 @@ export default function PedidosContainer(): React.ReactElement {
             onSave={handleSaveSalvedades as Parameters<typeof ModalEntregaConSalvedad>[0]['onSave']}
             onMarcarEntregado={handleMarcarEntregadoConSalvedadConfirm}
             onClose={() => { setModalEntregaSalvedadOpen(false); setPedidoParaSalvedad(null); ultimasSalvedadesRef.current = [] }}
+          />
+        </Suspense>
+      )}
+
+      {/* Anular una salvedad desde el pedido (#1760): sólo admin */}
+      {salvedadAnular && puedeAnularSalvedad(perfil?.rol) && (
+        <Suspense fallback={null}>
+          <ModalAnularSalvedad
+            salvedad={salvedadAnular}
+            onAnular={(notas: string, destinoCobro?: DestinoCobroSalvedad) =>
+              anularSalvedadMut.mutateAsync({ salvedadId: salvedadAnular.id, notas, ...(destinoCobro ? { destinoCobro } : {}) })}
+            onAnularSoloMarca={async (motivo: string) => {
+              await anularSalvedadSoloMarcaMut.mutateAsync({ salvedadId: salvedadAnular.id, motivo })
+            }}
+            onClose={() => setSalvedadAnular(null)}
           />
         </Suspense>
       )}
