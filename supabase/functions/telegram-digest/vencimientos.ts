@@ -16,6 +16,8 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { sendMessage } from "../_shared/telegram.ts";
+import { esPlazoVencido } from "../_shared/plazos.ts";
+import { esChatInaccesible } from "./marca.ts";
 
 export interface VencimientoRow {
   producto_nombre: string;
@@ -211,7 +213,7 @@ export async function runAvisosVencimiento(
 
 /**
  * Idempotencia (select contra `bot_avisos_vencimiento_enviados`) + fetch de
- * lotes críticos + envío + registro. Sin lotes críticos no manda nada y NO
+ * lotes críticos + reserva de la marca + envío. Sin lotes críticos no manda nada y NO
  * registra: no hubo envío que deduplicar, y un lote que aparezca más tarde
  * el mismo día todavía puede avisar en un reintento manual.
  */
@@ -251,23 +253,56 @@ export async function enviarAvisoVencimiento(
     return { ...base, status: "skipped", reason: "sin_lotes_criticos" };
   }
 
-  try {
-    await sendMessage(telegram_user_id, texto);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return { ...base, status: "error", reason: msg };
-  }
-
-  const { error: errInsert } = await sb.from("bot_avisos_vencimiento_enviados").insert({
+  // Reservar ANTES de mandar (Bot-B12, #1690): la PK (perfil, sucursal, fecha)
+  // hace que sólo una corrida gane el INSERT. Antes era select → send → insert:
+  // dos corridas a la vez mandaban dos veces, y si el insert fallaba la corrida
+  // siguiente lo repetía. Si la base no contesta no se manda: mandar sin poder
+  // registrarlo es la receta del doble envío (mismo criterio que `marca.ts`).
+  const { error: errReserva } = await sb.from("bot_avisos_vencimiento_enviados").insert({
     perfil_id,
     sucursal_id,
     fecha,
   });
-  if (errInsert) {
+  if (errReserva) {
+    // 23505 = unique_violation: otra corrida ya lo tomó.
+    if (errReserva.code === "23505") {
+      return { ...base, status: "skipped", reason: "already_sent" };
+    }
     console.error(
-      `[digest] bot_avisos_vencimiento_enviados insert failed (perfil_id=${perfil_id}, sucursal_id=${sucursal_id}, fecha=${fecha}):`,
-      errInsert.message,
+      `[digest] bot_avisos_vencimiento_enviados reserva failed (perfil_id=${perfil_id}, sucursal_id=${sucursal_id}, fecha=${fecha}):`,
+      errReserva.message,
     );
+    return { ...base, status: "error", reason: errReserva.message };
+  }
+
+  try {
+    await sendMessage(telegram_user_id, texto);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    // Un plazo vencido no dice si Telegram lo recibió: la marca se queda y no
+    // se reintenta (mejor perder un aviso que mandarlo dos veces, B12/B13).
+    if (esPlazoVencido(err)) {
+      return { ...base, status: "error", reason: msg };
+    }
+    // Un chat inaccesible (403, o 400 «chat not found»: nunca abrió el chat) no
+    // se arregla reintentando: la marca se queda, como el resumen (marca.ts).
+    if (esChatInaccesible(err)) {
+      return { ...base, status: "skipped", reason: msg };
+    }
+    // No salió: se suelta la marca propia para que la próxima corrida reintente.
+    const { error: errBorrar } = await sb
+      .from("bot_avisos_vencimiento_enviados")
+      .delete()
+      .eq("perfil_id", perfil_id)
+      .eq("sucursal_id", sucursal_id)
+      .eq("fecha", fecha);
+    if (errBorrar) {
+      console.error(
+        `[digest] no pude soltar la reserva del aviso (perfil_id=${perfil_id}, sucursal_id=${sucursal_id}, fecha=${fecha}):`,
+        errBorrar.message,
+      );
+    }
+    return { ...base, status: "error", reason: msg };
   }
 
   return { ...base, status: "sent" };

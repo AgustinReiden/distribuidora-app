@@ -171,8 +171,8 @@ BEGIN
   END;
 
   -- L1 · los EXECUTE de crear_pedido_completo no cambiaron
-  IF has_function_privilege('anon', 'public.crear_pedido_completo(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid)', 'EXECUTE')
-     OR NOT has_function_privilege('authenticated', 'public.crear_pedido_completo(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid)', 'EXECUTE') THEN
+  IF has_function_privilege('anon', 'public.crear_pedido_completo(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid,jsonb)', 'EXECUTE')
+     OR NOT has_function_privilege('authenticated', 'public.crear_pedido_completo(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid,jsonb)', 'EXECUTE') THEN
     v_fallas := v_fallas || 'L1 los EXECUTE de crear_pedido_completo cambiaron'::text;
   END IF;
 

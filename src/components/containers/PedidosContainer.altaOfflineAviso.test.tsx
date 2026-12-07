@@ -101,7 +101,7 @@ vi.mock('../../hooks/queries', async (importOriginal) => ({
   useDepositoCoords: () => ({ data: null }),
   useDestinoCoords: () => ({ data: null }),
   useCrearPedidoCambioEnRutaMutation: () => emptyMutation,
-  useAplicarCambioParadaMutation: () => emptyMutation,
+  useCompletarCambioParadaMutation: () => emptyMutation,
   useZonasEstandarizadasQuery: () => emptyQuery,
 }))
 

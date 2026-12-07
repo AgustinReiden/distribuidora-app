@@ -30,8 +30,10 @@
 --         + S×6 + C×1 deja los lotes en 0 y 1 con la bolsa en 0, el bloque nuevo en los dos lotes;
 --         volver y cancelar deja los lotes en 2 y 3.
 -- J2 · COMBO-B después de una rotura (no hacía falta): combo 1 A + 1 B a $ 1.000, alta de 2
---   combos, la salvedad rechaza 1 B (el combo se rompe) y DESPUÉS se edita: 1 combo, A suelto y
---   un producto más. El plan del combo coincide con su foto (cantidad y recargo).
+--   combos, la salvedad rechaza 1 B (el combo se rompe) y DESPUÉS se intenta editar: 1 combo, A suelto y
+--   un producto más. Desde #1760 (decisión del dueño) la edición con una salvedad vigente se frena
+--   ('salvedades_vigentes') y no cambia nada: el plan del combo sigue coincidiendo con su foto
+--   (cantidad y recargo).
 -- J3 · H-1: la promo tiene bloques vivos de OTRO pedido y esta edición no baja su barra (el admin
 --   edita A×5 + S×1 a A×5 + S×1 + C×1 con C en 0): el rechazo de siempre, success=false con «stock insuficiente
 --   (disponible: 0, adicional: 1)», no una excepción (antes: «…contando lo que devuelve la barra»).
@@ -344,11 +346,22 @@ BEGIN
   END IF;
   -- La salvedad fue antes de la edición (en la app son dos llamadas).
   UPDATE salvedades_items SET created_at = created_at - interval '1 minute' WHERE pedido_id = v_ped;
+  -- Desde #1760 la edición con una salvedad vigente se frena (decisión del dueño): no cambia nada, y el
+  -- combo roto por la salvedad sigue como su foto (COMBO-B).
+  v_t := (SELECT total::text FROM pedidos WHERE id = v_ped) || '/'
+         || (SELECT string_agg(format('%s:%s:%s:%s', producto_id, cantidad, precio_unitario, COALESCE(combo_id, 0)), ',' ORDER BY id)
+               FROM pedido_items WHERE pedido_id = v_ped)
+         || '/' || pg_temp.foto(v_a) || '/' || pg_temp.foto(v_b) || '/' || pg_temp.foto(v_c);
   v_j := pg_temp.edit(v_enc, v_ped, pg_temp.combo_items(v_combo, 1, v_a, v_b)
                                     || jsonb_build_array(pg_temp.it(v_c, 1, 250), pg_temp.it(v_a, 1, 800)));
-  v_fallas := v_fallas || pg_temp.chk(pg_temp.ok(v_j) AND pg_temp.combo_b(v_ped) IS NULL,
-    'J2 · la edición después de la rotura tenía que dejar el combo como su foto (COMBO-B): ' || v_j::text || ' '
-      || COALESCE(pg_temp.combo_b(v_ped), ''));
+  v_fallas := v_fallas || pg_temp.chk(NOT pg_temp.ok(v_j) AND v_j->>'codigo' = 'salvedades_vigentes'
+      AND pg_temp.combo_b(v_ped) IS NULL
+      AND v_t = (SELECT total::text FROM pedidos WHERE id = v_ped) || '/'
+         || (SELECT string_agg(format('%s:%s:%s:%s', producto_id, cantidad, precio_unitario, COALESCE(combo_id, 0)), ',' ORDER BY id)
+               FROM pedido_items WHERE pedido_id = v_ped)
+         || '/' || pg_temp.foto(v_a) || '/' || pg_temp.foto(v_b) || '/' || pg_temp.foto(v_c),
+    'J2 · la edición con la salvedad viva tenía que frenarse (salvedades_vigentes) sin cambiar el pedido, el stock ni el combo (COMBO-B): '
+      || v_j::text || ' ' || COALESCE(pg_temp.combo_b(v_ped), ''));
 
   -- ======================================================= J3 · H-1 ===
   v_a := pg_temp.prod(100, 1000); v_s := pg_temp.prod(100, 100); v_c := pg_temp.prod(100, 0, ARRAY[2]);

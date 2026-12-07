@@ -4,7 +4,7 @@ import ModalBase from './ModalBase';
 import { formatFecha } from './utils';
 import { formatPrecio, getEstadoPagoLabel } from '../../utils/formatters';
 import { parsePrecio } from '../../utils/calculations';
-import { etiquetaEstadoEnvio } from '../../utils/montoMinimo';
+import { etiquetaEstadoEnvio, leyendasExcepcionPedido } from '../../utils/montoMinimo';
 import { Badge } from '../ui/Badge';
 import { toneDeEstadoPedido, toneDeEstadoPago, type Tone } from '../../lib/estadoTones';
 import {
@@ -196,6 +196,12 @@ const ModalHistorialPedido = memo(function ModalHistorialPedido({ pedido, histor
   return (
     <ModalBase title={`Historial de cambios - Pedido #${pedido?.id}`} onClose={onClose} maxWidth="max-w-2xl">
       <div className="p-4">
+        {/* #1656: el pedido que no tuvo compra mínima o envío, y por qué. */}
+        {pedido && leyendasExcepcionPedido(pedido).length > 0 && (
+          <div role="status" data-testid="excepcion-pedido" className="mb-3 p-2 bg-blue-50 border border-blue-200 rounded-lg text-xs text-blue-900">
+            {leyendasExcepcionPedido(pedido).map(l => <p key={l}>{l}</p>)}
+          </div>
+        )}
         {loading ? (
           <div className="flex justify-center py-8">
             <Loader2 className="w-8 h-8 animate-spin text-blue-600" />

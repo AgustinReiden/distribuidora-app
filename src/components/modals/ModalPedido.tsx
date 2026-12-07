@@ -26,7 +26,10 @@ import ModalConfirmacion, { type ModalConfirmacionConfig } from './ModalConfirma
 import { Button } from '../ui/Button';
 import { obtenerMOQ } from '../../utils/precioMayorista';
 import { motivoDatosDePrecio, sePuedeReintentarDatos } from '../../utils/datosDePrecio';
-import { motivoRechazoMinimo, cargoEnvioPedido, faltanteParaEnvioGratis, reglaMinimoDe } from '../../utils/montoMinimo';
+import {
+  motivoRechazoMinimoConExcepcion, cargoEnvioConExcepcion, faltanteParaEnvioGratis, reglaMinimoDe,
+  excepcionesDelPedido, faltaMotivoExcepcion, avisoMarcasDelCliente,
+} from '../../utils/montoMinimo';
 import { avisoDeudaCliente } from '../../utils/deudaCliente';
 import { avisoSaldoAFavorCliente, saldoMostradoAlta } from '../../utils/saldoAFavor';
 import { usePoliticasComercialesQuery } from '../../hooks/queries/usePoliticasComercialesQuery';
@@ -89,6 +92,13 @@ export interface NuevoPedidoState {
   // Preventista al que se asigna el pedido. Solo admin lo modifica.
   // Si queda undefined, el RPC asigna al actor (auth.uid()).
   preventistaId?: string;
+  /**
+   * #1656 (D4a): sólo admin. Exceptúa ESTA venta de la compra mínima y/o del cargo de envío,
+   * con un motivo obligatorio. Lo que el cliente ya trae (sus marcas) no se tilda acá.
+   */
+  excepcionMinimo?: boolean;
+  excepcionEnvio?: boolean;
+  excepcionMotivo?: string;
 }
 
 /** Datos del cliente a crear */
@@ -195,6 +205,8 @@ export interface ModalPedidoProps {
   saldoActualizadoAt?: number | null;
   /** Callback al cambiar el preventista asignado (solo admin) */
   onPreventistaChange?: (preventistaId: string) => void;
+  /** #1656: el admin tilda o destilda la excepción de la venta, o escribe su motivo. */
+  onExcepcionChange?: (cambio: { minimo?: boolean; envio?: boolean; motivo?: string }) => void;
   /** ID del usuario actual (default del selector de preventista) */
   currentUserId?: string;
   /** Override del regalo por promoId (admin lo elige al crear): una parte o un reparto en sabores. */
@@ -256,6 +268,7 @@ const ModalPedido = memo(function ModalPedido({
   onFechaEntregaProgramadaChange,
   onActualizarPrecio,
   onPreventistaChange,
+  onExcepcionChange,
   currentUserId,
   isOffline,
   puedeVerDeuda,
@@ -864,14 +877,28 @@ const ModalPedido = memo(function ModalPedido({
   // persiste (el que ya tiene descuentos y promos aplicados).
   // Un VB no tiene compra mínima (N6).
   const reglaMinimo = reglaMinimoDe(politicas);
+  // #1656 (D4a): las marcas del cliente y, sólo para el admin, la excepción de esta venta.
+  // Lo que se muestra es lo que decide el server (`crear_pedido_completo`).
+  const excepciones = excepcionesDelPedido({
+    cliente: clienteSeleccionado,
+    excepcionVenta: {
+      minimo: nuevoPedido.excepcionMinimo,
+      envio: nuevoPedido.excepcionEnvio,
+      motivo: nuevoPedido.excepcionMotivo,
+    },
+    esAdmin: !!isAdmin,
+    esVB,
+  });
+  const motivoExcepcionFalta = faltaMotivoExcepcion(excepciones, nuevoPedido.excepcionMotivo);
+  const avisoMarcasCliente = !esVB ? avisoMarcasDelCliente(clienteSeleccionado) : null;
   const motivoMinimo = hayItems && !esVB
-    ? motivoRechazoMinimo(totalParaMostrar, reglaMinimo)
+    ? motivoRechazoMinimoConExcepcion(totalParaMostrar, reglaMinimo, excepciones)
     : null;
   // Cargo de envío (mig 389, #1220): no bloquea. El servidor lo decide y lo suma
   // al guardar sobre la suma de las líneas (lo que se manda sigue siendo `total`
   // sin el cargo); acá se muestra para que nadie lo descubra después.
   const cargoEnvio = hayItems && !esVB && !motivoMinimo
-    ? cargoEnvioPedido(totalParaMostrar, reglaMinimo)
+    ? cargoEnvioConExcepcion(totalParaMostrar, reglaMinimo, excepciones)
     : 0;
   const faltaParaEnvioGratis = cargoEnvio > 0 ? faltanteParaEnvioGratis(totalParaMostrar, reglaMinimo) : null;
   const avisoCargoEnvio = cargoEnvio > 0
@@ -1402,6 +1429,59 @@ const ModalPedido = memo(function ModalPedido({
                 <div role="status" className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-sm text-blue-900 dark:bg-blue-900/30 dark:border-blue-700 dark:text-blue-200">
                   {avisoCargoEnvio}
                 </div>
+              )}
+
+              {/* #1656 (D4a): marcas del cliente (para cualquier rol) y excepción de la venta (sólo admin). */}
+              {avisoMarcasCliente && (
+                <div role="status" data-testid="aviso-marcas-cliente" className="p-2 bg-blue-50 border border-blue-200 rounded-lg text-xs text-blue-900 dark:bg-blue-900/30 dark:border-blue-700 dark:text-blue-200">
+                  {avisoMarcasCliente}
+                </div>
+              )}
+              {isAdmin && !esVB && hayItems && onExcepcionChange && (
+                <fieldset className="p-3 border rounded-lg dark:border-gray-600 space-y-2" data-testid="excepcion-venta">
+                  <legend className="px-1 text-xs font-medium text-gray-600 dark:text-gray-300">Excepción de esta venta</legend>
+                  <label className="flex items-center gap-2 text-sm dark:text-gray-200">
+                    <input
+                      type="checkbox"
+                      className="rounded"
+                      checked={excepciones.sinMinimo}
+                      disabled={excepciones.origenMinimo === 'cliente'}
+                      onChange={e => onExcepcionChange({ minimo: e.target.checked })}
+                    />
+                    Sin compra mínima{excepciones.origenMinimo === 'cliente' ? ' (ya es del cliente)' : ''}
+                  </label>
+                  <label className="flex items-center gap-2 text-sm dark:text-gray-200">
+                    <input
+                      type="checkbox"
+                      className="rounded"
+                      checked={excepciones.sinEnvio}
+                      disabled={excepciones.origenEnvio === 'cliente'}
+                      onChange={e => onExcepcionChange({ envio: e.target.checked })}
+                    />
+                    Sin cargo de envío{excepciones.origenEnvio === 'cliente' ? ' (ya es del cliente)' : ''}
+                  </label>
+                  {(excepciones.porVentaMinimo || excepciones.porVentaEnvio) && (
+                    <div>
+                      <label htmlFor="excepcion-motivo" className="block text-xs font-medium mb-1 dark:text-gray-200">
+                        Motivo de la excepción *
+                      </label>
+                      <input
+                        id="excepcion-motivo"
+                        type="text"
+                        value={nuevoPedido.excepcionMotivo ?? ''}
+                        onChange={e => onExcepcionChange({ motivo: e.target.value })}
+                        maxLength={300}
+                        aria-invalid={motivoExcepcionFalta}
+                        className={`w-full px-3 py-2 border rounded-lg bg-white dark:bg-gray-700 dark:text-white text-sm ${motivoExcepcionFalta ? 'border-red-500 ring-1 ring-red-500' : 'dark:border-gray-600'}`}
+                      />
+                      {motivoExcepcionFalta && (
+                        <p role="alert" className="text-xs text-red-600 dark:text-red-400 mt-1">
+                          Escribí el motivo: sin él no se puede exceptuar la venta.
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </fieldset>
               )}
 
               {/* Violaciones MOQ (bloquean confirmar) */}
@@ -2101,6 +2181,12 @@ const ModalPedido = memo(function ModalPedido({
           </div>
         )}
 
+        {motivoExcepcionFalta && (
+          <div role="alert" className="flex-shrink-0 px-4 py-1.5 bg-amber-100 dark:bg-amber-900/40 border-t border-amber-300 dark:border-amber-700 text-xs text-amber-900 dark:text-amber-200">
+            Escribí el motivo de la excepción de la venta.
+          </div>
+        )}
+
         {avisoCargoEnvio && (
           <div role="status" className="flex-shrink-0 px-4 py-1.5 bg-blue-50 dark:bg-blue-900/30 border-t border-blue-200 dark:border-blue-700 text-xs text-blue-900 dark:text-blue-200">
             {avisoCargoEnvio}
@@ -2164,7 +2250,7 @@ const ModalPedido = memo(function ModalPedido({
             // habilitado y sólo lo frenaba un aviso del container. Se mira el
             // id y no `clienteSeleccionado`: un cliente recién creado por el
             // alta rápida tiene id antes de que la lista de clientes refetchee.
-            disabled={guardando || ilegibles.hay || !nuevoPedido.clienteId || violacionesMOQ.length > 0 || violacionesStock.length > 0 || !hayItems || debeElegirPreventista || faltaHorarioCliente || motivoMinimo !== null || repartosRegaloInvalidos.length > 0 || regalosSinBulto.length > 0 || vbNoHabilitado || motivoDatosPrecio !== null || fechaFueraDeRango !== null}
+            disabled={guardando || ilegibles.hay || !nuevoPedido.clienteId || violacionesMOQ.length > 0 || violacionesStock.length > 0 || !hayItems || debeElegirPreventista || faltaHorarioCliente || motivoMinimo !== null || repartosRegaloInvalidos.length > 0 || regalosSinBulto.length > 0 || vbNoHabilitado || motivoDatosPrecio !== null || fechaFueraDeRango !== null || motivoExcepcionFalta}
             loading={guardando}
             variant="success"
             size="lg"

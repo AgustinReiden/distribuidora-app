@@ -32,7 +32,7 @@ import {
 } from "./secciones.ts";
 import { fetchRiesgoPorPreventista, formatRiesgoTexto } from "./riesgo.ts";
 import {
-  esChatInaccesible,
+  cierreTrasFalloDeEnvio,
   type MarcaDigest,
   registrarDigest,
   reservarDigest,
@@ -178,11 +178,10 @@ export async function runDigestForAdmin(
     await sendMessage(telegram_user_id, mensaje);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    // Un 403 (bloqueó el bot) no se reintenta: ver esChatInaccesible.
-    await registrarDigest(sb, marca, esChatInaccesible(err) ? "skipped" : "error", {
-      stage: "telegram",
-      error: msg,
-    });
+    // Un 403 (bloqueó el bot) no se reintenta, y un plazo vencido deja la marca
+    // en 'enviando' (B12/B13): ver cierreTrasFalloDeEnvio.
+    const cierre = cierreTrasFalloDeEnvio(err);
+    if (cierre) await registrarDigest(sb, marca, cierre, { stage: "telegram", error: msg });
     return { status: "error", reason: msg };
   }
 

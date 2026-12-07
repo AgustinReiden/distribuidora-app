@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   calcularEstadisticasSalvedades, esSalvedadAnulada, salvedadesVigentes, totalRecargoCombos,
   mensajeEntregaConSalvedades, MENSAJE_ENTREGA_CON_SALVEDADES, MENSAJE_ENTREGA_CON_SALVEDADES_RESUELTAS,
+  avisoSalvedadesVigentes,
 } from './salvedades'
 import type { SalvedadItemDBExtended } from '../types'
 
@@ -144,5 +145,25 @@ describe('mensajeEntregaConSalvedades (#1700)', () => {
     expect(mensajeEntregaConSalvedades([{ success: false, estado_resolucion: 'resuelto_otro' }]))
       .toBe(MENSAJE_ENTREGA_CON_SALVEDADES)
     expect(MENSAJE_ENTREGA_CON_SALVEDADES).toBe('Pedido entregado con salvedades registradas')
+  })
+})
+
+describe('avisoSalvedadesVigentes (#1760)', () => {
+  it('sin salvedades o sólo anuladas: null', () => {
+    expect(avisoSalvedadesVigentes(undefined)).toBeNull()
+    expect(avisoSalvedadesVigentes([])).toBeNull()
+    expect(avisoSalvedadesVigentes([{ estado_resolucion: 'anulada' }])).toBeNull()
+  })
+
+  it('una vigente: singular', () => {
+    expect(avisoSalvedadesVigentes([{ estado_resolucion: 'pendiente' }, { estado_resolucion: 'anulada' }])).toBe(
+      'Este pedido tiene 1 salvedad vigente: anulala primero desde el detalle del pedido o desde Salvedades.',
+    )
+  })
+
+  it('varias vigentes: plural, resueltas incluidas', () => {
+    expect(avisoSalvedadesVigentes([{ estado_resolucion: 'pendiente' }, { estado_resolucion: 'nota_credito' }])).toBe(
+      'Este pedido tiene 2 salvedades vigentes: anulalas primero desde el detalle del pedido o desde Salvedades.',
+    )
   })
 })

@@ -1,6 +1,8 @@
 // Tool: historico_pagos_cliente
 //
 // Últimos N pagos registrados de un cliente (forma_pago, monto, fecha).
+// `monto` es lo que el pago canceló de deuda; `plata` es lo que entró de verdad
+// (monto + redondeo, #1747). Un cobro en efectivo puede entrar de más o de menos.
 // Pensada para que el admin/encargado pueda ver el comportamiento de pago
 // de un cliente sin abrir la app web ("¿cómo me paga este cliente?").
 
@@ -15,10 +17,18 @@ export interface HistoricoPagosClienteParams {
 export interface HistoricoPagosClienteResult {
   cliente_id: number;
   pagos_count: number;
+  /** La plata que entró en esos pagos (suma de `plata`). */
   total_ultimos: number;
+  /** Σ redondeo: + entró de más, − de menos. `total_ultimos - total_redondeo` es lo cancelado. */
+  total_redondeo: number;
   pagos: Array<{
     id: number;
+    /** Lo que el pago canceló. */
     monto: number;
+    /** Diferencia entre la plata que entró y `monto` (+ de más, − de menos). */
+    redondeo: number;
+    /** Lo que entró: `monto + redondeo`. */
+    plata: number;
     forma_pago: string | null;
     fecha: string;
     referencia: string | null;
@@ -35,7 +45,10 @@ export const historicoPagosClienteTool: Tool<
   description:
     "Últimos N pagos registrados de un cliente, con forma de pago, monto " +
     "y fecha. Útil para ver el comportamiento de pago de un cliente " +
-    "(admin/encargado). Filtra por sucursal del bot user.",
+    "(admin/encargado). Filtra por sucursal del bot user. En cada pago, " +
+    "`plata` es lo que entró de verdad y `monto` lo que canceló de deuda; " +
+    "`redondeo` es la diferencia (+ entró de más, − de menos). " +
+    "`total_ultimos` es la plata que entró y `total_redondeo` la suma de los redondeos.",
   parameters: {
     type: "object",
     properties: {
@@ -80,6 +93,8 @@ export const historicoPagosClienteTool: Tool<
     type RpcPago = {
       id: number;
       monto: number | string;
+      redondeo?: number | string | null;
+      plata?: number | string | null;
       forma_pago: string | null;
       fecha: string;
       referencia: string | null;
@@ -90,6 +105,7 @@ export const historicoPagosClienteTool: Tool<
       cliente_id: number;
       pagos_count: number;
       total_ultimos: number | string;
+      total_redondeo?: number | string | null;
       pagos: RpcPago[];
     };
 
@@ -97,9 +113,13 @@ export const historicoPagosClienteTool: Tool<
       cliente_id: Number(r.cliente_id),
       pagos_count: Number(r.pagos_count ?? 0),
       total_ultimos: Number(r.total_ultimos ?? 0),
+      // Una respuesta anterior a #1747 no trae el redondeo: vale 0 y la plata es el monto.
+      total_redondeo: Number(r.total_redondeo ?? 0),
       pagos: (r.pagos ?? []).map((p) => ({
         id: Number(p.id),
         monto: Number(p.monto ?? 0),
+        redondeo: Number(p.redondeo ?? 0),
+        plata: Number(p.plata ?? (Number(p.monto ?? 0) + Number(p.redondeo ?? 0))),
         forma_pago: p.forma_pago ?? null,
         fecha: p.fecha,
         referencia: p.referencia ?? null,

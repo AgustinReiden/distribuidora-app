@@ -101,7 +101,7 @@ vi.mock('../../../hooks/queries', async (importOriginal) => ({
   useDepositoCoords: () => ({ data: null }),
   useDestinoCoords: () => ({ data: null }),
   useCrearPedidoCambioEnRutaMutation: () => emptyMutation,
-  useAplicarCambioParadaMutation: () => emptyMutation,
+  useCompletarCambioParadaMutation: () => emptyMutation,
   useZonasEstandarizadasQuery: () => emptyQuery,
 }))
 
@@ -382,9 +382,9 @@ describe('PedidosContainer — errores de red y de servidor en las escrituras (#
     })
   })
 
-  describe('armar la ruta (aplicar_orden_ruta)', () => {
+  describe('armar la ruta (aplicar_ordenes_rutas)', () => {
     it('un chofer: la red se traduce y conserva el prefijo "Error al guardar la ruta"', async () => {
-      falla.rpc = 'aplicar_orden_ruta'
+      falla.rpc = 'aplicar_ordenes_rutas'
       falla.error = ERROR_DE_RED
       const user = userEvent.setup()
       montar()
@@ -398,7 +398,7 @@ describe('PedidosContainer — errores de red y de servidor en las escrituras (#
     })
 
     it('un chofer: el error del servidor conserva su mensaje', async () => {
-      falla.rpc = 'aplicar_orden_ruta'
+      falla.rpc = 'aplicar_ordenes_rutas'
       falla.error = ERROR_DE_SERVIDOR
       const user = userEvent.setup()
       montar()
@@ -410,7 +410,7 @@ describe('PedidosContainer — errores de red y de servidor en las escrituras (#
     })
 
     it('varios choferes: la red se traduce y conserva el prefijo "Error al guardar las rutas"', async () => {
-      falla.rpc = 'aplicar_orden_ruta'
+      falla.rpc = 'aplicar_ordenes_rutas'
       falla.error = ERROR_DE_RED
       const user = userEvent.setup()
       montar()
@@ -424,7 +424,7 @@ describe('PedidosContainer — errores de red y de servidor en las escrituras (#
     })
 
     it('varios choferes: el error del servidor conserva su mensaje', async () => {
-      falla.rpc = 'aplicar_orden_ruta'
+      falla.rpc = 'aplicar_ordenes_rutas'
       falla.error = ERROR_DE_SERVIDOR
       const user = userEvent.setup()
       montar()

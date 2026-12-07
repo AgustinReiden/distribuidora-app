@@ -110,6 +110,7 @@ DECLARE
   v_items  jsonb;
   v_items2 jsonb;
   v_pila   text;
+  v_snap   text;
   v_pila2  text;
   v_j      jsonb;
   v_res    text;
@@ -781,15 +782,28 @@ BEGIN
       v_fallas := v_fallas || format('E17 la salvedad se rechazó: %s', v_j);
     END IF;
     v_fallas := v_fallas || pg_temp.ver('E17 salvedad', c, 'stock=59 lotes=[49] bolsa=10');
+    -- Desde #1760 la edición con una salvedad vigente se frena (decisión del dueño): no cambia nada.
+    v_pila := pg_temp.pila(v_promo);
+    v_snap := (SELECT total::text FROM pedidos WHERE id = v_x) || '/'
+              || (SELECT string_agg(format('%s:%s:%s', producto_id, cantidad, subtotal), ',' ORDER BY id)
+                    FROM pedido_items WHERE pedido_id = v_x);
     v_res := pg_temp.editar(v_x, v_adm,
                (SELECT jsonb_agg(CASE WHEN es_bonificacion THEN pg_temp.reg(producto_id, cantidad, promocion_id)
                                       ELSE pg_temp.it(producto_id, cantidad) END ORDER BY id)
                   FROM pedido_items WHERE pedido_id = v_x));
-    IF v_res <> 'ok' THEN
-      v_fallas := v_fallas || format('E17 la edición se rechazó: %s', v_res);
+    IF v_res NOT LIKE '%salvedades_vigentes%' THEN
+      v_fallas := v_fallas || format('E17 la edición con la salvedad viva no se frenó: %s', v_res);
     END IF;
-    v_fallas := v_fallas || pg_temp.ver('E17 edición después de la salvedad', c, 'stock=59 lotes=[49] bolsa=10')
-                         || pg_temp.verv('E17 edición después de la salvedad', v_promo, 'L1:1');
+    v_fallas := v_fallas || pg_temp.ver('E17 edición frenada', c, 'stock=59 lotes=[49] bolsa=10')
+                         || pg_temp.verv('E17 edición frenada', v_promo, 'L1:1');
+    IF pg_temp.pila(v_promo) <> v_pila THEN
+      v_fallas := v_fallas || format('E17 la edición frenada tocó la pila: %s (antes %s)', pg_temp.pila(v_promo), v_pila);
+    END IF;
+    IF (SELECT total::text FROM pedidos WHERE id = v_x) || '/'
+       || (SELECT string_agg(format('%s:%s:%s', producto_id, cantidad, subtotal), ',' ORDER BY id)
+             FROM pedido_items WHERE pedido_id = v_x) IS DISTINCT FROM v_snap THEN
+      v_fallas := v_fallas || 'E17 la edición frenada cambió el total o las líneas del pedido';
+    END IF;
   EXCEPTION WHEN OTHERS THEN
     v_fallas := v_fallas || format('E17 error: %s', SQLERRM);
   END;

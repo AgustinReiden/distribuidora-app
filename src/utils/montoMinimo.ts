@@ -251,3 +251,175 @@ export function etiquetaEstadoEnvio(estado: string): string {
 export function cargoEfectivoDePedido(p: { total: number; cargo_envio?: number | null }): number {
   return p.total - ventaDePedido(p)
 }
+
+/*
+ * Excepciones a la compra mínima y al cargo de envío (#1656, decisión del dueño D4a).
+ *
+ * Capa ENCIMA de las reglas de arriba: no cambia ninguna función espejada de SQL
+ * (`cargoEnvio.espejo.json`), decide cuándo no se aplican. Espejo de lo que hace
+ * `crear_pedido_completo` (y el bot, `crear_pedido_completo_bot`):
+ *   - Por cliente: `clientes.sin_compra_minima` y `clientes.sin_cargo_envio`, por separado.
+ *     Sólo las cambia el admin.
+ *   - Por venta: el admin, al cargar el pedido, lo exceptúa del mínimo, del envío o de los
+ *     dos, con un motivo obligatorio (`p_excepcion`). Si no es admin el server rechaza.
+ *   - Son independientes: «sin envío» no saca el mínimo y «sin mínimo» no saca el envío.
+ *   - Un vale blanco (VB) no tiene ni mínimo ni envío: no se ofrece exceptuarlo.
+ * Si cambiás esta regla, cambiá el SQL (migración de #1656) y la copia del bot
+ * (`_shared/pricing/cargoEnvio.ts`, `excepcionesDelCliente`).
+ */
+
+/** Las marcas del cliente (`clientes.sin_compra_minima` y `clientes.sin_cargo_envio`). */
+export interface MarcasExcepcionCliente {
+  sin_compra_minima?: boolean | null
+  sin_cargo_envio?: boolean | null
+}
+
+/** Lo que el admin tildó al cargar la venta (el estado del formulario). */
+export interface ExcepcionVentaForm {
+  minimo?: boolean | null
+  envio?: boolean | null
+  motivo?: string | null
+}
+
+/** Lo que viaja al server (`p_excepcion`). */
+export interface ExcepcionVentaPayload {
+  minimo: boolean
+  envio: boolean
+  motivo: string
+}
+
+export interface ExcepcionesDelPedido {
+  /** El pedido no tiene compra mínima (por el cliente o por la venta). */
+  sinMinimo: boolean
+  /** El pedido no paga cargo de envío (por el cliente o por la venta). */
+  sinEnvio: boolean
+  /** De dónde viene cada una. */
+  origenMinimo: 'cliente' | 'venta' | null
+  origenEnvio: 'cliente' | 'venta' | null
+  /** Lo que la venta agrega a lo que ya trae el cliente: pide motivo. */
+  porVentaMinimo: boolean
+  porVentaEnvio: boolean
+}
+
+export const SIN_EXCEPCIONES: ExcepcionesDelPedido = {
+  sinMinimo: false,
+  sinEnvio: false,
+  origenMinimo: null,
+  origenEnvio: null,
+  porVentaMinimo: false,
+  porVentaEnvio: false,
+}
+
+/**
+ * Las excepciones que rigen para un pedido nuevo. `esAdmin` es quien carga: la de la venta
+ * sólo vale si es admin (el server rechaza a otro). Una marca del cliente prima: si el
+ * cliente ya no tiene mínimo, la venta no agrega nada que anotar.
+ */
+export function excepcionesDelPedido(a: {
+  cliente?: MarcasExcepcionCliente | null
+  excepcionVenta?: ExcepcionVentaForm | null
+  esAdmin: boolean
+  esVB?: boolean
+}): ExcepcionesDelPedido {
+  if (a.esVB) return SIN_EXCEPCIONES
+  const clienteMinimo = a.cliente?.sin_compra_minima === true
+  const clienteEnvio = a.cliente?.sin_cargo_envio === true
+  const porVentaMinimo = a.esAdmin && a.excepcionVenta?.minimo === true && !clienteMinimo
+  const porVentaEnvio = a.esAdmin && a.excepcionVenta?.envio === true && !clienteEnvio
+  return {
+    sinMinimo: clienteMinimo || porVentaMinimo,
+    sinEnvio: clienteEnvio || porVentaEnvio,
+    origenMinimo: clienteMinimo ? 'cliente' : porVentaMinimo ? 'venta' : null,
+    origenEnvio: clienteEnvio ? 'cliente' : porVentaEnvio ? 'venta' : null,
+    porVentaMinimo,
+    porVentaEnvio,
+  }
+}
+
+/** Como `motivoRechazoMinimo`, pero un pedido exceptuado del mínimo no se rechaza. */
+export function motivoRechazoMinimoConExcepcion(
+  total: number,
+  regla: ReglaMinimoPedido,
+  excepciones: Pick<ExcepcionesDelPedido, 'sinMinimo'>,
+): string | null {
+  return excepciones.sinMinimo ? null : motivoRechazoMinimo(total, regla)
+}
+
+/**
+ * Como `cargoEnvioPedido`, con las excepciones (D4d de #1656, decisión del dueño del 07/12:
+ * «Sin compra mínima sí paga envío. Con ambas habilitadas no paga envío»). Exceptuado del
+ * envío, sola o con la del mínimo: 0. Exceptuado sólo del mínimo: el envío de siempre; en
+ * escalas, bajo el mínimo paga como el tramo del medio, hasta el envío gratis (mínimo
+ * $ 10.000, gratis desde $ 30.000, envío $ 500: $ 4.000 paga $ 500). Espejo de
+ * `_cargo_envio_con_excepcion` (SQL) y de `_shared/pricing/cargoEnvio.ts`.
+ */
+export function cargoEnvioConExcepcion(
+  total: number,
+  regla: ReglaMinimoPedido,
+  excepciones: Pick<ExcepcionesDelPedido, 'sinEnvio' | 'sinMinimo'>,
+): number {
+  if (excepciones.sinEnvio) return 0
+  if (excepciones.sinMinimo && regla.modo === 'escalas') {
+    return cargoEnvioPedido(total, { ...regla, montoMinimo: 0 })
+  }
+  return cargoEnvioPedido(total, regla)
+}
+
+/**
+ * El motivo falta: la venta se exceptúa (del mínimo o del envío) y el motivo está vacío o
+ * en blanco. Es obligatorio por decisión del dueño (D4b de #1656, 07/12): el server lo
+ * rechaza igual; el formulario lo pone en rojo y no deja guardar.
+ */
+export function faltaMotivoExcepcion(
+  excepciones: Pick<ExcepcionesDelPedido, 'porVentaMinimo' | 'porVentaEnvio'>,
+  motivo: string | null | undefined,
+): boolean {
+  return (excepciones.porVentaMinimo || excepciones.porVentaEnvio) && !(motivo ?? '').trim()
+}
+
+/** El `p_excepcion` del alta, o undefined si la venta no agrega ninguna (no se manda nada). */
+export function payloadExcepcionVenta(
+  excepciones: Pick<ExcepcionesDelPedido, 'porVentaMinimo' | 'porVentaEnvio'>,
+  motivo: string | null | undefined,
+): ExcepcionVentaPayload | undefined {
+  if (!excepciones.porVentaMinimo && !excepciones.porVentaEnvio) return undefined
+  return {
+    minimo: excepciones.porVentaMinimo,
+    envio: excepciones.porVentaEnvio,
+    motivo: (motivo ?? '').trim(),
+  }
+}
+
+/** Aviso para quien carga cuando el cliente tiene marcas; null si no tiene ninguna. */
+export function avisoMarcasDelCliente(cliente?: MarcasExcepcionCliente | null): string | null {
+  const sinMinimo = cliente?.sin_compra_minima === true
+  const sinEnvio = cliente?.sin_cargo_envio === true
+  if (sinMinimo && sinEnvio) return 'Este cliente no tiene compra mínima y no paga envío.'
+  if (sinMinimo) return 'Este cliente no tiene compra mínima.'
+  if (sinEnvio) return 'Este cliente no paga envío.'
+  return null
+}
+
+/** Lo que el pedido guardó de la excepción (`pedidos.excepcion_*`). */
+export interface ExcepcionGuardadaPedido {
+  excepcion_minimo?: 'cliente' | 'venta' | null
+  excepcion_envio?: 'cliente' | 'venta' | null
+  excepcion_motivo?: string | null
+}
+
+/**
+ * Las líneas que se leen en el pedido: «Sin envío (cliente)», «Sin compra mínima: exceptuado
+ * por el admin — <motivo>». Vacía si el pedido no tiene ninguna.
+ */
+export function leyendasExcepcionPedido(p: ExcepcionGuardadaPedido): string[] {
+  const motivo = (p.excepcion_motivo ?? '').trim()
+  const leyenda = (que: string, origen: 'cliente' | 'venta' | null | undefined): string | null => {
+    if (origen === 'cliente') return `${que} (cliente)`
+    if (origen === 'venta') return `${que}: exceptuado por el admin${motivo ? ` — ${motivo}` : ''}`
+    return null
+  }
+  return [
+    leyenda('Sin compra mínima', p.excepcion_minimo),
+    leyenda('Sin envío', p.excepcion_envio),
+  ].filter((l): l is string => l !== null)
+}

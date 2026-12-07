@@ -11,7 +11,7 @@
  * - Visible en React DevTools
  */
 import React, { createContext, useContext, useMemo, ReactNode } from 'react'
-import type { PedidoDB } from '../types'
+import type { PedidoDB, PedidoSalvedadResumen } from '../types'
 
 // =============================================================================
 // TYPES
@@ -25,6 +25,7 @@ export interface VirtualizedListHandlers {
   onMarcarEntregado?: (pedido: PedidoDB) => void
   onMarcarEntregadoConSalvedad?: (pedido: PedidoDB) => void
   onDesmarcarEntregado?: (pedido: PedidoDB) => void
+  onAnularSalvedad?: (pedido: PedidoDB, salvedad: PedidoSalvedadResumen) => void
   onCancelarPedido?: (pedido: PedidoDB) => void
   onRegistrarPago?: (pedido: PedidoDB) => void
 }

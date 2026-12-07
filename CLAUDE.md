@@ -165,6 +165,21 @@ suelta en `sucursales`.
   la `\'` de un `E'…'`, C5 de #1603). Sacar
   primero los `--` y después los literales rompe la paridad con un literal `' -- '` y esconde lo
   que sigue. Espejo en `scripts/lib/locks.mjs`.
+- **El resumen de Telegram lo dispara la base, con `pg_cron` + `pg_net`; el workflow de GitHub es el
+  respaldo** (#1454, decisión del dueño D5, que reabre la de #661). El job `telegram-digest` corre cada
+  hora en punto (UTC; Argentina no tiene horario de verano, las 7 son las 10 UTC) y llama a
+  `telegram_digest_disparar()`, que hace el POST a la edge function con la URL y la clave de **Vault**
+  (`telegram_digest_url`, `telegram_digest_key`: la misma `TELEGRAM_DIGEST_KEY` de la edge function y de
+  GitHub). Nunca van en una migración ni en el repo, y la clave se carga por la pantalla de Vault del
+  panel, nunca por SQL (queda en el historial del editor). `telegram-digest.yml` sigue cada hora y no manda dos
+  veces: la marca de `bot_digest_reservar` se toma antes de mandar, y sólo se retoma en `'error'` o en un
+  `'enviando'` de hace más de 10 minutos (una corrida que murió; #1759, decisión del dueño: el riesgo raro
+  de mandarlo dos veces se acepta). El rastro de cada disparo queda en
+  `cron.job_run_details` y `telegram_digest_disparos` (lo que contestó, que el disparo siguiente saca de
+  `net._http_response`), y `check-bot.mjs` lo mira con `auditoria_digest_cron()`. La gracia del resumen
+  faltante es de 70 minutos mientras el disparo anda (un 2xx en 26 horas) y de 2 horas si no. Los otros
+  crons (`purgar-retencion`, `cerrar-recorridos`, `refrescar-ii`) siguen en GitHub: pasarlos a `pg_cron`
+  es otra decisión.
 - **Los avisos se guardan 90 días y `audit_logs` 24 meses** (1561-b10 y 1596-b10, decisión del
   dueño). Los borra `purgar_retencion()`, sólo de `service_role`, que corre
   `.github/workflows/purgar-retencion.yml`: nada más borra `audit_logs`, que es evidencia. La baja
@@ -308,12 +323,20 @@ suelta en `sucursales`.
   favor suelto del cliente: si quedó suelto, lo imputa el admin). El saldo del cliente,
   `monto_pagado` y CC-A usan `monto`; la caja de quien cobró es `monto + redondeo`, la suma
   `_rendicion_pagos`, la foto la guarda y la rendición muestra el detalle (`_rendicion_redondeos`). Un
-  lector nuevo de la plata de una caja sale de `_rendicion_pagos`, nunca de `pagos.monto` pelado. Sólo
-  un cobro de boleta que no es a cuenta lleva redondeo (CHECK): un cobro redondeado que queda suelto
+  lector nuevo de la plata de una caja sale de `_rendicion_pagos`, nunca de `pagos.monto` pelado. Los
+  reportes de lo cobrado (la cobranza del gerencial, Ventas por preventista, el histórico de pagos del bot)
+  dicen la plata que entró, `monto + redondeo`, y el redondeo aparte, con el signo de `pagos.redondeo`:
+  plata − redondeo es lo cancelado (#1747, decisión del dueño del 04/12). Un reporte nuevo de lo cobrado
+  hace lo mismo; uno de saldo o de cuenta corriente sigue con `monto`. Sólo
+  un cobro de boleta en efectivo que no es a cuenta lleva redondeo (CHECK). Pasarlo a otra forma se
+  rechaza con el motivo (`trg_pagos_redondeo_solo_efectivo`): se anula y se carga de nuevo (#1747,
+  decisión del dueño del 04/12). Un cobro redondeado que queda suelto
   (cancelación, desimputar, cambio de cliente con «cliente_original») pasa a valer lo que entró, `monto +
   redondeo` (`trg_pagos_a_redondeo_al_soltar`); con «pedido_nuevo» viaja con su redondeo, y revertir la
-  cancelación lo devuelve como estaba. Una baja de total guarda en `cobro_recortado` el monto y el
-  redondeo del cobro que recorta y `anular_salvedad` lo repone; un recorte que dejaría el cobro sin
+  cancelación lo devuelve como estaba. Una baja de total le recorta el monto al cobro y le deja su
+  redondeo (#1747, decisión del dueño del 04/12: es lo que se arregló en la puerta; $ 3.571 cobrados
+  con $ 3.550 y bajada a $ 571 quedan en 571 con −21, la caja en $ 550). Guarda en `cobro_recortado`
+  el monto y el redondeo del cobro que recorta y `anular_salvedad` lo repone; un recorte que dejaría el cobro sin
   plata lo borra entero (nunca queda un cobro vivo con plata 0). Un camino nuevo que recorte, suelte o
   reponga un cobro hace lo mismo. Para quitar un redondeo está `quitar_redondeo_cobro` (admin y
   encargado, con motivo; la caja no se mueve): de menos, la boleta vuelve a deber; de más, lo redondeado

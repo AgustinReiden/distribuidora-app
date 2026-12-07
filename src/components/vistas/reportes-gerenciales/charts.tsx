@@ -18,6 +18,7 @@ import { useTheme } from '../../../contexts/ThemeContext'
 import { money, N, margenNetoMesPct, etiquetaDiaSerie, serieCruzaAnios } from './formato'
 import { labelMotivo } from '../../../utils/mermasMotivo'
 import { pasosCascada } from '../../../utils/cascadaGerencial'
+import { etiquetaFormaCobranza } from '../../../utils/contribucionGerencial'
 import type { ReporteMes, ReporteVendedor, ReporteCategoria, ReporteCobranza, BonifPromo, MermaMotivo } from '../../../hooks/queries'
 
 ChartJS.register(
@@ -311,12 +312,14 @@ export function CobranzaDonut({ cobranza }: { cobranza: ReporteCobranza }): Reac
   // rotuladas: cancelan deuda pero no son plata. Los colores son sólo para plata.
   const NO_DINERARIA = '#cbd5e1'
   let iPlata = 0
-  const fondo = cobranza.formas.map(f => (f.no_dineraria ? NO_DINERARIA : colors[iPlata++ % colors.length]))
+  // Una dona no muestra negativos: la fila de redondeo con monto <= 0 (entró de más) no se dibuja.
+  const formas = cobranza.formas.filter(f => f.monto > 0)
+  const fondo = formas.map(f => (f.no_dineraria ? NO_DINERARIA : colors[iPlata++ % colors.length]))
   return (
     <Doughnut
       data={{
-        labels: cobranza.formas.map(f => (f.no_dineraria ? `${f.forma_pago} (no dinerario)` : f.forma_pago)),
-        datasets: [{ data: cobranza.formas.map(f => f.monto), backgroundColor: fondo, borderWidth: 2, borderColor: t.surface }],
+        labels: formas.map(f => etiquetaFormaCobranza(f)),
+        datasets: [{ data: formas.map(f => f.monto), backgroundColor: fondo, borderWidth: 2, borderColor: t.surface }],
       }}
       options={{
         maintainAspectRatio: false, cutout: '62%',

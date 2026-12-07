@@ -71,3 +71,56 @@ export function cargoEnvioPedido(total: number, regla: ReglaMinimoPedido): numbe
   }
   return 0;
 }
+
+// ---------------------------------------------------------------------------
+// Excepciones por cliente (#1656, decisión del dueño D4a).
+//
+// Capa ENCIMA de las funciones de arriba (que son espejo y no se tocan). Copia de
+// `excepcionesDelPedido` / `motivoRechazoMinimoConExcepcion` / `cargoEnvioConExcepcion` de
+// src/utils/montoMinimo.ts, sólo con lo que el bot usa: el bot no exceptúa ventas, aplica las
+// marcas del cliente (`clientes.sin_compra_minima` y `clientes.sin_cargo_envio`). Tiene que
+// calcular igual que `crear_pedido_completo_bot`: éste compara su cargo con el
+// `cargo_mostrado` que guarda la vista previa, y si no coinciden pide otra vista previa.
+// ---------------------------------------------------------------------------
+
+export interface MarcasExcepcionCliente {
+  sin_compra_minima?: boolean | null;
+  sin_cargo_envio?: boolean | null;
+}
+
+/** Lo que las marcas del cliente exceptúan del pedido. */
+export function excepcionesDelCliente(
+  cliente: MarcasExcepcionCliente | null | undefined,
+): { sinMinimo: boolean; sinEnvio: boolean } {
+  return {
+    sinMinimo: cliente?.sin_compra_minima === true,
+    sinEnvio: cliente?.sin_cargo_envio === true,
+  };
+}
+
+/** Como `motivoRechazoMinimo`, pero un cliente sin compra mínima nunca se rechaza. */
+export function motivoRechazoMinimoConExcepcion(
+  total: number,
+  regla: ReglaMinimoPedido,
+  excepciones: { sinMinimo: boolean },
+): string | null {
+  return excepciones.sinMinimo ? null : motivoRechazoMinimo(total, regla);
+}
+
+/**
+ * Como `cargoEnvioPedido`, con las marcas (D4d de #1656, decisión del dueño del 07/12: «Sin
+ * compra mínima sí paga envío. Con ambas habilitadas no paga envío»). Sin cargo de envío, sola
+ * o con la otra: 0. Sólo sin compra mínima: el envío de siempre; en escalas, bajo el mínimo
+ * paga como el tramo del medio, hasta el envío gratis. Como `_cargo_envio_con_excepcion`.
+ */
+export function cargoEnvioConExcepcion(
+  total: number,
+  regla: ReglaMinimoPedido,
+  excepciones: { sinEnvio: boolean; sinMinimo: boolean },
+): number {
+  if (excepciones.sinEnvio) return 0;
+  if (excepciones.sinMinimo && regla.modo === "escalas") {
+    return cargoEnvioPedido(total, { ...regla, montoMinimo: 0 });
+  }
+  return cargoEnvioPedido(total, regla);
+}

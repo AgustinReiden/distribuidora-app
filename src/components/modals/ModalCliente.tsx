@@ -17,6 +17,7 @@ import { mensajeDuplicado, type MensajeDuplicado, type VeredictoDuplicadoRPC } f
 import { lazyWithReload } from '../../utils/lazyWithReload';
 import { errorDeDocumento } from './utils';
 import { rubrosParaDescuento } from '../../utils/rubrosParaDescuento';
+import { avisoMarcasDelCliente } from '../../utils/montoMinimo';
 
 // La confirmación del aviso de duplicado se renderiza ADENTRO de este modal:
 // como hermano en el container quedaría detrás del overlay de Radix y fallaría
@@ -157,6 +158,12 @@ export interface ClienteFormData {
    * marcarlo. Solo admin lo edita.
    */
   reservado_admin: boolean;
+  /**
+   * #1656 (decisión del dueño D4a): sus pedidos no tienen compra mínima / no pagan cargo de
+   * envío. Dos marcas por separado; sólo las cambia el admin (`trg_clientes_excepciones_solo_admin`).
+   */
+  sinCompraMinima: boolean;
+  sinCargoEnvio: boolean;
 }
 
 /** Datos para guardar cliente */
@@ -319,7 +326,9 @@ const ModalCliente = memo(function ModalCliente({ cliente, onSave, onVerificarDu
       porcentaje: Number(d.descuento_porcentaje) || 0,
     })),
     preventista_ids: cliente.preventista_ids || [],
-    reservado_admin: cliente.reservado_admin ?? false
+    reservado_admin: cliente.reservado_admin ?? false,
+    sinCompraMinima: cliente.sin_compra_minima ?? false,
+    sinCargoEnvio: cliente.sin_cargo_envio ?? false
   } : {
     tipo_documento: 'CUIT',
     numero_documento: '',
@@ -345,7 +354,9 @@ const ModalCliente = memo(function ModalCliente({ cliente, onSave, onVerificarDu
     tipoFacturaDefault: 'ZZ',
     descuentosPorCategoria: [],
     preventista_ids: [],
-    reservado_admin: false
+    reservado_admin: false,
+    sinCompraMinima: false,
+    sinCargoEnvio: false
   });
 
   // State para captura de GPS del navegador (botón "Usar mi ubicación actual").
@@ -1263,6 +1274,40 @@ const ModalCliente = memo(function ModalCliente({ cliente, onSave, onVerificarDu
               </div>
             </div>
 
+
+            {/* #1656 (D4a): excepciones a la compra mínima y al envío. Dos marcas por separado;
+                las cambia sólo el admin, y rigen el alta de sus pedidos. */}
+            <div className="mt-4 space-y-2" data-testid="excepciones-cliente">
+              <label className="flex items-start gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.sinCompraMinima}
+                  onChange={(e) => setForm(prev => ({ ...prev, sinCompraMinima: e.target.checked }))}
+                  className="rounded mt-1"
+                />
+                <span>
+                  <span className="block text-sm font-medium dark:text-gray-200">Sin compra mínima</span>
+                  <span className="block text-xs text-gray-500 dark:text-gray-400">
+                    Sus pedidos no se rechazan por quedar bajo la compra mínima de la sucursal.
+                  </span>
+                </span>
+              </label>
+              <label className="flex items-start gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.sinCargoEnvio}
+                  onChange={(e) => setForm(prev => ({ ...prev, sinCargoEnvio: e.target.checked }))}
+                  className="rounded mt-1"
+                />
+                <span>
+                  <span className="block text-sm font-medium dark:text-gray-200">Sin cargo de envío</span>
+                  <span className="block text-xs text-gray-500 dark:text-gray-400">
+                    Sus pedidos no pagan el cargo de envío. No cambia la compra mínima.
+                  </span>
+                </span>
+              </label>
+            </div>
+
             {/* Descuentos por categoría (prevalecen sobre el descuento general) */}
             <div className="mt-4 border-t border-dashed pt-3 dark:border-gray-700">
               <div className="flex items-center gap-2 mb-1">
@@ -1355,6 +1400,13 @@ const ModalCliente = memo(function ModalCliente({ cliente, onSave, onVerificarDu
               <p className="text-xs text-gray-500 mt-2">Solo el administrador puede editar estos valores.</p>
             </div>
           )
+        )}
+        {/* #1656: quien no es admin ve las marcas del cliente, sin poder cambiarlas. */}
+        {!isAdmin && avisoMarcasDelCliente({ sin_compra_minima: form.sinCompraMinima, sin_cargo_envio: form.sinCargoEnvio }) && (
+          <p className="text-xs text-gray-500 dark:text-gray-400 mt-2" data-testid="marcas-cliente-solo-lectura">
+            {avisoMarcasDelCliente({ sin_compra_minima: form.sinCompraMinima, sin_cargo_envio: form.sinCargoEnvio })}{' '}
+            Solo el administrador puede cambiarlo.
+          </p>
         )}
       </div>
       {/* N4/T2: dice por qué está frenado el Guardar y lleva al campo en rojo. */}

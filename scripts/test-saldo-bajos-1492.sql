@@ -211,7 +211,7 @@ BEGIN
   -- Antes fijaba también el md5 del cuerpo de las dos (63f07592…, 8f3bf05f…): se pone rojo con cada migración posterior que
   -- las toca (la 489, la 505…) aunque nada se rompa. Se sacó (#1603 B13b): quedan los EXECUTE y si son DEFINER.
   IF (SELECT proacl::text || ' ' || prosecdef::text FROM pg_proc
-       WHERE oid = 'public.crear_pedido_idempotente(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid,text)'::regprocedure)
+       WHERE oid = 'public.crear_pedido_idempotente(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid,text,jsonb)'::regprocedure)
      IS DISTINCT FROM '{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres} true'
      OR (SELECT proacl::text || ' ' || prosecdef::text FROM pg_proc
           WHERE oid = 'public._rendicion_pagos(bigint,date,date,bigint)'::regprocedure)

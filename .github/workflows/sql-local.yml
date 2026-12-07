@@ -124,9 +124,12 @@ jobs:
         if: steps.foto.outputs.cache-matched-key != ''
         run: node scripts/concurrencia/docker-local.mjs up
 
-      # La foto es `pg_dump -n public`: no trae las extensiones. `unaccent` vive en public
-      # en prod y varias funciones la llaman; el resto (pgcrypto, uuid-ossp, vault) las trae
-      # la imagen.
+      # La foto es `pg_dump -n public`: no trae las extensiones ni los jobs de pg_cron. `unaccent`
+      # vive en public en prod y varias funciones la llaman; el resto (pgcrypto, uuid-ossp, vault) las
+      # trae la imagen. pg_cron y pg_net (el resumen de Telegram, #1454) los crea el comando `dump`
+      # antes de cargar la foto, en los mismos schemas que prod, y después programa el job
+      # telegram-digest (que es un dato de prod, no del esquema): sin eso lo que lee `cron.job` o
+      # `net._http_response` rompe.
       - name: Cargar el esquema y la semilla
         if: steps.foto.outputs.cache-matched-key != ''
         run: |

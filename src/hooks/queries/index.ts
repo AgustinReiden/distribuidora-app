@@ -246,10 +246,10 @@ export {
   cambiosProductosKeys,
   useRegistrarCambioProductoMutation,
   useCrearPedidoCambioEnRutaMutation,
-  useAplicarCambioParadaMutation,
+  useCompletarCambioParadaMutation,
   useCambiosProductosClienteQuery,
 } from './useCambiosProductosQuery'
-export type { RegistrarCambioInput, AplicarCambioParadaInput, CambioProductoCliente } from './useCambiosProductosQuery'
+export type { RegistrarCambioInput, CompletarCambioParadaInput, CambioProductoCliente } from './useCambiosProductosQuery'
 
 // Grupos de Precio Mayorista
 export {
@@ -411,7 +411,7 @@ export type { NotificacionDB } from './useNotificacionesQuery'
 export { useSustituirRegaloMutation, useDividirRegaloMutation } from './useSustituirRegaloMutation'
 
 // Anulacion de salvedades (mig 244, #621)
-export { useAnularSalvedadMutation } from './useAnularSalvedadMutation'
+export { useAnularSalvedadMutation, useAnularSalvedadSoloMarcaMutation } from './useAnularSalvedadMutation'
 // Lista paginada, KPIs y resolución de salvedades
 export {
   useSalvedadesQuery,

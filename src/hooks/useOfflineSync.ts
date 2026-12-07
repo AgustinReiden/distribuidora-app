@@ -19,7 +19,7 @@ import { useTrabajoEnCurso } from './useTrabajoEnCurso'
 import type { ProductoDB, TipoComprobanteVenta } from '../types'
 import type { OrigenPrecioItem } from '../utils/origenPrecio'
 import { useSucursal } from '../contexts/SucursalContext'
-import { motivoRechazoMinimo, REGLA_MINIMO_POR_DEFECTO } from '../utils/montoMinimo'
+import { motivoRechazoMinimoConExcepcion, excepcionesDelPedido, REGLA_MINIMO_POR_DEFECTO, type ExcepcionVentaPayload } from '../utils/montoMinimo'
 import { itemsConProductoDesactivado } from '../utils/productosOperativos'
 import { rechazoEsTerminal, esRechazoDeRegalo, esRechazoDeCombo, esRechazoDeStock, esRechazoDeOtraSucursal } from '../utils/rechazoDeNegocio'
 import { quitarRegalosDelPayload } from '../utils/pedidoSinRegalos'
@@ -142,6 +142,12 @@ export interface PedidoOffline {
   /** Por que se cobro cada precio (mig 148/149). Metadato analitico. */
   origenes?: OrigenPrecioItem[];
   /**
+   * #1656: la excepción de LA VENTA (sólo la pone un admin): sin compra mínima y/o sin envío,
+   * con su motivo. Las marcas del cliente no viajan: las lee el server. Llega hasta
+   * `crear_pedido_idempotente` (`p_excepcion`).
+   */
+  excepcion?: ExcepcionVentaPayload;
+  /**
    * El GPS que se capturó al confirmar, con su motivo si no dio `ok` (#1602).
    * El replay lo registra cuando el pedido entra; sin esto el pedido cargado
    * sin señal quedaba con `gps_status` nulo.
@@ -166,6 +172,12 @@ export interface GuardarPedidoOptions {
    * pedido que ya había entrado (rama idempotente, verificada por cliente y total).
    */
   claveDeAlta?: string;
+  /**
+   * #1656: el cliente del pedido no tiene compra mínima (`clientes.sin_compra_minima`). La cola
+   * no cachea clientes: lo sabe la pantalla que encola, y sin esto el pedido de un cliente sin
+   * mínimo se rechazaría acá contra la política de la sucursal.
+   */
+  clienteSinCompraMinima?: boolean;
 }
 
 export interface ItemSinStock {
@@ -235,6 +247,8 @@ export interface CrearPedidoFunction {
     totalIva?: number;
     preventistaId?: string | null;
     origenes?: OrigenPrecioItem[];
+    /** #1656: la excepción de la venta (`p_excepcion`). */
+    excepcion?: ExcepcionVentaPayload;
     /** Idempotencia del alta (mig 071): el mismo valor en cada reintento. */
     offlineId?: string | null;
     /** Corta los requests del intento cuando vence su plazo (#1303). */
@@ -301,6 +315,7 @@ function operationToPedidoOffline(op: PendingOperation): PedidoOffline {
     totalNeto: payload.totalNeto as number | undefined,
     totalIva: payload.totalIva as number | undefined,
     origenes: payload.origenes as OrigenPrecioItem[] | undefined,
+    excepcion: payload.excepcion as ExcepcionVentaPayload | undefined,
     ultimoError: op.lastError
   }
 }
@@ -589,7 +604,15 @@ export function useOfflineSync(): UseOfflineSyncReturn {
     const regla = pedidoData.tipoFactura === 'VB'
       ? REGLA_MINIMO_POR_DEFECTO
       : await leerReglaMinimoCacheada(currentSucursalIdRef.current).catch(() => REGLA_MINIMO_POR_DEFECTO)
-    const motivoMinimo = motivoRechazoMinimo(Number(pedidoData.total) || 0, regla)
+    // #1656: no rige para un cliente sin compra mínima ni para una venta que el admin exceptuó
+    // (viaja en lo encolado; sólo un admin la pone y el server la revalida al sincronizar).
+    const excepciones = excepcionesDelPedido({
+      cliente: { sin_compra_minima: options.clienteSinCompraMinima === true },
+      excepcionVenta: pedidoData.excepcion ?? null,
+      esAdmin: true,
+      esVB: pedidoData.tipoFactura === 'VB',
+    })
+    const motivoMinimo = motivoRechazoMinimoConExcepcion(Number(pedidoData.total) || 0, regla, excepciones)
     if (motivoMinimo) {
       return { success: false, error: motivoMinimo }
     }
@@ -830,6 +853,9 @@ export function useOfflineSync(): UseOfflineSyncReturn {
           totalIva: payload.totalIva as number | undefined,
           preventistaId: payload.preventistaId as string | null | undefined,
           origenes: payload.origenes as OrigenPrecioItem[] | undefined,
+          // #1656: sin esto el replay perdía la excepción de la venta y el server aplicaba el
+          // mínimo y el envío como a cualquiera.
+          excepcion: payload.excepcion as ExcepcionVentaPayload | undefined,
           // Clave de idempotencia estable y única por operación encolada.
           offlineId: claveIdempotencia(op),
           // La sucursal que originó el pedido: las RPC la leen de X-Sucursal-ID

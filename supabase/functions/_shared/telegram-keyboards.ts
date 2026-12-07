@@ -18,6 +18,7 @@ import type {
   InlineKeyboardMarkup,
 } from "./telegram.ts";
 import type { BotRol } from "./types.ts";
+import { formatCurrency } from "./tools/formatters.ts";
 
 // ----------------------------------------------------------------------------
 // Constantes
@@ -176,21 +177,33 @@ export function buildKeyboardForContext(
     case "productos":
       return ctx.items.length > 0 ? buildProductoListKeyboard(ctx.items) : undefined;
     case "pedido_confirmacion":
-      return buildPedidoConfirmacionKeyboard(ctx.confirmacion_id);
+      return buildPedidoConfirmacionKeyboard(ctx.confirmacion_id, ctx.total);
   }
+}
+
+/**
+ * Bot-B16: el renglón que acompaña a los botones de Confirmar y Cancelar. Lo
+ * escribe el server con los datos del borrador (`previsualizar_pedido`), no el
+ * modelo: el resumen del modelo puede equivocarse o repetir un nombre de
+ * cliente con instrucciones, y el pedido que se crea es siempre el del borrador.
+ */
+export function textoConfirmacionPedido(ctx: { total: number; cliente_nombre: string }): string {
+  return `🧾 Al tocar Confirmar se crea el pedido de ${ctx.cliente_nombre} por ` +
+    `${formatCurrency(ctx.total)}.`;
 }
 
 /**
  * Keyboard del resumen de pedido pre-confirmación. 2 botones verticales para
  * mobile-first. NO incluye 'Editar' explícito porque la decisión de UX fue
  * "cancelar y rearmar" (NL es rápido). El botón 'Cancelar' invalida el
- * confirmacion_id (lo marca consumido) sin crear nada.
+ * confirmacion_id (lo marca consumido) sin crear nada. El botón lleva el
+ * total del borrador (Bot-B16).
  */
-function buildPedidoConfirmacionKeyboard(confirmacionId: string): InlineKeyboardMarkup {
+function buildPedidoConfirmacionKeyboard(confirmacionId: string, total: number): InlineKeyboardMarkup {
   return {
     inline_keyboard: [
       [{
-        text: "✅ Confirmar pedido",
+        text: truncate(`✅ Confirmar · ${formatCurrency(total)}`),
         callback_data: callbackData("pedido_confirmar", confirmacionId),
       }],
       [{
