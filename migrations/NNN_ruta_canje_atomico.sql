@@ -31,9 +31,11 @@
 --      rutas guardadas y en un sub-bloque: es un dato informativo (mig 142) y si fallan la ruta se
 --      guarda igual. Reaplicar lo mismo deja lo mismo (la ruta se edita en el lugar): no lleva clave.
 --
---  3 · La comanda del canje desde Gestión de rutas sigue siendo un pedido aparte de la ruta: armar
---      la ruta optimiza después y puede no incluirla, y una comanda pendiente es un pedido válido
---      que entra en la próxima ruta (PENDIENTE: D2 del dueño). Lo que sí se suma: la clave del
+--  3 · La comanda del canje desde Gestión de rutas sigue siendo un pedido aparte de la ruta
+--      (decisión del dueño D2 del 07/12, opción a): armar la ruta optimiza después y puede no
+--      incluirla, y la comanda que no entró en ninguna ruta queda pendiente en la lista de pedidos
+--      sin ruta, para armarla en otra; no se suma sola a la ruta de hoy ni se borra. Ya era así:
+--      esto no lo cambia. Lo que sí se suma: la clave del
 --      formulario (altas_por_clave, como registrar_cambio_producto): un doble toque o el reintento
 --      de una respuesta perdida devuelve la misma comanda.
 --

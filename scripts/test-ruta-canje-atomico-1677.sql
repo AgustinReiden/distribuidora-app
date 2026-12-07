@@ -43,6 +43,9 @@
 --   R3  · Rearmar con un pedido que pasa de A a C y una barrida que no se entiende: el pedido sale
 --         de A y entra a C, y la ruta se guarda aunque las barridas fallen (mig 142).
 --   R4  · Un preventista no arma rutas (42501), y una lista vacía se rechaza.
+--   K2  · La comanda de K1, que no entró en ninguna de las rutas que se armaron después (decisión
+--         del dueño D2, opción a): sigue pendiente, sin chofer, sin parada y sin aplicar, en la
+--         lista de pedidos sin ruta; no se sumó sola a una ruta ni se borró.
 --   AUD · RUTA-A y RUTA-B de auditoria_integridad() quedan en 0.
 
 DO $ensayo$
@@ -474,6 +477,17 @@ BEGIN
     v_fallas := v_fallas || 'R4 · una lista de rutas vacía no se rechazó'::text;
   END IF;
 
+  -- ------------------------------------------------------------------- K2 ---
+  IF NOT EXISTS (SELECT 1 FROM pedidos WHERE id = v_id)
+     OR (SELECT estado FROM pedidos WHERE id = v_id) <> 'pendiente'
+     OR (SELECT transportista_id FROM pedidos WHERE id = v_id) IS NOT NULL
+     OR EXISTS (SELECT 1 FROM recorrido_pedidos WHERE pedido_id = v_id)
+     OR (SELECT aplicado_at FROM recorrido_cambios WHERE pedido_id = v_id) IS NOT NULL THEN
+    v_fallas := v_fallas || format('K2 · la comanda %s que no entró en ninguna ruta no quedó pendiente y sin ruta: %s',
+                                   v_id,
+                                   (SELECT estado || '/' || COALESCE(transportista_id::text, '-') FROM pedidos WHERE id = v_id));
+  END IF;
+
   -- ------------------------------------------------------------------ AUD ---
   SELECT string_agg(format('%s=%s', e->>'id', e->>'violaciones'), ', ')
     INTO v_txt
@@ -487,7 +501,7 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = 'ENSAYO FALLÓ · ' || array_to_string(v_fallas, ' | ');
   END IF;
   RAISE EXCEPTION USING ERRCODE = 'ZZ0OK',
-    MESSAGE = format('ENSAYO OK · M0 C1 C2 C3 C4 C5 C6 C7 C8 K1 R1 R1b R1c R2 R3 R4 AUD (hoy %s; rutas A %s, B %s, C %s)', v_hoy, v_ra, v_rb, v_rc);
+    MESSAGE = format('ENSAYO OK · M0 C1 C2 C3 C4 C5 C6 C7 C8 K1 R1 R1b R1c R2 R3 R4 K2 AUD (hoy %s; rutas A %s, B %s, C %s)', v_hoy, v_ra, v_rb, v_rc);
  END;
 END
 $ensayo$;
