@@ -127,6 +127,11 @@ function dump() {
   const archivo = process.argv[3];
   if (!archivo) throw new Error("Uso: docker-local.mjs dump <ruta-al-schema.sql>  (el archivo vive fuera del repo)");
   docker("cp", archivo, `${NOMBRE}:/tmp/schema-prod.sql`);
+  // pg_cron y pg_net son extensiones de prod (migración 573, #1454) que `pg_dump -n public` no trae. La imagen
+  // las tiene disponibles y ya cargadas en shared_preload_libraries (cron.database_name = postgres): se crean
+  // en los mismos schemas que en prod, antes de cargar la foto.
+  psql(`CREATE EXTENSION IF NOT EXISTS pg_cron WITH SCHEMA pg_catalog;
+        CREATE EXTENSION IF NOT EXISTS pg_net WITH SCHEMA extensions`);
   psql(`ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON TABLES FROM postgres, anon, authenticated, service_role;
         ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON SEQUENCES FROM postgres, anon, authenticated, service_role;
         ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM postgres, anon, authenticated, service_role`);
@@ -135,7 +140,20 @@ function dump() {
     "psql -U postgres -h localhost -d postgres -q -f /tmp/schema-prod.sql >/dev/null 2>/tmp/dump-errores.txt; grep -E 'ERROR|DETAIL|FATAL' /tmp/dump-errores.txt | head -80; echo \"errores: $(grep -c ERROR /tmp/dump-errores.txt)\"");
   console.log(r.stdout + r.stderr);
   ajustarAuth();
+  programarJobsDeProd();
   console.log(`(${((Date.now() - t0) / 1000).toFixed(0)} s)`);
+}
+
+// Los jobs de pg_cron son datos de prod (viven en cron.job, no en `public`), así que la foto no los trae: la 573
+// los programa con su `cron.schedule`. Si la foto ya trae el disparo del resumen (`telegram_digest_disparar`, o sea
+// que la 573 ya estaba aplicada cuando se tomó) el job se programa igual que ella, con el mismo nombre y comando;
+// si la foto es anterior, la 573 de la cadena de migraciones lo programa y acá no se toca.
+function programarJobsDeProd() {
+  const r = psql(`SELECT CASE WHEN to_regprocedure('public.telegram_digest_disparar()') IS NOT NULL
+                               AND NOT EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'telegram-digest')
+                         THEN cron.schedule('telegram-digest', '0 * * * *', 'SELECT public.telegram_digest_disparar()')::text
+                         ELSE 'sin programar' END`).trim();
+  console.log(`job telegram-digest: ${r}`);
 }
 
 // Lo que el dump no trae porque es de `auth.*` y la imagen lo trae distinto de Supabase real.
