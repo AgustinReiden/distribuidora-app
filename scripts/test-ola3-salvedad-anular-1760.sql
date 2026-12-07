@@ -26,11 +26,14 @@
 --        'pedido_editado'; sin motivo, 'motivo_obligatorio'; el encargado, 'Solo admin'; el admin con motivo la
 --        anula sin tocar la línea, el total, el stock ni los cobros, con su historial.
 --   S2 · Sobre una salvedad sin edición posterior: 'pedido_no_editado'.
---   S3 · Con una merma viva (producto dañado): 'merma_viva' (pendiente de la decisión del dueño).
+--   S3 · Decisión del dueño del 07/12: con una merma viva (producto dañado, 2 u.) y una rotura de $ 500 cargada a un
+--        empleado, anular sólo la marca anula la merma, devuelve las 2 u. al stock (con su fila del ledger,
+--        'salvedad_merma_anulada') y le compensa los $ 500 al empleado (su cuenta queda en 0).
 --
 -- Mutantes (cada uno saca una pieza dentro de un bloque que se deshace): MR1 la anulación sin mirar la transferencia
 -- (R1 vuelve a deber $ 2.000), ME1 el trigger apagado (E1 revierte), ME2 la edición sin el freno (E2 pasa la
--- guarda) y MS1 la marca sin pedir la edición posterior (S2 anula).
+-- guarda) MS1 la marca sin pedir la edición posterior (S2 anula) y MS2 la marca sin devolver el stock de la merma (S3 no
+-- suma las 2 u.).
 
 DO $ensayo$
 DECLARE
@@ -410,23 +413,57 @@ BEGIN
     v_fallas := v_fallas || ('S2 · sin edición posterior: ' || v_txt);
   END IF;
 
-  -- ---------------------------------------------------- S3 · con una merma viva -
+  -- ----------------------------------------- S3 · con una merma y una rotura viva -
   v_b := pg_temp.boleta(v_ad, v_c[8], v_prod, v_t);
   UPDATE pedidos SET estado = 'entregado', fecha_entrega = now() WHERE id = v_b;
   v_txt := pg_temp.salvedad(v_ad, v_b, 2, 'producto_danado');
   v_sal := (SELECT max(id) FROM salvedades_items WHERE pedido_id = v_b);
+  INSERT INTO empleados (sucursal_id, nombre, puesto, creado_por)
+  VALUES (1, v_tag || ' empleado', 'preventista', v_ad) RETURNING id INTO v_id;
+  v_txt := v_txt || ' | ' || pg_temp.r(v_ad, format(
+    'SELECT public.resolver_salvedad(p_salvedad_id => %s, p_estado_resolucion => %L, p_notas => %L, '
+    'p_pedido_reprogramado_id => NULL, p_cargos => %L::jsonb)::text',
+    v_sal, 'descuento_transportista', 'ensayo S1760', jsonb_build_array(jsonb_build_object('empleado_id', v_id, 'monto', 500))));
+  IF v_txt NOT LIKE 'PASA%| PASA%"success": true%'
+     OR NOT EXISTS (SELECT 1 FROM mermas_stock WHERE salvedad_id = v_sal AND anulada_at IS NULL)
+     OR (SELECT sum(monto) FROM empleado_movimientos WHERE salvedad_id = v_sal) <> 500 THEN
+    v_fallas := v_fallas || ('S3 · el caso no se armó: ' || v_txt);
+  END IF;
   INSERT INTO pedido_historial (pedido_id, usuario_id, campo_modificado, valor_anterior, valor_nuevo, created_at, sucursal_id)
   VALUES (v_b, v_ad, 'items', 'ensayo', 'ensayo', now() + interval '1 second', 1);
-  v_txt := v_txt || ' | ' || pg_temp.r(v_ad, format('SELECT public.anular_salvedad_solo_marca(%s, ''con merma'')::text', v_sal));
-  IF v_txt NOT LIKE '%merma_viva%' OR (SELECT estado_resolucion FROM salvedades_items WHERE id = v_sal) = 'anulada' THEN
-    v_fallas := v_fallas || ('S3 · con una merma viva: ' || v_txt);
+  v_stock := (SELECT stock FROM productos WHERE id = v_prod);
+  -- MS2 · sin devolver el stock de la merma, la marca se saca y la merma se anula, pero las 2 u. no vuelven.
+  BEGIN
+    PERFORM pg_temp.mutar('public.anular_salvedad_solo_marca(bigint,text)',
+                          'SET stock = stock + r_merma.cantidad', 'SET stock = stock + 0');
+    v_txt := pg_temp.r(v_ad, format('SELECT public.anular_salvedad_solo_marca(%s, ''mutante'')::text', v_sal));
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = v_txt || ' · stock ' || ((SELECT stock FROM productos WHERE id = v_prod) - v_stock);
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt NOT LIKE 'PASA%"success": true% · stock 0' THEN v_fallas := v_fallas || ('MS2 · S3 no muerde: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_ad, format('SELECT public.anular_salvedad_solo_marca(%s, ''la rotura no fue'')::text', v_sal));
+  IF v_txt NOT LIKE 'PASA%"success": true%'
+     OR (SELECT estado_resolucion FROM salvedades_items WHERE id = v_sal) <> 'anulada'
+     OR (SELECT stock FROM productos WHERE id = v_prod) <> v_stock + 2
+     OR NOT EXISTS (SELECT 1 FROM mermas_stock WHERE salvedad_id = v_sal AND anulada_at IS NOT NULL AND anulada_por = v_ad)
+     OR EXISTS (SELECT 1 FROM mermas_stock WHERE salvedad_id = v_sal AND anulada_at IS NULL)
+     OR NOT EXISTS (SELECT 1 FROM stock_historico h
+                     WHERE h.producto_id = v_prod AND h.origen = 'salvedad_merma_anulada'
+                       AND h.stock_nuevo - h.stock_anterior = 2)
+     OR (SELECT sum(monto) FROM empleado_movimientos WHERE empleado_id = v_id) <> 0
+     OR NOT EXISTS (SELECT 1 FROM empleado_movimientos WHERE empleado_id = v_id AND monto = -500 AND revierte_id IS NOT NULL)
+     OR (SELECT sum(cantidad) FROM pedido_items WHERE pedido_id = v_b) <> 10 THEN
+    v_fallas := v_fallas || format('S3 · merma y rotura: %s (stock %s, empleado %s)', v_txt,
+                                   (SELECT stock FROM productos WHERE id = v_prod) - v_stock,
+                                   (SELECT sum(monto) FROM empleado_movimientos WHERE empleado_id = v_id));
   END IF;
 
   IF cardinality(v_fallas) > 0 THEN
     RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = 'ENSAYO FALLÓ · ' || array_to_string(v_fallas, ' | ');
   END IF;
   RAISE EXCEPTION USING ERRCODE = 'ZZ0OK',
-    MESSAGE = format('ENSAYO OK · A0 R1 R2 R3 R4 E1 E2 S1 S2 S3 MR1 ME1 ME2 MS1 (hoy %s)', v_hoy);
+    MESSAGE = format('ENSAYO OK · A0 R1 R2 R3 R4 E1 E2 S1 S2 S3 MR1 ME1 ME2 MS1 MS2 (hoy %s)', v_hoy);
  END;
 END
 $ensayo$;

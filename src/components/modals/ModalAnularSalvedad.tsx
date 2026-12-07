@@ -170,9 +170,16 @@ export default function ModalAnularSalvedad({
               <p className="font-medium">El pedido se editó después de esta salvedad</p>
               <p>
                 La edición ya corrigió las cantidades, el stock y la plata. Anular de la forma común las
-                sumaría otra vez. Podés anular sólo la marca: la salvedad queda anulada sin mover stock,
-                total ni cobros.
+                sumaría otra vez. Podés anular sólo la marca: la salvedad queda anulada sin mover la línea,
+                el total ni los cobros.
               </p>
+              {/* Decisión del dueño del 07/12 (#1760): la merma y la rotura se anulan con la marca. */}
+              {dejoMerma && (
+                <p>
+                  La merma de {salvedad.cantidad_afectada} u. que dejó se anula y esas unidades vuelven al
+                  stock. Si la rotura se le cargó a un empleado, se le compensa.
+                </p>
+              )}
             </div>
           )}
 

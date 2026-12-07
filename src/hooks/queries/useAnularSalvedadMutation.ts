@@ -131,9 +131,10 @@ export interface AnularSalvedadSoloMarcaInput {
 
 /**
  * #1760: `anular_salvedad_solo_marca` (sólo admin) marca la salvedad anulada sin tocar la línea, el
- * stock, el total ni los cobros: para cuando una edición posterior del pedido ya corrigió todo eso.
- * El server rechaza con `motivo_obligatorio`, `pedido_no_editado`, `merma_viva` o `rotura_viva`; el
- * mensaje llega tal cual.
+ * total ni los cobros: para cuando una edición posterior del pedido ya corrigió todo eso. La merma que
+ * dejó se anula y sus unidades vuelven al stock, y la rotura de un empleado se compensa (decisión del
+ * dueño del 07/12). El server rechaza con `motivo_obligatorio`, `pedido_no_editado`,
+ * `salvedad_de_combo` o `rotura_propia`; el mensaje llega tal cual.
  */
 async function anularSalvedadSoloMarca(input: AnularSalvedadSoloMarcaInput): Promise<{ soloMarca: true }> {
   const { data, error } = await supabase.rpc('anular_salvedad_solo_marca', {

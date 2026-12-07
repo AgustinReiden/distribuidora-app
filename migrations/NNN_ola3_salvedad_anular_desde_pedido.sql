@@ -18,9 +18,11 @@
 --     salvedad va sobre un pedido en camino (D23), y editarlo es la misma trampa.
 -- 3 · anular_salvedad_solo_marca: para lo que ya quedó así (una edición posterior corrigió el pedido) y para el
 --     que se cuele. Sólo admin, con motivo y sólo ante el caso de 'pedido_editado': la salvedad queda anulada,
---     con su historial ('anulacion_solo_marca'), sin tocar líneas, stock, total, cobros ni promos.
---     PENDIENTE DE LA DECISIÓN DEL DUEÑO: la merma y la rotura de empleado que dejó la salvedad. Mientras
---     tanto, con una viva se rechaza ('merma_viva', 'rotura_viva').
+--     con su historial ('anulacion_solo_marca'), sin tocar líneas, total, cobros ni promos.
+--     Decisión del dueño del 07/12 (#1760, opción 1): la merma que dejó la salvedad se anula y sus unidades
+--     vuelven al stock (venta de 10, salvedad «dañado» por 2, edición posterior a 10: 88 → 90), y la rotura que
+--     le cargó a un empleado se le compensa, como en anular_salvedad. Las unidades vuelven a la bolsa
+--     ('salvedad_merma_anulada', fuera de la lista blanca de los lotes): la bajada de la merma salió de ahí.
 -- 4 · #1751 · anular_salvedad (por ancla): el cobro en efectivo con redondeo que una salvedad borró ANTES de que
 --     su transferencia se marcara «No entró · la debe el cliente» vuelve sin el redondeo, con la regla de
 --     «Quitar redondeo» que la 571 aplica a los cobros vivos (decisión del dueño 02/12, PC de #1699):
@@ -193,6 +195,12 @@ DECLARE
   v_usuario  UUID := auth.uid();
   v_salvedad RECORD;
   v_motivo   TEXT := NULLIF(btrim(p_motivo), '');
+  v_rot_emp  BIGINT[];
+  r_rot      RECORD;
+  r_merma    RECORD;
+  v_devuelto INTEGER := 0;
+  v_compensado NUMERIC := 0;
+  v_g_origen TEXT; v_g_ref_tipo TEXT; v_g_ref_id TEXT; v_g_user TEXT; v_g_item TEXT;
 BEGIN
   IF v_sucursal IS NULL THEN
     RETURN jsonb_build_object('success', false, 'error', 'No se pudo determinar la sucursal activa');
@@ -228,18 +236,70 @@ BEGIN
       'error', 'Esta salvedad es sobre un combo: anular sólo la marca cambiaría cómo se rearman los combos del pedido. Corregir a mano.');
   END IF;
 
-  -- PENDIENTE DE LA DECISIÓN DEL DUEÑO (#1760): la merma y la rotura de empleado que dejó la salvedad.
-  IF EXISTS (SELECT 1 FROM mermas_stock m
-              WHERE m.salvedad_id = p_salvedad_id AND m.sucursal_id = v_sucursal AND m.anulada_at IS NULL) THEN
-    RETURN jsonb_build_object('success', false, 'codigo', 'merma_viva',
-      'error', 'Esta salvedad dejó una merma: anular sólo la marca no la toca, y eso todavía no está decidido. Corregir a mano.');
+  -- Decisión del dueño del 07/12 (#1760): la merma y la rotura de empleado que dejó la salvedad se anulan con ella.
+  -- Las roturas vivas: sus empleados primero (después de la salvedad, el orden de anular_salvedad y de
+  -- _cargar_roturas), y nadie se compensa una rotura propia.
+  v_rot_emp := ARRAY(SELECT DISTINCT m.empleado_id FROM empleado_movimientos m
+                      WHERE m.salvedad_id = p_salvedad_id AND m.tipo = 'rotura' AND m.revierte_id IS NULL
+                        AND NOT EXISTS (SELECT 1 FROM empleado_movimientos rv WHERE rv.revierte_id = m.id)
+                      ORDER BY 1);
+  PERFORM 1 FROM empleados WHERE id = ANY (v_rot_emp) ORDER BY id FOR UPDATE;
+  IF EXISTS (SELECT 1 FROM empleados WHERE id = ANY (v_rot_emp) AND usuario_id = v_usuario) THEN
+    RETURN jsonb_build_object('success', false, 'codigo', 'rotura_propia',
+      'error', 'Esta salvedad le cargó una rotura a tu propia cuenta: la anula otro admin');
   END IF;
-  IF EXISTS (SELECT 1 FROM empleado_movimientos m
-              WHERE m.salvedad_id = p_salvedad_id AND m.tipo = 'rotura' AND m.revierte_id IS NULL
-                AND NOT EXISTS (SELECT 1 FROM empleado_movimientos rv WHERE rv.revierte_id = m.id)) THEN
-    RETURN jsonb_build_object('success', false, 'codigo', 'rotura_viva',
-      'error', 'Esta salvedad le cargó una rotura a un empleado: anular sólo la marca no la toca, y eso todavía no está decidido. Corregir a mano.');
-  END IF;
+
+  -- La merma: la salvedad devolvió y mermó en el mismo movimiento (neto 0), y la edición posterior volvió a bajar
+  -- esas unidades con la línea; si la rotura no fue, están en la góndola (88 → 90). Se anula la merma y vuelven al
+  -- stock, a la bolsa: la bajada de la merma salió de la bolsa primero (migrations/CLAUDE.md), así que el origen
+  -- queda fuera de la lista blanca de los lotes. Los productos por id antes del primer UPDATE.
+  PERFORM 1 FROM productos
+   WHERE sucursal_id = v_sucursal
+     AND id IN (SELECT m.producto_id FROM mermas_stock m
+                 WHERE m.salvedad_id = p_salvedad_id AND m.sucursal_id = v_sucursal AND m.anulada_at IS NULL)
+   ORDER BY id
+     FOR UPDATE;
+  v_g_origen   := current_setting('app.stock_origen', true);
+  v_g_ref_tipo := current_setting('app.stock_ref_tipo', true);
+  v_g_ref_id   := current_setting('app.stock_ref_id', true);
+  v_g_user     := current_setting('app.stock_user_id', true);
+  v_g_item     := current_setting('app.stock_pedido_item_id', true);
+  FOR r_merma IN
+    SELECT m.id, m.producto_id, m.cantidad FROM mermas_stock m
+     WHERE m.salvedad_id = p_salvedad_id AND m.sucursal_id = v_sucursal AND m.anulada_at IS NULL
+     ORDER BY m.id
+  LOOP
+    UPDATE mermas_stock SET anulada_at = NOW(), anulada_por = v_usuario
+     WHERE id = r_merma.id AND sucursal_id = v_sucursal;
+    PERFORM set_config('app.stock_origen',         'salvedad_merma_anulada', true);
+    PERFORM set_config('app.stock_ref_tipo',       'mermas_stock',           true);
+    PERFORM set_config('app.stock_ref_id',         r_merma.id::text,         true);
+    PERFORM set_config('app.stock_user_id',        COALESCE(v_usuario::text, ''), true);
+    PERFORM set_config('app.stock_pedido_item_id', '',                       true);
+    UPDATE productos SET stock = stock + r_merma.cantidad
+     WHERE id = r_merma.producto_id AND sucursal_id = v_sucursal;
+    v_devuelto := v_devuelto + r_merma.cantidad;
+  END LOOP;
+  PERFORM set_config('app.stock_origen',         COALESCE(v_g_origen, ''),   true);
+  PERFORM set_config('app.stock_ref_tipo',       COALESCE(v_g_ref_tipo, ''), true);
+  PERFORM set_config('app.stock_ref_id',         COALESCE(v_g_ref_id, ''),   true);
+  PERFORM set_config('app.stock_user_id',        COALESCE(v_g_user, ''),     true);
+  PERFORM set_config('app.stock_pedido_item_id', COALESCE(v_g_item, ''),     true);
+
+  -- Cada rotura viva se compensa, con la misma salvedad (como anular_salvedad): si ya estaba liquidada, la
+  -- compensación entra en la liquidación siguiente.
+  FOR r_rot IN
+    SELECT m.* FROM empleado_movimientos m
+     WHERE m.salvedad_id = p_salvedad_id AND m.tipo = 'rotura' AND m.revierte_id IS NULL
+       AND NOT EXISTS (SELECT 1 FROM empleado_movimientos rv WHERE rv.revierte_id = m.id)
+     ORDER BY m.id
+  LOOP
+    INSERT INTO empleado_movimientos (empleado_id, fecha, tipo, monto, observacion, revierte_id, creado_por, salvedad_id)
+    VALUES (r_rot.empleado_id, public._tablero_hoy(), 'rotura', -r_rot.monto,
+            'Anulación de la salvedad #' || p_salvedad_id || ' (sólo la marca): ' || v_motivo,
+            r_rot.id, v_usuario, p_salvedad_id);
+    v_compensado := v_compensado + r_rot.monto;
+  END LOOP;
 
   UPDATE salvedades_items SET
     estado_resolucion = 'anulada',
@@ -250,13 +310,14 @@ BEGIN
   WHERE id = p_salvedad_id AND sucursal_id = v_sucursal;
   INSERT INTO salvedad_historial (salvedad_id, accion, estado_anterior, estado_nuevo, notas, usuario_id, sucursal_id)
   VALUES (p_salvedad_id, 'anulacion_solo_marca', v_salvedad.estado_resolucion, 'anulada', v_motivo, v_usuario, v_sucursal);
-  RETURN jsonb_build_object('success', true, 'solo_marca', true);
+  RETURN jsonb_build_object('success', true, 'solo_marca', true,
+                            'stock_devuelto', v_devuelto, 'rotura_compensada', v_compensado);
 END
 $f$;
 REVOKE ALL ON FUNCTION public.anular_salvedad_solo_marca(bigint, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.anular_salvedad_solo_marca(bigint, text) TO authenticated, service_role;
 COMMENT ON FUNCTION public.anular_salvedad_solo_marca(bigint, text) IS
-  '#1760: anula sólo la marca de una salvedad cuyo pedido ya corrigió una edición posterior (el caso que anular_salvedad rechaza con pedido_editado). No toca líneas, stock, total, cobros ni promos. Sólo admin, con motivo.';
+  '#1760: anula sólo la marca de una salvedad cuyo pedido ya corrigió una edición posterior (el caso que anular_salvedad rechaza con pedido_editado). No toca líneas, total, cobros ni promos; anula la merma de la salvedad (sus unidades vuelven al stock) y compensa la rotura de empleado (decisión del dueño del 07/12). Sólo admin, con motivo.';
 
 -- -------------------------------------------------------------------------
 -- 4 · #1751 · la salvedad no repone el redondeo de un cobro cuya transferencia no entró

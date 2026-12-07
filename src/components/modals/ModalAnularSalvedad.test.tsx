@@ -167,15 +167,33 @@ describe('ModalAnularSalvedad — pedido editado después de la salvedad', () =>
     expect(onAnular).toHaveBeenCalledTimes(1)
   })
 
-  it('si el server rechaza la marca (merma_viva), muestra el error tal cual y no se cierra', async () => {
+  it('con merma, avisa que la merma se anula y la rotura se compensa (decisión del dueño 07/12)', async () => {
     const onAnular = vi.fn().mockRejectedValue(pedidoEditado())
-    const onAnularSoloMarca = vi.fn().mockRejectedValue(new Error('La merma sigue viva'))
+    render(<ModalAnularSalvedad salvedad={salvedad({ motivo: 'producto_danado' })} onAnular={onAnular} onAnularSoloMarca={vi.fn()} onClose={vi.fn()} />)
+    fireEvent.change(screen.getByPlaceholderText(/se cargó por error/i), { target: { value: 'cargada de más' } })
+    fireEvent.click(screen.getByRole('button', { name: /^anular salvedad$/i }))
+    expect(await screen.findByText(/La merma de 3 u\. que dejó se anula y esas unidades vuelven al\s+stock/)).toBeInTheDocument()
+    expect(screen.getByText(/se le compensa/)).toBeInTheDocument()
+  })
+
+  it('sin merma (rechazo del cliente), no anuncia la merma', async () => {
+    const onAnular = vi.fn().mockRejectedValue(pedidoEditado())
+    render(<ModalAnularSalvedad salvedad={salvedad({ motivo: 'cliente_rechaza' })} onAnular={onAnular} onAnularSoloMarca={vi.fn()} onClose={vi.fn()} />)
+    fireEvent.change(screen.getByPlaceholderText(/se cargó por error/i), { target: { value: 'cargada de más' } })
+    fireEvent.click(screen.getByRole('button', { name: /^anular salvedad$/i }))
+    await screen.findByText(/anular de la forma común las sumaría otra vez/i)
+    expect(screen.queryByText(/vuelven al\s+stock/)).not.toBeInTheDocument()
+  })
+
+  it('si el server rechaza la marca (salvedad_de_combo), muestra el error tal cual y no se cierra', async () => {
+    const onAnular = vi.fn().mockRejectedValue(pedidoEditado())
+    const onAnularSoloMarca = vi.fn().mockRejectedValue(new Error('Esta salvedad es sobre un combo'))
     const onClose = vi.fn()
     render(<ModalAnularSalvedad salvedad={salvedad({})} onAnular={onAnular} onAnularSoloMarca={onAnularSoloMarca} onClose={onClose} />)
     fireEvent.change(screen.getByPlaceholderText(/se cargó por error/i), { target: { value: 'cargada de más' } })
     fireEvent.click(screen.getByRole('button', { name: /^anular salvedad$/i }))
     fireEvent.click(await screen.findByRole('button', { name: /^anular sólo la marca$/i }))
-    expect(await screen.findByText('La merma sigue viva')).toBeInTheDocument()
+    expect(await screen.findByText('Esta salvedad es sobre un combo')).toBeInTheDocument()
     expect(onClose).not.toHaveBeenCalled()
   })
 

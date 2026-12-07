@@ -17,8 +17,9 @@ SELECT ARRAY[]::bigint[]                             AS salvedades,  -- completa
        NULL::uuid                                    AS admin,       -- completar
        'La edición posterior del pedido ya corrigió las cantidades, el stock y la plata (#1760).'::text AS motivo;
 
--- 1 · Mirar: cada salvedad tiene que estar viva, con una edición posterior de los renglones, sin merma ni rotura
---     viva; el admin tiene que serlo en la sucursal de cada una.
+-- 1 · Mirar: cada salvedad tiene que estar viva, con una edición posterior de los renglones; el admin tiene que
+--     serlo en la sucursal de cada una. Si tiene merma o rotura viva, la anulación la anula (las unidades vuelven
+--     al stock) y compensa la rotura (decisión del dueño del 07/12).
 SELECT s.id, s.pedido_id, s.sucursal_id, s.motivo, s.estado_resolucion,
        EXISTS (SELECT 1 FROM pedido_historial h
                 WHERE h.pedido_id = s.pedido_id AND h.sucursal_id = s.sucursal_id

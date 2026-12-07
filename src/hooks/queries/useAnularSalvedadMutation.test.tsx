@@ -214,12 +214,12 @@ describe('anular una salvedad — pedido editado después (#1760)', () => {
     expect(invalidar).toHaveBeenCalledWith({ queryKey: ['pedidos'] })
   })
 
-  it('un rechazo (merma_viva, rotura_viva…) sube con el mensaje tal cual', async () => {
-    rpcResult = { data: { success: false, codigo: 'merma_viva', error: 'La merma sigue viva: anulala antes.' }, error: null }
+  it('un rechazo (salvedad_de_combo, rotura_propia…) sube con el mensaje tal cual', async () => {
+    rpcResult = { data: { success: false, codigo: 'salvedad_de_combo', error: 'Esta salvedad es sobre un combo: corregir a mano.' }, error: null }
     const { result } = renderHook(() => useAnularSalvedadSoloMarcaMutation(), {
       wrapper: makeWrapper(new QueryClient({ defaultOptions: { mutations: { retry: false } } })),
     })
     await expect(result.current.mutateAsync({ salvedadId: '42', motivo: 'la edición ya lo corrigió' }))
-      .rejects.toThrow('La merma sigue viva: anulala antes.')
+      .rejects.toThrow('Esta salvedad es sobre un combo: corregir a mano.')
   })
 })
