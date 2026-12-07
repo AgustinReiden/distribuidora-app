@@ -19,11 +19,13 @@ import { fechaLocalISO } from '../../utils/formatters'
 
 // `vi.mock` se hoistea arriba de todo: las factories no pueden capturar consts
 // de este módulo, así que los spies viven en `vi.hoisted`.
-const { invalidateQueries, rpc, supabaseStub, registrarPago, notify, mutateAlta, politicasMock, clientesOperativosMock } = vi.hoisted(() => {
+const { invalidateQueries, rpc, supabaseStub, registrarPago, notify, mutateAlta, politicasMock, clientesOperativosMock, clientesQueryMock } = vi.hoisted(() => {
   const rpcFn = vi.fn()
   return {
     // La lista que ve el modal del alta (#1509): de ahí sale el saldo a favor mostrado.
     clientesOperativosMock: { valor: [] as Array<{ id: string; saldo_cuenta: number }> },
+    // #1656: el cliente del alta, con sus marcas (de ahí salen las excepciones por cliente).
+    clientesQueryMock: { valor: [] as Array<{ id: string; sin_compra_minima?: boolean; sin_cargo_envio?: boolean }> },
     registrarPago: vi.fn(),
     notify: { error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn() },
     mutateAlta: vi.fn(),
@@ -92,7 +94,7 @@ vi.mock('../../hooks/queries', async (importOriginal) => ({
   usePagosMasivosMutation: () => emptyMutation,
   useEntregaYPagoMasivosMutation: () => emptyMutation,
   usePedidosAsignadosQuery: () => emptyQuery,
-  useClientesQuery: () => emptyQuery,
+  useClientesQuery: () => ({ ...emptyQuery, data: clientesQueryMock.valor }),
   useClientesOperativosQuery: () => ({ ...emptyQuery, data: clientesOperativosMock.valor }),
   useProductosQuery: () => emptyQuery,
   useTransportistasQuery: () => emptyQuery,
@@ -173,8 +175,10 @@ vi.mock('../modals/ModalPedido', () => ({
     onMontoPagadoChange: (m: number) => void
     onFechaChange: (fecha: string) => void
     onGuardar: () => void
+    onExcepcionChange?: (c: { minimo?: boolean; envio?: boolean; motivo?: string }) => void
   }) => (
     <>
+      <button type="button" onClick={() => p.onExcepcionChange?.({ envio: true, motivo: 'Cortesía del dueño' })}>Sin envío (venta)</button>
       <button type="button" onClick={() => { p.onClienteChange('9'); p.onAgregarItem('7', 1, 12000) }}>Armar</button>
       <button type="button" onClick={() => p.onFechaChange('2026-01-15')}>Pedido de otro día</button>
       <button type="button" onClick={() => p.onEstadoPagoChange('pagado')}>Pagado</button>
@@ -207,6 +211,7 @@ async function altaCon(acciones: string[]) {
 beforeEach(() => {
   vi.clearAllMocks()
   clientesOperativosMock.valor = []
+  clientesQueryMock.valor = []
   rpc.mockResolvedValue({ data: { success: true }, error: null })
   registrarPago.mockResolvedValue(undefined)
   mutateAlta.mockResolvedValue({ id: '9', cargoEnvio: 500 })
@@ -261,6 +266,41 @@ describe('PedidosContainer — cobro del alta con cargo de envío', () => {
     expect(String(notify.warning.mock.calls[0][0])).toContain('El pedido #9 no lleva envío')
     await waitFor(() => expect(registrarPago).toHaveBeenCalledTimes(1))
     expect(registrarPago.mock.calls[0][0]).toMatchObject({ monto: 12000 })
+  })
+})
+
+// #1656 (D4a): la excepción de la venta (sólo admin) y las marcas del cliente. Lo que el carrito
+// mostró es lo que decide el server: sin envío, el carrito no mostraba envío y no hay nada que avisar.
+describe('PedidosContainer — excepciones al envío en el alta (#1656)', () => {
+  it('el admin exceptúa la venta del envío: el alta manda p_excepcion y no avisa una diferencia', async () => {
+    mutateAlta.mockResolvedValue({ id: '9', cargoEnvio: 0 })
+    await altaCon(['Sin envío (venta)', 'Pagado'])
+
+    await waitFor(() => expect(mutateAlta).toHaveBeenCalledTimes(1))
+    expect(mutateAlta.mock.calls[0][0]).toMatchObject({
+      excepcion: { minimo: false, envio: true, motivo: 'Cortesía del dueño' },
+    })
+    await waitFor(() => expect(registrarPago).toHaveBeenCalledTimes(1))
+    expect(registrarPago.mock.calls[0][0]).toMatchObject({ monto: 12000 })
+    expect(notify.warning).not.toHaveBeenCalled()
+  })
+
+  it('sin excepción no manda nada', async () => {
+    await altaCon([])
+    await waitFor(() => expect(mutateAlta).toHaveBeenCalledTimes(1))
+    expect(mutateAlta.mock.calls[0][0]).not.toHaveProperty('excepcion')
+  })
+
+  it('un cliente sin cargo de envío: el carrito no mostraba envío y el alta no manda excepción', async () => {
+    clientesQueryMock.valor = [{ id: '9', sin_cargo_envio: true }]
+    mutateAlta.mockResolvedValue({ id: '9', cargoEnvio: 0 })
+    await altaCon(['Pagado'])
+
+    await waitFor(() => expect(mutateAlta).toHaveBeenCalledTimes(1))
+    expect(mutateAlta.mock.calls[0][0]).not.toHaveProperty('excepcion')
+    await waitFor(() => expect(registrarPago).toHaveBeenCalledTimes(1))
+    expect(registrarPago.mock.calls[0][0]).toMatchObject({ monto: 12000 })
+    expect(notify.warning).not.toHaveBeenCalled()
   })
 })
 
