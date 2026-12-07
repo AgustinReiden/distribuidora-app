@@ -296,6 +296,7 @@ interface HarnessProps {
     longitud: number | null
   }) => Promise<VeredictoDuplicadoRPC>
   isAdmin?: boolean
+  isEncargado?: boolean
   guardando?: boolean
   isOffline?: boolean
   puedeVerDeuda?: boolean
@@ -330,6 +331,7 @@ function Harness({
   onGuardarHorarioSpy,
   onVerificarDuplicado,
   isAdmin,
+  isEncargado,
   guardando,
   isOffline,
   puedeVerDeuda,
@@ -355,6 +357,7 @@ function Harness({
       nuevoPedido={pedido}
       guardando={guardando ?? false}
       isAdmin={isAdmin}
+      isEncargado={isEncargado}
       isOffline={isOffline}
       puedeVerDeuda={puedeVerDeuda}
       currentUserId="u-1"
@@ -2278,7 +2281,7 @@ describe('ModalPedido — excepciones a la compra mínima y al envío (#1656, D4
     estadoMock.clientesExtra = [CLIENTE_SIN_MINIMO, CLIENTE_SIN_ENVIO]
   }
 
-  it('el admin ve las dos casillas; el preventista no', async () => {
+  it('el admin ve las dos casillas; el preventista y el encargado no (D4c)', async () => {
     politicaConEnvio()
     const admin = montar({ isAdmin: true })
     await elegirCliente(admin.user, 'Kiosco El Sol')
@@ -2292,6 +2295,15 @@ describe('ModalPedido — excepciones a la compra mínima y al envío (#1656, D4
     await elegirCliente(prev.user, 'Kiosco El Sol')
     await agregarProducto(prev.user, 'Gaseosa')
     await prev.user.click(botonCarrito())
+    expect(screen.queryByRole('checkbox', { name: /Sin compra mínima/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: /Sin cargo de envío/ })).not.toBeInTheDocument()
+    cleanup()
+
+    // D4c (decisión del dueño, 07/12): sólo el admin exceptúa una venta; el encargado no.
+    const enc = montar({ isAdmin: false, isEncargado: true })
+    await elegirCliente(enc.user, 'Kiosco El Sol')
+    await agregarProducto(enc.user, 'Gaseosa')
+    await enc.user.click(botonCarrito())
     expect(screen.queryByRole('checkbox', { name: /Sin compra mínima/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('checkbox', { name: /Sin cargo de envío/ })).not.toBeInTheDocument()
   })

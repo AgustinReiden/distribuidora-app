@@ -13,7 +13,8 @@
 --   V1 · el admin exceptúa la venta (mínimo y envío) con motivo: $ 500 entra con cargo 0, anotada
 --        con quién, cuándo y el motivo.
 --   V2 · el admin sin motivo (en blanco, vacío o sin la clave): se rechaza (D4b, decisión del
---        dueño del 07/12). V3 · el preventista con p_excepcion: se rechaza.
+--        dueño del 07/12). V3 · el preventista o el encargado con p_excepcion: se
+--        rechaza (D4c, decisión del dueño del 07/12: sólo el admin, por es_admin()).
 --   V4 · la cola (crear_pedido_idempotente) pasa la excepción.
 --   E1 · la edición no le agrega el envío a un pedido exceptuado (sube a $ 6.000 y baja a $ 2.000).
 --   K1 · el cambio de cliente conserva la excepción de la venta y el cargo 0.
@@ -260,9 +261,14 @@ BEGIN
     IF pg_temp.ok(v_j) OR v_j::text NOT LIKE '%Sólo un administrador puede exceptuar%' THEN
       v_fallas := v_fallas || format('V3 · el preventista exceptuó la venta: %s', v_j);
     END IF;
+    -- D4c (decisión del dueño del 07/12): sólo el admin; el encargado, tampoco.
     v_j := pg_temp.alta(v_enc, v_cli, pg_temp.items(v_a, 5), '{"minimo": true, "motivo": "x"}'::jsonb);
-    IF pg_temp.ok(v_j) THEN
+    IF pg_temp.ok(v_j) OR v_j::text NOT LIKE '%Sólo un administrador puede exceptuar%' THEN
       v_fallas := v_fallas || format('V3 · el encargado exceptuó la venta: %s', v_j);
+    END IF;
+    v_j := pg_temp.alta(v_enc, v_cli, pg_temp.items(v_a, 5), '{"envio": true, "motivo": "x"}'::jsonb);
+    IF pg_temp.ok(v_j) OR v_j::text NOT LIKE '%Sólo un administrador puede exceptuar%' THEN
+      v_fallas := v_fallas || format('V3 · el encargado exceptuó el envío: %s', v_j);
     END IF;
     -- Un p_excepcion con todo en false no es una excepción: el preventista pasa.
     v_j := pg_temp.alta(v_pre, v_cli, pg_temp.items(v_a, 20), '{"minimo": false, "envio": false}'::jsonb);

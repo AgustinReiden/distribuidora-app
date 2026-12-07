@@ -15,8 +15,10 @@
 --     quién y cuándo (pedidos.excepcion_por / excepcion_at) y el motivo.
 --   D4b «1» (07/12): el motivo es obligatorio. Una venta exceptuada sin motivo (vacío o en
 --   blanco) se rechaza con su mensaje, y el CHECK pedidos_excepcion_venta_anotada lo cierra.
---   D4c (sólo el admin exceptúa una venta) y D4d (una venta bajo el mínimo por escalas,
---   exceptuada, no paga envío) van según la recomendación y siguen pendientes del dueño.
+--   D4c «1» (07/12): sólo el admin exceptúa una venta, el encargado no (es_admin(), que ya
+--   mira activo; la opción no se le muestra a quien no es admin).
+--   D4d (una venta bajo el mínimo por escalas, exceptuada, no paga envío) va según la
+--   recomendación y sigue pendiente del dueño.
 --
 -- Cómo queda en el pedido: pedidos.excepcion_minimo y pedidos.excepcion_envio dicen de dónde
 -- vino cada una ('cliente' o 'venta'; NULL = sin excepción). Un pedido exceptuado del envío
@@ -256,11 +258,12 @@ $a$    -- #1656 (decisión del dueño D4a): las excepciones a la compra mínima 
         INTO v_exc_minimo, v_exc_envio
         FROM clientes c
        WHERE c.id = p_cliente_id AND c.sucursal_id = v_sucursal;
-      -- Por venta: la pone el admin al cargar el pedido (D4c), con su motivo obligatorio
-      -- (D4b, decisión del dueño del 07/12).
+      -- Por venta: la pone sólo el admin al cargar el pedido, el encargado no (D4c), con su
+      -- motivo obligatorio (D4b); decisiones del dueño del 07/12. es_admin() ya mira activo
+      -- (#1474).
       IF jsonb_typeof(p_excepcion) = 'object'
          AND (p_excepcion->'minimo' = 'true'::jsonb OR p_excepcion->'envio' = 'true'::jsonb) THEN
-        IF v_user_role IS DISTINCT FROM 'admin' THEN
+        IF NOT COALESCE(public.es_admin(), false) THEN
           RETURN jsonb_build_object('success', false, 'errores', jsonb_build_array(
             'Sólo un administrador puede exceptuar una venta de la compra mínima o del cargo de envío. El pedido no se creó.'));
         END IF;
