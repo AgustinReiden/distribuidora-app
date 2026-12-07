@@ -43,9 +43,17 @@ por SYSTEM y Administradores, y registra la tarea **Backup Supabase distribuidor
 todos los días a las 03:00, como SYSTEM (corre aunque nadie inicie sesión), y si la
 máquina estaba apagada a esa hora corre apenas prende.
 
-**Si los backups van a una carpeta de red** (por ejemplo `Y:\Backups Sistemas\Distribuidora`,
-que es `\\SERVIDOR\Compartida\...`), SYSTEM no sirve: no tiene permiso en el
-recurso compartido y no ve las unidades mapeadas. Instalar la tarea con una cuenta de
+**Si los backups van a una carpeta de red** (por ejemplo una unidad mapeada `Y:\...`, que
+en realidad es `\\<IP-del-servidor>\<carpeta-compartida>\...`), SYSTEM no sirve: no tiene
+permiso en el recurso compartido y no ve las unidades mapeadas.
+
+> **De dónde salen `<IP-del-servidor>` y `<carpeta-compartida>`:** en la máquina que hace el
+> backup, `net use` lista cada unidad mapeada con su ruta de red, que es
+> `\\<IP-del-servidor>\<carpeta-compartida>` (o en el Explorador: clic derecho en la unidad →
+> Propiedades). El valor real se escribe sólo en el `config.json` de esa máquina (Paso 3) y en
+> el gestor de contraseñas, **nunca en el repo**: el repo es público.
+
+Instalar la tarea con una cuenta de
 Windows que pueda escribir ahí, y poner su contraseña cuando la pida (la guarda el
 Programador de tareas):
 
@@ -60,7 +68,7 @@ Si para entrar a la carpeta compartida la máquina pide un usuario y una contras
 otra máquina** (la que tiene la carpeta), guardalos para esa cuenta, logueado con ella:
 
 ```powershell
-cmdkey /add:SERVIDOR /user:USUARIO_DEL_SERVIDOR /pass
+cmdkey /add:<IP-del-servidor> /user:<usuario-del-servidor> /pass
 ```
 
 Sin esto, a mano entra porque Windows recuerda la sesión del Explorador, pero la tarea
@@ -85,13 +93,13 @@ Set-Content -Path C:\ProgramData\distribuidora-backup\passphrase.txt -Encoding a
 | Campo | Valor |
 |---|---|
 | `SupabaseDbUrl` | El mismo valor que el secret `SUPABASE_DB_URL` de GitHub (Session pooler, puerto 5432; ver [setup.md](../setup.md) paso 4) |
-| `BackupRoot` | Dónde guardar. Una carpeta de red va con la ruta `\\servidor\recurso\...`, **nunca con la letra** (`Y:`): la tarea no ve las unidades mapeadas |
+| `BackupRoot` | Dónde guardar. Una carpeta de red va con la ruta `\\<IP-del-servidor>\<carpeta-compartida>\...`, **nunca con la letra** (`Y:`): la tarea no ve las unidades mapeadas |
 | `PgBinDir`, `GpgExe` | Sólo si quedaron en otra ruta en el paso 1 |
 | `TelegramBotToken`, `TelegramChatId` | Los mismos que `TELEGRAM_BOT_TOKEN` y `TELEGRAM_BACKUP_CHAT_ID` de GitHub |
 | `KeepDaily`, `KeepWeekly`, `KeepMonthly` | Cuántos guardar de cada uno (30 / 12 / 24 por defecto, ~1 GB) |
 
-En JSON cada barra de la ruta va doble: `\\SERVIDOR\Compartida\Backups Sistemas\Distribuidora`
-se escribe `"\\\\SERVIDOR\\Compartida\\Backups Sistemas\\Distribuidora"`.
+En JSON cada barra de la ruta va doble: `\\<IP-del-servidor>\<carpeta-compartida>\Distribuidora`
+se escribe `"\\\\<IP-del-servidor>\\<carpeta-compartida>\\Distribuidora"`.
 
 ## Paso 4 — Primera corrida
 

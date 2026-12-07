@@ -1,20 +1,32 @@
-name: Retención de avisos y auditoría
+name: Retención de avisos, auditoría y bot
 
-# Borra los avisos (`notificaciones`) de más de 90 días y el registro de
-# auditoría (`audit_logs`) de más de 24 meses (1561-b10 y 1596-b10, plan #1603).
+# Llama `purgar_retencion()` una vez por día. Lo que borra, con su plazo (el de
+# la función; si cambia un plazo, se cambia acá también):
+#
+#   · los avisos (`notificaciones`): más de 90 días (1561-b10);
+#   · el registro de auditoría (`audit_logs`): más de 24 meses (1596-b10);
+#   · las claves de alta (`altas_por_clave`): más de 30 días (C4b);
+#   · lo del bot que no es registro (Bot-B11, T10 de #1690, mig 572): los
+#     borradores de pedido (`bot_pedidos_pendientes`), los códigos de
+#     vinculación (`bot_codigos_vinculacion`) y las conversaciones
+#     (`bot_conversaciones`) de más de 30 días, y los contadores del cupo
+#     (`bot_cupo_uso`, `bot_cupo_desconocido`) de más de 7;
+#   · el registro del bot (`bot_audit_log`): más de 90 días;
+#   · el gasto por chat (`bot_costo_llm_chat`): más de 13 meses.
+#
+# Ninguna otra tabla se purga.
 #
 # POR QUÉ EXISTE
 # --------------
-# Ninguna de las dos tablas tenía retención: una carga de N productos sin
+# Los avisos y la auditoría no tenían retención: una carga de N productos sin
 # precio genera N × (admins + encargados) avisos, y una venta de 20 líneas
 # escribía 43 filas de auditoría. Decisión del dueño (D38, 15/11): avisos 90
-# días, auditoría 24 meses. En prod no hay pg_cron (decisión del #661), así que
-# este workflow llama `purgar_retencion()` una vez por día, en un bucle de
-# lotes de 5.000 hasta que no quede nada (scripts/purgar-retencion.mjs).
-#
-# Nada más: `bot_audit_log` tiene su propia retención (mig 016), y ninguna otra
-# tabla se purga. La migración que crea la función no borra nada: la primera
-# corrida de este workflow es la que se lleva lo acumulado.
+# días, auditoría 24 meses. Lo del bot se sumó en la ola 3 (#1756); los 30 días
+# de las conversaciones son un plazo a confirmar con el dueño. El workflow la
+# llama en un bucle de lotes de 5.000 hasta que no quede nada
+# (scripts/purgar-retencion.mjs). La base ya tiene pg_cron (lo usa el resumen
+# de Telegram, #1454), pero pasar esta purga ahí es otra decisión: por ahora
+# sigue en GitHub.
 #
 # CÓMO DETECTAR QUE DEJÓ DE CORRER
 # ---------------------------------
@@ -33,7 +45,7 @@ permissions:
 
 jobs:
   purgar-retencion:
-    name: Purgar avisos y auditoría viejos
+    name: Purgar avisos, auditoría y bot viejos
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -75,7 +87,7 @@ jobs:
         if: always()
         run: |
           {
-            echo "### Retención de avisos y auditoría"
+            echo "### Retención de avisos, auditoría y bot"
             echo "- Resultado: **${{ job.status }}**"
             if [ -f salida.txt ]; then
               echo ""
