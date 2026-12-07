@@ -1,4 +1,4 @@
--- Ensayo de la migración NNN_ola3_redondeo_reportes (#1747, decisión 2 del dueño del 04/12): los reportes de lo
+-- Ensayo de la migración 577_ola3_redondeo_reportes (#1747, decisión 2 del dueño del 04/12): los reportes de lo
 -- cobrado dicen la plata que entró y el redondeo aparte, y siguen cuadrando con lo cancelado.
 --
 -- Un único DO que arma sus propios datos (gente, clientes y boletas nuevas en la sucursal 1) y termina SIEMPRE en

@@ -1,5 +1,5 @@
 -- =========================================================================
--- NNN · OLA 3 · LOS REPORTES DE LO COBRADO DICEN LA PLATA QUE ENTRÓ Y EL REDONDEO APARTE (#1747)
+-- 577 · OLA 3 · LOS REPORTES DE LO COBRADO DICEN LA PLATA QUE ENTRÓ Y EL REDONDEO APARTE (#1747)
 -- (sobre la 570, cobro en el reparto: pagos.redondeo)
 --
 -- Se aplica en LF, sobre la 574. Ensayo: scripts/test-ola3-redondeo-reportes.sql (sin esta migración falla
@@ -65,16 +65,16 @@ BEGIN
     ('public.bot_historico_pagos_cliente(bigint,bigint,integer)', '86edf288c8487c76c40f9f05bb545d39')
   ) AS t(f, h) LOOP
     IF to_regprocedure(r.f) IS NULL THEN
-      RAISE EXCEPTION 'mig NNN · % no existe: rehacer sobre lo vigente', r.f;
+      RAISE EXCEPTION 'mig 577 · % no existe: rehacer sobre lo vigente', r.f;
     END IF;
     SELECT md5(prosrc) INTO v FROM pg_proc WHERE oid = r.f::regprocedure;
     IF v IS DISTINCT FROM r.h THEN
-      RAISE EXCEPTION 'mig NNN · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
+      RAISE EXCEPTION 'mig 577 · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
     END IF;
   END LOOP;
 
   IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.pagos'::regclass AND attname = 'redondeo') THEN
-    RAISE EXCEPTION 'mig NNN · falta pagos.redondeo (la 570)';
+    RAISE EXCEPTION 'mig 577 · falta pagos.redondeo (la 570)';
   END IF;
 END
 $premisas$;
@@ -86,7 +86,7 @@ DECLARE
   n int := (length(p_def) - length(replace(p_def, p_viejo, ''))) / length(p_viejo);
 BEGIN
   IF n <> 1 THEN
-    RAISE EXCEPTION 'mig NNN · un ancla aparece % veces (esperaba 1): %', n, left(p_viejo, 100);
+    RAISE EXCEPTION 'mig 577 · un ancla aparece % veces (esperaba 1): %', n, left(p_viejo, 100);
   END IF;
   RETURN replace(p_def, p_viejo, p_nuevo);
 END
@@ -219,14 +219,14 @@ BEGIN
        !~ '''totalRedondeo'''
      OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.bot_historico_pagos_cliente(bigint,bigint,integer)'::regprocedure)
        !~ '''total_redondeo''' THEN
-    RAISE EXCEPTION 'mig NNN · un parche no quedó';
+    RAISE EXCEPTION 'mig 577 · un parche no quedó';
   END IF;
   -- Los permisos no cambian (CREATE OR REPLACE los conserva): ninguno para anon.
   IF has_function_privilege('anon', 'public.reporte_gerencial(bigint,date,date,boolean,boolean)', 'EXECUTE')
      OR has_function_privilege('anon', 'public.reporte_ventas_por_preventista(date,date,bigint)', 'EXECUTE')
      OR has_function_privilege('anon', 'public.bot_historico_pagos_cliente(bigint,bigint,integer)', 'EXECUTE')
      OR has_function_privilege('authenticated', 'public.bot_historico_pagos_cliente(bigint,bigint,integer)', 'EXECUTE') THEN
-    RAISE EXCEPTION 'mig NNN · un reporte quedó alcanzable de más';
+    RAISE EXCEPTION 'mig 577 · un reporte quedó alcanzable de más';
   END IF;
 END
 $pos$;
