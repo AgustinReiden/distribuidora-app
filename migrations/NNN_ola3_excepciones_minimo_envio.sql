@@ -1,7 +1,7 @@
 -- =========================================================================
 -- NNN · EXCEPCIONES A LA COMPRA MÍNIMA Y AL CARGO DE ENVÍO (#1656, tarjeta T12 de #1690)
 --
--- Va DESPUÉS de NNN_ola3_bot_red_de_abajo.sql (Bot-B8): parchea el bot sobre ese cuerpo.
+-- Va DESPUÉS de 576_ola3_bot_red_de_abajo.sql (Bot-B8): parchea el bot sobre ese cuerpo.
 -- Ensayo: scripts/test-excepciones-minimo-envio-1656.sql (falla sin esta migración;
 -- ENSAYO OK con ella). Se aplica en LF.
 --
@@ -76,7 +76,7 @@ BEGIN
   END LOOP;
   IF position('Tu usuario no es de la sucursal de este pedido' IN
               (SELECT prosrc FROM pg_proc WHERE oid = 'public.crear_pedido_completo_bot(uuid,uuid)'::regprocedure)) = 0 THEN
-    RAISE EXCEPTION 'mig NNN · falta Bot-B8 (NNN_ola3_bot_red_de_abajo.sql): aplicarla antes';
+    RAISE EXCEPTION 'mig NNN · falta Bot-B8 (576_ola3_bot_red_de_abajo.sql): aplicarla antes';
   END IF;
   IF EXISTS (SELECT 1 FROM pg_attribute
               WHERE attrelid IN ('public.clientes'::regclass, 'public.pedidos'::regclass)

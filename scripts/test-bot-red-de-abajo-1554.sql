@@ -1,5 +1,5 @@
 -- Ensayo de Bot-B8 (#1554, tarjeta T12 de #1690): crear_pedido_completo_bot con su red de abajo.
--- Migración: migrations/NNN_ola3_bot_red_de_abajo.sql.
+-- Migración: migrations/576_ola3_bot_red_de_abajo.sql.
 --
 -- Un único DO con datos propios en la sucursal 1 (y la 2 para lo ajeno) que termina SIEMPRE
 -- en una excepción: no deja rastro (salvo valores de secuencia). Veredicto: 'ENSAYO OK' o

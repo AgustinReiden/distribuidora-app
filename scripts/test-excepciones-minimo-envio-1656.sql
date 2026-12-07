@@ -1,5 +1,5 @@
 -- Ensayo de #1656 (tarjeta T12 de #1690): excepciones a la compra mínima y al cargo de envío.
--- Migración: migrations/NNN_ola3_excepciones_minimo_envio.sql (después de NNN_ola3_bot_red_de_abajo.sql).
+-- Migración: migrations/NNN_ola3_excepciones_minimo_envio.sql (después de 576_ola3_bot_red_de_abajo.sql).
 --
 -- Un único DO con datos propios en la sucursal 1 que termina SIEMPRE en una excepción: no deja
 -- rastro (salvo valores de secuencia). Veredicto: 'ENSAYO OK' o 'ENSAYO FALLÓ' con la lista.
