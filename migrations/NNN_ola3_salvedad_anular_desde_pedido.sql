@@ -247,14 +247,16 @@ BEGIN
       'error', 'Esta salvedad es sobre un combo: anular sólo la marca cambiaría cómo se rearman los combos del pedido. Corregir a mano.');
   END IF;
 
-  -- Y la edición tuvo que devolver la línea: la del producto de la salvedad (venta o regalo, como la salvedad) tiene
-  -- al menos lo que tenía antes de ella. Una edición que sólo tocó otro renglón no corrigió nada: anular sólo la
+  -- Y la edición tuvo que devolver la línea: la del producto de la salvedad (venta suelta o regalo de la misma promo,
+  -- como la salvedad, que nunca es de combo: ésos se rechazan arriba) tiene al menos lo que tenía antes de ella. Una edición que sólo tocó otro renglón no corrigió nada: anular sólo la
   -- marca dejaría la línea recortada, y con una merma, unidades de más en el stock (lente de la coordinadora).
   SELECT COALESCE(sum(pi.cantidad), 0)::integer INTO v_linea
     FROM pedido_items pi
    WHERE pi.pedido_id = v_salvedad.pedido_id AND pi.sucursal_id = v_sucursal
      AND pi.producto_id = v_salvedad.producto_id
-     AND COALESCE(pi.es_bonificacion, false) = COALESCE(v_salvedad.es_bonificacion, false);
+     AND COALESCE(pi.es_bonificacion, false) = COALESCE(v_salvedad.es_bonificacion, false)
+     AND pi.combo_id IS NULL
+     AND (NOT COALESCE(v_salvedad.es_bonificacion, false) OR pi.promocion_id IS NOT DISTINCT FROM v_salvedad.promocion_id);
   IF v_linea < v_salvedad.cantidad_original THEN
     RETURN jsonb_build_object('success', false, 'codigo', 'linea_no_repuesta',
       'error', format('La edición posterior no devolvió la línea a las %s u. que tenía antes de esta salvedad (hoy tiene %s): '
@@ -336,7 +338,9 @@ BEGIN
              AND l2.sucursal_id = v_sucursal
            GROUP BY l2.id
         ) a
-        JOIN producto_lotes l ON l.id = a.id
+        -- Un lote que quedó sólo de traza no recibe nada (su CHECK pide restante 0): lo suyo queda en la bolsa, como
+        -- en _mov_lotes_devolver (483) y _restaurar_lotes_fefo.
+        JOIN producto_lotes l ON l.id = a.id AND NOT l.solo_traza
        ORDER BY l.fecha_vencimiento, l.id
          FOR UPDATE OF l
     LOOP

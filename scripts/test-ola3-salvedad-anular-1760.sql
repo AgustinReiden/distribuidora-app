@@ -37,12 +37,17 @@
 --        bolsa 0 (no lote 36 y bolsa 2).
 --   S5 · Una edición que no devolvió la línea (sólo dejó su rastro; la línea sigue en 10): 'linea_no_repuesta', y
 --        nada se mueve (la merma sigue viva, el stock igual).
+--   S6 · El lote de la huella pasó a sólo traza antes de anular (lente, B1): anular anda, las 2 u. quedan en la bolsa
+--        y el lote sigue en 0 (sin el filtro, el CHECK producto_lotes_solo_traza_vacio da 23514).
+--   S7 · Venta suelta ×12 más un combo del mismo producto ×5; dañado por 2 sobre la suelta (queda en 10) y una
+--        edición que no la devolvió (lente, B2): 'linea_no_repuesta' (sumando el combo daba 15 ≥ 12 y anulaba).
 --
 -- Mutantes (cada uno saca una pieza dentro de un bloque que se deshace): MR1 la anulación sin mirar la transferencia
 -- (R1 vuelve a deber $ 2.000), ME1 el trigger apagado (E1 revierte), ME2 la edición sin el freno (E2 pasa la
 -- guarda), MS1 la marca sin pedir la edición posterior (S2 pasa esa guarda y la frena la línea), MS2 la marca sin
 -- devolver el stock de la merma (S3 no suma las 2 u.), MS3 sin devolverle al lote (S4 deja el lote en 36) y MS4 sin
--- pedir la línea repuesta (S5 anula).
+-- pedir la línea repuesta (S5 anula), MS5 sin saltear el lote de traza (S6 da 23514) y MS6 sumando las líneas de
+-- combo (S7 anula).
 
 DO $ensayo$
 DECLARE
@@ -58,6 +63,7 @@ DECLARE
   v_prod   bigint;
   v_prod2  bigint;
   v_lote   bigint;
+  v_combo  bigint;
   v_sal    bigint;
   v_caja   numeric;
   v_stock  numeric;
@@ -90,7 +96,7 @@ BEGIN
   INSERT INTO productos (nombre, precio, stock, costo_promedio, sucursal_id)
   VALUES (v_tag || ' prod', 250, 100000, 100, 1) RETURNING id INTO v_prod;
 
-  FOR v_n IN 1 .. 12 LOOP
+  FOR v_n IN 1 .. 14 LOOP
     INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id)
     VALUES (v_tag || ' C' || v_n, v_tag || ' C' || v_n, 'Calle S1760 ' || v_n, 1) RETURNING id INTO v_id;
     v_c := v_c || v_id;
@@ -551,11 +557,75 @@ BEGIN
     v_fallas := v_fallas || ('S5 · la edición no devolvió la línea: ' || v_txt);
   END IF;
 
+  -- -------------------------------------------- S6 · el lote pasó a sólo traza -
+  -- El producto y el lote de S4 (stock 38, lote 38, bolsa 0): venta de 12 (26), dañado por 2, edición a 12 (24) y
+  -- el lote pasa a sólo traza (restante 0: las 24 quedan en la bolsa).
+  v_b := pg_temp.boleta(v_ad, v_c[12], v_prod2, v_t);
+  UPDATE pedidos SET estado = 'entregado', fecha_entrega = now() WHERE id = v_b;
+  v_txt := pg_temp.salvedad(v_ad, v_b, 2, 'producto_danado');
+  v_sal := (SELECT max(id) FROM salvedades_items WHERE pedido_id = v_b);
+  PERFORM pg_temp.editar(v_b, v_prod2);
+  UPDATE producto_lotes SET cantidad_restante = 0, solo_traza = true WHERE id = v_lote;
+  IF v_txt NOT LIKE 'PASA%"success": true%' OR (SELECT stock FROM productos WHERE id = v_prod2) <> 24 THEN
+    v_fallas := v_fallas || format('S6 · el caso no se armó: %s (stock %s)', v_txt, (SELECT stock FROM productos WHERE id = v_prod2));
+  END IF;
+  -- MS5 · sin saltear el lote de traza, el UPDATE choca con su CHECK.
+  BEGIN
+    PERFORM pg_temp.mutar('public.anular_salvedad_solo_marca(bigint,text)', 'AND NOT l.solo_traza', 'AND true');
+    v_txt := pg_temp.r(v_ad, format('SELECT public.anular_salvedad_solo_marca(%s, ''mutante'')::text', v_sal));
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = v_txt;
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt NOT LIKE '23514%' THEN v_fallas := v_fallas || ('MS5 · S6 no muerde: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_ad, format('SELECT public.anular_salvedad_solo_marca(%s, ''no estaba dañado'')::text', v_sal));
+  IF v_txt NOT LIKE 'PASA%"success": true%'
+     OR (SELECT stock FROM productos WHERE id = v_prod2) <> 26
+     OR (SELECT cantidad_restante FROM producto_lotes WHERE id = v_lote) <> 0 THEN
+    v_fallas := v_fallas || format('S6 · lote de traza: %s (stock %s, lote %s; tenía que ser 26 y 0)', v_txt,
+                                   (SELECT stock FROM productos WHERE id = v_prod2),
+                                   (SELECT cantidad_restante FROM producto_lotes WHERE id = v_lote));
+  END IF;
+
+  -- ---------------------------------------- S7 · suelta más un combo del producto -
+  v_b := pg_temp.boleta(v_ad, v_c[13], v_prod, v_t);
+  INSERT INTO combos (sucursal_id, nombre, fecha_inicio, precio, creado_por)
+  VALUES (1, v_tag || ' combo', v_hoy, 1250, v_ad) RETURNING id INTO v_combo;
+  -- La línea de combo, después de la suelta (la salvedad va sobre la primera línea).
+  INSERT INTO pedido_items (pedido_id, producto_id, cantidad, precio_unitario, subtotal, sucursal_id, combo_id, precio_sin_combo_unitario)
+  VALUES (v_b, v_prod, 5, 250, 1250, 1, v_combo, 250);
+  UPDATE pedidos SET estado = 'entregado', fecha_entrega = now() WHERE id = v_b;
+  v_txt := pg_temp.salvedad(v_ad, v_b, 2, 'producto_danado');
+  v_sal := (SELECT max(id) FROM salvedades_items WHERE pedido_id = v_b);
+  INSERT INTO pedido_historial (pedido_id, usuario_id, campo_modificado, valor_anterior, valor_nuevo, created_at, sucursal_id)
+  VALUES (v_b, v_ad, 'items', 'ensayo', 'ensayo', now() + interval '1 second', 1);
+  IF v_txt NOT LIKE 'PASA%"success": true%'
+     OR (SELECT combo_id FROM salvedades_items WHERE id = v_sal) IS NOT NULL
+     OR (SELECT sum(cantidad) FROM pedido_items WHERE pedido_id = v_b) <> 15 THEN
+    v_fallas := v_fallas || ('S7 · el caso no se armó: ' || v_txt);
+  END IF;
+  v_stock := (SELECT stock FROM productos WHERE id = v_prod);
+  -- MS6 · sumando las líneas de combo, la línea «está» en 15 ≥ 12 y anula con 2 u. fantasma.
+  BEGIN
+    PERFORM pg_temp.mutar('public.anular_salvedad_solo_marca(bigint,text)', 'AND pi.combo_id IS NULL', 'AND true');
+    v_txt := pg_temp.r(v_ad, format('SELECT public.anular_salvedad_solo_marca(%s, ''mutante'')::text', v_sal));
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = v_txt;
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt NOT LIKE 'PASA%"success": true%' THEN v_fallas := v_fallas || ('MS6 · S7 no muerde: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_ad, format('SELECT public.anular_salvedad_solo_marca(%s, ''se editó el combo'')::text', v_sal));
+  IF v_txt NOT LIKE 'PASA%linea_no_repuesta%'
+     OR (SELECT estado_resolucion FROM salvedades_items WHERE id = v_sal) = 'anulada'
+     OR (SELECT stock FROM productos WHERE id = v_prod) <> v_stock THEN
+    v_fallas := v_fallas || ('S7 · suelta más combo: ' || v_txt);
+  END IF;
+
   IF cardinality(v_fallas) > 0 THEN
     RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = 'ENSAYO FALLÓ · ' || array_to_string(v_fallas, ' | ');
   END IF;
   RAISE EXCEPTION USING ERRCODE = 'ZZ0OK',
-    MESSAGE = format('ENSAYO OK · A0 R1 R2 R3 R4 E1 E2 S1 S2 S3 S4 S5 MR1 ME1 ME2 MS1 MS2 MS3 MS4 (hoy %s)', v_hoy);
+    MESSAGE = format('ENSAYO OK · A0 R1 R2 R3 R4 E1 E2 S1 S2 S3 S4 S5 S6 S7 MR1 ME1 ME2 MS1 MS2 MS3 MS4 MS5 MS6 (hoy %s)', v_hoy);
  END;
 END
 $ensayo$;
