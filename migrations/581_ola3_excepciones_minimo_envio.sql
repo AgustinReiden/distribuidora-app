@@ -1,5 +1,5 @@
 -- =========================================================================
--- NNN · EXCEPCIONES A LA COMPRA MÍNIMA Y AL CARGO DE ENVÍO (#1656, tarjeta T12 de #1690)
+-- 581 · EXCEPCIONES A LA COMPRA MÍNIMA Y AL CARGO DE ENVÍO (#1656, tarjeta T12 de #1690)
 --
 -- Va DESPUÉS de 576_ola3_bot_red_de_abajo.sql (Bot-B8): parchea el bot sobre ese cuerpo.
 -- Ensayo: scripts/test-excepciones-minimo-envio-1656.sql (falla sin esta migración;
@@ -74,17 +74,17 @@ BEGIN
     ('public.crear_pedido_completo_bot(uuid,uuid)', '4f3a4932427cf745c0f647799fe89a47')
   ) AS t(f, h) LOOP
     IF to_regprocedure(r.f) IS NULL THEN
-      RAISE EXCEPTION 'mig NNN · % no existe: rehacer sobre lo vigente', r.f;
+      RAISE EXCEPTION 'mig 581 · % no existe: rehacer sobre lo vigente', r.f;
     END IF;
     IF r.h IS NULL THEN CONTINUE; END IF;
     SELECT md5(prosrc) INTO v FROM pg_proc WHERE oid = r.f::regprocedure;
     IF v IS DISTINCT FROM r.h THEN
-      RAISE EXCEPTION 'mig NNN · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
+      RAISE EXCEPTION 'mig 581 · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
     END IF;
   END LOOP;
   IF position('Tu usuario no es de la sucursal de este pedido' IN
               (SELECT prosrc FROM pg_proc WHERE oid = 'public.crear_pedido_completo_bot(uuid,uuid)'::regprocedure)) = 0 THEN
-    RAISE EXCEPTION 'mig NNN · falta Bot-B8 (576_ola3_bot_red_de_abajo.sql): aplicarla antes';
+    RAISE EXCEPTION 'mig 581 · falta Bot-B8 (576_ola3_bot_red_de_abajo.sql): aplicarla antes';
   END IF;
   IF EXISTS (SELECT 1 FROM pg_attribute
               WHERE attrelid IN ('public.clientes'::regclass, 'public.pedidos'::regclass)
@@ -95,7 +95,7 @@ BEGIN
      OR to_regprocedure('public.crear_pedido_idempotente(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid,text,jsonb)') IS NOT NULL
      OR to_regprocedure('public.clientes_excepciones_solo_admin()') IS NOT NULL
      OR to_regprocedure('public._cargo_envio_con_excepcion(numeric,bigint,text,text)') IS NOT NULL THEN
-    RAISE EXCEPTION 'mig NNN · ya hay algo de #1656 en la base: rehacer sobre lo vigente';
+    RAISE EXCEPTION 'mig 581 · ya hay algo de #1656 en la base: rehacer sobre lo vigente';
   END IF;
 END
 $premisas$;
@@ -107,7 +107,7 @@ DECLARE
   v_n int := (length(p_def) - length(replace(p_def, p_ancla, ''))) / length(p_ancla);
 BEGIN
   IF v_n <> p_n THEN
-    RAISE EXCEPTION 'mig NNN · %: el ancla aparece % vez/veces y se esperaba %', p_que, v_n, p_n;
+    RAISE EXCEPTION 'mig 581 · %: el ancla aparece % vez/veces y se esperaba %', p_que, v_n, p_n;
   END IF;
   RETURN replace(p_def, p_ancla, p_nuevo);
 END
@@ -535,7 +535,7 @@ BEGIN
          AND proname IN ('crear_pedido_completo', 'crear_pedido_idempotente')) <> 2
      OR to_regprocedure('public.crear_pedido_completo(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid,jsonb)') IS NULL
      OR to_regprocedure('public.crear_pedido_idempotente(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid,text,jsonb)') IS NULL THEN
-    RAISE EXCEPTION 'mig NNN · las firmas del alta no quedaron como se esperaba';
+    RAISE EXCEPTION 'mig 581 · las firmas del alta no quedaron como se esperaba';
   END IF;
 
   FOR r IN SELECT * FROM (VALUES
@@ -552,7 +552,7 @@ BEGIN
   ) AS t(f, marca, n) LOOP
     IF (SELECT (length(prosrc) - length(replace(prosrc, r.marca, ''))) / length(r.marca)
           FROM pg_proc WHERE oid = r.f::regprocedure) <> r.n THEN
-      RAISE EXCEPTION 'mig NNN · el parche de % no entró (% debía aparecer % veces)', r.f, r.marca, r.n;
+      RAISE EXCEPTION 'mig 581 · el parche de % no entró (% debía aparecer % veces)', r.f, r.marca, r.n;
     END IF;
   END LOOP;
 
@@ -569,12 +569,12 @@ BEGIN
        OR has_function_privilege('authenticated', r.f, 'EXECUTE') IS DISTINCT FROM r.api
        OR NOT EXISTS (SELECT 1 FROM pg_proc WHERE oid = r.f::regprocedure
                        AND EXISTS (SELECT 1 FROM unnest(proconfig) c WHERE c ~ '^search_path=.*pg_temp$')) THEN
-      RAISE EXCEPTION 'mig NNN · % cambió de seguridad, de permisos o de search_path', r.f;
+      RAISE EXCEPTION 'mig 581 · % cambió de seguridad, de permisos o de search_path', r.f;
     END IF;
   END LOOP;
   IF has_function_privilege('authenticated', 'public.clientes_excepciones_solo_admin()', 'EXECUTE')
      OR has_function_privilege('anon', 'public.clientes_excepciones_solo_admin()', 'EXECUTE') THEN
-    RAISE EXCEPTION 'mig NNN · la función del trigger quedó con EXECUTE para la API';
+    RAISE EXCEPTION 'mig 581 · la función del trigger quedó con EXECUTE para la API';
   END IF;
   -- El envío con excepciones es sólo de server, INVOKER y con pg_temp.
   IF has_function_privilege('authenticated', 'public._cargo_envio_con_excepcion(numeric,bigint,text,text)', 'EXECUTE')
@@ -582,12 +582,12 @@ BEGIN
      OR (SELECT prosecdef FROM pg_proc WHERE oid = 'public._cargo_envio_con_excepcion(numeric,bigint,text,text)'::regprocedure)
      OR NOT EXISTS (SELECT 1 FROM pg_proc WHERE oid = 'public._cargo_envio_con_excepcion(numeric,bigint,text,text)'::regprocedure
                      AND proconfig @> ARRAY['search_path=public, pg_temp']) THEN
-    RAISE EXCEPTION 'mig NNN · _cargo_envio_con_excepcion quedó con EXECUTE para la API o sin su search_path';
+    RAISE EXCEPTION 'mig 581 · _cargo_envio_con_excepcion quedó con EXECUTE para la API o sin su search_path';
   END IF;
   -- D4d, en números: escalas mínimo 10.000, gratis 30.000, envío 500.
   IF public.cargo_envio_pedido_puro(4000, 'escalas', 0, 30000, 500) <> 500
      OR public.cargo_envio_pedido_puro(30000, 'escalas', 0, 30000, 500) <> 0 THEN
-    RAISE EXCEPTION 'mig NNN · la cuenta del envío sin mínimo no da lo que decidió el dueño';
+    RAISE EXCEPTION 'mig 581 · la cuenta del envío sin mínimo no da lo que decidió el dueño';
   END IF;
 
   -- Las columnas nuevas de pedidos no se escriben por REST (UPDATE de pedidos va por columna).
@@ -595,21 +595,21 @@ BEGIN
      OR has_column_privilege('authenticated', 'public.pedidos', 'excepcion_minimo', 'UPDATE')
      OR has_column_privilege('authenticated', 'public.pedidos', 'excepcion_motivo', 'UPDATE')
      OR has_column_privilege('anon', 'public.pedidos', 'excepcion_envio', 'SELECT') THEN
-    RAISE EXCEPTION 'mig NNN · las columnas de la excepción del pedido quedaron escribibles por la API';
+    RAISE EXCEPTION 'mig 581 · las columnas de la excepción del pedido quedaron escribibles por la API';
   END IF;
 
   -- SEG-A no ve ninguna definer sin guard de rol.
   IF (SELECT count(*) FROM public.auditoria_definer_sin_rol()) <> 0 THEN
-    RAISE EXCEPTION 'mig NNN · SEG-A ve definers sin guard de rol';
+    RAISE EXCEPTION 'mig 581 · SEG-A ve definers sin guard de rol';
   END IF;
   IF (SELECT (length(prosrc) - length(replace(prosrc, 'exceptuado del envío vuelve sin envío', ''))) / length('exceptuado del envío vuelve sin envío')
         FROM pg_proc WHERE oid = 'public.cambiar_tipo_factura_pedido(bigint,character varying,uuid)'::regprocedure) <> 1 THEN
-    RAISE EXCEPTION 'mig NNN · el parche de cambiar_tipo_factura_pedido no entró';
+    RAISE EXCEPTION 'mig 581 · el parche de cambiar_tipo_factura_pedido no entró';
   END IF;
 
   -- PRECIO-A sigue en 0 (el alta recreada conserva el piso).
   IF public.auditoria_funciones_pedido_items_sin_piso() <> 0 THEN
-    RAISE EXCEPTION 'mig NNN · PRECIO-A ve % función(es) sin piso', public.auditoria_funciones_pedido_items_sin_piso();
+    RAISE EXCEPTION 'mig 581 · PRECIO-A ve % función(es) sin piso', public.auditoria_funciones_pedido_items_sin_piso();
   END IF;
 END
 $post$;
