@@ -554,8 +554,11 @@ export interface ReportePreventista {
   email: string;
   totalVentas: number;
   cantidadPedidos: number;
+  /** La plata que entró (#1747); con `totalRedondeo`, lo cancelado con plata es `totalPagado - totalRedondeo`. */
   totalPagado: number;
   totalPendiente: number;
+  /** #1747: Σ pagos.redondeo (+ entró de más, − de menos). Opcional: una respuesta anterior no lo manda y vale 0. */
+  totalRedondeo?: number;
   /** #1727: la venta a empleados (neta de sus notas), DENTRO de `totalVentas`. */
   ventasEmpleados?: number;
   /** #1727: las boletas a empleados, DENTRO de `cantidadPedidos`. */
