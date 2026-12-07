@@ -931,6 +931,18 @@ describe('useOfflineSync Integration Tests', () => {
       })
     })
 
+    it('#1656: la excepción de la venta llega al alta (p_excepcion) y no se pierde en el replay', async () => {
+      const excepcion = { minimo: true, envio: false, motivo: 'Cortesía del dueño' }
+      mockGetPendingOperations.mockResolvedValue([{ ...opConPedidoCompleto, payload: { ...pedidoCompleto, excepcion } }])
+      const { result } = renderHook(() => useOfflineSync())
+      await waitFor(() => expect(result.current.pedidosPendientes).toHaveLength(1))
+      expect(result.current.pedidosPendientes[0].excepcion).toEqual(excepcion)
+
+      await act(async () => { await result.current.sincronizarPedidos(mockCrearPedido) })
+
+      expect(mockCrearPedido.mock.calls[0][0]).toMatchObject({ excepcion })
+    })
+
     it('conserva la bonificacion como bonificacion, no como item cobrado', async () => {
       mockGetPendingOperations.mockResolvedValue([opConPedidoCompleto])
       const { result } = renderHook(() => useOfflineSync())
@@ -1420,6 +1432,38 @@ describe('useOfflineSync — vale blanco', () => {
     expect(vb?.success).toBe(true)
     expect(zz?.success).toBe(false)
     expect(zz?.error).toMatch(/compra mínima/)
+  })
+
+  it('#1656: la compra mínima respeta la marca del cliente y la excepción de la venta', async () => {
+    cachePoliticas.valor = { montoMinimoPedido: 50000 }
+    const { result } = renderHook(() => useOfflineSync())
+    await waitFor(() => expect(result.current.pedidosPendientes).toEqual([]))
+
+    const pedido = { clienteId: '10', items: [], total: 1000, tipoFactura: 'ZZ' as const }
+    let comun: Awaited<ReturnType<typeof result.current.guardarPedidoOffline>> | undefined
+    let marcaCliente: typeof comun
+    let porVenta: typeof comun
+    let soloEnvio: typeof comun
+    await act(async () => {
+      comun = await result.current.guardarPedidoOffline(pedido)
+      // El cliente no tiene compra mínima (lo sabe la pantalla que encola).
+      marcaCliente = await result.current.guardarPedidoOffline(pedido, { clienteSinCompraMinima: true })
+      // El admin exceptuó la venta del mínimo: viaja en lo encolado.
+      porVenta = await result.current.guardarPedidoOffline({
+        ...pedido, excepcion: { minimo: true, envio: false, motivo: 'Cortesía' },
+      })
+      // «Sin envío» no saca el mínimo.
+      soloEnvio = await result.current.guardarPedidoOffline({
+        ...pedido, excepcion: { minimo: false, envio: true, motivo: 'Cortesía' },
+      })
+    })
+    expect(comun?.success).toBe(false)
+    expect(comun?.error).toMatch(/compra mínima/)
+    expect(marcaCliente?.success).toBe(true)
+    expect(porVenta?.success).toBe(true)
+    expect(soloEnvio?.success).toBe(false)
+    // Lo encolado lleva la excepción de la venta.
+    expect(mockQueueOperation.mock.calls.some(c => (c[1] as { excepcion?: unknown }).excepcion != null)).toBe(true)
   })
 
   it('se encola con tipoFactura VB y total 0, sin cobro', async () => {

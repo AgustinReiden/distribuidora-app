@@ -82,6 +82,12 @@ export interface ClienteDB {
    * puede tomar. Solo admin lo pone y lo saca.
    */
   reservado_admin?: boolean;
+  /**
+   * #1656 (decisión del dueño D4a): sus pedidos no tienen compra mínima / no pagan cargo de
+   * envío. Dos marcas por separado; sólo las cambia el admin. Rigen el alta.
+   */
+  sin_compra_minima?: boolean;
+  sin_cargo_envio?: boolean;
   activo?: boolean;
   created_at?: string;
   updated_at?: string;
@@ -278,6 +284,16 @@ export interface PedidoDB {
    * pedido leído antes de la migración no lo trae: vale como 'no_aplica'.
    */
   cargo_envio_estado?: 'no_aplica' | 'cobrado' | 'gratis' | 'bonificado';
+  /**
+   * #1656: de dónde viene cada excepción del pedido ('cliente' = la marca del cliente,
+   * 'venta' = la puso el admin al cargarlo; null = sin excepción). Las de venta traen
+   * quién (`excepcion_por`), cuándo y el motivo.
+   */
+  excepcion_minimo?: 'cliente' | 'venta' | null;
+  excepcion_envio?: 'cliente' | 'venta' | null;
+  excepcion_por?: string | null;
+  excepcion_at?: string | null;
+  excepcion_motivo?: string | null;
   /** Σ neto (sin IVA, SIEMPRE — teórico en ZZ; mig 123) */
   total_neto?: number;
   total_iva?: number;
@@ -538,8 +554,11 @@ export interface ReportePreventista {
   email: string;
   totalVentas: number;
   cantidadPedidos: number;
+  /** La plata que entró (#1747); con `totalRedondeo`, lo cancelado con plata es `totalPagado - totalRedondeo`. */
   totalPagado: number;
   totalPendiente: number;
+  /** #1747: Σ pagos.redondeo (+ entró de más, − de menos). Opcional: una respuesta anterior no lo manda y vale 0. */
+  totalRedondeo?: number;
   /** #1727: la venta a empleados (neta de sus notas), DENTRO de `totalVentas`. */
   ventasEmpleados?: number;
   /** #1727: las boletas a empleados, DENTRO de `cantidadPedidos`. */

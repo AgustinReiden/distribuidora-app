@@ -341,7 +341,7 @@ BEGIN
 
   -- L1 · el lock antes del bucle de productos, en las dos
   FOR v_txt IN SELECT prosrc FROM pg_proc
-                WHERE oid IN ('public.crear_pedido_completo(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid)'::regprocedure,
+                WHERE oid IN ('public.crear_pedido_completo(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid,jsonb)'::regprocedure,
                               'public.crear_pedido_completo_bot(uuid,uuid)'::regprocedure) LOOP
     v_bucle := position('FOR v_producto_id IN SELECT (key)::INT FROM jsonb_each_text(v_cantidades_totales) LOOP' IN v_txt);
     IF position('_contenedores_de_promos(v_promos_regalo' IN v_txt) NOT BETWEEN 1 AND v_bucle

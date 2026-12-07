@@ -358,12 +358,17 @@ export interface ReporteCobranza {
   /** `no_dineraria` (mig 289): nota de crédito o adelanto de sueldo, que
    *  cancelan deuda pero no son plata. */
   formas: { forma_pago: string; monto: number; no_dineraria?: boolean }[]
-  /** SÓLO plata (mig 289). Por pedido, lo cubierto (LEAST(monto_pagado, total))
-   *  se parte: lo no dinerario cuenta primero, el resto es `cobrado`. */
+  /** SÓLO plata (mig 289): la que ENTRÓ (#1747). Por pedido, lo cubierto
+   *  (LEAST(monto_pagado, total)) se parte: lo no dinerario cuenta primero, el
+   *  resto es plata; el `redondeo` es la diferencia entre lo que entró y eso. */
   cobrado: number
   /** NC y adelantos imputados a pedidos del período (mig 289). Opcional por
-   *  compat con cache. cobrado + credito_aplicado + pendiente = venta. */
+   *  compat con cache. cobrado − redondeo + credito_aplicado + pendiente = Σ total. */
   credito_aplicado?: number
+  /** Σ pagos.redondeo (#1747): + entró de más, − entró de menos respecto de lo que
+   *  canceló. Opcional: una respuesta anterior no lo manda y vale 0. En `formas` va
+   *  como la fila `redondeo` (`no_dineraria`) con el signo contrario. */
+  redondeo?: number
   /** Σ GREATEST(total − monto_pagado, 0). */
   pendiente: number
 }

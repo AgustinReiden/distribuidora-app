@@ -24,8 +24,9 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { formatCurrency } from "../formatters.ts";
 import { loadPricingContext } from "../../pricing/index.ts";
 import {
-  cargoEnvioPedido,
-  motivoRechazoMinimo,
+  cargoEnvioConExcepcion,
+  excepcionesDelCliente,
+  motivoRechazoMinimoConExcepcion,
   reglaMinimoDeFila,
 } from "../../pricing/cargoEnvio.ts";
 import {
@@ -144,6 +145,10 @@ interface ClienteRow {
   reservado_admin: boolean;
   /** 'VB' = cliente de consumo interno: el vale blanco no se carga por el bot. */
   tipo_factura_default?: string | null;
+  /** #1656: sus pedidos no tienen compra mínima. */
+  sin_compra_minima?: boolean | null;
+  /** #1656: sus pedidos no pagan cargo de envío. */
+  sin_cargo_envio?: boolean | null;
 }
 
 export const previsualizarPedidoTool: Tool<
@@ -418,11 +423,14 @@ export const previsualizarPedidoTool: Tool<
       .eq("sucursal_id", sucursalId)
       .maybeSingle();
     const reglaMinimo = reglaMinimoDeFila(politica);
-    const motivoMinimo = motivoRechazoMinimo(total, reglaMinimo);
+    // #1656 (D4a): las marcas del cliente, como `crear_pedido_completo_bot`. El bot no
+    // exceptúa ventas: eso lo hace el admin desde la app.
+    const excepciones = excepcionesDelCliente(cliente);
+    const motivoMinimo = motivoRechazoMinimoConExcepcion(total, reglaMinimo, excepciones);
     if (motivoMinimo) {
       throw new Error(motivoMinimo);
     }
-    const cargoEnvio = cargoEnvioPedido(total, reglaMinimo);
+    const cargoEnvio = cargoEnvioConExcepcion(total, reglaMinimo, excepciones);
     const totalAPagar = total + cargoEnvio;
 
     // ---- Alerta de crédito ----
@@ -617,7 +625,7 @@ async function loadCliente(
 ): Promise<ClienteRow | null> {
   const { data, error } = await sb
     .from("clientes")
-    .select("id, codigo, nombre_fantasia, razon_social, saldo_cuenta, limite_credito, descuento_porcentaje, activo, sucursal_id, reservado_admin, tipo_factura_default")
+    .select("id, codigo, nombre_fantasia, razon_social, saldo_cuenta, limite_credito, descuento_porcentaje, activo, sucursal_id, reservado_admin, tipo_factura_default, sin_compra_minima, sin_cargo_envio")
     .eq("id", clienteId)
     .eq("sucursal_id", sucursalId)
     .eq("activo", true)

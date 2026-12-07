@@ -514,3 +514,80 @@ Deno.test("previsualizar_pedido: la alerta de límite cuenta el envío", async (
   assertEquals(result.alertas.credito!.pedido_total, 3500);
   assertEquals(result.alertas.credito!.excedente, 300);
 });
+
+// ============================================================================
+// #1656 (D4a): las marcas del cliente. El cargo que guarda la vista previa
+// (`cargo_mostrado`) es el que `crear_pedido_completo_bot` compara con el suyo:
+// tienen que aplicar las mismas marcas.
+// ============================================================================
+
+Deno.test("previsualizar_pedido: cliente sin cargo de envío no paga el envío y se guarda cargo_mostrado 0", async () => {
+  const inserts: Record<string, unknown[]> = {};
+  const cliente = { ...CLIENTE_AL_DIA, sin_cargo_envio: true };
+  const client = createMockSupabase(tablasConPolitica(POLITICA_CARGO, cliente), inserts);
+
+  const result = await previsualizarPedidoTool.handler(
+    { cliente_id: 48, items: [{ producto_id: 900, cantidad: 3 }] },
+    makeCtx(client),
+  );
+
+  assertEquals(result.total, 3000);
+  assertEquals("cargo_envio" in result, false);
+  assertEquals("total_a_pagar" in result, false);
+  const pendiente = (inserts["bot_pedidos_pendientes"] ?? [])[0] as { cargo_mostrado: number };
+  assertEquals(pendiente.cargo_mostrado, 0);
+});
+
+Deno.test("previsualizar_pedido: cliente sin compra mínima no se rechaza bajo el mínimo (modo escalas)", async () => {
+  const inserts: Record<string, unknown[]> = {};
+  const cliente = { ...CLIENTE_AL_DIA, sin_compra_minima: true };
+  const client = createMockSupabase(tablasConPolitica(POLITICA_ESCALAS, cliente), inserts);
+
+  const result = await previsualizarPedidoTool.handler(
+    { cliente_id: 48, items: [{ producto_id: 900, cantidad: 3 }] },
+    makeCtx(client),
+  );
+
+  assertEquals(result.total, 3000);
+  assertEquals((inserts["bot_pedidos_pendientes"] ?? []).length, 1);
+  // D4d (decisión del dueño del 07/12): «Sin compra mínima sí paga envío». Bajo el mínimo
+  // paga como el tramo del medio, y el pendiente guarda ese cargo para el alta.
+  assertEquals(result.cargo_envio, 500);
+  const pendiente = (inserts["bot_pedidos_pendientes"] ?? [])[0] as { cargo_mostrado: number };
+  assertEquals(pendiente.cargo_mostrado, 500);
+});
+
+Deno.test("previsualizar_pedido: con las dos marcas, bajo el mínimo en escalas, ni rechaza ni cobra (D4d)", async () => {
+  const inserts: Record<string, unknown[]> = {};
+  const cliente = { ...CLIENTE_AL_DIA, sin_compra_minima: true, sin_cargo_envio: true };
+  const result = await previsualizarPedidoTool.handler(
+    { cliente_id: 48, items: [{ producto_id: 900, cantidad: 3 }] },
+    makeCtx(createMockSupabase(tablasConPolitica(POLITICA_ESCALAS, cliente), inserts)),
+  );
+  // Sin envío, la respuesta no trae cargo_envio; el pendiente guarda 0.
+  assertEquals(result.cargo_envio ?? 0, 0);
+  assertEquals(result.total, 3000);
+  const pendiente = (inserts["bot_pedidos_pendientes"] ?? [])[0] as { cargo_mostrado: number };
+  assertEquals(pendiente.cargo_mostrado, 0);
+});
+
+Deno.test("previsualizar_pedido: sin compra mínima NO saca el envío, y sin envío NO saca el mínimo", async () => {
+  // Modo cargo + sin compra mínima: bajo el mínimo sigue pagando el envío.
+  const insertsCargo: Record<string, unknown[]> = {};
+  const clienteMin = { ...CLIENTE_AL_DIA, sin_compra_minima: true };
+  const r1 = await previsualizarPedidoTool.handler(
+    { cliente_id: 48, items: [{ producto_id: 900, cantidad: 3 }] },
+    makeCtx(createMockSupabase(tablasConPolitica(POLITICA_CARGO, clienteMin), insertsCargo)),
+  );
+  assertEquals(r1.cargo_envio, 500);
+
+  // Modo escalas + sin envío: bajo el mínimo sigue rechazando.
+  const clienteEnv = { ...CLIENTE_AL_DIA, sin_cargo_envio: true };
+  const msg = await mensajeDeError(() =>
+    previsualizarPedidoTool.handler(
+      { cliente_id: 48, items: [{ producto_id: 900, cantidad: 3 }] },
+      makeCtx(createMockSupabase(tablasConPolitica(POLITICA_ESCALAS, clienteEnv))),
+    )
+  );
+  assert(msg.includes("compra mínima"), `esperaba el rechazo por mínimo, vino: ${msg}`);
+});
