@@ -17,8 +17,12 @@
 --   blanco) se rechaza con su mensaje, y el CHECK pedidos_excepcion_venta_anotada lo cierra.
 --   D4c «1» (07/12): sólo el admin exceptúa una venta, el encargado no (es_admin(), que ya
 --   mira activo; la opción no se le muestra a quien no es admin).
---   D4d (una venta bajo el mínimo por escalas, exceptuada, no paga envío) va según la
---   recomendación y sigue pendiente del dueño.
+--   D4d (07/12), con sus palabras: «Sin compra mínima sí paga envío. Con ambas habilitadas
+--   no paga envío». Las dos marcas son independientes: sólo «sin compra mínima» paga el envío
+--   de siempre (en escalas, bajo el mínimo, como el tramo del medio: mínimo $ 10.000, gratis
+--   desde $ 30.000, envío $ 500, una compra de $ 4.000 entra y paga $ 500); con «sin cargo de
+--   envío», sola o con la otra, no paga; y «sin cargo de envío» sola no saca el mínimo. Vale
+--   igual para la excepción de la venta. La regla es _cargo_envio_con_excepcion.
 --
 -- Cómo queda en el pedido: pedidos.excepcion_minimo y pedidos.excepcion_envio dicen de dónde
 -- vino cada una ('cliente' o 'venta'; NULL = sin excepción). Un pedido exceptuado del envío
@@ -36,7 +40,8 @@
 --
 -- Revertir: crear de nuevo las dos firmas viejas desde los md5 de la premisa (sin
 -- p_excepcion), borrar las nuevas, volver guardar_cliente y el bot a su cuerpo, DROP TRIGGER
--- trg_clientes_excepciones_solo_admin y su función, y DROP de las columnas nuevas.
+-- trg_clientes_excepciones_solo_admin y su función, DROP de _cargo_envio_con_excepcion y de las
+-- columnas nuevas.
 -- =========================================================================
 
 BEGIN;
@@ -88,7 +93,8 @@ BEGIN
                 AND NOT attisdropped)
      OR to_regprocedure('public.crear_pedido_completo(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid,jsonb)') IS NOT NULL
      OR to_regprocedure('public.crear_pedido_idempotente(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid,text,jsonb)') IS NOT NULL
-     OR to_regprocedure('public.clientes_excepciones_solo_admin()') IS NOT NULL THEN
+     OR to_regprocedure('public.clientes_excepciones_solo_admin()') IS NOT NULL
+     OR to_regprocedure('public._cargo_envio_con_excepcion(numeric,bigint,text,text)') IS NOT NULL THEN
     RAISE EXCEPTION 'mig NNN · ya hay algo de #1656 en la base: rehacer sobre lo vigente';
   END IF;
 END
@@ -170,6 +176,57 @@ $a$,
   EXECUTE v_def;
 END
 $gc$;
+
+-- =========================================================================
+-- El envío de un pedido con excepciones (D4d, decisión del dueño del 07/12)
+-- =========================================================================
+-- «Sin compra mínima sí paga envío. Con ambas habilitadas no paga envío.» Las dos marcas son
+-- independientes:
+--   · exceptuado del envío (sólo eso, o con el mínimo): 0;
+--   · exceptuado sólo del mínimo: el envío de siempre. En escalas, un pedido bajo el mínimo
+--     (que sin la excepción se rechazaba) paga como el tramo del medio: hasta el envío gratis.
+--     Mínimo $ 10.000, gratis desde $ 30.000, envío $ 500: $ 4.000 entra y paga $ 500. En
+--     cargo ya pagaba bajo el mínimo, y bloquear no cobra envío;
+--   · sin excepciones: pedido_cargo_envio, igual que antes.
+-- Lo usan el alta (crear_pedido_completo), el bot y el VB → ZZ/FC; su espejo es
+-- cargoEnvioConExcepcion (src/utils/montoMinimo.ts y _shared/pricing/cargoEnvio.ts).
+-- Sólo de server: la llaman funciones DEFINER.
+CREATE FUNCTION public._cargo_envio_con_excepcion(p_total numeric, p_sucursal_id bigint,
+                                                  p_exc_minimo text, p_exc_envio text)
+RETURNS numeric
+LANGUAGE plpgsql
+STABLE
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_cargo numeric;
+  v_pol   public.politicas_comerciales%ROWTYPE;
+BEGIN
+  IF p_exc_envio IS NOT NULL THEN
+    RETURN 0;
+  END IF;
+  v_cargo := public.pedido_cargo_envio(p_total, p_sucursal_id);
+  IF p_exc_minimo IS NULL THEN
+    RETURN v_cargo;
+  END IF;
+  -- Un cargo forzado (el cambio de cliente) o el mínimo omitido ya los resolvió
+  -- pedido_cargo_envio.
+  IF NULLIF(current_setting('app.cargo_envio_forzado', true), '') IS NOT NULL
+     OR COALESCE(current_setting('app.omitir_minimo_pedido', true), '') = '1' THEN
+    RETURN v_cargo;
+  END IF;
+  SELECT * INTO v_pol FROM public.politicas_comerciales WHERE sucursal_id = p_sucursal_id;
+  IF NOT FOUND OR v_pol.modo_minimo_pedido IS DISTINCT FROM 'escalas' THEN
+    RETURN v_cargo;
+  END IF;
+  -- Escalas sin el mínimo: paga desde el primer peso hasta el envío gratis.
+  RETURN public.cargo_envio_pedido_puro(p_total, 'escalas', 0, v_pol.monto_envio_gratis,
+                                        v_pol.cargo_envio_pedido);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public._cargo_envio_con_excepcion(numeric, bigint, text, text)
+  FROM PUBLIC, anon, authenticated;
 
 -- =========================================================================
 -- 2 · La excepción anotada en el pedido
@@ -288,8 +345,8 @@ $a$    -- #1656 (decisión del dueño D4a): las excepciones a la compra mínima 
       END IF;
     END IF;
 
-    v_cargo_envio := CASE WHEN v_exc_envio IS NOT NULL THEN 0
-                          ELSE public.pedido_cargo_envio(v_total_calc, v_sucursal) END; -- mig 389 (#1220); #1656
+    -- mig 389 (#1220); #1656 (D4d): el envío con las excepciones.
+    v_cargo_envio := public._cargo_envio_con_excepcion(v_total_calc, v_sucursal, v_exc_minimo, v_exc_envio);
     -- #1656: exceptuado del envío nace 'no_aplica', que la edición no recalcula nunca.
     v_cargo_estado := CASE WHEN v_exc_envio IS NOT NULL THEN 'no_aplica'
                            ELSE public._cargo_envio_estado_alta(v_cargo_envio, v_sucursal) END; -- cargo_1_base
@@ -380,8 +437,9 @@ $a$    -- #1656 (decisión del dueño D4a): las marcas del cliente, como crear_p
       INTO v_exc_minimo, v_exc_envio
       FROM clientes c
      WHERE c.id = v_pendiente.cliente_id AND c.sucursal_id = v_pendiente.sucursal_id;
-    v_cargo_envio := CASE WHEN v_exc_envio IS NOT NULL THEN 0
-                          ELSE public.pedido_cargo_envio(v_total_calc, v_pendiente.sucursal_id) END; -- mig 389 (#1220); #1656
+    -- mig 389 (#1220); #1656 (D4d): el envío con las marcas, como crear_pedido_completo.
+    v_cargo_envio := public._cargo_envio_con_excepcion(v_total_calc, v_pendiente.sucursal_id,
+                                                       v_exc_minimo, v_exc_envio);
     v_motivo_minimo := CASE WHEN v_exc_minimo IS NOT NULL THEN NULL
                             ELSE public.pedido_incumple_minimo(v_total_calc, v_pendiente.sucursal_id) END;
 $a$,
@@ -410,9 +468,9 @@ $bot$;
 -- cambiar_tipo_factura_pedido · VB → ZZ/FC respeta la excepción del envío
 -- =========================================================================
 -- El paso de VB a ZZ/FC recalcula el envío con la política de hoy (#1520 VTA-10). Un pedido
--- que nació exceptuado del envío (excepcion_envio) y pasó a VB vuelve sin envío: si no,
+-- que nació con excepciones las conserva: exceptuado del envío vuelve sin envío (si no,
 -- cargo_envio > 0 con excepcion_envio rompe pedidos_excepcion_envio_sin_cargo y el pedido
--- queda trabado en VB.
+-- queda trabado en VB), y exceptuado sólo del mínimo paga el envío como en el alta (D4d).
 DO $tipo$
 DECLARE
   v_def text := pg_get_functiondef('public.cambiar_tipo_factura_pedido(bigint,character varying,uuid)'::regprocedure);
@@ -421,11 +479,23 @@ BEGIN
 $a$      v_cargo_estado := public._cargo_envio_estado_alta(v_cargo_envio, v_sucursal);
 $a$,
 $a$      v_cargo_estado := public._cargo_envio_estado_alta(v_cargo_envio, v_sucursal);
-      -- #1656: el pedido exceptuado del envío vuelve sin envío.
-      IF (SELECT pe.excepcion_envio FROM pedidos pe WHERE pe.id = p_pedido_id) IS NOT NULL THEN
-        v_cargo_envio  := 0;
-        v_cargo_estado := 'no_aplica';
-      END IF;
+      -- #1656: el pedido exceptuado del envío vuelve sin envío, y el exceptuado sólo del
+      -- mínimo paga el envío como en el alta (D4d, decisión del dueño del 07/12).
+      DECLARE
+        v_exc_minimo_1656 text;
+        v_exc_envio_1656  text;
+      BEGIN
+        SELECT pe.excepcion_minimo, pe.excepcion_envio INTO v_exc_minimo_1656, v_exc_envio_1656
+          FROM pedidos pe WHERE pe.id = p_pedido_id;
+        IF v_exc_envio_1656 IS NOT NULL THEN
+          v_cargo_envio  := 0;
+          v_cargo_estado := 'no_aplica';
+        ELSIF v_exc_minimo_1656 IS NOT NULL THEN
+          v_cargo_envio  := COALESCE(public._cargo_envio_con_excepcion(round(v_total, 2), v_sucursal,
+                                                                       v_exc_minimo_1656, NULL), 0);
+          v_cargo_estado := public._cargo_envio_estado_alta(v_cargo_envio, v_sucursal);
+        END IF;
+      END;
 $a$,
     1, 'cambiar_tipo_factura_pedido (VB a ZZ/FC con excepción del envío)');
   EXECUTE v_def;
@@ -469,10 +539,14 @@ BEGIN
   END IF;
 
   FOR r IN SELECT * FROM (VALUES
-    ('public.crear_pedido_completo(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid,jsonb)', 'v_exc_envio IS NOT NULL', 2),
+    ('public.crear_pedido_completo(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid,jsonb)', 'v_exc_envio IS NOT NULL', 1),
+    ('public.crear_pedido_completo(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid,jsonb)', 'public._cargo_envio_con_excepcion(', 1),
+    ('public.crear_pedido_completo(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid,jsonb)', 'COALESCE(public.es_admin(), false)', 1),
+    ('public.cambiar_tipo_factura_pedido(bigint,character varying,uuid)', 'public._cargo_envio_con_excepcion(', 1),
     ('public.crear_pedido_completo(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid,jsonb)', 'excepcion_minimo, excepcion_envio, excepcion_por', 1),
     ('public.crear_pedido_idempotente(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid,text,jsonb)', 'p_preventista_id, p_excepcion', 1),
-    ('public.crear_pedido_completo_bot(uuid,uuid)', 'v_exc_envio IS NOT NULL', 2),
+    ('public.crear_pedido_completo_bot(uuid,uuid)', 'v_exc_envio IS NOT NULL', 1),
+    ('public.crear_pedido_completo_bot(uuid,uuid)', 'public._cargo_envio_con_excepcion(', 1),
     ('public.crear_pedido_completo_bot(uuid,uuid)', 'Tu usuario no es de la sucursal de este pedido', 1),
     ('public.guardar_cliente(jsonb)', '''sin_compra_minima'', ''sin_cargo_envio''', 1)
   ) AS t(f, marca, n) LOOP
@@ -501,6 +575,19 @@ BEGIN
   IF has_function_privilege('authenticated', 'public.clientes_excepciones_solo_admin()', 'EXECUTE')
      OR has_function_privilege('anon', 'public.clientes_excepciones_solo_admin()', 'EXECUTE') THEN
     RAISE EXCEPTION 'mig NNN · la función del trigger quedó con EXECUTE para la API';
+  END IF;
+  -- El envío con excepciones es sólo de server, INVOKER y con pg_temp.
+  IF has_function_privilege('authenticated', 'public._cargo_envio_con_excepcion(numeric,bigint,text,text)', 'EXECUTE')
+     OR has_function_privilege('anon', 'public._cargo_envio_con_excepcion(numeric,bigint,text,text)', 'EXECUTE')
+     OR (SELECT prosecdef FROM pg_proc WHERE oid = 'public._cargo_envio_con_excepcion(numeric,bigint,text,text)'::regprocedure)
+     OR NOT EXISTS (SELECT 1 FROM pg_proc WHERE oid = 'public._cargo_envio_con_excepcion(numeric,bigint,text,text)'::regprocedure
+                     AND proconfig @> ARRAY['search_path=public, pg_temp']) THEN
+    RAISE EXCEPTION 'mig NNN · _cargo_envio_con_excepcion quedó con EXECUTE para la API o sin su search_path';
+  END IF;
+  -- D4d, en números: escalas mínimo 10.000, gratis 30.000, envío 500.
+  IF public.cargo_envio_pedido_puro(4000, 'escalas', 0, 30000, 500) <> 500
+     OR public.cargo_envio_pedido_puro(30000, 'escalas', 0, 30000, 500) <> 0 THEN
+    RAISE EXCEPTION 'mig NNN · la cuenta del envío sin mínimo no da lo que decidió el dueño';
   END IF;
 
   -- Las columnas nuevas de pedidos no se escriben por REST (UPDATE de pedidos va por columna).

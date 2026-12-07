@@ -550,6 +550,25 @@ Deno.test("previsualizar_pedido: cliente sin compra mínima no se rechaza bajo e
 
   assertEquals(result.total, 3000);
   assertEquals((inserts["bot_pedidos_pendientes"] ?? []).length, 1);
+  // D4d (decisión del dueño del 07/12): «Sin compra mínima sí paga envío». Bajo el mínimo
+  // paga como el tramo del medio, y el pendiente guarda ese cargo para el alta.
+  assertEquals(result.cargo_envio, 500);
+  const pendiente = (inserts["bot_pedidos_pendientes"] ?? [])[0] as { cargo_mostrado: number };
+  assertEquals(pendiente.cargo_mostrado, 500);
+});
+
+Deno.test("previsualizar_pedido: con las dos marcas, bajo el mínimo en escalas, ni rechaza ni cobra (D4d)", async () => {
+  const inserts: Record<string, unknown[]> = {};
+  const cliente = { ...CLIENTE_AL_DIA, sin_compra_minima: true, sin_cargo_envio: true };
+  const result = await previsualizarPedidoTool.handler(
+    { cliente_id: 48, items: [{ producto_id: 900, cantidad: 3 }] },
+    makeCtx(createMockSupabase(tablasConPolitica(POLITICA_ESCALAS, cliente), inserts)),
+  );
+  // Sin envío, la respuesta no trae cargo_envio; el pendiente guarda 0.
+  assertEquals(result.cargo_envio ?? 0, 0);
+  assertEquals(result.total, 3000);
+  const pendiente = (inserts["bot_pedidos_pendientes"] ?? [])[0] as { cargo_mostrado: number };
+  assertEquals(pendiente.cargo_mostrado, 0);
 });
 
 Deno.test("previsualizar_pedido: sin compra mínima NO saca el envío, y sin envío NO saca el mínimo", async () => {

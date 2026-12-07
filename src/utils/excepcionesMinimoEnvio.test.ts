@@ -76,6 +76,15 @@ describe('excepcionesDelPedido (tabla de casos)', () => {
     const sinEnv = excepcionesDelPedido({ excepcionVenta: { envio: true }, esAdmin: true })
     expect(motivoRechazoMinimoConExcepcion(3000, bloquear, sinEnv)).not.toBeNull()
   })
+
+  it('D4d: la venta exceptuada sólo del mínimo paga el envío en escalas; con las dos, no', () => {
+    const escalas = { modo: 'escalas' as ModoMinimoPedido, montoMinimo: 10000, montoEnvioGratis: 30000, cargoEnvio: 500 }
+    const sinMin = excepcionesDelPedido({ excepcionVenta: { minimo: true }, esAdmin: true })
+    expect(motivoRechazoMinimoConExcepcion(4000, escalas, sinMin)).toBeNull()
+    expect(cargoEnvioConExcepcion(4000, escalas, sinMin)).toBe(500)
+    const ambas = excepcionesDelPedido({ excepcionVenta: { minimo: true, envio: true }, esAdmin: true })
+    expect(cargoEnvioConExcepcion(4000, escalas, ambas)).toBe(0)
+  })
 })
 
 describe('motivo y payload de la excepción de la venta', () => {

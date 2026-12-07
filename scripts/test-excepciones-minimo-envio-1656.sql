@@ -8,7 +8,12 @@
 --   R0 · (regresión) sin excepción: $ 500 se rechaza por el mínimo; $ 2.000 paga $ 300 ('cobrado').
 --   C1 · cliente «sin cargo de envío»: $ 2.000 del preventista nace con cargo 0, 'no_aplica' y
 --        excepcion_envio = 'cliente'; el mínimo sigue rigiendo ($ 500 se rechaza).
---   C2 · cliente «sin compra mínima»: $ 500 entra, excepcion_minimo = 'cliente'; el envío bajo el mínimo es la D4d (v_envio_bajo_minimo).
+--   C2 · cliente «sin compra mínima»: $ 500 entra, excepcion_minimo = 'cliente' y paga $ 300 de
+--        envío (D4d, decisión del dueño del 07/12); $ 2.000 paga $ 300 y $ 6.000 no paga.
+--   D4 · los cuatro casos de la D4d: sólo «sin mínimo» paga el envío (C2); las dos marcas, $ 500
+--        entra sin envío ('no_aplica'); sólo «sin envío», no paga y el mínimo rige (C1); ninguna,
+--        la regla de siempre (R0). La excepción de la venta sólo del mínimo, igual (V5).
+--   T2 · un pedido exceptuado sólo del mínimo, ZZ → VB → ZZ, vuelve pagando el envío.
 --   C3 · la marca la cambia sólo el admin: el encargado por REST da 42501; el admin, sí.
 --   V1 · el admin exceptúa la venta (mínimo y envío) con motivo: $ 500 entra con cargo 0, anotada
 --        con quién, cuándo y el motivo.
@@ -44,10 +49,11 @@ DECLARE
   v_r      record;
   v_fallas text[] := '{}';
   v_notas  text[] := '{}';
-  -- D4d (pendiente del dueño): el envío de una venta bajo el mínimo, por escalas, de un
-  -- cliente «sin compra mínima». Opción 1 (lo implementado): 0, la fórmula de escalas sólo
-  -- cobra entre el mínimo y el envío gratis. Si el dueño elige la 2, pasa a 300 (C2 y B1).
-  v_envio_bajo_minimo numeric := 0;
+  -- D4d (decisión del dueño del 07/12: «Sin compra mínima sí paga envío. Con ambas
+  -- habilitadas no paga envío»): una venta bajo el mínimo, por escalas, de un cliente sólo
+  -- «sin compra mínima» paga el envío ($ 300 en esta política), como el tramo del medio.
+  v_envio_bajo_minimo numeric := 300;
+  v_ambas  bigint;
 BEGIN
  BEGIN
   SET LOCAL lock_timeout = '5s';
@@ -122,6 +128,8 @@ BEGIN
   VALUES ('X1656 sin mínimo', 'X1656 sin mínimo', 'calle 1656', 1) RETURNING id INTO v_sinmin;
   INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id)
   VALUES ('X1656 otro', 'X1656 otro', 'calle 1656', 1) RETURNING id INTO v_otro;
+  INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id)
+  VALUES ('X1656 ambas', 'X1656 ambas', 'calle 1656', 1) RETURNING id INTO v_ambas;
   INSERT INTO productos (nombre, precio, stock, costo_promedio, costo_real, costo_sin_iva, sucursal_id, categoria)
   VALUES ('X1656 A ' || gen_random_uuid(), 100, 5000, 10, 10, 10, 1, 'X1656 ensayo') RETURNING id INTO v_a;
 
@@ -144,6 +152,7 @@ BEGIN
   BEGIN
     UPDATE clientes SET sin_cargo_envio = true WHERE id = v_sinenv;
     UPDATE clientes SET sin_compra_minima = true WHERE id = v_sinmin;
+    UPDATE clientes SET sin_compra_minima = true, sin_cargo_envio = true WHERE id = v_ambas;
   EXCEPTION WHEN OTHERS THEN v_fallas := v_fallas || format('C0 · no se pudieron poner las marcas: %s', SQLERRM);
   END;
 
@@ -185,8 +194,38 @@ BEGIN
         v_fallas := v_fallas || format('C2 · exc_minimo %s exc_envio %s cargo %s total %s',
           v_r.excepcion_minimo, v_r.excepcion_envio, v_r.cargo_envio, v_r.total);
       END IF;
+      IF v_r.cargo_envio_estado IS DISTINCT FROM 'cobrado' THEN
+        v_fallas := v_fallas || format('C2 · $ 500 sin mínimo: estado %s (esperaba cobrado)', v_r.cargo_envio_estado);
+      END IF;
+    END IF;
+    -- Entre el mínimo y el gratis paga, y desde el gratis no.
+    v_j := pg_temp.alta(v_pre, v_sinmin, pg_temp.items(v_a, 20));
+    IF NOT pg_temp.ok(v_j) OR (pg_temp.ped(v_j)).cargo_envio <> 300 THEN
+      v_fallas := v_fallas || format('C2 · $ 2.000 sin mínimo no pagó $ 300: %s', v_j);
+    END IF;
+    v_j := pg_temp.alta(v_pre, v_sinmin, pg_temp.items(v_a, 60));
+    IF NOT pg_temp.ok(v_j) OR (pg_temp.ped(v_j)).cargo_envio <> 0 THEN
+      v_fallas := v_fallas || format('C2 · $ 6.000 sin mínimo pagó envío: %s', v_j);
     END IF;
   EXCEPTION WHEN OTHERS THEN v_fallas := v_fallas || format('C2 · error: %s', SQLERRM);
+  END;
+
+  -- =======================================================================
+  -- D4 · las dos marcas: ni mínimo ni envío (D4d, decisión del dueño del 07/12)
+  -- =======================================================================
+  BEGIN
+    v_j := pg_temp.alta(v_pre, v_ambas, pg_temp.items(v_a, 5));
+    IF NOT pg_temp.ok(v_j) THEN
+      v_fallas := v_fallas || format('D4 · $ 500 de un cliente con las dos marcas no entró: %s', v_j);
+    ELSE
+      SELECT * INTO v_r FROM pedidos WHERE id = (v_j->>'pedido_id')::bigint;
+      IF v_r.cargo_envio <> 0 OR v_r.total <> 500 OR v_r.cargo_envio_estado <> 'no_aplica'
+         OR v_r.excepcion_minimo IS DISTINCT FROM 'cliente' OR v_r.excepcion_envio IS DISTINCT FROM 'cliente' THEN
+        v_fallas := v_fallas || format('D4 · las dos marcas: cargo %s total %s estado %s exc %s/%s',
+          v_r.cargo_envio, v_r.total, v_r.cargo_envio_estado, v_r.excepcion_minimo, v_r.excepcion_envio);
+      END IF;
+    END IF;
+  EXCEPTION WHEN OTHERS THEN v_fallas := v_fallas || format('D4 · error: %s', SQLERRM);
   END;
 
   -- =======================================================================
@@ -285,6 +324,13 @@ BEGIN
        OR (pg_temp.ped(v_j)).excepcion_motivo IS DISTINCT FROM 'desde la cola' THEN
       v_fallas := v_fallas || format('V4 · la cola no pasó la excepción: %s', v_j);
     END IF;
+
+    -- V5 · D4d: la venta exceptuada sólo del mínimo paga el envío, como la marca del cliente.
+    v_j := pg_temp.alta(v_adm, v_cli, pg_temp.items(v_a, 5), '{"minimo": true, "motivo": "D4d"}'::jsonb);
+    IF NOT pg_temp.ok(v_j) OR (pg_temp.ped(v_j)).cargo_envio <> 300 OR (pg_temp.ped(v_j)).total <> 800
+       OR (pg_temp.ped(v_j)).excepcion_minimo IS DISTINCT FROM 'venta' OR (pg_temp.ped(v_j)).excepcion_envio IS NOT NULL THEN
+      v_fallas := v_fallas || format('V5 · la venta sólo sin mínimo: %s', v_j);
+    END IF;
   EXCEPTION WHEN OTHERS THEN v_fallas := v_fallas || format('V · error: %s', SQLERRM);
   END;
 
@@ -355,6 +401,32 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN
     PERFORM pg_temp.como(NULL, NULL);
     v_fallas := v_fallas || format('T1 · error: %s', SQLERRM);
+  END;
+
+  -- =======================================================================
+  -- T2 · exceptuado sólo del mínimo → VB → ZZ vuelve pagando el envío (D4d)
+  -- =======================================================================
+  BEGIN
+    v_j := pg_temp.alta(v_adm, v_sinmin, pg_temp.items(v_a, 5));
+    v_ped := (v_j->>'pedido_id')::bigint;
+    UPDATE clientes SET tipo_factura_default = 'VB' WHERE id = v_sinmin;
+    PERFORM pg_temp.como(v_adm, 1);
+    v_j := public.cambiar_tipo_factura_pedido(v_ped, 'VB', v_adm);
+    IF NOT pg_temp.ok(v_j) THEN
+      v_fallas := v_fallas || format('T2 · ZZ → VB: %s', v_j);
+    END IF;
+    v_j := public.cambiar_tipo_factura_pedido(v_ped, 'ZZ', v_adm);
+    PERFORM pg_temp.como(NULL, NULL);
+    SELECT * INTO v_r FROM pedidos WHERE id = v_ped;
+    IF NOT pg_temp.ok(v_j) OR v_r.tipo_factura IS DISTINCT FROM 'ZZ' OR v_r.cargo_envio <> 300
+       OR v_r.cargo_envio_estado <> 'cobrado' OR v_r.total <> 800 THEN
+      v_fallas := v_fallas || format('T2 · VB → ZZ: %s · tipo %s cargo %s estado %s total %s',
+        v_j, v_r.tipo_factura, v_r.cargo_envio, v_r.cargo_envio_estado, v_r.total);
+    END IF;
+    UPDATE clientes SET tipo_factura_default = 'ZZ' WHERE id = v_sinmin;
+  EXCEPTION WHEN OTHERS THEN
+    PERFORM pg_temp.como(NULL, NULL);
+    v_fallas := v_fallas || format('T2 · error: %s', SQLERRM);
   END;
 
   -- =======================================================================

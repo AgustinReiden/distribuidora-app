@@ -345,13 +345,24 @@ export function motivoRechazoMinimoConExcepcion(
   return excepciones.sinMinimo ? null : motivoRechazoMinimo(total, regla)
 }
 
-/** Como `cargoEnvioPedido`, pero un pedido exceptuado del envío no paga cargo. */
+/**
+ * Como `cargoEnvioPedido`, con las excepciones (D4d de #1656, decisión del dueño del 07/12:
+ * «Sin compra mínima sí paga envío. Con ambas habilitadas no paga envío»). Exceptuado del
+ * envío, sola o con la del mínimo: 0. Exceptuado sólo del mínimo: el envío de siempre; en
+ * escalas, bajo el mínimo paga como el tramo del medio, hasta el envío gratis (mínimo
+ * $ 10.000, gratis desde $ 30.000, envío $ 500: $ 4.000 paga $ 500). Espejo de
+ * `_cargo_envio_con_excepcion` (SQL) y de `_shared/pricing/cargoEnvio.ts`.
+ */
 export function cargoEnvioConExcepcion(
   total: number,
   regla: ReglaMinimoPedido,
-  excepciones: Pick<ExcepcionesDelPedido, 'sinEnvio'>,
+  excepciones: Pick<ExcepcionesDelPedido, 'sinEnvio' | 'sinMinimo'>,
 ): number {
-  return excepciones.sinEnvio ? 0 : cargoEnvioPedido(total, regla)
+  if (excepciones.sinEnvio) return 0
+  if (excepciones.sinMinimo && regla.modo === 'escalas') {
+    return cargoEnvioPedido(total, { ...regla, montoMinimo: 0 })
+  }
+  return cargoEnvioPedido(total, regla)
 }
 
 /**
