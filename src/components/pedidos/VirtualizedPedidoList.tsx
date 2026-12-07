@@ -17,7 +17,7 @@ import {
   type VirtualizedListHandlers,
   type VirtualizedListPermissions
 } from '../../contexts/VirtualizedListContext'
-import type { PedidoDB } from '../../types'
+import type { PedidoDB, PedidoSalvedadResumen } from '../../types'
 
 // =============================================================================
 // CONSTANTS
@@ -48,6 +48,7 @@ export interface VirtualizedPedidoListProps {
   onMarcarEntregado?: (pedido: PedidoDB) => void;
   onMarcarEntregadoConSalvedad?: (pedido: PedidoDB) => void;
   onDesmarcarEntregado?: (pedido: PedidoDB) => void;
+  onAnularSalvedad?: (pedido: PedidoDB, salvedad: PedidoSalvedadResumen) => void;
   onCancelarPedido?: (pedido: PedidoDB) => void;
   onRegistrarPago?: (pedido: PedidoDB) => void;
   height?: number;
@@ -100,6 +101,7 @@ const PedidoRow = memo(function PedidoRow({ index, style, ariaAttributes }: Pedi
           onMarcarEntregado={handlers?.onMarcarEntregado}
           onMarcarEntregadoConSalvedad={handlers?.onMarcarEntregadoConSalvedad}
           onDesmarcarEntregado={handlers?.onDesmarcarEntregado}
+          onAnularSalvedad={handlers?.onAnularSalvedad}
           onCancelarPedido={handlers?.onCancelarPedido}
           onRegistrarPago={handlers?.onRegistrarPago}
         />
@@ -185,6 +187,7 @@ function VirtualizedPedidoList({
   onMarcarEntregado,
   onMarcarEntregadoConSalvedad,
   onDesmarcarEntregado,
+  onAnularSalvedad,
   onCancelarPedido,
   onRegistrarPago,
   height: propHeight
@@ -223,9 +226,10 @@ function VirtualizedPedidoList({
     onMarcarEntregado,
     onMarcarEntregadoConSalvedad,
     onDesmarcarEntregado,
+    onAnularSalvedad,
     onCancelarPedido,
     onRegistrarPago
-  }), [onVerHistorial, onEditarPedido, onMarcarEnPreparacion, onVolverAPendiente, onMarcarEntregado, onMarcarEntregadoConSalvedad, onDesmarcarEntregado, onCancelarPedido, onRegistrarPago])
+  }), [onVerHistorial, onEditarPedido, onMarcarEnPreparacion, onVolverAPendiente, onMarcarEntregado, onMarcarEntregadoConSalvedad, onDesmarcarEntregado, onAnularSalvedad, onCancelarPedido, onRegistrarPago])
 
   // Preparar permisos para el Context (memoizados)
   const permissions = useMemo<VirtualizedListPermissions>(() => ({

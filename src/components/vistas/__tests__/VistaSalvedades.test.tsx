@@ -63,6 +63,7 @@ vi.mock('../../../hooks/queries', () => ({
   }),
   useResolverSalvedadMutation: () => ({ mutateAsync: vi.fn() }),
   useAnularSalvedadMutation: () => ({ mutateAsync: vi.fn() }),
+  useAnularSalvedadSoloMarcaMutation: () => ({ mutateAsync: vi.fn() }),
 }))
 
 vi.mock('../../../contexts/AuthDataContext', () => ({

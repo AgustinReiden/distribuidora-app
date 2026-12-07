@@ -24,6 +24,7 @@ import { PeriodPicker } from '../ui/PeriodPicker'
 import Paginacion from '../layout/Paginacion'
 import {
   useAnularSalvedadMutation,
+  useAnularSalvedadSoloMarcaMutation,
   useSalvedadesQuery,
   useEstadisticasSalvedadesQuery,
   useResolverSalvedadMutation,
@@ -360,6 +361,7 @@ export default function VistaSalvedades(): React.ReactElement {
   const { data: transportistas = [] } = useTransportistasQuery()
   const resolverMutation = useResolverSalvedadMutation()
   const anularMutation = useAnularSalvedadMutation()
+  const anularSoloMarcaMutation = useAnularSalvedadSoloMarcaMutation()
 
   const salvedades = lista.data ?? []
   const totalPaginas = Math.ceil(lista.total / SALVEDADES_PAGE_SIZE)
@@ -591,6 +593,7 @@ export default function VistaSalvedades(): React.ReactElement {
         <ModalAnularSalvedad
           salvedad={salvedadAnular}
           onAnular={(notas, destino) => handleAnular(salvedadAnular.id, notas, destino)}
+          onAnularSoloMarca={async motivo => { await anularSoloMarcaMutation.mutateAsync({ salvedadId: salvedadAnular.id, motivo }) }}
           onClose={() => setSalvedadAnular(null)}
         />
       )}
