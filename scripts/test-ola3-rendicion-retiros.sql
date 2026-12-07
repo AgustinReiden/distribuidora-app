@@ -1,4 +1,4 @@
--- Ensayo de la migración NNN_ola3_rendicion_retiros (Rend-B10 y VTA-11, parte de #1522): un retiro en
+-- Ensayo de la migración 580_ola3_rendicion_retiros (Rend-B10 y VTA-11, parte de #1522): un retiro en
 -- depósito entra en la rendición de quien lo marcó entregado (pedidos.entregado_por), y revertirlo con esa
 -- rendición cerrada se rechaza, por REST y por el server, como la entrega de un chofer.
 --
@@ -12,11 +12,11 @@
 --   R9 · Un pedido asignado al chofer A que marca entregado E sigue en la rendición de A, no en la de E
 --        (decisión del dueño: la rendición del encargado es sólo para lo que no tiene transportista).
 --   R5 · Un retiro de AD (r3, nace entregado): cuenta en su rendición. Si queda en rendicion_retiros_fuera con su
---        entregado_at (un retiro de antes de la NNN que no entra) no cuenta; con otro entregado_at (se
+--        entregado_at (un retiro de antes de la 580 que no entra) no cuenta; con otro entregado_at (se
 --        volvió a entregar), sí.
 --   R6 · AD pasa r3 a vale blanco: cambiar_tipo_factura_pedido toma la rendición de AD (#1744).
 --   R1 · E marca un retiro (r1) por REST: queda entregado_por = E y cuenta $ 1.000 en la rendición de E.
---   R2 · AD cierra la rendición de hoy de E, que sólo tiene ese retiro: entra (sin la NNN, «nada que
+--   R2 · AD cierra la rendición de hoy de E, que sólo tiene ese retiro: entra (sin la 580, «nada que
 --        rendir») y la foto congela $ 1.000.
 --   R3 · VTA-11: E revierte r1 por REST con la rendición cerrada: 42501, y r1 sigue entregado. Por el server
 --        (sin sesión), lo mismo: lo frena el AFTER.

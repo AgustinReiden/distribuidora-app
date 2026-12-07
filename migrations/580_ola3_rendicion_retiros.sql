@@ -1,5 +1,5 @@
 -- =========================================================================
--- NNN · OLA 3 · EL RETIRO EN DEPÓSITO ENTRA EN LA RENDICIÓN DE QUIEN LO MARCÓ (Rend-B10 y VTA-11; parte de #1522)
+-- 580 · OLA 3 · EL RETIRO EN DEPÓSITO ENTRA EN LA RENDICIÓN DE QUIEN LO MARCÓ (Rend-B10 y VTA-11; parte de #1522)
 --
 -- Se aplica en LF. Ensayo: scripts/test-ola3-rendicion-retiros.sql (sin esta migración falla; con ella,
 -- ENSAYO OK).
@@ -80,11 +80,11 @@ BEGIN
   LOOP
     SELECT md5(prosrc) INTO v FROM pg_proc WHERE oid = to_regprocedure(r.f);
     IF v IS DISTINCT FROM r.h THEN
-      RAISE EXCEPTION 'mig NNN · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
+      RAISE EXCEPTION 'mig 580 · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
     END IF;
   END LOOP;
   IF to_regclass('public.rendicion_retiros_fuera') IS NOT NULL THEN
-    RAISE EXCEPTION 'mig NNN · rendicion_retiros_fuera ya existe';
+    RAISE EXCEPTION 'mig 580 · rendicion_retiros_fuera ya existe';
   END IF;
 END
 $premisas$;
@@ -96,7 +96,7 @@ DECLARE
   n int := (length(p_def) - length(replace(p_def, p_viejo, ''))) / length(p_viejo);
 BEGIN
   IF n <> p_veces THEN
-    RAISE EXCEPTION 'mig NNN · un ancla aparece % veces (esperaba %): %', n, p_veces, left(p_viejo, 120);
+    RAISE EXCEPTION 'mig 580 · un ancla aparece % veces (esperaba %): %', n, p_veces, left(p_viejo, 120);
   END IF;
   RETURN replace(p_def, p_viejo, p_nuevo);
 END
@@ -110,7 +110,7 @@ CREATE TABLE public.rendicion_retiros_fuera (
   entregado_at timestamptz
 );
 COMMENT ON TABLE public.rendicion_retiros_fuera IS
-  'Retiros en depósito entregados antes de la migración NNN que no entran en la rendición de quien los marcó (Rend-B10). Cuentan otra vez si se vuelven a entregar (otro entregado_at). Sólo de server.';
+  'Retiros en depósito entregados antes de la migración 580 que no entran en la rendición de quien los marcó (Rend-B10). Cuentan otra vez si se vuelven a entregar (otro entregado_at). Sólo de server.';
 ALTER TABLE public.rendicion_retiros_fuera ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.rendicion_retiros_fuera FROM PUBLIC, anon, authenticated;
 
@@ -132,9 +132,9 @@ CREATE OR REPLACE FUNCTION public._rendicion_entregas(p_sucursal_id bigint, p_de
  STABLE
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-  -- Rend-B10 (mig NNN, decisión del dueño del 07/12): la rendición de una entrega es la de su chofer y,
+  -- Rend-B10 (mig 580, decisión del dueño del 07/12): la rendición de una entrega es la de su chofer y,
   -- en un retiro en depósito (sin chofer por CHECK), la de quien lo marcó entregado (entregado_por). Un
-  -- retiro de antes de la NNN que quedó afuera (rendicion_retiros_fuera, con su entregado_at) no cuenta;
+  -- retiro de antes de la 580 que quedó afuera (rendicion_retiros_fuera, con su entregado_at) no cuenta;
   -- si se vuelve a entregar, sí. Un entregado sin chofer que no es retiro no es de ninguna rendición.
   SELECT COALESCE(pd.transportista_id, pd.entregado_por),
          (pd.fecha_entrega AT TIME ZONE 'America/Argentina/Buenos_Aires')::date,
@@ -169,7 +169,7 @@ CREATE OR REPLACE FUNCTION public.anular_control_por_cambio_fecha_entrega()
 AS $function$
 DECLARE
   v_dia  date;
-  -- Rend-B10 / VTA-11 (mig NNN): la rendición de la entrega, la de _rendicion_entregas: la del chofer y, en
+  -- Rend-B10 / VTA-11 (mig 580): la rendición de la entrega, la de _rendicion_entregas: la del chofer y, en
   -- un retiro en depósito, la de quien lo marcó entregado. NEW.retiro_deposito y NEW.entregado_por ya los
   -- dejaron los BEFORE (trg_pedidos_entrega_con_chofer y trg_pedidos_registrar_entrega): al revertir la
   -- entrega quedan en false y NULL, y OLD conserva los de antes.
@@ -181,7 +181,7 @@ BEGIN
   -- del bloque de controles de pedidos_proteger_columnas: si cambia uno, el otro.
   -- #1736: sólo lo que la rendición cuenta, como _rendicion_entregas: un pedido
   -- entregado que no es vale blanco. El freno mira la rendición del retiro aunque sea un retiro de
-  -- antes de la NNN que no cuenta (VTA-11: revertirlo con la rendición cerrada se rechaza igual).
+  -- antes de la 580 que no cuenta (VTA-11: revertirlo con la rendición cerrada se rechaza igual).
   IF OLD.fecha_entrega IS NOT NULL
      AND v_t_old IS NOT NULL
      AND OLD.estado = 'entregado' AND COALESCE(OLD.tipo_factura, 'ZZ') <> 'VB'
@@ -230,7 +230,7 @@ BEGIN
   IF (SELECT md5(pg_get_triggerdef(oid)) FROM pg_trigger
        WHERE tgrelid = 'public.pedidos'::regclass AND tgname = 'trg_pedidos_anular_control')
      IS DISTINCT FROM '52ee6cbf8c3192bc81e829eebdf5d714' THEN
-    RAISE EXCEPTION 'mig NNN · trg_pedidos_anular_control cambió desde que se leyó: rehacer sobre el vigente';
+    RAISE EXCEPTION 'mig 580 · trg_pedidos_anular_control cambió desde que se leyó: rehacer sobre el vigente';
   END IF;
 END
 $trigger$;
@@ -257,7 +257,7 @@ BEGIN
   v_def := pg_temp.rr_parche(v_def,
 $a$    IF OLD.fecha_entrega IS NOT NULL AND OLD.transportista_id IS NOT NULL
        AND OLD.estado = 'entregado'$a$,
-$a$    -- Rend-B10 / VTA-11 (mig NNN): la rendición del retiro es la de quien lo marcó entregado.
+$a$    -- Rend-B10 / VTA-11 (mig 580): la rendición del retiro es la de quien lo marcó entregado.
     IF OLD.fecha_entrega IS NOT NULL
        AND COALESCE(OLD.transportista_id, CASE WHEN OLD.retiro_deposito THEN OLD.entregado_por END) IS NOT NULL
        AND OLD.estado = 'entregado'$a$, 1);
@@ -306,7 +306,7 @@ $a$  SELECT id, estado, tipo_factura, cliente_id, canal, fecha, fecha_entrega,
 $a$  IF v_pedido.estado = 'entregado' AND v_pedido.fecha_entrega IS NOT NULL AND v_pedido.transportista_id IS NOT NULL
      AND NOT pg_try_advisory_xact_lock_shared(public._rendicion_clave(
            v_pedido.transportista_id,$a$,
-$a$  -- Rend-B10 (mig NNN): la rendición de un retiro en depósito es la de quien lo marcó entregado.
+$a$  -- Rend-B10 (mig 580): la rendición de un retiro en depósito es la de quien lo marcó entregado.
   IF v_pedido.estado = 'entregado' AND v_pedido.fecha_entrega IS NOT NULL
      AND COALESCE(v_pedido.transportista_id, CASE WHEN v_pedido.retiro_deposito THEN v_pedido.entregado_por END) IS NOT NULL
      AND NOT pg_try_advisory_xact_lock_shared(public._rendicion_clave(
