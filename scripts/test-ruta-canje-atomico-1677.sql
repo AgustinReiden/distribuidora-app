@@ -31,8 +31,13 @@
 --         la misma clave con otro contenido, 22023; sin clave (un PWA viejo, los siete parámetros
 --         por nombre), dos comandas. Queda UNA sola firma.
 --   Las rutas de R1 a R3 son de A y C (B ya tiene la ruta de los canjes).
---   R1  · aplicar_ordenes_rutas con tres choferes y J desactivado: no se guarda ninguna ruta (D1),
---         y el mensaje nombra a J. Los pedidos siguen pendientes y A no tiene ruta.
+--   R1  · aplicar_ordenes_rutas con tres choferes y J desactivado (D1 del dueño, opción c): las
+--         rutas de A y C se guardan, la de J no y vuelve en `fallidas` con su nombre; su pedido
+--         sigue pendiente.
+--   R1b · La ruta de C pasaba de [P4] a [P6] y se rechaza adentro de aplicar_orden_ruta (P6 no se
+--         deja asignar): A se guarda; la de C no deja NADA (P4 sigue con C, con su parada y sin
+--         fila nueva en el historial; P6 sigue pendiente) y vuelve sola en `fallidas` con su motivo.
+--   R1c · Lo mismo con un 40001: no es un chofer que falla, corta el armado entero y no queda nada.
 --   R2  · aplicar_ordenes_rutas con A y C: las dos rutas en curso con sus paradas en orden, los
 --         pedidos asignados, y las barridas marcadas en la misma llamada.
 --   R3  · Rearmar con un pedido que pasa de A a C y una barrida que no se entiende: el pedido sale
@@ -58,6 +63,7 @@ DECLARE
   v_k2     bigint;
   v_k3     bigint;
   v_p      bigint[] := '{}';
+  v_hist   bigint;
   v_id     bigint;
   v_ra     bigint;
   v_rb     bigint;
@@ -123,6 +129,19 @@ BEGIN
     RETURN v;
   END $f$;
   -- El valor de p_sql como p_uid parado en p_suc (sin atajar errores).
+  -- El valor de p_sql como p_uid parado en p_suc, o 'ERR ' con el SQLSTATE y el mensaje.
+  CREATE OR REPLACE FUNCTION pg_temp.rv(p_uid uuid, p_suc bigint, p_sql text) RETURNS text LANGUAGE plpgsql AS $f$
+  DECLARE v text;
+  BEGIN
+    PERFORM pg_temp.como(p_uid, p_suc);
+    BEGIN
+      EXECUTE p_sql INTO v;
+    EXCEPTION WHEN OTHERS THEN
+      v := 'ERR ' || SQLSTATE || ' ' || SQLERRM;
+    END;
+    PERFORM pg_temp.como(NULL, NULL);
+    RETURN v;
+  END $f$;
   CREATE OR REPLACE FUNCTION pg_temp.v(p_uid uuid, p_suc bigint, p_sql text) RETURNS text LANGUAGE plpgsql AS $f$
   DECLARE r text;
   BEGIN
@@ -192,6 +211,10 @@ BEGIN
     IF NEW.estado = 'entregado' AND OLD.estado IS DISTINCT FROM 'entregado'
        AND NEW.id::text = current_setting('ensayo_rca.falla', true) THEN
       RAISE EXCEPTION 'ensayo: la entrega del pedido % no llegó', NEW.id USING ERRCODE = 'ZZ0RC';
+    END IF;
+    IF NEW.id::text = current_setting('ensayo_rca.falla_ruta', true) THEN
+      RAISE EXCEPTION 'ensayo: el pedido % no se deja asignar', NEW.id
+        USING ERRCODE = COALESCE(NULLIF(current_setting('ensayo_rca.falla_codigo', true), ''), 'ZZ0RD');
     END IF;
     RETURN NEW;
   END $f$;
@@ -342,16 +365,71 @@ BEGIN
   ALTER TABLE public.perfiles DISABLE TRIGGER trg_perfiles_sync_acceso_auth;
   UPDATE perfiles SET activo = false WHERE id = v_j;
   ALTER TABLE public.perfiles ENABLE TRIGGER trg_perfiles_sync_acceso_auth;
-  v_txt := pg_temp.r(v_enc, 1, pg_temp.rutas(
+  v_txt := pg_temp.rv(v_enc, 1, pg_temp.rutas(
              jsonb_build_array(pg_temp.una(v_a, v_p[1:2]), pg_temp.una(v_j, v_p[3:3]), pg_temp.una(v_c, v_p[4:4])),
              v_hoy, NULL));
-  IF v_txt !~ '^42501 ' OR v_txt !~ (v_tag || ' J')
-     OR pg_temp.ruta_de(v_a, v_hoy) IS NOT NULL
-     OR (SELECT count(*) FROM pedidos WHERE id = ANY(v_p[1:4]) AND estado <> 'pendiente') <> 0
-     OR (SELECT count(*) FROM recorrido_pedidos WHERE pedido_id = ANY(v_p[1:4])) <> 0 THEN
-    v_fallas := v_fallas || format('R1 · con J desactivado quedó algo guardado (ruta de A %s, %s pedidos no pendientes) o el mensaje no lo nombra: %s',
-                                   pg_temp.ruta_de(v_a, v_hoy),
-                                   (SELECT count(*) FROM pedidos WHERE id = ANY(v_p[1:4]) AND estado <> 'pendiente'), v_txt);
+  v_ra := pg_temp.ruta_de(v_a, v_hoy);
+  v_rc := pg_temp.ruta_de(v_c, v_hoy);
+  IF v_txt ~ '^ERR '
+     OR jsonb_array_length(v_txt::jsonb->'recorridos') <> 2
+     OR jsonb_array_length(v_txt::jsonb->'fallidas') <> 1
+     OR v_txt::jsonb->'fallidas'->0->>'transportista_id' IS DISTINCT FROM v_j::text
+     OR v_txt::jsonb->'fallidas'->0->>'nombre' IS DISTINCT FROM (v_tag || ' J')
+     OR v_txt::jsonb->'fallidas'->0->>'codigo' IS DISTINCT FROM '42501'
+     OR pg_temp.paradas(v_ra) IS DISTINCT FROM format('%s:1,%s:2', v_p[1], v_p[2])
+     OR pg_temp.paradas(v_rc) IS DISTINCT FROM format('%s:1', v_p[4])
+     OR pg_temp.ruta_de(v_j, v_hoy) IS NOT NULL
+     OR (SELECT estado FROM pedidos WHERE id = v_p[3]) <> 'pendiente'
+     OR EXISTS (SELECT 1 FROM recorrido_pedidos WHERE pedido_id = v_p[3]) THEN
+    v_fallas := v_fallas || format('R1 · con J desactivado no quedaron A y C armadas y J avisado: A %s, C %s, respuesta %s',
+                                   pg_temp.paradas(v_ra), pg_temp.paradas(v_rc), v_txt);
+  END IF;
+
+  -- ------------------------------------------------------------------ R1b ---
+  -- La ruta de C pasa de [P4] a [P6] y P6 no se deja asignar: A cambia de orden, C queda como
+  -- estaba. Sacarle P4 a C (volver a preparación, borrar la parada, anotar el historial) se hace
+  -- antes de fallar, y tiene que deshacerse.
+  SELECT count(*) INTO v_hist FROM pedido_historial WHERE pedido_id = v_p[4];
+  PERFORM set_config('ensayo_rca.falla_ruta', v_p[6]::text, true);
+  PERFORM set_config('ensayo_rca.falla_codigo', 'ZZ0RD', true);
+  v_txt := pg_temp.rv(v_enc, 1, pg_temp.rutas(
+             jsonb_build_array(pg_temp.una(v_a, ARRAY[v_p[2], v_p[1]]), pg_temp.una(v_c, ARRAY[v_p[6]])),
+             v_hoy, jsonb_build_array(jsonb_build_object('pedido_id', v_p[6], 'barrida', 2))));
+  PERFORM set_config('ensayo_rca.falla_ruta', '0', true);
+  IF v_txt ~ '^ERR '
+     OR jsonb_array_length(v_txt::jsonb->'recorridos') <> 1
+     OR v_txt::jsonb->'recorridos'->0->>'transportista_id' IS DISTINCT FROM v_a::text
+     OR jsonb_array_length(v_txt::jsonb->'fallidas') <> 1
+     OR v_txt::jsonb->'fallidas'->0->>'transportista_id' IS DISTINCT FROM v_c::text
+     OR v_txt::jsonb->'fallidas'->0->>'codigo' IS DISTINCT FROM 'ZZ0RD'
+     OR v_txt::jsonb->'fallidas'->0->>'nombre' IS DISTINCT FROM (v_tag || ' C')
+     OR pg_temp.paradas(v_ra) IS DISTINCT FROM format('%s:1,%s:2', v_p[2], v_p[1])
+     OR pg_temp.paradas(v_rc) IS DISTINCT FROM format('%s:1', v_p[4])
+     OR (SELECT transportista_id FROM pedidos WHERE id = v_p[4]) IS DISTINCT FROM v_c
+     OR (SELECT estado FROM pedidos WHERE id = v_p[4]) <> 'asignado'
+     OR (SELECT count(*) FROM pedido_historial WHERE pedido_id = v_p[4]) <> v_hist
+     OR (SELECT estado FROM pedidos WHERE id = v_p[6]) <> 'pendiente'
+     OR (SELECT transportista_id FROM pedidos WHERE id = v_p[6]) IS NOT NULL
+     OR EXISTS (SELECT 1 FROM recorrido_pedidos WHERE pedido_id = v_p[6]) THEN
+    v_fallas := v_fallas || format('R1b · la ruta rechazada de C dejó algo o se llevó la de A: A %s, C %s, P6 %s, respuesta %s',
+                                   pg_temp.paradas(v_ra), pg_temp.paradas(v_rc),
+                                   (SELECT estado || '/' || COALESCE(transportista_id::text, '-') FROM pedidos WHERE id = v_p[6]), v_txt);
+  END IF;
+
+  -- ------------------------------------------------------------------ R1c ---
+  -- Un 40001 en la ruta de C: corta todo, también A, que vuelve a pedir el orden de R1.
+  PERFORM set_config('ensayo_rca.falla_ruta', v_p[6]::text, true);
+  PERFORM set_config('ensayo_rca.falla_codigo', '40001', true);
+  v_txt := pg_temp.rv(v_enc, 1, pg_temp.rutas(
+             jsonb_build_array(pg_temp.una(v_a, v_p[1:2]), pg_temp.una(v_c, ARRAY[v_p[4], v_p[6]])),
+             v_hoy, NULL));
+  PERFORM set_config('ensayo_rca.falla_ruta', '0', true);
+  PERFORM set_config('ensayo_rca.falla_codigo', '', true);
+  IF v_txt !~ '^ERR 40001 '
+     OR pg_temp.paradas(v_ra) IS DISTINCT FROM format('%s:1,%s:2', v_p[2], v_p[1])
+     OR pg_temp.paradas(v_rc) IS DISTINCT FROM format('%s:1', v_p[4]) THEN
+    v_fallas := v_fallas || format('R1c · un 40001 no cortó el armado entero: A %s, C %s, respuesta %s',
+                                   pg_temp.paradas(v_ra), pg_temp.paradas(v_rc), v_txt);
   END IF;
 
   -- ------------------------------------------------------------------- R2 ---
@@ -409,7 +487,7 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = 'ENSAYO FALLÓ · ' || array_to_string(v_fallas, ' | ');
   END IF;
   RAISE EXCEPTION USING ERRCODE = 'ZZ0OK',
-    MESSAGE = format('ENSAYO OK · M0 C1 C2 C3 C4 C5 C6 C7 C8 K1 R1 R2 R3 R4 AUD (hoy %s; rutas A %s, B %s, C %s)', v_hoy, v_ra, v_rb, v_rc);
+    MESSAGE = format('ENSAYO OK · M0 C1 C2 C3 C4 C5 C6 C7 C8 K1 R1 R1b R1c R2 R3 R4 AUD (hoy %s; rutas A %s, B %s, C %s)', v_hoy, v_ra, v_rb, v_rc);
  END;
 END
 $ensayo$;

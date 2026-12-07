@@ -17,13 +17,19 @@
 --
 --  2 · Armar la ruta. El front llamaba a aplicar_orden_ruta una vez por chofer, en serie, y
 --      después a actualizar_barridas_recorrido. Si fallaba el segundo chofer, el primero quedaba
---      armado y el resto no (#1549). `aplicar_ordenes_rutas` guarda todas las rutas en una
---      transacción (todo o nada; PENDIENTE: D1 del dueño) con la lógica de aplicar_orden_ruta, que no
---      cambia. Toma antes, por id, los pedidos de todas las rutas (los que entran y las paradas de
---      las rutas de hoy de esos choferes) y después sus recorridos, como aplicar_orden_ruta (#1375):
---      así la segunda ruta no toma un pedido de id menor que uno que ya tiene. Las barridas van
---      adentro pero en un sub-bloque: es un dato informativo (mig 142) y si fallan la ruta se guarda
---      igual. Reaplicar lo mismo deja lo mismo (la ruta se edita en el lugar): no lleva clave.
+--      armado y el resto no, y el front no decía cuál (#1549). `aplicar_ordenes_rutas` guarda todas
+--      las rutas en una llamada, con la lógica de aplicar_orden_ruta, que no cambia. Cada chofer es
+--      su propia unidad (decisión del dueño D1 del 07/12, opción c): se guardan las rutas de los
+--      choferes que andan, y la del que falla no se guarda NADA y vuelve en `fallidas` con su nombre
+--      y el motivo, para que el front lo avise («Ana con 15 y Pedro con 12 quedan armadas; la de
+--      Juan, desactivado mientras se armaba, no»). Un conflicto de concurrencia (40001, 40P01, el
+--      23505 de uq_recorrido_vigente) o un corte no es «un chofer que falla»: corta todo, y se
+--      reintenta entero. Toma antes, por id, los
+--      pedidos de todas las rutas (los que entran y las paradas de las rutas de hoy de esos
+--      choferes) y después sus recorridos, como aplicar_orden_ruta (#1375): así la segunda ruta no
+--      toma un pedido de id menor que uno que ya tiene. Las barridas van adentro, sólo las de las
+--      rutas guardadas y en un sub-bloque: es un dato informativo (mig 142) y si fallan la ruta se
+--      guarda igual. Reaplicar lo mismo deja lo mismo (la ruta se edita en el lugar): no lleva clave.
 --
 --  3 · La comanda del canje desde Gestión de rutas sigue siendo un pedido aparte de la ruta: armar
 --      la ruta optimiza después y puede no incluirla, y una comanda pendiente es un pedido válido
@@ -160,7 +166,7 @@ COMMENT ON FUNCTION public.completar_cambio_de_parada(bigint, uuid, date, boolea
   'Aplica el canje de una parada y lo entrega en una sola transacción (#1677). INVOKER: la entrega pasa por la RLS y los triggers de quien llama.';
 
 -- -------------------------------------------------------------------------
--- 2 · aplicar_ordenes_rutas: todas las rutas de un armado, y sus barridas, en una transacción
+-- 2 · aplicar_ordenes_rutas: todas las rutas de un armado en una llamada, cada chofer su unidad (D1)
 -- -------------------------------------------------------------------------
 CREATE FUNCTION public.aplicar_ordenes_rutas(
   p_rutas jsonb,
@@ -180,9 +186,15 @@ DECLARE
   v_pedidos bigint[];
   v_actuales bigint[];
   v_bloquear bigint[];
+  v_validos uuid[] := '{}';
   v_rid bigint;
   v_res jsonb := '[]'::jsonb;
+  v_fallidas jsonb := '[]'::jsonb;
+  v_guardados bigint[] := '{}';
+  v_barridas jsonb;
   v_barridas_ok boolean := true;
+  v_estado text;
+  v_msg text;
 BEGIN
   IF NOT public.es_encargado_o_admin() THEN
     RAISE EXCEPTION 'No autorizado para aplicar orden de ruta' USING ERRCODE = '42501';
@@ -211,15 +223,23 @@ BEGIN
     RAISE EXCEPTION 'Un pedido aparece dos veces en el mismo armado' USING ERRCODE = '22023';
   END IF;
 
-  -- Todos los choferes antes de tocar nada (la misma regla y el mismo mensaje que
-  -- aplicar_orden_ruta, #1548): con uno que ya no reparte, no se guarda ninguna ruta (PENDIENTE: D1 del dueño).
+  -- Los choferes antes de tocar nada (la misma regla y el mismo mensaje que aplicar_orden_ruta,
+  -- #1548). El que ya no reparte no corta el armado (D1, opción c): su ruta va a `fallidas`.
   FOREACH v_chofer IN ARRAY v_choferes LOOP
-    IF NOT public._actua_como_transportista(v_chofer, v_sucursal) THEN
-      RAISE EXCEPTION 'La ruta no puede salir a nombre de %: no es un chofer activo de esta sucursal.',
-        COALESCE((SELECT nombre FROM perfiles WHERE id = v_chofer), 'ese usuario')
-        USING ERRCODE = '42501';
+    IF public._actua_como_transportista(v_chofer, v_sucursal) THEN
+      v_validos := v_validos || v_chofer;
+    ELSE
+      v_fallidas := v_fallidas || jsonb_build_array(jsonb_build_object(
+        'transportista_id', v_chofer,
+        'nombre', (SELECT nombre FROM perfiles WHERE id = v_chofer),
+        'codigo', '42501',
+        'mensaje', format('La ruta no puede salir a nombre de %s: no es un chofer activo de esta sucursal.',
+                          COALESCE((SELECT nombre FROM perfiles WHERE id = v_chofer), 'ese usuario'))));
     END IF;
   END LOOP;
+  SELECT COALESCE(array_agg((p->>'pedido_id')::bigint), '{}') INTO v_pedidos
+    FROM jsonb_array_elements(p_rutas) r, jsonb_array_elements(r->'pedidos') p
+   WHERE (r->>'transportista_id')::uuid = ANY(v_validos);
 
   -- #1375: los pedidos por id y después los recorridos por id, todos antes de tocar nada. Son
   -- los que cada aplicar_orden_ruta de abajo va a tomar: los que entran, las paradas de la ruta en
@@ -227,7 +247,7 @@ BEGIN
   -- chofer tomaba sus pedidos teniendo ya los recorridos del primero.
   SELECT COALESCE(array_agg(r.id), '{}') INTO v_actuales
     FROM recorridos r
-   WHERE r.transportista_id = ANY(v_choferes)
+   WHERE r.transportista_id = ANY(v_validos)
      AND r.fecha = v_fecha
      AND r.estado = 'en_curso'
      AND r.sucursal_id = v_sucursal;
@@ -250,31 +270,63 @@ BEGIN
     ORDER BY id
       FOR NO KEY UPDATE;
 
-  -- Cada ruta con la lógica de siempre, en el orden en que vienen.
+  -- Cada ruta con la lógica de siempre, en el orden en que vienen, y cada una en su sub-bloque
+  -- (D1, opción c): si la de un chofer se rechaza, se deshace entera (su recorrido, sus paradas y
+  -- los pedidos que asignaba) y las otras siguen. Las tomas de arriba son de la transacción, no del
+  -- sub-bloque: siguen puestas. Un conflicto de concurrencia o un corte no es de un chofer: sube y
+  -- corta todo, para que se reintente el armado entero.
   FOR v_ruta IN SELECT r FROM jsonb_array_elements(p_rutas) WITH ORDINALITY AS x(r, n) ORDER BY n LOOP
-    v_rid := public.aplicar_orden_ruta(
-      (v_ruta->>'transportista_id')::uuid,
-      v_ruta->'pedidos',
-      NULLIF(v_ruta->>'distancia', '')::numeric,
-      round(NULLIF(v_ruta->>'duracion', '')::numeric)::integer,
-      CASE WHEN jsonb_typeof(v_ruta->'polylines') = 'null' THEN NULL ELSE v_ruta->'polylines' END,
-      v_fecha);
-    v_res := v_res || jsonb_build_array(jsonb_build_object(
-      'transportista_id', v_ruta->>'transportista_id', 'recorrido_id', v_rid));
+    v_chofer := (v_ruta->>'transportista_id')::uuid;
+    CONTINUE WHEN NOT (v_chofer = ANY(v_validos));
+    BEGIN
+      v_rid := public.aplicar_orden_ruta(
+        v_chofer,
+        v_ruta->'pedidos',
+        NULLIF(v_ruta->>'distancia', '')::numeric,
+        round(NULLIF(v_ruta->>'duracion', '')::numeric)::integer,
+        CASE WHEN jsonb_typeof(v_ruta->'polylines') = 'null' THEN NULL ELSE v_ruta->'polylines' END,
+        v_fecha);
+      v_res := v_res || jsonb_build_array(jsonb_build_object(
+        'transportista_id', v_chofer, 'recorrido_id', v_rid));
+      v_guardados := v_guardados || ARRAY(SELECT (p->>'pedido_id')::bigint
+                                            FROM jsonb_array_elements(v_ruta->'pedidos') p);
+    EXCEPTION WHEN OTHERS THEN
+      GET STACKED DIAGNOSTICS v_estado = RETURNED_SQLSTATE, v_msg = MESSAGE_TEXT;
+      -- Un 23505 adentro de aplicar_orden_ruta sólo puede ser uq_recorrido_vigente: otro armado
+      -- creó a la vez la ruta de ese chofer (las paradas van por ON CONFLICT). Es concurrencia:
+      -- reintentado, encuentra el recorrido y lo edita.
+      IF v_estado IN ('40001', '40P01', '55P03', '57014', '57P01', '53200', '53100', '23505') THEN
+        RAISE;
+      END IF;
+      v_fallidas := v_fallidas || jsonb_build_array(jsonb_build_object(
+        'transportista_id', v_chofer,
+        'nombre', (SELECT nombre FROM perfiles WHERE id = v_chofer),
+        'codigo', v_estado,
+        'mensaje', v_msg));
+    END;
   END LOOP;
 
-  -- Las barridas (mig 142): un dato informativo. Si fallan, la ruta queda guardada igual y se
-  -- avisa en la respuesta, como hacía el front con la llamada aparte.
-  IF p_barridas IS NOT NULL AND jsonb_typeof(p_barridas) = 'array' AND jsonb_array_length(p_barridas) > 0 THEN
-    BEGIN
-      PERFORM public.actualizar_barridas_recorrido(p_barridas);
-    EXCEPTION WHEN OTHERS THEN
-      v_barridas_ok := false;
-      RAISE WARNING 'aplicar_ordenes_rutas · no se marcaron las barridas: % %', SQLSTATE, SQLERRM;
-    END;
+  -- Las barridas (mig 142), sólo de los pedidos de las rutas que se guardaron: un dato
+  -- informativo. Si fallan, las rutas quedan guardadas igual y se avisa en la respuesta.
+  IF p_barridas IS NOT NULL AND jsonb_typeof(p_barridas) = 'array' THEN
+    SELECT COALESCE(jsonb_agg(b), '[]'::jsonb) INTO v_barridas
+      FROM jsonb_array_elements(p_barridas) b
+     WHERE (b->>'pedido_id')::bigint = ANY(v_guardados);
+    IF jsonb_array_length(v_barridas) > 0 THEN
+      BEGIN
+        PERFORM public.actualizar_barridas_recorrido(v_barridas);
+      EXCEPTION WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS v_estado = RETURNED_SQLSTATE;
+        IF v_estado IN ('40001', '40P01', '55P03', '57014', '57P01', '53200', '53100') THEN
+          RAISE;
+        END IF;
+        v_barridas_ok := false;
+        RAISE WARNING 'aplicar_ordenes_rutas · no se marcaron las barridas: % %', SQLSTATE, SQLERRM;
+      END;
+    END IF;
   END IF;
 
-  RETURN jsonb_build_object('recorridos', v_res, 'barridas_ok', v_barridas_ok);
+  RETURN jsonb_build_object('recorridos', v_res, 'fallidas', v_fallidas, 'barridas_ok', v_barridas_ok);
 END;
 $function$;
 
@@ -282,7 +334,7 @@ REVOKE ALL ON FUNCTION public.aplicar_ordenes_rutas(jsonb, date, jsonb) FROM PUB
 GRANT EXECUTE ON FUNCTION public.aplicar_ordenes_rutas(jsonb, date, jsonb) TO authenticated, service_role;
 
 COMMENT ON FUNCTION public.aplicar_ordenes_rutas(jsonb, date, jsonb) IS
-  'Guarda todas las rutas de un armado y sus barridas en una sola transacción (#1677, todo o nada). Admin/encargado.';
+  'Guarda las rutas de un armado y sus barridas en una llamada (#1677). Cada chofer es su unidad: la ruta que se rechaza vuelve en fallidas con su nombre y no deja nada (D1 del dueño). Admin/encargado.';
 
 -- -------------------------------------------------------------------------
 -- 3 · crear_pedido_cambio_en_ruta con la clave del formulario

@@ -167,7 +167,7 @@ vi.mock('../../modals/ModalGestionRutas', () => ({
   default: ({ onArmarRuta, onArmarRutaMulti, rutaMulti }: {
     onArmarRuta?: (...a: unknown[]) => Promise<void>
     onArmarRutaMulti?: (...a: unknown[]) => Promise<void>
-    rutaMulti?: { skipped: string[] } | null
+    rutaMulti?: { skipped: string[]; recorridos: Array<{ transportista_id: string }> } | null
   }) => (
     <div>
       <button
@@ -183,6 +183,7 @@ vi.mock('../../modals/ModalGestionRutas', () => ({
         Armar varios
       </button>
       <p data-testid="sin-asignar">{rutaMulti ? rutaMulti.skipped.join(',') : 'sin-resultado'}</p>
+      <p data-testid="recorridos-mostrados">{rutaMulti ? rutaMulti.recorridos.map(r => r.transportista_id).join(',') : 'sin-resultado'}</p>
     </div>
   ),
 }))
@@ -392,5 +393,70 @@ describe('PedidosContainer — las barridas viajan en la misma llamada (#1677)',
     expect(llamadasAGuardar()).toHaveLength(1)
     expect(barridasEnviadas().map(b => b.pedido_id).sort()).toEqual(['1', '2', '3', '4'])
     expect(rpc.mock.calls.some(([n]) => n === 'actualizar_barridas_recorrido')).toBe(false)
+  })
+})
+
+describe('PedidosContainer — cada chofer es su propia unidad (D1, #1677)', () => {
+  const errores = (): string[] => notify.error.mock.calls.map(([m]) => String(m))
+  const respuestaConFallidas = (fallidas: Array<{ transportista_id: string; nombre: string | null; mensaje?: string }>, guardados: string[]) => ({
+    data: {
+      recorridos: guardados.map(t => ({ transportista_id: t, recorrido_id: `r-${t}` })),
+      fallidas: fallidas.map(f => ({ codigo: '22023', ...f })),
+      barridas_ok: true,
+    },
+    error: null,
+  })
+
+  it('un chofer guardado y otro en fallidas: error con el nombre, éxito de 1 recorrido y el resultado sólo con el guardado', async () => {
+    escenario.repartidores = [{ transportista_id: 't1' }, { transportista_id: 't2' }]
+    escenario.pedidos = ['1', '2', '3', '4'].map(pedidoConCoords)
+    optimizarRutaMulti.mockResolvedValue(respuestaDelOptimizador({ t1: ['1', '2'], t2: ['3', '4'] }, []))
+    rpc.mockResolvedValue(respuestaConFallidas([{ transportista_id: 't2', nombre: 'Juan', mensaje: 'ya no reparte' }], ['t1']))
+
+    await dividir()
+
+    await waitFor(() => expect(notify.success).toHaveBeenCalled())
+    expect(errores()).toHaveLength(1)
+    expect(errores()[0]).toContain('Juan')
+    expect(errores()[0]).toContain('ya no reparte')
+    expect(String(notify.success.mock.calls[0][0])).toBe('Ruta dividida en 1 recorrido(s)')
+    expect(screen.getByTestId('recorridos-mostrados').textContent).toBe('t1')
+  })
+
+  it('todos en fallidas: un error por chofer, sin aviso de éxito ni resultado', async () => {
+    escenario.repartidores = [{ transportista_id: 't1' }, { transportista_id: 't2' }]
+    escenario.pedidos = ['1', '2', '3', '4'].map(pedidoConCoords)
+    optimizarRutaMulti.mockResolvedValue(respuestaDelOptimizador({ t1: ['1', '2'], t2: ['3', '4'] }, []))
+    rpc.mockResolvedValue(respuestaConFallidas([
+      { transportista_id: 't1', nombre: 'Ana', mensaje: 'desactivada' },
+      { transportista_id: 't2', nombre: 'Juan', mensaje: 'ya no reparte' },
+    ], []))
+
+    await dividir()
+
+    await waitFor(() => expect(errores()).toHaveLength(2))
+    expect(errores()[0]).toContain('Ana')
+    expect(errores()[1]).toContain('Juan')
+    expect(notify.success).not.toHaveBeenCalled()
+    expect(screen.getByTestId('recorridos-mostrados').textContent).toBe('sin-resultado')
+    // Se refresca igual: los otros pueden haber quedado guardados.
+    expect(clavesInvalidadas()).toContain(JSON.stringify(['recorrido-activo']))
+  })
+
+  it('un solo chofer en fallidas: error que lo nombra y ningún aviso de éxito', async () => {
+    escenario.pedidos = ['1', '2'].map(pedidoConCoords)
+    optimizarRuta.mockResolvedValue({
+      success: true, total_pedidos: 2, distancia_total: 1000, duracion_total: 600, polylines: null,
+      orden_optimizado: [{ pedido_id: '1', orden: 1 }, { pedido_id: '2', orden: 2 }],
+    })
+    rpc.mockResolvedValue(respuestaConFallidas([{ transportista_id: 't1', nombre: 'Juan', mensaje: 'ya no reparte' }], []))
+    const user = userEvent.setup()
+    montar()
+    await user.click(await screen.findByRole('button', { name: 'Armar ruta' }))
+    await user.click(await screen.findByRole('button', { name: 'Armar un chofer' }))
+
+    await waitFor(() => expect(notify.error).toHaveBeenCalled())
+    expect(errores()[0]).toContain('Juan')
+    expect(notify.success).not.toHaveBeenCalled()
   })
 })

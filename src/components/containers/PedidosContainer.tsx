@@ -122,7 +122,7 @@ import { useNotification } from '../../contexts/NotificationContext'
 import { useOptimizarRuta, horarioParaRutear, type RepartidorParam } from '../../hooks/useOptimizarRuta'
 import { barridasEfectivas, clasificarBarrida, intercalarSinCoordenadas, type Barrida } from '../../utils/barridas'
 import { repartirPedidosSinRuta } from '../../utils/repartoRutaMulti'
-import { barridasDe, barridasSinMarcar } from '../../utils/rutasGuardado'
+import { avisoRutaFallida, barridasDe, barridasSinMarcar, rutasFallidas } from '../../utils/rutasGuardado'
 import { usePromocionPedido, type RegaloOverride } from '../../hooks/usePromocionPedido'
 import type { ParteReparto } from '../../utils/repartoRegalo'
 import { indexarRegaloMueveStock } from '../../utils/stockDelPedido'
@@ -2468,6 +2468,12 @@ export default function PedidosContainer(): React.ReactElement {
         p_barridas: barridasDe(data.ordenOptimizado),
       })
       if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar que la ruta se guardó. Revisá antes de reintentar.')
+      // La ruta de un chofer que ya no reparte (o que el server rechazó) vuelve en
+      // `fallidas` y no deja nada guardado (D1 del dueño).
+      const [fallida] = rutasFallidas(res)
+      if (fallida) {
+        throw new Error(avisoRutaFallida(fallida, transportistas.find(t => t.id === data.transportistaId)?.nombre))
+      }
       if (barridasSinMarcar(res)) console.error('[rutas] la ruta se guardó pero no se pudieron marcar las barridas')
 
       // Refresca lista paginada + pool rutable (prefijo 'pedidos'), recorridos,
@@ -2484,7 +2490,7 @@ export default function PedidosContainer(): React.ReactElement {
     } catch (e) { notify.error('Error al guardar la ruta: ' + (e as Error).message) }
     setGuardando(false)
     return ok
-  }, [notify, queryClient])
+  }, [notify, queryClient, transportistas])
 
   const handleAplicarOrden = useCallback(async (data: { ordenOptimizado: Array<{ pedido_id: string; orden: number; barrida?: Barrida }>; transportistaId: string; distancia: number | null; duracion: number | null; polylines: string[] | null; fecha: string }): Promise<boolean> => {
     if (!data.ordenOptimizado?.length || !data.transportistaId) return false
@@ -2668,11 +2674,11 @@ export default function PedidosContainer(): React.ReactElement {
     setGuardando(true)
     const recorridosUI: RutaMultiResultadoUI['recorridos'] = []
     try {
-      // Todas las rutas y sus barridas en UNA llamada (#1677): si la de un chofer se
-      // rechaza (lo desactivaron mientras se armaba), no se guarda ninguna y el
-      // mensaje lo nombra (todo o nada; PENDIENTE: D1 del dueño). Antes iba un
-      // aplicar_orden_ruta por chofer y el primero quedaba armado aunque fallara el
-      // segundo (#1549).
+      // Todas las rutas y sus barridas en UNA llamada (#1677). Cada chofer es su
+      // unidad (decisión del dueño D1, 07/12): las rutas de los que andan se guardan,
+      // y la del que se rechaza (lo desactivaron mientras se armaba) no deja nada y
+      // vuelve en `fallidas`, para avisarlo con su nombre. Antes iba un
+      // aplicar_orden_ruta por chofer y el error no decía qué había quedado (#1549).
       const conPedidos = repartidores.filter(rep => (ordenPorRep.get(rep.transportista_id) ?? []).length > 0)
       const { data: res, error } = await supabase.rpc('aplicar_ordenes_rutas', {
         p_rutas: conPedidos.map(rep => {
@@ -2693,7 +2699,12 @@ export default function PedidosContainer(): React.ReactElement {
       })
       if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar que las rutas se guardaron. Revisá si quedaron armadas antes de reintentar.')
       if (barridasSinMarcar(res)) console.error('[rutas] las rutas se guardaron pero no se pudieron marcar las barridas')
-      for (const rep of conPedidos) {
+      const fallidas = rutasFallidas(res)
+      const noGuardados = new Set(fallidas.map(f => f.transportistaId))
+      for (const f of fallidas) {
+        notify.error(avisoRutaFallida(f, transportistas.find(t => t.id === f.transportistaId)?.nombre))
+      }
+      for (const rep of conPedidos.filter(r => !noGuardados.has(r.transportista_id))) {
         const lista = ordenPorRep.get(rep.transportista_id) ?? []
         const m = metricsByRep.get(rep.transportista_id)
         recorridosUI.push({
@@ -2708,11 +2719,13 @@ export default function PedidosContainer(): React.ReactElement {
 
       // `skipped` del resultado son sólo los que de verdad quedaron sin chofer; los
       // que se repartieron en el cupo de alguien ya figuran en su recorrido.
-      setRutaMultiResultado({ recorridos: recorridosUI, skipped: reparto.sinAsignar })
-      notify.success(
-        `Ruta dividida en ${recorridosUI.length} recorrido(s)` +
-        (sinAsignarCount > 0 ? ` · ${sinAsignarCount} pedido(s) sin asignar` : ''),
-      )
+      if (recorridosUI.length > 0) {
+        setRutaMultiResultado({ recorridos: recorridosUI, skipped: reparto.sinAsignar })
+        notify.success(
+          `Ruta dividida en ${recorridosUI.length} recorrido(s)` +
+          (sinAsignarCount > 0 ? ` · ${sinAsignarCount} pedido(s) sin asignar` : ''),
+        )
+      }
     } catch (e) {
       notify.error('Error al guardar las rutas: ' + (e as Error).message)
     } finally {
