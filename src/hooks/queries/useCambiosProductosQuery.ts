@@ -140,7 +140,7 @@ export function useRegistrarCambioProductoMutation() {
  * stock/saldo todavía (eso ocurre al completar la parada). Devuelve el
  * pedido_id creado.
  */
-async function crearPedidoCambioEnRuta(input: RegistrarCambioInput): Promise<number> {
+async function crearPedidoCambioEnRuta(input: RegistrarCambioInput, clave: string): Promise<number> {
   const { data, error } = await supabase.rpc('crear_pedido_cambio_en_ruta', {
     p_cliente_id: Number(input.clienteId),
     p_producto_devuelto_id: Number(input.productoDevueltoId),
@@ -149,6 +149,7 @@ async function crearPedidoCambioEnRuta(input: RegistrarCambioInput): Promise<num
     p_cantidad_entregada: input.cantidadEntregada,
     p_observaciones: input.observaciones || null,
     p_motivo: input.motivo || 'erroneo',
+    p_clave: clave,
   })
 
   if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar la parada de cambio. Revisá el recorrido antes de reintentar.')
@@ -158,40 +159,58 @@ async function crearPedidoCambioEnRuta(input: RegistrarCambioInput): Promise<num
 /**
  * Hook para crear una parada de cambio. Solo invalida pedidos (la parada
  * aparece en el pool rutable); stock/saldo no se tocan hasta completarla.
+ *
+ * #1677: lleva la clave del formulario, como el canje inmediato (Rut-B8): un doble
+ * toque, o reintentar lo mismo tras perder la respuesta, devuelve la comanda del
+ * primer intento en vez de crear otra.
  */
 export function useCrearPedidoCambioEnRutaMutation() {
   const queryClient = useQueryClient()
+  const { currentSucursalId } = useSucursal()
+  const claveComanda = useRequestIdEstable()
 
   return useMutation({
-    mutationFn: crearPedidoCambioEnRuta,
+    mutationFn: async (input: RegistrarCambioInput): Promise<number> => {
+      const huella = `${currentSucursalId ?? ''}|${JSON.stringify(input)}`
+      const id = await crearPedidoCambioEnRuta(input, claveComanda(huella))
+      claveComanda.olvidar([huella])
+      return id
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['pedidos'] })
     },
   })
 }
 
-export interface AplicarCambioParadaInput {
+export interface CompletarCambioParadaInput {
   pedidoId: string
-  /** El chofer de la entrega que viene después: su rendición de `fecha` se mira (#1343). */
+  /**
+   * El chofer de la entrega: el del pedido, o el que se elige al confirmar si el pedido no
+   * tiene. Su rendición de `fecha` se mira (#1343). Con el elegido, la entrega sale a su nombre.
+   */
   transportistaId: string | null
+  /** La entrega se retira en el depósito (sin chofer). */
+  retiroDeposito?: boolean
   /** El día de la entrega, `YYYY-MM-DD`. */
   fecha: string
 }
 
 /**
- * Aplica el cambio real de una parada al completarla (suma stock devuelto,
- * resta entregado, inserta cambios_productos). Idempotente
- * en el backend. Devuelve el cambio_producto_id.
+ * Completa la parada de un canje: aplica el cambio (suma el devuelto, resta el
+ * entregado, inserta cambios_productos) y marca el pedido entregado, en UNA llamada
+ * (#1677). Antes eran dos (aplicar_cambio_de_parada y el PATCH de la entrega) y si la
+ * segunda no llegaba el canje quedaba aplicado sin entregar. Idempotente en el
+ * backend: reintentar no vuelve a mover el stock. Devuelve el cambio_producto_id.
  *
  * #1343: el server rechaza si la rendición de ese chofer y día ya fue controlada
- * (42501) o se está confirmando (40001), sin mover el stock: la entrega que viene
- * después se rechazaría igual.
+ * (42501) o se está confirmando (40001), sin mover el stock.
  */
-async function aplicarCambioDeParada(input: AplicarCambioParadaInput): Promise<number | null> {
-  const { data, error } = await supabase.rpc('aplicar_cambio_de_parada', {
+async function completarCambioDeParada(input: CompletarCambioParadaInput): Promise<number | null> {
+  const { data, error } = await supabase.rpc('completar_cambio_de_parada', {
     p_pedido_id: Number(input.pedidoId),
-    p_transportista_id: input.transportistaId,
+    p_transportista_id: input.retiroDeposito ? null : input.transportistaId,
     p_fecha: input.fecha,
+    p_retiro_deposito: input.retiroDeposito ?? false,
   })
 
   if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar el cambio de la parada. Revisá el stock antes de reintentar.')
@@ -199,20 +218,23 @@ async function aplicarCambioDeParada(input: AplicarCambioParadaInput): Promise<n
 }
 
 /**
- * Hook para aplicar el cambio de una parada. Invalida productos (stock),
- * clientes (saldo), la ruta activa del chofer y pedidos.
+ * Hook para completar el canje de una parada. Invalida productos (stock),
+ * clientes, canjes, la ruta activa del chofer, la hoja de ruta y pedidos.
  */
-export function useAplicarCambioParadaMutation() {
+export function useCompletarCambioParadaMutation() {
   const queryClient = useQueryClient()
   const { currentSucursalId } = useSucursal()
 
   return useMutation({
-    mutationFn: aplicarCambioDeParada,
-    onSuccess: () => {
+    mutationFn: completarCambioDeParada,
+    // onSettled y no onSuccess: con la respuesta perdida el canje puede haber quedado
+    // hecho, y la pantalla tiene que mostrarlo.
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: productosKeys.lists(currentSucursalId) })
       queryClient.invalidateQueries({ queryKey: clientesKeys.listsPrefix(currentSucursalId) })
       queryClient.invalidateQueries({ queryKey: cambiosProductosKeys.lists(currentSucursalId) })
       queryClient.invalidateQueries({ queryKey: ['recorrido-activo'] })
+      queryClient.invalidateQueries({ queryKey: ['recorridos-hoja-ruta'] })
       queryClient.invalidateQueries({ queryKey: ['pedidos'] })
     },
   })
