@@ -1,4 +1,4 @@
--- Ensayo de la migración NNN_ola3_salvedad_anular_desde_pedido (#1760, #1751): anular una salvedad es el camino;
+-- Ensayo de la migración 579_ola3_salvedad_anular_desde_pedido (#1760, #1751): anular una salvedad es el camino;
 -- revertir la entrega o editar con una viva se frena; «anular sólo la marca» para lo que ya quedó trabado; y la
 -- anulación no repone el redondeo de un cobro cuya transferencia no entró.
 --

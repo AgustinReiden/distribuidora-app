@@ -1,7 +1,7 @@
 -- =========================================================================
--- NNN · OLA 3 · ANULAR UNA SALVEDAD ES EL CAMINO; EDITAR O REVERTIR CON UNA VIVA, NO (#1760, #1751)
+-- 579 · OLA 3 · ANULAR UNA SALVEDAD ES EL CAMINO; EDITAR O REVERTIR CON UNA VIVA, NO (#1760, #1751)
 --
--- Se aplica en LF, sobre la 574. Ensayo: scripts/test-ola3-salvedad-anular-1760.sql (sin esta migración falla
+-- Se aplica en LF, sobre la 578. Ensayo: scripts/test-ola3-salvedad-anular-1760.sql (sin esta migración falla
 -- en A0; con ella, ENSAYO OK).
 --
 -- Decisión del dueño (04/12, #1760): «el día de mañana, si vuelve a pasar una situación similar, alcanza con que
@@ -43,7 +43,7 @@
 --     Lo encuentra _cobro_no_entro_cliente: la transferencia del cobro (por la foto de sus pagos anulados, que
 --     guarda el cobro_id), del cliente de la boleta, «No entró» y decidida 'cliente'.
 --
--- PREMISAS (md5 de prosrc, los de prod el 04/12, tras la 574): anular_salvedad y actualizar_pedido_items; que lo
+-- PREMISAS (md5 de prosrc, los de prod el 04/12, tras la 574, y siguen iguales el 07/12, tras la 578): anular_salvedad y actualizar_pedido_items; que lo
 -- nuevo no exista; lo que se usa tal cual.
 --
 -- LOCKS: ninguno de tabla salvo el CREATE TRIGGER (SHARE ROW EXCLUSIVE breve sobre pedidos), con lock_timeout.
@@ -79,11 +79,11 @@ BEGIN
     ('public.actualizar_pedido_items(bigint,jsonb,uuid,text,timestamp with time zone)', 'ac999db2d6ea982e794187a1c48eb1ab')
   ) AS t(f, h) LOOP
     IF to_regprocedure(r.f) IS NULL THEN
-      RAISE EXCEPTION 'mig NNN · % no existe: rehacer sobre lo vigente', r.f;
+      RAISE EXCEPTION 'mig 579 · % no existe: rehacer sobre lo vigente', r.f;
     END IF;
     SELECT md5(prosrc) INTO v FROM pg_proc WHERE oid = r.f::regprocedure;
     IF v IS DISTINCT FROM r.h THEN
-      RAISE EXCEPTION 'mig NNN · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
+      RAISE EXCEPTION 'mig 579 · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
     END IF;
   END LOOP;
 
@@ -92,7 +92,7 @@ BEGIN
      OR to_regprocedure('public._pedido_revertir_entrega_con_salvedades()') IS NOT NULL
      OR EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.pedidos'::regclass
                   AND tgname = 'trg_pedidos_revertir_entrega_con_salvedades') THEN
-    RAISE EXCEPTION 'mig NNN · algo de lo nuevo ya existe';
+    RAISE EXCEPTION 'mig 579 · algo de lo nuevo ya existe';
   END IF;
   -- Lo que se usa tal cual.
   IF to_regprocedure('public._cobro_reparto_pagar_otras(bigint,bigint,bigint[],numeric,text,date,text,text,uuid,uuid,bigint,bigint)') IS NULL
@@ -100,7 +100,7 @@ BEGIN
      OR NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.transferencias_verificacion'::regclass
                       AND attname = 'redondeos_anulados')
      OR NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.pagos'::regclass AND attname = 'cobro_id') THEN
-    RAISE EXCEPTION 'mig NNN · falta algo de lo que se usa (la 570 o la 571)';
+    RAISE EXCEPTION 'mig 579 · falta algo de lo que se usa (la 570 o la 571)';
   END IF;
 END
 $premisas$;
@@ -112,7 +112,7 @@ DECLARE
   n int := (length(p_def) - length(replace(p_def, p_viejo, ''))) / length(p_viejo);
 BEGIN
   IF n <> 1 THEN
-    RAISE EXCEPTION 'mig NNN · un ancla aparece % veces (esperaba 1): %', n, left(p_viejo, 100);
+    RAISE EXCEPTION 'mig 579 · un ancla aparece % veces (esperaba 1): %', n, left(p_viejo, 100);
   END IF;
   RETURN replace(p_def, p_viejo, p_nuevo);
 END
@@ -602,7 +602,7 @@ BEGIN
   IF (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace
         AND proname IN ('anular_salvedad', 'actualizar_pedido_items', 'anular_salvedad_solo_marca', '_cobro_no_entro_cliente',
                         '_pedido_revertir_entrega_con_salvedades')) <> 5 THEN
-    RAISE EXCEPTION 'mig NNN · quedó más de una firma';
+    RAISE EXCEPTION 'mig 579 · quedó más de una firma';
   END IF;
 
   FOR r IN SELECT * FROM (VALUES
@@ -615,11 +615,11 @@ BEGIN
     IF (SELECT prosecdef FROM pg_proc WHERE oid = r.f::regprocedure) IS DISTINCT FROM r.definer
        OR NOT EXISTS (SELECT 1 FROM pg_proc p, unnest(p.proconfig) c
                        WHERE p.oid = r.f::regprocedure AND c ~ '^search_path=.*pg_temp$') THEN
-      RAISE EXCEPTION 'mig NNN · % no quedó con su DEFINER o su search_path con pg_temp', r.f;
+      RAISE EXCEPTION 'mig 579 · % no quedó con su DEFINER o su search_path con pg_temp', r.f;
     END IF;
     IF has_function_privilege('authenticated', r.f::regprocedure, 'EXECUTE') IS DISTINCT FROM r.auth
        OR has_function_privilege('anon', r.f::regprocedure, 'EXECUTE') THEN
-      RAISE EXCEPTION 'mig NNN · EXECUTE sobre % no es el esperado', r.f;
+      RAISE EXCEPTION 'mig 579 · EXECUTE sobre % no es el esperado', r.f;
     END IF;
   END LOOP;
 
@@ -628,7 +628,7 @@ BEGIN
           !~ 'salvedades_vigentes'
      OR NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.pedidos'::regclass
                       AND tgname = 'trg_pedidos_revertir_entrega_con_salvedades' AND tgenabled = 'O') THEN
-    RAISE EXCEPTION 'mig NNN · un parche no quedó';
+    RAISE EXCEPTION 'mig 579 · un parche no quedó';
   END IF;
 END
 $pos$;
