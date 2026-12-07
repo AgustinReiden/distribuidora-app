@@ -27,7 +27,7 @@ import { fechaLocalISO } from '../../../utils/formatters'
 
 // `vi.mock` se hoistea arriba de todo: las factories no pueden capturar consts
 // de este módulo, así que los spies viven en `vi.hoisted`.
-const { supabaseStub, cambiarEstado, aplicarCambioParada, notifyMock, PEDIDO_PAGADO, PEDIDO_CAMBIO, PEDIDO_CAMBIO_SIN_CHOFER, PEDIDO_SIN_CHOFER, PEDIDO_IMPAGO_SIN_CHOFER, CHOFERES } = vi.hoisted(() => {
+const { supabaseStub, cambiarEstado, completarCambioParada, notifyMock, PEDIDO_PAGADO, PEDIDO_CAMBIO, PEDIDO_CAMBIO_SIN_CHOFER, PEDIDO_SIN_CHOFER, PEDIDO_IMPAGO_SIN_CHOFER, CHOFERES } = vi.hoisted(() => {
   const rpcFn = vi.fn()
   return {
     supabaseStub: {
@@ -39,7 +39,7 @@ const { supabaseStub, cambiarEstado, aplicarCambioParada, notifyMock, PEDIDO_PAG
       },
     },
     cambiarEstado: { mutateAsync: vi.fn(), mutate: vi.fn(), isPending: false },
-    aplicarCambioParada: { mutateAsync: vi.fn(), mutate: vi.fn(), isPending: false },
+    completarCambioParada: { mutateAsync: vi.fn(), mutate: vi.fn(), isPending: false },
     notifyMock: { error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn() },
     PEDIDO_PAGADO: {
       id: 42, cliente_id: '9', estado: 'asignado', estado_pago: 'pagado', canal: 'app', total: 1000, items: [],
@@ -123,7 +123,7 @@ vi.mock('../../../hooks/queries', async (importOriginal) => ({
   useDepositoCoords: () => ({ data: null }),
   useDestinoCoords: () => ({ data: null }),
   useCrearPedidoCambioEnRutaMutation: () => emptyMutation,
-  useAplicarCambioParadaMutation: () => aplicarCambioParada,
+  useCompletarCambioParadaMutation: () => completarCambioParada,
   useZonasEstandarizadasQuery: () => emptyQuery,
 }))
 
@@ -225,7 +225,7 @@ const ESPERA_MODAL = { timeout: 5000 }
 beforeEach(() => {
   vi.clearAllMocks()
   cambiarEstado.mutateAsync.mockResolvedValue({})
-  aplicarCambioParada.mutateAsync.mockResolvedValue({})
+  completarCambioParada.mutateAsync.mockResolvedValue({})
   supabaseStub.rpc.mockImplementation(() => Promise.resolve({ data: { success: true }, error: null }))
 })
 
@@ -277,7 +277,7 @@ describe('PedidosContainer — «Confirmar entrega» de un pedido pagado (#804)'
 })
 
 describe('PedidosContainer — «Confirmar cambio/devolución» de una parada de cambio (#804)', () => {
-  it('la confirmación muestra el campo de fecha y la fecha elegida llega a cambiarEstado', async () => {
+  it('la confirmación muestra el campo de fecha y la fecha elegida llega a la RPC del canje', async () => {
     const user = userEvent.setup()
     renderContainer()
 
@@ -290,16 +290,13 @@ describe('PedidosContainer — «Confirmar cambio/devolución» de una parada de
     await user.type(fecha, AYER_DEL_REPARTO)
     await user.click(screen.getByRole('button', { name: 'Confirmar' }))
 
-    await waitFor(() => expect(cambiarEstado.mutateAsync).toHaveBeenCalledTimes(1))
-    // El ajuste de stock y saldo va primero, y recién después se marca entregado.
-    expect(aplicarCambioParada.mutateAsync).toHaveBeenCalledWith({
+    // #1677: el ajuste de stock y saldo y la entrega son UNA llamada (completar_cambio_de_parada);
+    // ya no hay un cambiarEstado aparte para el canje.
+    await waitFor(() => expect(completarCambioParada.mutateAsync).toHaveBeenCalledTimes(1))
+    expect(completarCambioParada.mutateAsync).toHaveBeenCalledWith({
       pedidoId: '77', transportistaId: 't-1', fecha: AYER_DEL_REPARTO,
     })
-    expect(aplicarCambioParada.mutateAsync.mock.invocationCallOrder[0])
-      .toBeLessThan(cambiarEstado.mutateAsync.mock.invocationCallOrder[0])
-    expect(cambiarEstado.mutateAsync).toHaveBeenCalledWith({
-      pedidoId: 77, nuevoEstado: 'entregado', fechaEntrega: AYER_DEL_REPARTO,
-    })
+    expect(cambiarEstado.mutateAsync).not.toHaveBeenCalled()
   })
 })
 
@@ -392,7 +389,7 @@ describe('PedidosContainer — el cambio del canje mira la rendición de la entr
 
   it('con chofer: si el server rechaza el cambio por el día controlado, no se entrega y se ve su mensaje', async () => {
     const { errorDeSupabase } = await import('../../../utils/errorDeSupabase')
-    aplicarCambioParada.mutateAsync.mockRejectedValue(
+    completarCambioParada.mutateAsync.mockRejectedValue(
       errorDeSupabase({ code: '42501', message: CONTROLADA, details: null, hint: null }, 'Sin conexión'))
     const user = userEvent.setup()
     renderContainer()
@@ -404,7 +401,7 @@ describe('PedidosContainer — el cambio del canje mira la rendición de la entr
     await user.click(screen.getByRole('button', { name: 'Confirmar' }))
 
     await waitFor(() => expect(notifyMock.error).toHaveBeenCalledWith(expect.stringMatching(/15\/01\/2026.*no se aplicó el cambio/)))
-    expect(aplicarCambioParada.mutateAsync).toHaveBeenCalledWith({
+    expect(completarCambioParada.mutateAsync).toHaveBeenCalledWith({
       pedidoId: '77', transportistaId: 't-1', fecha: AYER_DEL_REPARTO,
     })
     expect(cambiarEstado.mutateAsync).not.toHaveBeenCalled()
@@ -419,18 +416,34 @@ describe('PedidosContainer — el cambio del canje mira la rendición de la entr
     await user.selectOptions(screen.getByLabelText('¿Quién lo repartió?'), 't-1')
     await user.click(screen.getByRole('button', { name: 'Confirmar' }))
 
-    await waitFor(() => expect(cambiarEstado.mutateAsync).toHaveBeenCalledTimes(1))
-    expect(aplicarCambioParada.mutateAsync).toHaveBeenCalledWith({
-      pedidoId: '78', transportistaId: 't-1', fecha: fechaLocalISO(),
+    // #1677: una sola llamada con el chofer elegido y el día; no hay cambiarEstado para el canje.
+    await waitFor(() => expect(completarCambioParada.mutateAsync).toHaveBeenCalledTimes(1))
+    expect(completarCambioParada.mutateAsync).toHaveBeenCalledWith({
+      pedidoId: '78', transportistaId: 't-1', retiroDeposito: false, fecha: fechaLocalISO(),
     })
-    expect(aplicarCambioParada.mutateAsync.mock.invocationCallOrder[0])
-      .toBeLessThan(cambiarEstado.mutateAsync.mock.invocationCallOrder[0])
+    expect(cambiarEstado.mutateAsync).not.toHaveBeenCalled()
     expect(notifyMock.error).not.toHaveBeenCalled()
+  })
+
+  it('sin chofer, con «retiró en depósito»: la RPC va con retiroDeposito y sin chofer', async () => {
+    const user = userEvent.setup()
+    renderContainer()
+
+    await user.click(await screen.findByRole('button', { name: 'Entregar el cambio sin chofer' }))
+    await screen.findByRole('dialog', {}, ESPERA_MODAL)
+    await user.selectOptions(screen.getByLabelText('¿Quién lo repartió?'), 'Retiró en depósito (sin chofer)')
+    await user.click(screen.getByRole('button', { name: 'Confirmar' }))
+
+    await waitFor(() => expect(completarCambioParada.mutateAsync).toHaveBeenCalledTimes(1))
+    expect(completarCambioParada.mutateAsync).toHaveBeenCalledWith({
+      pedidoId: '78', transportistaId: null, retiroDeposito: true, fecha: fechaLocalISO(),
+    })
+    expect(cambiarEstado.mutateAsync).not.toHaveBeenCalled()
   })
 
   it('sin chofer: si el server rechaza el cambio, no se entrega', async () => {
     const { errorDeSupabase } = await import('../../../utils/errorDeSupabase')
-    aplicarCambioParada.mutateAsync.mockRejectedValue(
+    completarCambioParada.mutateAsync.mockRejectedValue(
       errorDeSupabase({ code: '42501', message: CONTROLADA, details: null, hint: null }, 'Sin conexión'))
     const user = userEvent.setup()
     renderContainer()

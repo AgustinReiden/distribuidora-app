@@ -108,7 +108,7 @@ import {
 import { useUltimaFechaCajaCerradaQuery } from './useUltimaFechaCajaCerradaQuery'
 import { useRendicionCerradaQuery } from './useRendicionCerradaQuery'
 import {
-  useRegistrarCambioProductoMutation, useCrearPedidoCambioEnRutaMutation, useAplicarCambioParadaMutation,
+  useRegistrarCambioProductoMutation, useCrearPedidoCambioEnRutaMutation, useCompletarCambioParadaMutation,
 } from './useCambiosProductosQuery'
 import { useRendiciones } from '../supabase/useRendiciones'
 
@@ -244,7 +244,9 @@ const casos: Caso[] = [
   mutation('useCrearPedidoCambioEnRutaMutation', () => useCrearPedidoCambioEnRutaMutation(), {
     clienteId: '5', productoDevueltoId: '1', cantidadDevuelta: 1, productoEntregadoId: '2', cantidadEntregada: 1,
   }),
-  mutation('useAplicarCambioParadaMutation', () => useAplicarCambioParadaMutation(), '9'),
+  mutation('useCompletarCambioParadaMutation', () => useCompletarCambioParadaMutation(), {
+    pedidoId: '9', transportistaId: null, fecha: '2026-12-04',
+  }),
   // rendiciones (hook con estado, no TanStack): se llama la función y se recoge el rechazo
   ...FNS_RENDICION.map((fn): Caso => ({
     nombre: `useRendiciones.${fn}`,

@@ -10,9 +10,10 @@
  * los sin coordenadas se siguen repartiendo; los `skipped` entran sólo hasta el cupo que
  * le queda a cada chofer y el resto queda sin asignar, con un aviso que lo dice.
  *
- * B9: si `aplicar_orden_ruta` fallaba en el 2.º chofer, las invalidaciones (después del
- * bucle, dentro del `try`) no corrían: la pantalla seguía con la lista de antes aunque el
- * 1.º ya estuviera armado.
+ * B9: si el guardado fallaba, las invalidaciones (después del bucle, dentro del `try`) no
+ * corrían: la pantalla seguía con la lista de antes. Desde #1677 todas las rutas van en UNA
+ * llamada (`aplicar_ordenes_rutas`, todo o nada): si falla no queda ninguna armada, y las
+ * invalidaciones corren igual.
  *
  * El optimizador de Google no se puede ejecutar acá: `optimizarRutaMulti` devuelve
  * respuestas simuladas con la forma de la edge function `optimizar-ruta`.
@@ -24,14 +25,15 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
-const { rpc, supabaseStub, invalidar, notify, optimizarRutaMulti, falla } = vi.hoisted(() => {
+const { rpc, supabaseStub, invalidar, notify, optimizarRuta, optimizarRutaMulti, falla } = vi.hoisted(() => {
   const rpcFn = vi.fn()
   return {
     rpc: rpcFn,
     invalidar: vi.fn(),
     notify: { error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn() },
+    optimizarRuta: vi.fn(),
     optimizarRutaMulti: vi.fn(),
-    // Choferes cuyo aplicar_orden_ruta falla.
+    // Choferes cuya ruta rechaza aplicar_ordenes_rutas (todo o nada: rechaza la llamada entera).
     falla: { choferes: new Set<string>() },
     supabaseStub: {
       rpc: rpcFn,
@@ -104,7 +106,7 @@ vi.mock('../../../hooks/queries', async (importOriginal) => ({
   useDepositoCoords: () => ({ data: null }),
   useDestinoCoords: () => ({ data: null }),
   useCrearPedidoCambioEnRutaMutation: () => emptyMutation,
-  useAplicarCambioParadaMutation: () => emptyMutation,
+  useCompletarCambioParadaMutation: () => emptyMutation,
   useZonasEstandarizadasQuery: () => emptyQuery,
 }))
 
@@ -131,7 +133,7 @@ vi.mock('../../../hooks/useResetOnSucursalChange', () => ({ useResetOnSucursalCh
 vi.mock('../../../hooks/useOptimizarRuta', () => ({
   useOptimizarRuta: () => ({
     loading: false, rutaOptimizada: null, error: null,
-    optimizarRuta: vi.fn(), optimizarRutaMulti, setRutaOptimizada: vi.fn(), limpiarRuta: vi.fn(),
+    optimizarRuta, optimizarRutaMulti, setRutaOptimizada: vi.fn(), limpiarRuta: vi.fn(),
   }),
   horarioParaRutear: () => null,
 }))
@@ -162,11 +164,18 @@ type Repartidor = { transportista_id: string; max_paradas?: number | null; zonas
 const escenario: { repartidores: Repartidor[]; pedidos: unknown[] } = { repartidores: [], pedidos: [] }
 
 vi.mock('../../modals/ModalGestionRutas', () => ({
-  default: ({ onArmarRutaMulti, rutaMulti }: {
+  default: ({ onArmarRuta, onArmarRutaMulti, rutaMulti }: {
+    onArmarRuta?: (...a: unknown[]) => Promise<void>
     onArmarRutaMulti?: (...a: unknown[]) => Promise<void>
-    rutaMulti?: { skipped: string[] } | null
+    rutaMulti?: { skipped: string[]; recorridos: Array<{ transportista_id: string }> } | null
   }) => (
     <div>
+      <button
+        type="button"
+        onClick={() => void onArmarRuta?.('t1', escenario.pedidos, '2026-11-13', '08:00', '18:00')}
+      >
+        Armar un chofer
+      </button>
       <button
         type="button"
         onClick={() => void onArmarRutaMulti?.(escenario.repartidores, escenario.pedidos, '2026-11-13', '08:00', '18:00')}
@@ -174,6 +183,7 @@ vi.mock('../../modals/ModalGestionRutas', () => ({
         Armar varios
       </button>
       <p data-testid="sin-asignar">{rutaMulti ? rutaMulti.skipped.join(',') : 'sin-resultado'}</p>
+      <p data-testid="recorridos-mostrados">{rutaMulti ? rutaMulti.recorridos.map(r => r.transportista_id).join(',') : 'sin-resultado'}</p>
     </div>
   ),
 }))
@@ -220,13 +230,14 @@ async function dividir() {
   await user.click(await screen.findByRole('button', { name: 'Armar varios' }))
 }
 
-/** Pedidos que se mandaron a `aplicar_orden_ruta`, por chofer. */
+type RutaGuardada = { transportista_id: string; pedidos: Array<{ pedido_id: string; orden_entrega: number }> }
+/** Las llamadas a `aplicar_ordenes_rutas` (#1677: debe haber una sola por armado). */
+const llamadasAGuardar = () => rpc.mock.calls.filter(([nombre]) => nombre === 'aplicar_ordenes_rutas')
+/** Pedidos que se mandaron en el `p_rutas` de la llamada, por chofer. */
 function aplicadoPorChofer(): Record<string, string[]> {
   const out: Record<string, string[]> = {}
-  for (const [nombre, args] of rpc.mock.calls) {
-    if (nombre !== 'aplicar_orden_ruta') continue
-    const a = args as { p_transportista_id: string; p_pedidos: Array<{ pedido_id: string }> }
-    out[a.p_transportista_id] = a.p_pedidos.map(p => p.pedido_id)
+  for (const [, args] of llamadasAGuardar()) {
+    for (const r of (args as { p_rutas: RutaGuardada[] }).p_rutas) out[r.transportista_id] = r.pedidos.map(p => p.pedido_id)
   }
   return out
 }
@@ -237,10 +248,10 @@ beforeEach(() => {
   vi.clearAllMocks()
   invalidar.mockResolvedValue(undefined)
   falla.choferes = new Set()
-  rpc.mockImplementation(async (nombre: string, args: { p_transportista_id?: string }) =>
-    nombre === 'aplicar_orden_ruta' && falla.choferes.has(String(args?.p_transportista_id))
+  rpc.mockImplementation(async (nombre: string, args: { p_rutas?: RutaGuardada[] }) =>
+    nombre === 'aplicar_ordenes_rutas' && (args?.p_rutas ?? []).some(r => falla.choferes.has(String(r.transportista_id)))
       ? { data: null, error: { message: 'Acceso denegado: se requiere rol admin', details: '', hint: '', code: '42501' } }
-      : { data: { success: true }, error: null })
+      : { data: { recorridos: [], barridas_ok: true }, error: null })
 })
 
 describe('PedidosContainer — dividir ruta con pedidos que el optimizador dejó afuera (#1549)', () => {
@@ -311,7 +322,8 @@ describe('PedidosContainer — dividir ruta con pedidos que el optimizador dejó
 })
 
 describe('PedidosContainer — dividir ruta cuando falla el 2.º chofer (B9, #1549)', () => {
-  it('las invalidaciones corren igual: el 1.º ya quedó armado', async () => {
+  // Antes (#1549) el 1.º chofer quedaba armado aunque fallara el 2.º; con #1677 es todo o nada.
+  it('si el guardado falla se avisa, hay UNA sola llamada con todas las rutas y las invalidaciones corren igual', async () => {
     escenario.repartidores = [{ transportista_id: 't1' }, { transportista_id: 't2' }]
     escenario.pedidos = ['1', '2', '3', '4'].map(pedidoConCoords)
     optimizarRutaMulti.mockResolvedValue(respuestaDelOptimizador({ t1: ['1', '2'], t2: ['3', '4'] }, []))
@@ -321,7 +333,9 @@ describe('PedidosContainer — dividir ruta cuando falla el 2.º chofer (B9, #15
 
     await waitFor(() => expect(notify.error).toHaveBeenCalled())
     expect(String(notify.error.mock.calls[0][0])).toMatch(/^Error al guardar las rutas: Acceso denegado/)
+    expect(llamadasAGuardar()).toHaveLength(1)
     expect(Object.keys(aplicadoPorChofer())).toEqual(['t1', 't2'])
+    expect(rpc.mock.calls.some(([n]) => n === 'aplicar_orden_ruta')).toBe(false)
     for (const clave of ['pedidos', 'recorridos-hoja-ruta', 'recorrido-activo', 'recorrido-existente', 'rutas-en-curso']) {
       expect(clavesInvalidadas()).toContain(JSON.stringify([clave]))
     }
@@ -336,5 +350,113 @@ describe('PedidosContainer — dividir ruta cuando falla el 2.º chofer (B9, #15
 
     await waitFor(() => expect(notify.success).toHaveBeenCalled())
     expect(clavesInvalidadas()).toContain(JSON.stringify(['recorrido-activo']))
+  })
+})
+
+describe('PedidosContainer — las barridas viajan en la misma llamada (#1677)', () => {
+  const barridasEnviadas = () =>
+    (llamadasAGuardar()[0][1] as { p_barridas: Array<{ pedido_id: string; barrida: number }> }).p_barridas
+
+  it('un chofer: p_barridas va en la misma llamada que la ruta y no hay actualizar_barridas_recorrido', async () => {
+    escenario.pedidos = ['1', '2'].map(pedidoConCoords)
+    optimizarRuta.mockResolvedValue({
+      success: true, total_pedidos: 2, distancia_total: 1000, duracion_total: 600, polylines: null,
+      orden_optimizado: [{ pedido_id: '1', orden: 1 }, { pedido_id: '2', orden: 2 }],
+    })
+    const user = userEvent.setup()
+    montar()
+    await user.click(await screen.findByRole('button', { name: 'Armar ruta' }))
+    await user.click(await screen.findByRole('button', { name: 'Armar un chofer' }))
+
+    await waitFor(() => expect(llamadasAGuardar()).toHaveLength(1))
+    const args = llamadasAGuardar()[0][1] as { p_rutas: RutaGuardada[]; p_fecha: string }
+    expect(args.p_fecha).toBe('2026-11-13')
+    expect(args.p_rutas).toHaveLength(1)
+    expect(args.p_rutas[0].pedidos).toEqual([
+      { pedido_id: '1', orden_entrega: 1 },
+      { pedido_id: '2', orden_entrega: 2 },
+    ])
+    // Una barrida por parada, con su pedido, dentro de la misma llamada.
+    expect(barridasEnviadas().map(b => b.pedido_id)).toEqual(['1', '2'])
+    expect(barridasEnviadas().every(b => typeof b.barrida === 'number')).toBe(true)
+    expect(rpc.mock.calls.some(([n]) => n === 'actualizar_barridas_recorrido' || n === 'aplicar_orden_ruta')).toBe(false)
+  })
+
+  it('varios choferes: las barridas de todos van en p_barridas de la única llamada', async () => {
+    escenario.repartidores = [{ transportista_id: 't1' }, { transportista_id: 't2' }]
+    escenario.pedidos = ['1', '2', '3', '4'].map(pedidoConCoords)
+    optimizarRutaMulti.mockResolvedValue(respuestaDelOptimizador({ t1: ['1', '2'], t2: ['3', '4'] }, []))
+
+    await dividir()
+
+    await waitFor(() => expect(notify.success).toHaveBeenCalled())
+    expect(llamadasAGuardar()).toHaveLength(1)
+    expect(barridasEnviadas().map(b => b.pedido_id).sort()).toEqual(['1', '2', '3', '4'])
+    expect(rpc.mock.calls.some(([n]) => n === 'actualizar_barridas_recorrido')).toBe(false)
+  })
+})
+
+describe('PedidosContainer — cada chofer es su propia unidad (D1, #1677)', () => {
+  const errores = (): string[] => notify.error.mock.calls.map(([m]) => String(m))
+  const respuestaConFallidas = (fallidas: Array<{ transportista_id: string; nombre: string | null; mensaje?: string }>, guardados: string[]) => ({
+    data: {
+      recorridos: guardados.map(t => ({ transportista_id: t, recorrido_id: `r-${t}` })),
+      fallidas: fallidas.map(f => ({ codigo: '22023', ...f })),
+      barridas_ok: true,
+    },
+    error: null,
+  })
+
+  it('un chofer guardado y otro en fallidas: error con el nombre, éxito de 1 recorrido y el resultado sólo con el guardado', async () => {
+    escenario.repartidores = [{ transportista_id: 't1' }, { transportista_id: 't2' }]
+    escenario.pedidos = ['1', '2', '3', '4'].map(pedidoConCoords)
+    optimizarRutaMulti.mockResolvedValue(respuestaDelOptimizador({ t1: ['1', '2'], t2: ['3', '4'] }, []))
+    rpc.mockResolvedValue(respuestaConFallidas([{ transportista_id: 't2', nombre: 'Juan', mensaje: 'ya no reparte' }], ['t1']))
+
+    await dividir()
+
+    await waitFor(() => expect(notify.success).toHaveBeenCalled())
+    expect(errores()).toHaveLength(1)
+    expect(errores()[0]).toContain('Juan')
+    expect(errores()[0]).toContain('ya no reparte')
+    expect(String(notify.success.mock.calls[0][0])).toBe('Ruta dividida en 1 recorrido(s)')
+    expect(screen.getByTestId('recorridos-mostrados').textContent).toBe('t1')
+  })
+
+  it('todos en fallidas: un error por chofer, sin aviso de éxito ni resultado', async () => {
+    escenario.repartidores = [{ transportista_id: 't1' }, { transportista_id: 't2' }]
+    escenario.pedidos = ['1', '2', '3', '4'].map(pedidoConCoords)
+    optimizarRutaMulti.mockResolvedValue(respuestaDelOptimizador({ t1: ['1', '2'], t2: ['3', '4'] }, []))
+    rpc.mockResolvedValue(respuestaConFallidas([
+      { transportista_id: 't1', nombre: 'Ana', mensaje: 'desactivada' },
+      { transportista_id: 't2', nombre: 'Juan', mensaje: 'ya no reparte' },
+    ], []))
+
+    await dividir()
+
+    await waitFor(() => expect(errores()).toHaveLength(2))
+    expect(errores()[0]).toContain('Ana')
+    expect(errores()[1]).toContain('Juan')
+    expect(notify.success).not.toHaveBeenCalled()
+    expect(screen.getByTestId('recorridos-mostrados').textContent).toBe('sin-resultado')
+    // Se refresca igual: los otros pueden haber quedado guardados.
+    expect(clavesInvalidadas()).toContain(JSON.stringify(['recorrido-activo']))
+  })
+
+  it('un solo chofer en fallidas: error que lo nombra y ningún aviso de éxito', async () => {
+    escenario.pedidos = ['1', '2'].map(pedidoConCoords)
+    optimizarRuta.mockResolvedValue({
+      success: true, total_pedidos: 2, distancia_total: 1000, duracion_total: 600, polylines: null,
+      orden_optimizado: [{ pedido_id: '1', orden: 1 }, { pedido_id: '2', orden: 2 }],
+    })
+    rpc.mockResolvedValue(respuestaConFallidas([{ transportista_id: 't1', nombre: 'Juan', mensaje: 'ya no reparte' }], []))
+    const user = userEvent.setup()
+    montar()
+    await user.click(await screen.findByRole('button', { name: 'Armar ruta' }))
+    await user.click(await screen.findByRole('button', { name: 'Armar un chofer' }))
+
+    await waitFor(() => expect(notify.error).toHaveBeenCalled())
+    expect(errores()[0]).toContain('Juan')
+    expect(notify.success).not.toHaveBeenCalled()
   })
 })
