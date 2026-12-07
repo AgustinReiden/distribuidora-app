@@ -420,13 +420,12 @@ BEGIN
   v_sal := (SELECT max(id) FROM salvedades_items WHERE pedido_id = v_b);
   INSERT INTO empleados (sucursal_id, nombre, puesto, creado_por)
   VALUES (1, v_tag || ' empleado', 'preventista', v_ad) RETURNING id INTO v_id;
-  v_txt := v_txt || ' | ' || pg_temp.r(v_ad, format(
-    'SELECT public.resolver_salvedad(p_salvedad_id => %s, p_estado_resolucion => %L, p_notas => %L, '
-    'p_pedido_reprogramado_id => NULL, p_cargos => %L::jsonb)::text',
-    v_sal, 'descuento_transportista', 'ensayo S1760', jsonb_build_array(jsonb_build_object('empleado_id', v_id, 'monto', 500))));
-  IF v_txt NOT LIKE 'PASA%| PASA%"success": true%'
-     OR NOT EXISTS (SELECT 1 FROM mermas_stock WHERE salvedad_id = v_sal AND anulada_at IS NULL)
-     OR (SELECT sum(monto) FROM empleado_movimientos WHERE salvedad_id = v_sal) <> 500 THEN
+  -- La rotura de $ 500, como la carga _cargar_roturas (en negativo, de la salvedad): la salvedad del admin nace
+  -- resuelta y resolver_salvedad ya no la toma.
+  INSERT INTO empleado_movimientos (empleado_id, fecha, tipo, monto, observacion, creado_por, salvedad_id)
+  VALUES (v_id, v_hoy, 'rotura', -500, 'ensayo S1760', v_ad, v_sal);
+  IF v_txt NOT LIKE 'PASA%"success": true%'
+     OR NOT EXISTS (SELECT 1 FROM mermas_stock WHERE salvedad_id = v_sal AND anulada_at IS NULL) THEN
     v_fallas := v_fallas || ('S3 · el caso no se armó: ' || v_txt);
   END IF;
   INSERT INTO pedido_historial (pedido_id, usuario_id, campo_modificado, valor_anterior, valor_nuevo, created_at, sucursal_id)
@@ -452,7 +451,7 @@ BEGIN
                      WHERE h.producto_id = v_prod AND h.origen = 'salvedad_merma_anulada'
                        AND h.stock_nuevo - h.stock_anterior = 2)
      OR (SELECT sum(monto) FROM empleado_movimientos WHERE empleado_id = v_id) <> 0
-     OR NOT EXISTS (SELECT 1 FROM empleado_movimientos WHERE empleado_id = v_id AND monto = -500 AND revierte_id IS NOT NULL)
+     OR NOT EXISTS (SELECT 1 FROM empleado_movimientos WHERE empleado_id = v_id AND monto = 500 AND revierte_id IS NOT NULL)
      OR (SELECT sum(cantidad) FROM pedido_items WHERE pedido_id = v_b) <> 10 THEN
     v_fallas := v_fallas || format('S3 · merma y rotura: %s (stock %s, empleado %s)', v_txt,
                                    (SELECT stock FROM productos WHERE id = v_prod) - v_stock,
