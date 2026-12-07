@@ -299,7 +299,7 @@ BEGIN
     v_fallas := v_fallas || format('C4 · el server entregó en un día cerrado (%s; %s)', v_txt, pg_temp.estado(v_a));
   END IF;
   v_txt := pg_temp.mutante('public.anular_control_por_cambio_fecha_entrega()',
-                           'PERFORM public._rendicion_frenar_cambio_entrega(NEW.transportista_id, NEW.sucursal_id, v_dia);',
+                           'PERFORM public._rendicion_frenar_cambio_entrega(v_t_new, NEW.sucursal_id, v_dia);',
                            'NULL;', 1, NULL,
                            format('UPDATE pedidos SET estado = ''entregado'', fecha_entrega = now() WHERE id = %s RETURNING id::text', v_p2),
                            '^42501 ');
