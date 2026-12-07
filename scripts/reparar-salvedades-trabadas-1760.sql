@@ -1,6 +1,6 @@
 -- Reparación de #1760: saca la marca de salvedades que una edición posterior ya corrigió (el caso que
 -- anular_salvedad rechaza con 'pedido_editado'), con anular_salvedad_solo_marca. Requiere la migración
--- NNN_ola3_salvedad_anular_desde_pedido aplicada.
+-- 579_ola3_salvedad_anular_desde_pedido aplicada.
 --
 -- La corre quien coordina, con el OK del dueño. Sin ids en el repo (el repo es público): se completan los
 -- tres valores de `params` antes de correrla. Va en una transacción; el primer bloque sólo mira, el segundo
