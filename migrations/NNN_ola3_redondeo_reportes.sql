@@ -33,6 +33,11 @@
 --
 -- LOCKS: ninguno sobre tablas (sólo CREATE OR REPLACE de tres funciones de lectura).
 --
+-- COMPATIBILIDAD, al revés: un bundle viejo del PWA (o la edge function del bot sin redesplegar) contra estas
+-- RPC no conoce «redondeo». En el ejemplo de +9, la dona del gerencial muestra una porción «redondeo» de −9 y el
+-- Excel da TOTAL A COBRAR $ 3.580 (no resta el redondeo); el bot dice $ 3.580 como total. Dura hasta que se
+-- despliegan el front y la edge function; por eso esta migración se aplica justo antes del merge.
+--
 -- Revertir: las tres funciones a sus cuerpos de la premisa (están en el ledger). El front tolera las dos
 -- formas (sin «redondeo», 0).
 -- =========================================================================
@@ -94,13 +99,20 @@ DO $gerencial$
 DECLARE
   v text := pg_get_functiondef('public.reporte_gerencial(bigint,date,date,boolean,boolean)'::regprocedure);
 BEGIN
-  -- El redondeo de los cobros de cada boleta (sólo efectivo de un cobro de boleta: CHECK de la 570).
+  -- El redondeo de los cobros de cada boleta (sólo efectivo de un cobro de boleta: CHECK de la 570), en la
+  -- misma pasada por los pagos de la boleta que lo no dinerario: una sola subconsulta por boleta (N8, el
+  -- gerencial ya roza el timeout de 8 s).
   v := pg_temp.parche(v,
-    $o$WHERE pg.pedido_id = p.id AND pg.forma_pago = ANY(v_formas_no_din)), 0) AS no_din$o$,
-    $n$WHERE pg.pedido_id = p.id AND pg.forma_pago = ANY(v_formas_no_din)), 0) AS no_din,
+    $o$           COALESCE((SELECT SUM(pg.monto) FROM pagos pg
+                      WHERE pg.pedido_id = p.id AND pg.forma_pago = ANY(v_formas_no_din)), 0) AS no_din
+    FROM ped p),$o$,
+    $n$           COALESCE(pq.no_din, 0) AS no_din,
            -- #1747 (decisión del dueño 04/12): el redondeo de sus cobros (+ entró de más, − de menos).
-           COALESCE((SELECT SUM(pg.redondeo) FROM pagos pg
-                      WHERE pg.pedido_id = p.id AND pg.redondeo <> 0), 0) AS redondeo$n$);
+           COALESCE(pq.redondeo, 0) AS redondeo
+    FROM ped p
+    CROSS JOIN LATERAL (SELECT SUM(pg.monto) FILTER (WHERE pg.forma_pago = ANY(v_formas_no_din)) AS no_din,
+                               SUM(pg.redondeo) AS redondeo
+                          FROM pagos pg WHERE pg.pedido_id = p.id) pq),$n$);
   -- cobrado es la plata; cobrado − redondeo + credito_aplicado + pendiente = Σ total.
   v := pg_temp.parche(v,
     $o$COALESCE(SUM(cubierto - GREATEST(LEAST(no_din, cubierto), 0)),0) AS cobrado,$o$,
