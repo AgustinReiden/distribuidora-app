@@ -562,7 +562,12 @@ describe('VistaRendiciones — reabrir el control (#1342)', () => {
     await renderVista()
     await screen.findAllByText('Tito Transportista', { selector: 'span' })
     await user.click(within(tarjeta('Tito Transportista', '2026-10-03')).getByRole('button', { name: 'Reabrir control' }))
-    await user.type(await screen.findByLabelText(/¿Por qué se reabre\?/), 'una entrega era de otro día')
+    const motivo = await screen.findByLabelText(/¿Por qué se reabre\?/)
+    // Radix pone `pointer-events: none` en el body apenas monta el diálogo y habilita el contenido en
+    // el render siguiente (dismissable-layer 1.2): bajo carga, el campo existe un momento sin poder
+    // recibir el puntero y user-event lo rechaza. Se espera a que el diálogo esté habilitado.
+    await waitFor(() => expect(screen.getByRole('dialog')).toHaveStyle({ pointerEvents: 'auto' }))
+    await user.type(motivo, 'una entrega era de otro día')
     await user.click(screen.getByRole('button', { name: 'Reabrir' }))
     await waitFor(() => expect(llamadas('desmarcar_rendicion_controlada')).toHaveLength(1))
     expect(llamadas('desmarcar_rendicion_controlada')[0][1]).toEqual({
