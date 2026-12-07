@@ -18,7 +18,7 @@ import {
 
 /** REP-5: el criterio de las columnas, en pantalla y en el Excel. */
 const NOTA_CRITERIO =
-  'Ventas es de productos; Pagado y Pendiente son lo que hay que cobrar, con el envío: pueden sumar más que Ventas.';
+  'Ventas es de productos; Pagado y Pendiente son lo que hay que cobrar, con el envío: pueden sumar más que Ventas. Pagado es la plata que entró; el Redondeo (+ entró de más, − de menos) es la diferencia con lo que canceló.';
 
 export interface ReportePreventistasProps {
   reportePreventistas: ReportePreventista[];
@@ -54,8 +54,11 @@ export function ReportePreventistas({
     ventas: reportePreventistas.reduce((s, p) => s + p.totalVentas, 0),
     pedidos: reportePreventistas.reduce((s, p) => s + p.cantidadPedidos, 0),
     pagado: reportePreventistas.reduce((s, p) => s + p.totalPagado, 0),
-    pendiente: reportePreventistas.reduce((s, p) => s + p.totalPendiente, 0)
+    pendiente: reportePreventistas.reduce((s, p) => s + p.totalPendiente, 0),
+    redondeo: reportePreventistas.reduce((s, p) => s + (p.totalRedondeo ?? 0), 0)
   };
+  // #1747: Pagado es la plata que entró; la columna Redondeo (+ de más, − de menos) sólo sale si algún vendedor lo tiene.
+  const conRedondeo = reportePreventistas.some((p) => (p.totalRedondeo ?? 0) !== 0);
 
   // Sin filtro de fecha el reporte es de todo el histórico, y el archivo tiene
   // que decirlo: 'todo' y no un rango inventado.
@@ -71,6 +74,7 @@ export function ReportePreventistas({
         'Total ventas': p.totalVentas,
         Pedidos: p.cantidadPedidos,
         Pagado: p.totalPagado,
+        ...(conRedondeo ? { Redondeo: p.totalRedondeo ?? 0 } : {}),
         Pendiente: p.totalPendiente
       }));
       // La fila TOTAL viaja en el Excel porque está en la pantalla: un archivo
@@ -82,6 +86,7 @@ export function ReportePreventistas({
         'Total ventas': totales.ventas,
         Pedidos: totales.pedidos,
         Pagado: totales.pagado,
+        ...(conRedondeo ? { Redondeo: totales.redondeo } : {}),
         Pendiente: totales.pendiente
       });
 
@@ -91,8 +96,8 @@ export function ReportePreventistas({
           {
             name: 'Por preventista',
             data: filas,
-            columnWidths: [28, 30, 16, 10, 16, 16],
-            formatos: { 'Total ventas': 'moneda', Pedidos: 'entero', Pagado: 'moneda', Pendiente: 'moneda' }
+            columnWidths: conRedondeo ? [28, 30, 16, 10, 16, 14, 16] : [28, 30, 16, 10, 16, 16],
+            formatos: { 'Total ventas': 'moneda', Pedidos: 'entero', Pagado: 'moneda', Redondeo: 'moneda', Pendiente: 'moneda' }
           },
           {
             name: 'Criterio',
@@ -155,6 +160,11 @@ export function ReportePreventistas({
             <th className="px-4 py-3 text-right text-sm font-medium text-gray-700 dark:text-gray-300">
               Pagado
             </th>
+            {conRedondeo && (
+              <th className="px-4 py-3 text-right text-sm font-medium text-gray-700 dark:text-gray-300">
+                Redondeo
+              </th>
+            )}
             <th className="px-4 py-3 text-right text-sm font-medium text-gray-700 dark:text-gray-300">
               Pendiente
             </th>
@@ -172,6 +182,7 @@ export function ReportePreventistas({
               </td>
               <td className="px-4 py-3 text-right">{p.cantidadPedidos}</td>
               <td className="px-4 py-3 text-right text-green-600">{formatPrecio(p.totalPagado)}</td>
+              {conRedondeo && <td className="px-4 py-3 text-right text-gray-600 dark:text-gray-300">{formatPrecio(p.totalRedondeo ?? 0)}</td>}
               <td className="px-4 py-3 text-right text-red-600">{formatPrecio(p.totalPendiente)}</td>
             </tr>
           ))}
@@ -182,6 +193,7 @@ export function ReportePreventistas({
             <td className="px-4 py-3 text-right text-blue-600">{formatPrecio(totales.ventas)}</td>
             <td className="px-4 py-3 text-right">{totales.pedidos}</td>
             <td className="px-4 py-3 text-right text-green-600">{formatPrecio(totales.pagado)}</td>
+            {conRedondeo && <td className="px-4 py-3 text-right text-gray-600 dark:text-gray-300">{formatPrecio(totales.redondeo)}</td>}
             <td className="px-4 py-3 text-right text-red-600">{formatPrecio(totales.pendiente)}</td>
           </tr>
         </tfoot>

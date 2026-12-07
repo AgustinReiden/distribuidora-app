@@ -46,6 +46,35 @@ describe('ReportePreventistas › fila "(sin vendedor)" (#1297)', () => {
   });
 });
 
+describe('ReportePreventistas › redondeo (#1747)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('sin redondeo no hay columna', () => {
+    renderReporte();
+    expect(screen.queryByRole('columnheader', { name: 'Redondeo' })).not.toBeInTheDocument();
+  });
+
+  it('con redondeo en algún vendedor: columna, total en el pie y en el Excel', async () => {
+    const user = userEvent.setup();
+    const conRedondeo = [
+      { ...filas[0], totalRedondeo: 21 },
+      { ...filas[1], totalRedondeo: -9 },
+    ];
+    renderReporte({ reportePreventistas: conRedondeo as never });
+
+    expect(screen.getByRole('columnheader', { name: 'Redondeo' })).toBeInTheDocument();
+    expect(screen.getByText('TOTAL').closest('tr')).toHaveTextContent('$12');
+
+    await user.click(screen.getByRole('button', { name: /Exportar a Excel/i }));
+    await waitFor(() => expect(mockCrearExcel).toHaveBeenCalledTimes(1));
+    const [hojas] = mockCrearExcel.mock.calls[0];
+    expect(hojas[0].data[0]).toMatchObject({ Preventista: 'Christian', Redondeo: 21 });
+    expect(hojas[0].data[hojas[0].data.length - 1]).toMatchObject({ Preventista: 'TOTAL', Redondeo: 12 });
+  });
+});
+
 function renderReporte(props: Partial<ComponentProps<typeof ReportePreventistas>> = {}) {
   return render(
     <ReportePreventistas

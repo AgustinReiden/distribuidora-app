@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { contribucionEstimada, notasCreditoAparte, resumenCobranza } from './contribucionGerencial'
+import { contribucionEstimada, notasCreditoAparte, resumenCobranza, etiquetaFormaCobranza } from './contribucionGerencial'
 
 describe('contribucionEstimada', () => {
   it('RPC anterior a REP-D (sin venta_bruta): margen neto − mermas − comisión − notas de crédito', () => {
@@ -36,9 +36,17 @@ describe('notasCreditoAparte', () => {
 describe('resumenCobranza', () => {
   it('el % cobrado es sólo plata; el crédito aplicado va aparte', () => {
     const r = resumenCobranza({ cobrado: 900, credito_aplicado: 550, pendiente: 50 })
-    expect(r).toEqual({ cobrado: 900, creditoAplicado: 550, pendiente: 50, pctCobrado: 0.6 })
+    expect(r).toEqual({ cobrado: 900, creditoAplicado: 550, pendiente: 50, redondeo: 0, pctCobrado: 0.6 })
     // Las tres partes cierran con la venta.
     expect(r.cobrado + r.creditoAplicado + r.pendiente).toBe(1500)
+  })
+
+  it('#1747: con redondeo, cobrado − redondeo + crédito + pendiente cierra con Σ total', () => {
+    // Se cancelaron 1500 con 1521 de plata (entró de más 21) + 50 de crédito + 100 pendiente = 1650.
+    const r = resumenCobranza({ cobrado: 1521, redondeo: 21, credito_aplicado: 50, pendiente: 100 })
+    expect(r.redondeo).toBe(21)
+    expect(r.cobrado - r.redondeo + r.creditoAplicado + r.pendiente).toBe(1650)
+    expect(r.pctCobrado).toBeCloseTo(1500 / 1650, 10)
   })
 
   it('un período con cargo de envío cobrado entero da exactamente 100 %', () => {
@@ -48,6 +56,14 @@ describe('resumenCobranza', () => {
   })
 
   it('sin venta no divide por cero, y sin credito_aplicado es 0', () => {
-    expect(resumenCobranza({ cobrado: 0, pendiente: 0 })).toEqual({ cobrado: 0, creditoAplicado: 0, pendiente: 0, pctCobrado: 0 })
+    expect(resumenCobranza({ cobrado: 0, pendiente: 0 })).toEqual({ cobrado: 0, creditoAplicado: 0, pendiente: 0, redondeo: 0, pctCobrado: 0 })
+  })
+})
+
+describe('etiquetaFormaCobranza', () => {
+  it('la fila de redondeo se rotula «Redondeo», sin «no dinerario»', () => {
+    expect(etiquetaFormaCobranza({ forma_pago: 'redondeo', no_dineraria: true })).toBe('Redondeo')
+    expect(etiquetaFormaCobranza({ forma_pago: 'nota_credito', no_dineraria: true })).toBe('nota_credito (no dinerario)')
+    expect(etiquetaFormaCobranza({ forma_pago: 'efectivo' })).toBe('efectivo')
   })
 })

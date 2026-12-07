@@ -274,6 +274,24 @@ describe('las tablas simples', () => {
     expect(cobrado + credito + pendiente).toBe(1500)
   })
 
+  // #1747: cobrado es la plata que entró; el redondeo cierra la cuenta con el total.
+  it('cobranza con redondeo: la fila va aparte y el total cierra', () => {
+    const r = reporte({
+      cobranza: {
+        formas: [
+          { forma_pago: 'efectivo', monto: 1009 },
+          { forma_pago: 'redondeo', monto: -9, no_dineraria: true },
+        ],
+        cobrado: 1009, redondeo: 9, credito_aplicado: 0, pendiente: 500,
+      },
+    })
+    const filas = hojasCobranza(r)[0].data
+    const por = Object.fromEntries(filas.map(f => [f['Forma de pago'], f]))
+    expect(por['Redondeo']).toMatchObject({ Monto: -9 })
+    expect(Number(por['REDONDEO (entró de más +, de menos −)'].Monto)).toBe(9)
+    expect(Number(por['TOTAL A COBRAR'].Monto)).toBe(1500)
+  })
+
   it('cobranza de una respuesta cacheada sin credito_aplicado da 0, no vacío', () => {
     const filas = hojasCobranza(reporte())[0].data
     const fila = filas.find(f => f['Forma de pago'] === 'CRÉDITO APLICADO (NC y adelantos)')

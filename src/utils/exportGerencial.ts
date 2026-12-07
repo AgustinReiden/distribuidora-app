@@ -320,22 +320,26 @@ export function hojasCobranza(r: ReporteGerencial): SheetConfig[] {
   // mig 289 (#845): cada forma dice si es plata. NC y adelanto de sueldo
   // cancelan deuda pero no son dinero.
   const formas: Fila[] = (r.cobranza?.formas ?? []).map(f => ({
-    'Forma de pago': f.forma_pago,
+    'Forma de pago': f.forma_pago === 'redondeo' ? 'Redondeo' : f.forma_pago,
     Monto: n(f.monto),
     'No dineraria': f.no_dineraria ? 'Sí' : 'No',
   }))
   // Los totales van en el mismo archivo: si no, hay que sumarlos a mano para
   // confirmar que es el mismo reporte que la pantalla. COBRADO es sólo plata;
-  // COBRADO + CRÉDITO APLICADO + PENDIENTE = lo que había que cobrar en el período, o sea el
+  // COBRADO − REDONDEO + CRÉDITO APLICADO + PENDIENTE = lo que había que cobrar en el período, o sea el
   // total de los pedidos CON el envío adentro, no la venta de productos (#1562, 1562-b10).
   const cobrado = n(r.cobranza?.cobrado)
   const creditoAplicado = n(r.cobranza?.credito_aplicado ?? 0)
   const pendiente = n(r.cobranza?.pendiente)
+  // #1747: COBRADO es la plata que entró; el redondeo (signo de pagos.redondeo: + entró de más,
+  // − entró de menos) se resta para cerrar con el total. Una respuesta anterior no lo manda: 0.
+  const redondeo = n(r.cobranza?.redondeo ?? 0)
   formas.push(
     { 'Forma de pago': 'COBRADO (plata)', Monto: cobrado, 'No dineraria': '' },
+    ...(redondeo !== 0 ? [{ 'Forma de pago': 'REDONDEO (entró de más +, de menos −)', Monto: redondeo, 'No dineraria': '' }] : []),
     { 'Forma de pago': 'CRÉDITO APLICADO (NC y adelantos)', Monto: creditoAplicado, 'No dineraria': '' },
     { 'Forma de pago': 'PENDIENTE', Monto: pendiente, 'No dineraria': '' },
-    { 'Forma de pago': 'TOTAL A COBRAR', Monto: cobrado + creditoAplicado + pendiente, 'No dineraria': '' },
+    { 'Forma de pago': 'TOTAL A COBRAR', Monto: cobrado - redondeo + creditoAplicado + pendiente, 'No dineraria': '' },
   )
   return [hoja('Cobranza', formas, [34, 18, 14], { formatos: { Monto: M } })]
 }
