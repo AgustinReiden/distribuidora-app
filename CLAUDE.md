@@ -323,12 +323,20 @@ suelta en `sucursales`.
   favor suelto del cliente: si quedó suelto, lo imputa el admin). El saldo del cliente,
   `monto_pagado` y CC-A usan `monto`; la caja de quien cobró es `monto + redondeo`, la suma
   `_rendicion_pagos`, la foto la guarda y la rendición muestra el detalle (`_rendicion_redondeos`). Un
-  lector nuevo de la plata de una caja sale de `_rendicion_pagos`, nunca de `pagos.monto` pelado. Sólo
-  un cobro de boleta que no es a cuenta lleva redondeo (CHECK): un cobro redondeado que queda suelto
+  lector nuevo de la plata de una caja sale de `_rendicion_pagos`, nunca de `pagos.monto` pelado. Los
+  reportes de lo cobrado (la cobranza del gerencial, Ventas por preventista, el histórico de pagos del bot)
+  dicen la plata que entró, `monto + redondeo`, y el redondeo aparte, con el signo de `pagos.redondeo`:
+  plata − redondeo es lo cancelado (#1747, decisión del dueño del 04/12). Un reporte nuevo de lo cobrado
+  hace lo mismo; uno de saldo o de cuenta corriente sigue con `monto`. Sólo
+  un cobro de boleta en efectivo que no es a cuenta lleva redondeo (CHECK). Pasarlo a otra forma se
+  rechaza con el motivo (`trg_pagos_redondeo_solo_efectivo`): se anula y se carga de nuevo (#1747,
+  decisión del dueño del 04/12). Un cobro redondeado que queda suelto
   (cancelación, desimputar, cambio de cliente con «cliente_original») pasa a valer lo que entró, `monto +
   redondeo` (`trg_pagos_a_redondeo_al_soltar`); con «pedido_nuevo» viaja con su redondeo, y revertir la
-  cancelación lo devuelve como estaba. Una baja de total guarda en `cobro_recortado` el monto y el
-  redondeo del cobro que recorta y `anular_salvedad` lo repone; un recorte que dejaría el cobro sin
+  cancelación lo devuelve como estaba. Una baja de total le recorta el monto al cobro y le deja su
+  redondeo (#1747, decisión del dueño del 04/12: es lo que se arregló en la puerta; $ 3.571 cobrados
+  con $ 3.550 y bajada a $ 571 quedan en 571 con −21, la caja en $ 550). Guarda en `cobro_recortado`
+  el monto y el redondeo del cobro que recorta y `anular_salvedad` lo repone; un recorte que dejaría el cobro sin
   plata lo borra entero (nunca queda un cobro vivo con plata 0). Un camino nuevo que recorte, suelte o
   reponga un cobro hace lo mismo. Para quitar un redondeo está `quitar_redondeo_cobro` (admin y
   encargado, con motivo; la caja no se mueve): de menos, la boleta vuelve a deber; de más, lo redondeado
