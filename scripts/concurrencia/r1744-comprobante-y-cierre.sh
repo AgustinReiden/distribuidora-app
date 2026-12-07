@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # El cambio de comprobante de una boleta entregada contra el cierre de la rendición de su chofer, en dos
 # sesiones a la vez (#1744, parte de #1690). Dos sesiones psql reales contra una base DESCARTABLE de Docker
-# con la migración NNN_ola3_rendicion_cambio_comprobante. NUNCA contra prod.
+# con la migración 575_ola3_rendicion_cambio_comprobante. NUNCA contra prod.
 #
 #   CONTENEDOR=<contenedor> bash scripts/concurrencia/r1744-comprobante-y-cierre.sh
 #

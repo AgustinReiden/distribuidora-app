@@ -1,5 +1,5 @@
 -- =========================================================================
--- NNN · OLA 3 · EL CAMBIO DE COMPROBANTE DE UN ENTREGADO TOMA LA RENDICIÓN (#1744, #1746; parte de #1690)
+-- 575 · OLA 3 · EL CAMBIO DE COMPROBANTE DE UN ENTREGADO TOMA LA RENDICIÓN (#1744, #1746; parte de #1690)
 --
 -- Se aplica en LF, sobre la 574. Ensayos: scripts/test-ola3-rendicion-cambio-comprobante.sql (la toma,
 -- en una sesión; sin esta migración falla, con ella ENSAYO OK) y la carrera con dos sesiones,
@@ -82,7 +82,7 @@ BEGIN
   LOOP
     SELECT md5(prosrc) INTO v FROM pg_proc WHERE oid = to_regprocedure(r.f);
     IF v IS DISTINCT FROM r.h THEN
-      RAISE EXCEPTION 'mig NNN · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
+      RAISE EXCEPTION 'mig 575 · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
     END IF;
   END LOOP;
 END
@@ -95,7 +95,7 @@ DECLARE
   n int := (length(p_def) - length(replace(p_def, p_viejo, ''))) / length(p_viejo);
 BEGIN
   IF n <> p_veces THEN
-    RAISE EXCEPTION 'mig NNN · un ancla aparece % veces (esperaba %): %', n, p_veces, left(p_viejo, 120);
+    RAISE EXCEPTION 'mig 575 · un ancla aparece % veces (esperaba %): %', n, p_veces, left(p_viejo, 120);
   END IF;
   RETURN replace(p_def, p_viejo, p_nuevo);
 END

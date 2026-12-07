@@ -1,5 +1,5 @@
 -- Control negativo de scripts/concurrencia/r1744-comprobante-y-cierre.sh (#1744). Saca la toma de la
--- rendición de cambiar_tipo_factura_pedido (la deja como antes de NNN_ola3_rendicion_cambio_comprobante) en
+-- rendición de cambiar_tipo_factura_pedido (la deja como antes de 575_ola3_rendicion_cambio_comprobante) en
 -- la copia LOCAL de Docker. Con esto los dos escenarios del guion tienen que dar FALLA. NUNCA contra prod.
 --
 --   docker exec -i <contenedor> psql -U postgres -h localhost -d postgres -v ON_ERROR_STOP=1 < scripts/concurrencia/controles-negativos-r1744.sql

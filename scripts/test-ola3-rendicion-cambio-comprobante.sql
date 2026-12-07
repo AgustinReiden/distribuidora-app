@@ -1,4 +1,4 @@
--- Ensayo de la migración NNN_ola3_rendicion_cambio_comprobante (#1744, parte de #1690): cambiar el
+-- Ensayo de la migración 575_ola3_rendicion_cambio_comprobante (#1744, parte de #1690): cambiar el
 -- comprobante de una boleta entregada con chofer (cambiar_tipo_factura_pedido) toma la rendición de ese
 -- día, compartida, como el trigger de la entrega desde la 567. La carrera en sí (40001 con un cierre en
 -- curso, y el cierre que espera al cambio) pide dos sesiones: la mide
