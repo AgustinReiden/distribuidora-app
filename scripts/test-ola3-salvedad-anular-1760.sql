@@ -22,6 +22,9 @@
 --        si se pudiera, el cobro se reconoce por su recorte y repone 979 sin el −21.
 --   E1 · #1760: un pedido entregado con una salvedad viva no vuelve a asignado; anulada, sí.
 --   E2 · #1760: un pedido en camino con una salvedad viva no se edita ('salvedades_vigentes').
+--   La edición posterior se simula como la dejaba actualizar_pedido_items antes de esta migración (que ahora la
+--   frena): la línea vuelve a 12 y el stock baja lo que la línea sube, con la línea en app.stock_pedido_item_id (el
+--   trigger de lotes come la bolsa primero), y su rastro en pedido_historial un segundo después.
 --   S1 · anular_salvedad_solo_marca sobre el caso trabado (una edición posterior): anular_salvedad lo rechaza con
 --        'pedido_editado'; sin motivo, 'motivo_obligatorio'; el encargado, 'Solo admin'; el admin con motivo la
 --        anula sin tocar la línea, el total, el stock ni los cobros, con su historial.
@@ -29,11 +32,17 @@
 --   S3 · Decisión del dueño del 07/12: con una merma viva (producto dañado, 2 u.) y una rotura de $ 500 cargada a un
 --        empleado, anular sólo la marca anula la merma, devuelve las 2 u. al stock (con su fila del ledger,
 --        'salvedad_merma_anulada') y le compensa los $ 500 al empleado (su cuenta queda en 0).
+--   S4 · Lotes con la bolsa en 0 (lente de la coordinadora): lote de 50, venta de 12 (lote 38), dañado por 2 y
+--        edición a 12 con la bolsa en 0 (lote 36). Anular sólo la marca devuelve las 2 u. al lote: stock 38, lote 38,
+--        bolsa 0 (no lote 36 y bolsa 2).
+--   S5 · Una edición que no devolvió la línea (sólo dejó su rastro; la línea sigue en 10): 'linea_no_repuesta', y
+--        nada se mueve (la merma sigue viva, el stock igual).
 --
 -- Mutantes (cada uno saca una pieza dentro de un bloque que se deshace): MR1 la anulación sin mirar la transferencia
 -- (R1 vuelve a deber $ 2.000), ME1 el trigger apagado (E1 revierte), ME2 la edición sin el freno (E2 pasa la
--- guarda) MS1 la marca sin pedir la edición posterior (S2 anula) y MS2 la marca sin devolver el stock de la merma (S3 no
--- suma las 2 u.).
+-- guarda), MS1 la marca sin pedir la edición posterior (S2 pasa esa guarda y la frena la línea), MS2 la marca sin
+-- devolver el stock de la merma (S3 no suma las 2 u.), MS3 sin devolverle al lote (S4 deja el lote en 36) y MS4 sin
+-- pedir la línea repuesta (S5 anula).
 
 DO $ensayo$
 DECLARE
@@ -47,6 +56,8 @@ DECLARE
   v_tv     bigint;
   v_ef     bigint;
   v_prod   bigint;
+  v_prod2  bigint;
+  v_lote   bigint;
   v_sal    bigint;
   v_caja   numeric;
   v_stock  numeric;
@@ -191,6 +202,28 @@ BEGIN
       RAISE EXCEPTION 'mutar: «%» aparece % veces en % (esperaba %)', p_de, v_n, p_f, p_veces;
     END IF;
     EXECUTE replace(v_def, p_de, p_a);
+  END $f$;
+
+  -- La edición posterior, como la dejaba actualizar_pedido_items antes de esta migración: la línea del producto
+  -- vuelve a 12 y el stock baja lo que sube, con su línea (el trigger de lotes come la bolsa primero); y su rastro
+  -- en pedido_historial, un segundo después de la salvedad (now() es el de la transacción).
+  CREATE OR REPLACE FUNCTION pg_temp.editar(p_ped bigint, p_prod bigint) RETURNS void LANGUAGE plpgsql AS $f$
+  DECLARE v_item bigint; v_dif int;
+  BEGIN
+    SELECT id, 12 - cantidad INTO v_item, v_dif FROM public.pedido_items
+     WHERE pedido_id = p_ped AND producto_id = p_prod ORDER BY id LIMIT 1;
+    UPDATE public.pedido_items SET cantidad = 12, subtotal = 12 * precio_unitario WHERE id = v_item;
+    PERFORM set_config('app.stock_origen', 'pedido_editado', true);
+    PERFORM set_config('app.stock_ref_tipo', 'pedido', true);
+    PERFORM set_config('app.stock_ref_id', p_ped::text, true);
+    PERFORM set_config('app.stock_pedido_item_id', v_item::text, true);
+    UPDATE public.productos SET stock = stock - v_dif WHERE id = p_prod;
+    PERFORM set_config('app.stock_origen', '', true);
+    PERFORM set_config('app.stock_ref_tipo', '', true);
+    PERFORM set_config('app.stock_ref_id', '', true);
+    PERFORM set_config('app.stock_pedido_item_id', '', true);
+    INSERT INTO public.pedido_historial (pedido_id, usuario_id, campo_modificado, valor_anterior, valor_nuevo, created_at, sucursal_id)
+    VALUES (p_ped, NULL, 'items', 'ensayo', 'ensayo', now() + interval '1 second', 1);
   END $f$;
 
   -- ----------------------------------------------------------- R1 · #1751, −21 -
@@ -368,8 +401,7 @@ BEGIN
   UPDATE pedidos SET estado = 'entregado', fecha_entrega = now() WHERE id = v_b;
   v_txt := pg_temp.salvedad(v_ad, v_b, 2, 'cliente_rechaza');
   v_sal := (SELECT max(id) FROM salvedades_items WHERE pedido_id = v_b);
-  INSERT INTO pedido_historial (pedido_id, usuario_id, campo_modificado, valor_anterior, valor_nuevo, created_at, sucursal_id)
-  VALUES (v_b, v_ad, 'items', 'ensayo', 'ensayo', now() + interval '1 second', 1);
+  PERFORM pg_temp.editar(v_b, v_prod);
   v_total := (SELECT total FROM pedidos WHERE id = v_b);
   v_stock := (SELECT stock FROM productos WHERE id = v_prod);
   v_txt := pg_temp.anular(v_ad, v_sal);
@@ -386,7 +418,7 @@ BEGIN
      OR (SELECT estado_resolucion FROM salvedades_items WHERE id = v_sal) <> 'anulada'
      OR (SELECT total FROM pedidos WHERE id = v_b) <> v_total
      OR (SELECT stock FROM productos WHERE id = v_prod) <> v_stock
-     OR (SELECT sum(cantidad) FROM pedido_items WHERE pedido_id = v_b) <> 10
+     OR (SELECT sum(cantidad) FROM pedido_items WHERE pedido_id = v_b) <> 12
      OR NOT EXISTS (SELECT 1 FROM salvedad_historial WHERE salvedad_id = v_sal AND accion = 'anulacion_solo_marca'
                       AND notas = 'la edición ya corrigió' AND usuario_id = v_ad) THEN
     v_fallas := v_fallas || ('S1 · anular sólo la marca: ' || v_txt);
@@ -398,7 +430,7 @@ BEGIN
   v_b := pg_temp.boleta(v_ad, v_c[7], v_prod, v_t);
   v_txt := pg_temp.salvedad(v_ad, v_b, 2, 'cliente_rechaza');
   v_sal := (SELECT max(id) FROM salvedades_items WHERE pedido_id = v_b);
-  -- MS1 · sin pedir la edición posterior, la marca se saca sin reponer nada.
+  -- MS1 · sin pedir la edición posterior, pasa esa guarda (y la frena la de la línea, que sigue en 10).
   BEGIN
     PERFORM pg_temp.mutar('public.anular_salvedad_solo_marca(bigint,text)',
                           'IF NOT EXISTS (SELECT 1 FROM pedido_historial h', 'IF false AND NOT EXISTS (SELECT 1 FROM pedido_historial h');
@@ -407,7 +439,7 @@ BEGIN
   EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
             WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
   END;
-  IF v_txt NOT LIKE 'PASA%"success": true%' THEN v_fallas := v_fallas || ('MS1 · S2 no muerde: ' || v_txt); END IF;
+  IF v_txt NOT LIKE 'PASA%linea_no_repuesta%' THEN v_fallas := v_fallas || ('MS1 · S2 no muerde: ' || v_txt); END IF;
   v_txt := pg_temp.r(v_ad, format('SELECT public.anular_salvedad_solo_marca(%s, ''no hubo edición'')::text', v_sal));
   IF v_txt NOT LIKE '%pedido_no_editado%' OR (SELECT estado_resolucion FROM salvedades_items WHERE id = v_sal) = 'anulada' THEN
     v_fallas := v_fallas || ('S2 · sin edición posterior: ' || v_txt);
@@ -428,8 +460,7 @@ BEGIN
      OR NOT EXISTS (SELECT 1 FROM mermas_stock WHERE salvedad_id = v_sal AND anulada_at IS NULL) THEN
     v_fallas := v_fallas || ('S3 · el caso no se armó: ' || v_txt);
   END IF;
-  INSERT INTO pedido_historial (pedido_id, usuario_id, campo_modificado, valor_anterior, valor_nuevo, created_at, sucursal_id)
-  VALUES (v_b, v_ad, 'items', 'ensayo', 'ensayo', now() + interval '1 second', 1);
+  PERFORM pg_temp.editar(v_b, v_prod);
   v_stock := (SELECT stock FROM productos WHERE id = v_prod);
   -- MS2 · sin devolver el stock de la merma, la marca se saca y la merma se anula, pero las 2 u. no vuelven.
   BEGIN
@@ -452,17 +483,79 @@ BEGIN
                        AND h.stock_nuevo - h.stock_anterior = 2)
      OR (SELECT sum(monto) FROM empleado_movimientos WHERE empleado_id = v_id) <> 0
      OR NOT EXISTS (SELECT 1 FROM empleado_movimientos WHERE empleado_id = v_id AND monto = 500 AND revierte_id IS NOT NULL)
-     OR (SELECT sum(cantidad) FROM pedido_items WHERE pedido_id = v_b) <> 10 THEN
+     OR (SELECT sum(cantidad) FROM pedido_items WHERE pedido_id = v_b) <> 12 THEN
     v_fallas := v_fallas || format('S3 · merma y rotura: %s (stock %s, empleado %s)', v_txt,
                                    (SELECT stock FROM productos WHERE id = v_prod) - v_stock,
                                    (SELECT sum(monto) FROM empleado_movimientos WHERE empleado_id = v_id));
+  END IF;
+
+  -- ------------------------------------------- S4 · lotes, con la bolsa en 0 -
+  INSERT INTO productos (nombre, precio, stock, costo_promedio, sucursal_id)
+  VALUES (v_tag || ' prod lote', 250, 50, 100, 1) RETURNING id INTO v_prod2;
+  INSERT INTO producto_lotes (producto_id, sucursal_id, fecha_vencimiento, cantidad, cantidad_restante, usuario_id)
+  VALUES (v_prod2, 1, v_hoy + 90, 50, 50, v_ad) RETURNING id INTO v_lote;
+  v_b := pg_temp.boleta(v_ad, v_c[10], v_prod2, v_t);
+  UPDATE pedidos SET estado = 'entregado', fecha_entrega = now() WHERE id = v_b;
+  v_txt := pg_temp.salvedad(v_ad, v_b, 2, 'producto_danado');
+  v_sal := (SELECT max(id) FROM salvedades_items WHERE pedido_id = v_b);
+  PERFORM pg_temp.editar(v_b, v_prod2);
+  IF v_txt NOT LIKE 'PASA%"success": true%'
+     OR (SELECT stock FROM productos WHERE id = v_prod2) <> 36
+     OR (SELECT cantidad_restante FROM producto_lotes WHERE id = v_lote) <> 36 THEN
+    v_fallas := v_fallas || format('S4 · el caso no se armó: %s (stock %s, lote %s)', v_txt,
+                                   (SELECT stock FROM productos WHERE id = v_prod2),
+                                   (SELECT cantidad_restante FROM producto_lotes WHERE id = v_lote));
+  END IF;
+  -- MS3 · sin devolverle al lote, las 2 u. quedan en la bolsa y el lote en 36.
+  BEGIN
+    PERFORM pg_temp.mutar('public.anular_salvedad_solo_marca(bigint,text)',
+                          'SET cantidad_restante = cantidad_restante + v_pone', 'SET cantidad_restante = cantidad_restante + 0');
+    v_txt := pg_temp.r(v_ad, format('SELECT public.anular_salvedad_solo_marca(%s, ''mutante'')::text', v_sal));
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = v_txt || ' · lote ' || (SELECT cantidad_restante FROM producto_lotes WHERE id = v_lote);
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt NOT LIKE 'PASA%"success": true% · lote 36' THEN v_fallas := v_fallas || ('MS3 · S4 no muerde: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_ad, format('SELECT public.anular_salvedad_solo_marca(%s, ''no estaba dañado'')::text', v_sal));
+  IF v_txt NOT LIKE 'PASA%"success": true%'
+     OR (SELECT stock FROM productos WHERE id = v_prod2) <> 38
+     OR (SELECT cantidad_restante FROM producto_lotes WHERE id = v_lote) <> 38 THEN
+    v_fallas := v_fallas || format('S4 · lotes con la bolsa en 0: %s (stock %s, lote %s; tenía que ser 38 y 38)', v_txt,
+                                   (SELECT stock FROM productos WHERE id = v_prod2),
+                                   (SELECT cantidad_restante FROM producto_lotes WHERE id = v_lote));
+  END IF;
+
+  -- ------------------------------------------ S5 · la edición no devolvió la línea -
+  v_b := pg_temp.boleta(v_ad, v_c[11], v_prod, v_t);
+  UPDATE pedidos SET estado = 'entregado', fecha_entrega = now() WHERE id = v_b;
+  v_txt := pg_temp.salvedad(v_ad, v_b, 2, 'producto_danado');
+  v_sal := (SELECT max(id) FROM salvedades_items WHERE pedido_id = v_b);
+  INSERT INTO pedido_historial (pedido_id, usuario_id, campo_modificado, valor_anterior, valor_nuevo, created_at, sucursal_id)
+  VALUES (v_b, v_ad, 'items', 'ensayo', 'ensayo', now() + interval '1 second', 1);
+  v_stock := (SELECT stock FROM productos WHERE id = v_prod);
+  -- MS4 · sin pedir la línea repuesta, la marca se saca y suben 2 u. que la línea no tiene.
+  BEGIN
+    PERFORM pg_temp.mutar('public.anular_salvedad_solo_marca(bigint,text)',
+                          'IF v_linea < v_salvedad.cantidad_original THEN', 'IF false THEN');
+    v_txt := pg_temp.r(v_ad, format('SELECT public.anular_salvedad_solo_marca(%s, ''mutante'')::text', v_sal));
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = v_txt;
+  EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
+            WHEN OTHERS THEN v_txt := 'el mutante no se armó: ' || SQLERRM;
+  END;
+  IF v_txt NOT LIKE 'PASA%"success": true%' THEN v_fallas := v_fallas || ('MS4 · S5 no muerde: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_ad, format('SELECT public.anular_salvedad_solo_marca(%s, ''se editó otro renglón'')::text', v_sal));
+  IF v_txt NOT LIKE 'PASA%linea_no_repuesta%'
+     OR (SELECT estado_resolucion FROM salvedades_items WHERE id = v_sal) = 'anulada'
+     OR NOT EXISTS (SELECT 1 FROM mermas_stock WHERE salvedad_id = v_sal AND anulada_at IS NULL)
+     OR (SELECT stock FROM productos WHERE id = v_prod) <> v_stock THEN
+    v_fallas := v_fallas || ('S5 · la edición no devolvió la línea: ' || v_txt);
   END IF;
 
   IF cardinality(v_fallas) > 0 THEN
     RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = 'ENSAYO FALLÓ · ' || array_to_string(v_fallas, ' | ');
   END IF;
   RAISE EXCEPTION USING ERRCODE = 'ZZ0OK',
-    MESSAGE = format('ENSAYO OK · A0 R1 R2 R3 R4 E1 E2 S1 S2 S3 MR1 ME1 ME2 MS1 MS2 (hoy %s)', v_hoy);
+    MESSAGE = format('ENSAYO OK · A0 R1 R2 R3 R4 E1 E2 S1 S2 S3 S4 S5 MR1 ME1 ME2 MS1 MS2 MS3 MS4 (hoy %s)', v_hoy);
  END;
 END
 $ensayo$;

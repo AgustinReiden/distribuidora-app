@@ -21,8 +21,11 @@
 --     con su historial ('anulacion_solo_marca'), sin tocar líneas, total, cobros ni promos.
 --     Decisión del dueño del 07/12 (#1760, opción 1): la merma que dejó la salvedad se anula y sus unidades
 --     vuelven al stock (venta de 10, salvedad «dañado» por 2, edición posterior a 10: 88 → 90), y la rotura que
---     le cargó a un empleado se le compensa, como en anular_salvedad. Las unidades vuelven a la bolsa
---     ('salvedad_merma_anulada', fuera de la lista blanca de los lotes): la bajada de la merma salió de ahí.
+--     le cargó a un empleado se le compensa, como en anular_salvedad. Las unidades suben con
+--     'salvedad_merma_anulada' (fuera de la lista blanca: a la bolsa) y de ahí pasan a los lotes de donde salieron
+--     (la huella que la merma le bajó a la línea, en lotes_devueltos), con tope en lo que cada lote tiene consumido.
+--     Y la edición posterior tuvo que devolver la línea a la cantidad de antes de la salvedad: si no
+--     ('linea_no_repuesta'), se corrige a mano.
 --     Decisión del dueño del 07/12 (#1760, opción A): en los reportes, una salvedad anulada sólo la marca es una
 --     anulada como cualquier otra: desaparece del reporte de rechazos, de las jornadas y de los combos, como si
 --     nunca se hubiera cargado. No cambia ningún reporte: todos excluyen ya las anuladas (estado_resolucion), y
@@ -205,6 +208,10 @@ DECLARE
   v_devuelto INTEGER := 0;
   v_compensado NUMERIC := 0;
   v_g_origen TEXT; v_g_ref_tipo TEXT; v_g_ref_id TEXT; v_g_user TEXT; v_g_item TEXT;
+  v_linea    INTEGER;
+  r_lote     RECORD;
+  v_pend     INTEGER;
+  v_pone     INTEGER;
 BEGIN
   IF v_sucursal IS NULL THEN
     RETURN jsonb_build_object('success', false, 'error', 'No se pudo determinar la sucursal activa');
@@ -240,9 +247,25 @@ BEGIN
       'error', 'Esta salvedad es sobre un combo: anular sólo la marca cambiaría cómo se rearman los combos del pedido. Corregir a mano.');
   END IF;
 
+  -- Y la edición tuvo que devolver la línea: la del producto de la salvedad (venta o regalo, como la salvedad) tiene
+  -- al menos lo que tenía antes de ella. Una edición que sólo tocó otro renglón no corrigió nada: anular sólo la
+  -- marca dejaría la línea recortada, y con una merma, unidades de más en el stock (lente de la coordinadora).
+  SELECT COALESCE(sum(pi.cantidad), 0)::integer INTO v_linea
+    FROM pedido_items pi
+   WHERE pi.pedido_id = v_salvedad.pedido_id AND pi.sucursal_id = v_sucursal
+     AND pi.producto_id = v_salvedad.producto_id
+     AND COALESCE(pi.es_bonificacion, false) = COALESCE(v_salvedad.es_bonificacion, false);
+  IF v_linea < v_salvedad.cantidad_original THEN
+    RETURN jsonb_build_object('success', false, 'codigo', 'linea_no_repuesta',
+      'error', format('La edición posterior no devolvió la línea a las %s u. que tenía antes de esta salvedad (hoy tiene %s): '
+                      'anular sólo la marca la dejaría recortada. Corregir a mano.', v_salvedad.cantidad_original, v_linea));
+  END IF;
+
   -- Decisión del dueño del 07/12 (#1760): la merma y la rotura de empleado que dejó la salvedad se anulan con ella.
   -- Las roturas vivas: sus empleados primero (después de la salvedad, el orden de anular_salvedad y de
-  -- _cargar_roturas), y nadie se compensa una rotura propia.
+  -- _cargar_roturas), y nadie se compensa una rotura propia. La nota de la 450 («ningún camino lockea un empleado y
+  -- después una salvedad o un producto») ya no es exacta: anular_salvedad y ésta toman los productos después de los
+  -- empleados, el orden de GTO-E (el empleado antes que la rendición y que el gasto).
   v_rot_emp := ARRAY(SELECT DISTINCT m.empleado_id FROM empleado_movimientos m
                       WHERE m.salvedad_id = p_salvedad_id AND m.tipo = 'rotura' AND m.revierte_id IS NULL
                         AND NOT EXISTS (SELECT 1 FROM empleado_movimientos rv WHERE rv.revierte_id = m.id)
@@ -255,8 +278,8 @@ BEGIN
 
   -- La merma: la salvedad devolvió y mermó en el mismo movimiento (neto 0), y la edición posterior volvió a bajar
   -- esas unidades con la línea; si la rotura no fue, están en la góndola (88 → 90). Se anula la merma y vuelven al
-  -- stock, a la bolsa: la bajada de la merma salió de la bolsa primero (migrations/CLAUDE.md), así que el origen
-  -- queda fuera de la lista blanca de los lotes. Los productos por id antes del primer UPDATE.
+  -- stock: primero a la bolsa (el origen queda fuera de la lista blanca de los lotes) y, abajo, de la bolsa a los
+  -- lotes de donde salieron. Los productos por id antes del primer UPDATE.
   PERFORM 1 FROM productos
    WHERE sucursal_id = v_sucursal
      AND id IN (SELECT m.producto_id FROM mermas_stock m
@@ -289,6 +312,41 @@ BEGIN
   PERFORM set_config('app.stock_ref_id',         COALESCE(v_g_ref_id, ''),   true);
   PERFORM set_config('app.stock_user_id',        COALESCE(v_g_user, ''),     true);
   PERFORM set_config('app.stock_pedido_item_id', COALESCE(v_g_item, ''),     true);
+
+  -- Las unidades de la merma salieron del lote de la huella que la merma le bajó a la línea (registrar_salvedad la
+  -- anota en lotes_devueltos, con cantidad 0 y la huella real): vuelven ahí, con tope en lo que el lote tiene
+  -- consumido, y lo demás queda en la bolsa. La edición posterior, que come la bolsa primero, las sacó de la bolsa
+  -- o, con la bolsa en 0, del lote: lote 50, venta de 10 (40), dañado por 2 y edición a 10 con la bolsa en 0 (38);
+  -- anular deja el lote en 40 y la bolsa en 0. Las mismas claves de lote que anular_salvedad (mig 331); el lote
+  -- después del producto (#1255).
+  IF v_devuelto > 0 THEN
+    v_pend := v_devuelto;
+    FOR r_lote IN
+      SELECT l.id, l.cantidad, l.cantidad_restante, a.huella
+        FROM (
+          SELECT l2.id, SUM(COALESCE(x.huella, 0))::integer AS huella
+            FROM jsonb_to_recordset(COALESCE(v_salvedad.lotes_devueltos, '[]'::jsonb))
+                 AS x(lote_id bigint, cantidad integer, huella integer, compra_id bigint, fecha_vencimiento date)
+            JOIN producto_lotes l2
+              ON (l2.id = x.lote_id
+                  OR (x.compra_id IS NOT NULL
+                      AND l2.compra_id = x.compra_id
+                      AND l2.fecha_vencimiento = x.fecha_vencimiento))
+             AND l2.producto_id = v_salvedad.producto_id
+             AND l2.sucursal_id = v_sucursal
+           GROUP BY l2.id
+        ) a
+        JOIN producto_lotes l ON l.id = a.id
+       ORDER BY l.fecha_vencimiento, l.id
+         FOR UPDATE OF l
+    LOOP
+      v_pone := GREATEST(LEAST(r_lote.huella, r_lote.cantidad - r_lote.cantidad_restante, v_pend), 0);
+      IF v_pone > 0 THEN
+        UPDATE producto_lotes SET cantidad_restante = cantidad_restante + v_pone WHERE id = r_lote.id;
+        v_pend := v_pend - v_pone;
+      END IF;
+    END LOOP;
+  END IF;
 
   -- Cada rotura viva se compensa, con la misma salvedad (como anular_salvedad): si ya estaba liquidada, la
   -- compensación entra en la liquidación siguiente.
