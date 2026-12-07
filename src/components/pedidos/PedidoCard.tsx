@@ -71,7 +71,7 @@ import { puedeVerDeudaCliente, puedeVerPreciosLineaPedido } from '../../lib/perm
 import { formatCantidadItem, equivalenteEnUnidades } from '../../utils/unidadesRegalo';
 import { esSalvedadAnulada, salvedadesVigentes, totalRecargoCombos } from '../../utils/salvedades';
 import { nombreDeLaLinea } from '../../utils/nombreLineaRegalo';
-import type { PedidoDB, PedidoGps, MotivoSalvedad, RolUsuario, TipoComprobanteVenta } from '../../types';
+import type { PedidoDB, PedidoSalvedadResumen, PedidoGps, MotivoSalvedad, RolUsuario, TipoComprobanteVenta } from '../../types';
 import {
   destinosTipoFactura,
   esTipoVB,
@@ -103,6 +103,8 @@ export interface PedidoCardProps {
   onMarcarEntregado?: (pedido: PedidoDB) => void;
   onMarcarEntregadoConSalvedad?: (pedido: PedidoDB) => void;
   onDesmarcarEntregado?: (pedido: PedidoDB) => void;
+  /** Anular una salvedad vigente desde el detalle del pedido (sólo admin, #1760). */
+  onAnularSalvedad?: (pedido: PedidoDB, salvedad: PedidoSalvedadResumen) => void;
   onCancelarPedido?: (pedido: PedidoDB) => void;
   /** Revertir la cancelación (sólo admin). */
   onRevertirCancelacion?: (pedido: PedidoDB) => void;
@@ -412,6 +414,7 @@ function PedidoCard({
   onMarcarEntregado,
   onMarcarEntregadoConSalvedad,
   onDesmarcarEntregado,
+  onAnularSalvedad,
   onCancelarPedido,
   onRevertirCancelacion,
   onRegistrarPago,
@@ -874,6 +877,17 @@ function PedidoCard({
                           {anulada ? 'Anulada' : salvedad.estado_resolucion === 'pendiente' ? 'Pendiente de resolver' : 'Resuelta'}
                         </span>
                       </div>
+                      {isAdmin && onAnularSalvedad && !anulada && (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => onAnularSalvedad(pedido, salvedad)}
+                          aria-label={`Anular la salvedad de ${productoItem?.producto?.nombre || 'producto'} (${motivoLabel}, ${salvedad.cantidad_afectada} u.)`}
+                        >
+                          Anular
+                        </Button>
+                      )}
                       {verPreciosLinea && !anulada && (
                         <div className="text-right">
                           <p className="text-sm font-bold text-red-600 dark:text-red-400">

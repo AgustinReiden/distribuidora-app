@@ -411,7 +411,7 @@ export type { NotificacionDB } from './useNotificacionesQuery'
 export { useSustituirRegaloMutation, useDividirRegaloMutation } from './useSustituirRegaloMutation'
 
 // Anulacion de salvedades (mig 244, #621)
-export { useAnularSalvedadMutation } from './useAnularSalvedadMutation'
+export { useAnularSalvedadMutation, useAnularSalvedadSoloMarcaMutation } from './useAnularSalvedadMutation'
 // Lista paginada, KPIs y resolución de salvedades
 export {
   useSalvedadesQuery,

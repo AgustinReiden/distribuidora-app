@@ -79,8 +79,8 @@ const AGUA = (estado: string): Salvedad => ({
   producto_id: PRODUCTOS_FIXTURE.aguaMineral.id,
 } as Salvedad)
 
-function renderCard(pedido: PedidoDB): void {
-  const auth = authDataDeRol('admin')
+function renderCard(pedido: PedidoDB, opts: { rol?: 'admin' | 'encargado'; onAnularSalvedad?: (pedido: PedidoDB, salvedad: Salvedad) => void } = {}): void {
+  const auth = authDataDeRol(opts.rol ?? 'admin')
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   function Wrapper({ children }: { children: ReactNode }): ReactElement {
     return (
@@ -104,6 +104,7 @@ function renderCard(pedido: PedidoDB): void {
       onCancelarPedido={vi.fn()}
       onRegistrarPago={vi.fn()}
       onDesmarcarEntregado={vi.fn()}
+      onAnularSalvedad={opts.onAnularSalvedad}
     />,
     { wrapper: Wrapper },
   )
@@ -149,5 +150,32 @@ describe('PedidoCard — salvedad anulada (#1180)', () => {
     await abrirDetalle()
     expect(screen.getAllByText('Resuelta').length).toBeGreaterThan(0)
     expect(screen.getAllByText(/-\$\s?1\.960,00/).length).toBeGreaterThan(0)
+  })
+})
+
+describe('PedidoCard — anular una salvedad desde el pedido (#1760)', () => {
+  it('el admin ve «Anular» sólo en las vigentes y dispara con el pedido y la salvedad', async () => {
+    const onAnularSalvedad = vi.fn<(p: PedidoDB, s: Salvedad) => void>()
+    const pedido = fixtureCon([AGUA('anulada'), SODA('pendiente')])
+    renderCard(pedido, { onAnularSalvedad })
+    await abrirDetalle()
+    const botones = screen.getAllByRole('button', { name: /^Anular la salvedad de/ })
+    expect(botones).toHaveLength(1)
+    await userEvent.setup().click(botones[0])
+    expect(onAnularSalvedad).toHaveBeenCalledTimes(1)
+    expect(onAnularSalvedad.mock.calls[0][0].id).toBe(pedido.id)
+    expect(onAnularSalvedad.mock.calls[0][1].id).toBe('sv-soda')
+  })
+
+  it('el que no es admin no lo ve', async () => {
+    renderCard(fixtureCon([SODA('pendiente')]), { rol: 'encargado', onAnularSalvedad: vi.fn() })
+    await abrirDetalle()
+    expect(screen.queryAllByRole('button', { name: /^Anular la salvedad de/ })).toHaveLength(0)
+  })
+
+  it('sin la prop, tampoco aparece', async () => {
+    renderCard(fixtureCon([SODA('pendiente')]))
+    await abrirDetalle()
+    expect(screen.queryAllByRole('button', { name: /^Anular la salvedad de/ })).toHaveLength(0)
   })
 })

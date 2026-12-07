@@ -46,7 +46,7 @@ import {
   MENSAJE_CLIENTE_NO_HABILITADO_VB,
   MENSAJE_VB_NO_SE_EDITA,
 } from '../../utils/valeBlanco'
-import { puedeVerDeudaCliente, puedeCrearNotaCreditoVenta, puedeImputarCreditoAMano } from '../../lib/permisos'
+import { puedeVerDeudaCliente, puedeCrearNotaCreditoVenta, puedeImputarCreditoAMano, puedeAnularSalvedad } from '../../lib/permisos'
 import { useRequestIdEstable } from '../../hooks/useRequestIdEstable'
 import { mensajeOrigenPendiente, registrarOrigenPrecios } from '../../utils/origenPrecioPendiente'
 import { useTrabajoEnCurso } from '../../hooks/useTrabajoEnCurso'
@@ -139,14 +139,15 @@ import { isTransientNetworkError, conPlazoDeRed } from '../../utils/retryWithBac
 import { escrituraIdempotente } from '../../utils/escrituraIdempotente'
 import { importConRecarga, lazyWithReload } from '../../utils/lazyWithReload'
 import { cambioDeVersionDe, versionTrasCambioPropio } from '../../utils/versionPedido'
-import type { PedidoDB, FiltrosPedidosState, PerfilDB, RegistrarSalvedadInput, RegistrarSalvedadResult, PagoDBWithUsuario, TipoComprobanteVenta } from '../../types'
+import type { PedidoDB, PedidoSalvedadResumen, SalvedadItemDBExtended, DestinoCobroSalvedad, FiltrosPedidosState, PerfilDB, RegistrarSalvedadInput, RegistrarSalvedadResult, PagoDBWithUsuario, TipoComprobanteVenta } from '../../types'
 import type { PedidoEditItem } from '../modals/ModalEditarPedido'
 import type { CambiarClientePayload } from '../modals/ModalCambiarCliente'
 import type { RutaMultiResultadoUI } from '../modals/ModalGestionRutas'
 import { PRODUCTO_COLUMNAS } from '../../lib/productoColumnas'
 import { PEDIDO_ITEM_COLUMNAS } from '../../lib/pedidoItemColumnas'
 import { mensajeCobroMasivo, avisoNoCobrados } from '../../utils/avisoCobroMasivo'
-import { mensajeEntregaConSalvedades } from '../../utils/salvedades'
+import { mensajeEntregaConSalvedades, avisoSalvedadesVigentes } from '../../utils/salvedades'
+import { useAnularSalvedadMutation, useAnularSalvedadSoloMarcaMutation } from '../../hooks/queries/useAnularSalvedadMutation'
 import { usePedidosGpsQuery } from '../../hooks/queries/pedidoGps'
 
 // Lazy load de componentes
@@ -169,6 +170,7 @@ const ModalMarcarVisita = lazyWithReload(() => import('../modals/ModalMarcarVisi
 const ModalVisitasHoy = lazyWithReload(() => import('../modals/ModalVisitasHoy'))
 const ModalMotivoSinGps = lazyWithReload(() => import('../modals/ModalMotivoSinGps'))
 const ModalNotaCreditoVenta = lazyWithReload(() => import('../modals/ModalNotaCreditoVenta'))
+const ModalAnularSalvedad = lazyWithReload(() => import('../modals/ModalAnularSalvedad'))
 const ModalQuienRepartio = lazyWithReload(() => import('../modals/ModalQuienRepartio'))
 
 const ITEMS_PER_PAGE = 15
@@ -603,6 +605,10 @@ export default function PedidosContainer(): React.ReactElement {
   // #833: nota de crédito de venta sobre un pedido entregado.
   const [pedidoParaNotaCredito, setPedidoParaNotaCredito] = useState<PedidoDB | null>(null)
   const [pedidoCancelando, setPedidoCancelando] = useState<PedidoDB | null>(null)
+  // #1760: anular una salvedad desde el detalle del pedido (sólo admin).
+  const [salvedadAnular, setSalvedadAnular] = useState<SalvedadItemDBExtended | null>(null)
+  const anularSalvedadMut = useAnularSalvedadMutation()
+  const anularSalvedadSoloMarcaMut = useAnularSalvedadSoloMarcaMutation()
   const [pedidoNotasEditando, setPedidoNotasEditando] = useState<PedidoDB | null>(null)
   const [guardando, setGuardando] = useState(false)
   // Estado de "entrega con pago pendiente" (declarado aca para poder
@@ -1026,7 +1032,33 @@ export default function PedidosContainer(): React.ReactElement {
     } catch (e) { notify.error((e as Error).message) }
   }, [pedidoSinChofer, completarCambioParadaMut, cambiarEstado, notify])
 
+  const handleAnularSalvedad = useCallback((pedido: PedidoDB, resumen: PedidoSalvedadResumen) => {
+    if (!puedeAnularSalvedad(perfil?.rol)) return
+    const item = pedido.items?.find(i => String(i.producto_id) === String(resumen.producto_id))
+    setSalvedadAnular({
+      id: resumen.id,
+      pedido_id: String(pedido.id),
+      pedido_item_id: item?.id != null ? String(item.id) : (null as unknown as string),
+      producto_id: resumen.producto_id,
+      cantidad_original: 0,
+      cantidad_afectada: resumen.cantidad_afectada,
+      cantidad_entregada: 0,
+      motivo: resumen.motivo as SalvedadItemDBExtended['motivo'],
+      monto_afectado: resumen.monto_afectado,
+      precio_unitario: item?.precio_unitario ?? 0,
+      estado_resolucion: resumen.estado_resolucion as SalvedadItemDBExtended['estado_resolucion'],
+      // El resumen no dice si devolvió stock: el modal sólo lo usa para un renglón del aviso.
+      stock_devuelto: false,
+      reportado_por: '',
+      es_bonificacion: item?.es_bonificacion ?? false,
+      producto_nombre: item?.producto?.nombre,
+      cliente_nombre: pedido.cliente?.nombre_fantasia,
+    })
+  }, [perfil?.rol])
+
   const handleDesmarcarEntregado = useCallback((pedido: PedidoDB) => {
+    const aviso = avisoSalvedadesVigentes(pedido.salvedades)
+    if (aviso) { notify.warning(aviso); return }
     setConfirmConfig({
       visible: true, titulo: 'Revertir entrega',
       mensaje: `¿Revertir entrega del pedido #${pedido.id}?`, tipo: 'warning',
@@ -1133,6 +1165,12 @@ export default function PedidosContainer(): React.ReactElement {
     // El menú ya no lo ofrece; esto cubre cualquier otro camino.
     if (esTipoVB(pedido.tipo_factura)) {
       notify.warning(MENSAJE_VB_NO_SE_EDITA)
+      return
+    }
+    // #1760: con una salvedad vigente la edición se rechaza en el server; se anula primero.
+    const avisoSalvedades = avisoSalvedadesVigentes(pedido.salvedades)
+    if (avisoSalvedades) {
+      notify.warning(avisoSalvedades)
       return
     }
     versionEdicion.current = pedido.updated_at ?? null
@@ -3061,6 +3099,7 @@ export default function PedidosContainer(): React.ReactElement {
           onMarcarEntregado={handleMarcarEntregado}
           onMarcarEntregadoConSalvedad={handleMarcarEntregadoConSalvedad}
           onDesmarcarEntregado={handleDesmarcarEntregado}
+          onAnularSalvedad={isAdmin ? handleAnularSalvedad : undefined}
           onNotaCreditoVenta={puedeCrearNotaCreditoVenta(perfil?.rol) ? setPedidoParaNotaCredito : undefined}
           onCancelarPedido={handleCancelarPedido}
           onRevertirCancelacion={handleRevertirCancelacion}
@@ -3399,6 +3438,21 @@ export default function PedidosContainer(): React.ReactElement {
             onSave={handleSaveSalvedades as Parameters<typeof ModalEntregaConSalvedad>[0]['onSave']}
             onMarcarEntregado={handleMarcarEntregadoConSalvedadConfirm}
             onClose={() => { setModalEntregaSalvedadOpen(false); setPedidoParaSalvedad(null); ultimasSalvedadesRef.current = [] }}
+          />
+        </Suspense>
+      )}
+
+      {/* Anular una salvedad desde el pedido (#1760): sólo admin */}
+      {salvedadAnular && puedeAnularSalvedad(perfil?.rol) && (
+        <Suspense fallback={null}>
+          <ModalAnularSalvedad
+            salvedad={salvedadAnular}
+            onAnular={(notas: string, destinoCobro?: DestinoCobroSalvedad) =>
+              anularSalvedadMut.mutateAsync({ salvedadId: salvedadAnular.id, notas, ...(destinoCobro ? { destinoCobro } : {}) })}
+            onAnularSoloMarca={async (motivo: string) => {
+              await anularSalvedadSoloMarcaMut.mutateAsync({ salvedadId: salvedadAnular.id, motivo })
+            }}
+            onClose={() => setSalvedadAnular(null)}
           />
         </Suspense>
       )}

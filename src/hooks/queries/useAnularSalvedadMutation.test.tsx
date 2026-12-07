@@ -41,7 +41,9 @@ vi.mock('../supabase/base', () => ({
 // corrida sin `.env` no estan). Se mockea el cliente, no la clave.
 vi.mock('../../lib/supabase', () => ({ supabase: {} }))
 
-import { useAnularSalvedadMutation, AnularSalvedadPideDestino } from './useAnularSalvedadMutation'
+import {
+  useAnularSalvedadMutation, useAnularSalvedadSoloMarcaMutation, AnularSalvedadPideDestino, AnularSalvedadPedidoEditado,
+} from './useAnularSalvedadMutation'
 import { salvedadesKeys } from './useSalvedadesQuery'
 
 function makeWrapper(qc: QueryClient) {
@@ -178,5 +180,46 @@ describe('anular una salvedad — el saldo del cliente se entera (FRT-2)', () =>
     await result.current.mutateAsync({ salvedadId: '42', notas: 'se cargó por error' })
 
     await waitFor(() => expect(invalidar).toHaveBeenCalledWith({ queryKey: ['clientes'] }))
+  })
+})
+
+// #1760: una edición posterior del pedido ya corrigió todo; el admin puede anular sólo la marca.
+describe('anular una salvedad — pedido editado después (#1760)', () => {
+  beforeEach(() => {
+    rpcCalls.length = 0
+    rpcResult = { data: { success: true }, error: null }
+  })
+
+  it('codigo pedido_editado sube un AnularSalvedadPedidoEditado con el mensaje del server', async () => {
+    rpcResult = {
+      data: { success: false, codigo: 'pedido_editado', error: 'El pedido se editó después de la salvedad.' },
+      error: null,
+    }
+    const { result } = setup()
+    const fallo = await result.current.mutateAsync({ salvedadId: '42', notas: 'se cargó por error' }).catch(e => e)
+    expect(fallo).toBeInstanceOf(AnularSalvedadPedidoEditado)
+    expect(fallo.message).toBe('El pedido se editó después de la salvedad.')
+  })
+
+  it('anular sólo la marca llama a anular_salvedad_solo_marca con el id numérico y el motivo', async () => {
+    rpcResult = { data: { success: true, solo_marca: true }, error: null }
+    const qc = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
+    const invalidar = vi.spyOn(qc, 'invalidateQueries')
+    const { result } = renderHook(() => useAnularSalvedadSoloMarcaMutation(), { wrapper: makeWrapper(qc) })
+
+    await result.current.mutateAsync({ salvedadId: '42', motivo: 'la edición ya lo corrigió' })
+
+    expect(rpcCalls).toEqual([{ fn: 'anular_salvedad_solo_marca', args: { p_salvedad_id: 42, p_motivo: 'la edición ya lo corrigió' } }])
+    await waitFor(() => expect(invalidar).toHaveBeenCalledWith({ queryKey: salvedadesKeys.all }))
+    expect(invalidar).toHaveBeenCalledWith({ queryKey: ['pedidos'] })
+  })
+
+  it('un rechazo (salvedad_de_combo, rotura_propia…) sube con el mensaje tal cual', async () => {
+    rpcResult = { data: { success: false, codigo: 'salvedad_de_combo', error: 'Esta salvedad es sobre un combo: corregir a mano.' }, error: null }
+    const { result } = renderHook(() => useAnularSalvedadSoloMarcaMutation(), {
+      wrapper: makeWrapper(new QueryClient({ defaultOptions: { mutations: { retry: false } } })),
+    })
+    await expect(result.current.mutateAsync({ salvedadId: '42', motivo: 'la edición ya lo corrigió' }))
+      .rejects.toThrow('Esta salvedad es sobre un combo: corregir a mano.')
   })
 })

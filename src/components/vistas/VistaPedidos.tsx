@@ -17,6 +17,7 @@ import PedidosViewHeader from '../pedidos/PedidosViewHeader';
 import PedidoToolbar from '../pedidos/PedidoToolbar';
 import type {
   PedidoDB,
+  PedidoSalvedadResumen,
   PedidoGps,
   ClienteDB,
   ProductoDB,
@@ -100,6 +101,7 @@ export interface VistaPedidosProps {
   onMarcarEntregado: (pedido: PedidoDB) => void;
   onMarcarEntregadoConSalvedad?: (pedido: PedidoDB) => void;
   onDesmarcarEntregado: (pedido: PedidoDB) => void;
+  onAnularSalvedad?: (pedido: PedidoDB, salvedad: PedidoSalvedadResumen) => void;
   /** Nota de crédito de venta sobre un pedido entregado (#833). */
   onNotaCreditoVenta?: (pedido: PedidoDB) => void;
   onCancelarPedido?: (pedido: PedidoDB) => void;
@@ -184,6 +186,7 @@ export default function VistaPedidos({
   onMarcarEntregado,
   onMarcarEntregadoConSalvedad,
   onDesmarcarEntregado,
+  onAnularSalvedad,
   onNotaCreditoVenta,
   onCancelarPedido,
   onRevertirCancelacion,
@@ -329,6 +332,7 @@ export default function VistaPedidos({
                   onMarcarEntregado={onMarcarEntregado}
                   onMarcarEntregadoConSalvedad={onMarcarEntregadoConSalvedad}
                   onDesmarcarEntregado={onDesmarcarEntregado}
+                  onAnularSalvedad={onAnularSalvedad}
                   onCancelarPedido={onCancelarPedido}
                   onRevertirCancelacion={onRevertirCancelacion}
                   onRegistrarPago={onAbrirPagoPedido}
