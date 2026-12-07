@@ -23,6 +23,10 @@
 --     vuelven al stock (venta de 10, salvedad «dañado» por 2, edición posterior a 10: 88 → 90), y la rotura que
 --     le cargó a un empleado se le compensa, como en anular_salvedad. Las unidades vuelven a la bolsa
 --     ('salvedad_merma_anulada', fuera de la lista blanca de los lotes): la bajada de la merma salió de ahí.
+--     Decisión del dueño del 07/12 (#1760, opción A): en los reportes, una salvedad anulada sólo la marca es una
+--     anulada como cualquier otra: desaparece del reporte de rechazos, de las jornadas y de los combos, como si
+--     nunca se hubiera cargado. No cambia ningún reporte: todos excluyen ya las anuladas (estado_resolucion), y
+--     la rendición no lee salvedades.
 -- 4 · #1751 · anular_salvedad (por ancla): el cobro en efectivo con redondeo que una salvedad borró ANTES de que
 --     su transferencia se marcara «No entró · la debe el cliente» vuelve sin el redondeo, con la regla de
 --     «Quitar redondeo» que la 571 aplica a los cobros vivos (decisión del dueño 02/12, PC de #1699):
