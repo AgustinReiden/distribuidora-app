@@ -26,7 +26,7 @@ import {
   BLOQUES_GERENCIAL, hojasDeBloque, hojasTodo, nombreArchivo,
   type BloqueGerencial,
 } from '../../utils/exportGerencial'
-import { contribucionEstimada, notasCreditoAparte, resumenCobranza } from '../../utils/contribucionGerencial'
+import { contribucionEstimada, notasCreditoAparte, resumenCobranza, etiquetaFormaCobranza } from '../../utils/contribucionGerencial'
 import { margenSobreConCosto, sinCostoFueraDelMargen } from '../../utils/margenSobreConCosto'
 import { descuentoPorMes } from '../../utils/combosReporte'
 import { detallesTop } from '../../utils/topGerencial'
@@ -965,8 +965,8 @@ export default function VistaReportesGerenciales({
                     {reporte.cobranza.formas.map(f => (
                       <tr key={f.forma_pago} className={f.no_dineraria ? 'text-gray-500 dark:text-gray-400' : undefined}>
                         <td className={`${td} capitalize`}>
-                          {f.forma_pago}
-                          {f.no_dineraria && <span className="ml-1.5 normal-case text-xs text-gray-500 dark:text-gray-400">(no dinerario)</span>}
+                          {f.forma_pago === 'redondeo' ? etiquetaFormaCobranza(f) : f.forma_pago}
+                          {f.no_dineraria && f.forma_pago !== 'redondeo' && <span className="ml-1.5 normal-case text-xs text-gray-500 dark:text-gray-400">(no dinerario)</span>}
                         </td>
                         <td className={`${td} text-right tabular-nums`}>{moneyC(f.monto)}</td>
                       </tr>
@@ -980,6 +980,15 @@ export default function VistaReportesGerenciales({
                       <tr className="font-semibold">
                         <td className={`${td} text-gray-600 dark:text-gray-300`}>Crédito aplicado (NC y adelantos)</td>
                         <td className={`${td} text-right tabular-nums text-gray-600 dark:text-gray-300`}>{moneyC(cobranza.creditoAplicado)}</td>
+                      </tr>
+                    )}
+                    {/* #1747: Cobrado es la plata que entró; el redondeo explica la diferencia con lo que canceló. */}
+                    {cobranza.redondeo !== 0 && (
+                      <tr className="font-semibold">
+                        <td className={`${td} text-gray-600 dark:text-gray-300`}>
+                          Redondeo <span className="font-normal text-xs">({cobranza.redondeo < 0 ? 'entró de menos' : 'entró de más'})</span>
+                        </td>
+                        <td className={`${td} text-right tabular-nums text-gray-600 dark:text-gray-300`}>{moneyC(-cobranza.redondeo)}</td>
                       </tr>
                     )}
                     <tr className="font-semibold">
