@@ -13,14 +13,14 @@
 --  · VTA-11, opción B: «Revertir entrega» de un retiro cuya rendición (la de entregado_por) está cerrada se
 --    rechaza igual que la de un chofer («reabrila primero»). Es el mismo freno de la 567 con la rendición
 --    del retiro: también cancelarlo, cambiarle el día o pasarle un chofer, por REST o por el server.
---  · Los retiros entregados ANTES de esta migración: v_opcion, abajo (A, B o C). PENDIENTE DEL DUEÑO: el
---    archivo trae 'A' (la recomendada) para que el CI corra; si el dueño elige otra, se cambia esa línea y
---    cambian el md5 y los bytes.
---      A · ninguno entra: sólo cuentan los que se marquen entregados después de la migración.
---      B · todos entran (los de un día ya cerrado quedan con la foto vieja, distinta de lo vivo).
---      C · entran los de un día cuya rendición sigue abierta; los de un día cerrado, no.
---    Los que no entran quedan en rendicion_retiros_fuera con su entregado_at: si después se revierte y se
---    vuelve a entregar, es otra entrega (otro entregado_at) y cuenta.
+--    La regla, textual del dueño: «La rendición del encargado es sólo para lo que no tiene transportista
+--    asignado». Un pedido con chofer sigue en la rendición del chofer aunque lo marque entregado otro (un
+--    encargado, un admin); sólo el que no tiene chofer (hoy, un retiro: sin chofer y sin retiro no se
+--    entrega) va a la de entregado_por.
+--  · Los retiros entregados ANTES de esta migración, opción A: no entran. Sólo cuentan los que se marquen
+--    entregados después; lo viejo no cambia. Quedan en rendicion_retiros_fuera con su entregado_at: si
+--    después se revierte y se vuelve a entregar, es otra entrega (otro entregado_at) y cuenta. Las entregas
+--    viejas sin chofer y sin retiro (de antes del retiro en depósito) tampoco entran.
 --
 -- Qué cambia:
 --  1 · _rendicion_entregas cuenta el retiro (no vale blanco) en la rendición de entregado_por. De ella salen
@@ -103,7 +103,7 @@ END
 $f$;
 
 -- -------------------------------------------------------------------------
--- 0 · Los retiros de antes que no entran (decisión pendiente del dueño: v_opcion)
+-- 0 · Los retiros de antes no entran (opción A)
 -- -------------------------------------------------------------------------
 CREATE TABLE public.rendicion_retiros_fuera (
   pedido_id    bigint PRIMARY KEY REFERENCES public.pedidos(id) ON DELETE CASCADE,
@@ -114,34 +114,14 @@ COMMENT ON TABLE public.rendicion_retiros_fuera IS
 ALTER TABLE public.rendicion_retiros_fuera ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.rendicion_retiros_fuera FROM PUBLIC, anon, authenticated;
 
-DO $retiros_viejos$
-DECLARE
-  -- PENDIENTE DEL DUEÑO: 'A' (ninguno de antes entra), 'B' (todos entran) o 'C' (sólo los de un día abierto).
-  v_opcion CONSTANT text := 'A';
-BEGIN
-  IF v_opcion NOT IN ('A', 'B', 'C') THEN
-    RAISE EXCEPTION 'mig NNN · opción de los retiros de antes desconocida: %', v_opcion;
-  END IF;
-
-  IF v_opcion = 'A' THEN
-    INSERT INTO public.rendicion_retiros_fuera (pedido_id, entregado_at)
-    SELECT pd.id, pd.entregado_at
-      FROM public.pedidos pd
-     WHERE pd.estado = 'entregado' AND pd.retiro_deposito;
-  ELSIF v_opcion = 'C' THEN
-    -- Cerrado como lo ve el freno (_rendicion_frenar_cambio_entrega): confirmada, resuelta o en disconformidad.
-    INSERT INTO public.rendicion_retiros_fuera (pedido_id, entregado_at)
-    SELECT pd.id, pd.entregado_at
-      FROM public.pedidos pd
-     WHERE pd.estado = 'entregado' AND pd.retiro_deposito
-       AND EXISTS (SELECT 1 FROM public.rendiciones_control rc
-                    WHERE rc.transportista_id = pd.entregado_por
-                      AND rc.sucursal_id = pd.sucursal_id
-                      AND rc.fecha = (pd.fecha_entrega AT TIME ZONE 'America/Argentina/Buenos_Aires')::date
-                      AND rc.estado IN ('confirmada', 'resuelta', 'disconformidad'));
-  END IF;
-END
-$retiros_viejos$;
+-- Los retiros ya entregados no entran (opción A, decisión del dueño del 07/12). pedidos queda tomada (el lock
+-- que igual toma el DROP/CREATE TRIGGER de abajo) hasta el COMMIT: un retiro que se marque mientras corre la
+-- migración, o está en esta lista, o espera y ya lo ve el cuerpo nuevo.
+LOCK TABLE public.pedidos IN SHARE ROW EXCLUSIVE MODE;
+INSERT INTO public.rendicion_retiros_fuera (pedido_id, entregado_at)
+SELECT pd.id, pd.entregado_at
+  FROM public.pedidos pd
+ WHERE pd.estado = 'entregado' AND pd.retiro_deposito;
 
 -- -------------------------------------------------------------------------
 -- 1 · _rendicion_entregas cuenta el retiro en la rendición de quien lo marcó

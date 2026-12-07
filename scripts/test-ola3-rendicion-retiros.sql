@@ -9,6 +9,8 @@
 --
 -- Gente: E encargado y AD admin de la 1; A chofer de la 1.
 --   R7 · Una entrega del chofer A sigue en la rendición de A (no cambia nada para un chofer).
+--   R9 · Un pedido asignado al chofer A que marca entregado E sigue en la rendición de A, no en la de E
+--        (decisión del dueño: la rendición del encargado es sólo para lo que no tiene transportista).
 --   R5 · Un retiro de AD (r3, nace entregado): cuenta en su rendición. Si queda en rendicion_retiros_fuera con su
 --        entregado_at (un retiro de antes de la NNN que no entra) no cuenta; con otro entregado_at (se
 --        volvió a entregar), sí.
@@ -36,6 +38,7 @@ DECLARE
   v_r3     bigint;
   v_pa     bigint;
   v_p8     bigint;
+  v_p9     bigint;
   v_at     timestamptz;
   v_txt    text;
   v_fallas text[] := '{}';
@@ -68,6 +71,10 @@ BEGIN
   INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por,
                        sucursal_id, transportista_id, fecha_entrega)
   VALUES (v_cli, v_hoy, 'entregado', 1000, 0, 'pendiente', 'app', v_ad, v_ad, 1, v_a, now()) RETURNING id INTO v_pa;
+  -- p9: asignado al chofer A, lo entrega E (R9).
+  INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por,
+                       sucursal_id, transportista_id)
+  VALUES (v_cli, v_hoy, 'asignado', 1000, 0, 'pendiente', 'app', v_ad, v_ad, 1, v_a) RETURNING id INTO v_p9;
   -- p8: una entrega vieja sin chofer y sin marca de retiro, que marcó E hoy (como las de antes del retiro en
   -- depósito). Hoy no se puede crear así: se inserta sin triggers, con su entregado_por.
   SET LOCAL session_replication_role = replica;
@@ -77,7 +84,7 @@ BEGIN
           (v_hoy::text || 'T12:00:00-03:00')::timestamptz, v_e, now()) RETURNING id INTO v_p8;
   SET LOCAL session_replication_role = origin;
   INSERT INTO pedido_items (pedido_id, producto_id, cantidad, precio_unitario, subtotal, sucursal_id)
-  SELECT x.p, v_prod, 10, 100, 1000, 1 FROM unnest(ARRAY[v_r1, v_r2, v_r3, v_pa, v_p8]) AS x(p);
+  SELECT x.p, v_prod, 10, 100, 1000, 1 FROM unnest(ARRAY[v_r1, v_r2, v_r3, v_pa, v_p8, v_p9]) AS x(p);
 
   -- ---------------------------------------------------------------- helpers -
   CREATE OR REPLACE FUNCTION pg_temp.como(p_uid uuid) RETURNS void LANGUAGE plpgsql AS $f$
@@ -132,6 +139,17 @@ BEGIN
   -- ------------------------------------------------------------------- R7 ---
   IF pg_temp.entregado(v_a) <> 1000 THEN
     v_fallas := v_fallas || format('R7 · la entrega del chofer A no cuenta $ 1.000 en su rendición (%s)', pg_temp.entregado(v_a));
+  END IF;
+
+  -- ------------------------------------------------------------------- R9 ---
+  -- Regla del dueño: «La rendición del encargado es sólo para lo que no tiene transportista asignado». Un
+  -- pedido con chofer que entrega E sigue en la rendición del chofer, no en la de E.
+  v_txt := pg_temp.r(v_e, format('UPDATE pedidos SET estado = ''entregado'', fecha_entrega = %L::timestamptz WHERE id = %s RETURNING id::text',
+                                 v_hoy::text || 'T12:00:00-03:00', v_p9));
+  IF v_txt NOT LIKE 'PASA%' OR (SELECT entregado_por FROM pedidos WHERE id = v_p9) IS DISTINCT FROM v_e
+     OR pg_temp.entregado(v_a) <> 2000 OR pg_temp.entregado(v_e) <> 0 THEN
+    v_fallas := v_fallas || format('R9 · el pedido del chofer A que entregó E no quedó en la rendición de A (%s; A %s, E %s)',
+                                   v_txt, pg_temp.entregado(v_a), pg_temp.entregado(v_e));
   END IF;
 
   -- ------------------------------------------------------------------- R5 ---
@@ -215,7 +233,7 @@ BEGIN
   IF cardinality(v_fallas) > 0 THEN
     RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = 'ENSAYO FALLÓ · ' || array_to_string(v_fallas, ' | ');
   END IF;
-  RAISE EXCEPTION USING ERRCODE = 'ZZ0OK', MESSAGE = format('ENSAYO OK · R1 R2 R3 R4 R5 R6 R7 R8 (hoy %s)', v_hoy);
+  RAISE EXCEPTION USING ERRCODE = 'ZZ0OK', MESSAGE = format('ENSAYO OK · R1 R2 R3 R4 R5 R6 R7 R8 R9 (hoy %s)', v_hoy);
  EXCEPTION
    WHEN SQLSTATE 'ZZ0OK' OR SQLSTATE 'ZZ0FA' THEN RAISE;
    WHEN OTHERS THEN
