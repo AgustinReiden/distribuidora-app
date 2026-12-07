@@ -29,7 +29,9 @@
 --      pendientes del resumen del bot: ninguna se toca.
 --  2 · anular_control_por_cambio_fecha_entrega (el AFTER de la entrega, todos los caminos) frena y anula el
 --      control de la rendición del retiro, como la del chofer. El freno mira la rendición aunque el retiro
---      sea de los de antes que no entran (VTA-11 no distingue).
+--      sea de los de antes que no entran (VTA-11 no distingue). Su trigger (trg_pedidos_anular_control) mira
+--      además la marca de retiro: ponérsela a una entrega vieja sin chofer la pasa a esa rendición sin cambiar
+--      la fecha, el estado ni el chofer, y sin esto entraba en una rendición cerrada (329 entregas así en prod).
 --  3 · pedidos_proteger_columnas (su espejo de REST): lo mismo, con el mensaje temprano.
 --  4 · cambiar_tipo_factura_pedido toma la rendición del retiro, como la del chofer (#1744, la 575).
 --  · rendicion_retiros_fuera: tabla sólo de server (sin policies ni grants).
@@ -43,10 +45,11 @@
 --  · Quién cierra la rendición de un encargado: un admin (confirmar_rendicion, como hoy).
 --
 -- PREMISAS: el md5 de prosrc de lo que se reemplaza y de los dos triggers en los que se apoya (los de prod el
--- 07/12, en la 575), que cada ancla aparezca una sola vez y que la tabla no exista.
+-- 07/12, en la 575), el de la definición de trg_pedidos_anular_control, que cada ancla aparezca una sola vez
+-- y que la tabla no exista.
 -- LOCKS: ningún orden nuevo. Los CREATE OR REPLACE toman el lock de pg_proc de cada función: con lock_timeout.
--- Revertir: las cuatro funciones a su cuerpo de antes (en el ledger y en la foto del esquema) y DROP TABLE
--- rendicion_retiros_fuera.
+-- Revertir: las cuatro funciones y trg_pedidos_anular_control a lo de antes (en el ledger y en la foto del
+-- esquema) y DROP TABLE rendicion_retiros_fuera.
 -- =========================================================================
 
 BEGIN;
@@ -239,6 +242,28 @@ BEGIN
 END;
 $function$;
 
+-- El trigger mira también la marca de retiro: ponérsela a una entrega vieja sin chofer (por REST la escribe
+-- admin o encargado) la pasa a la rendición de quien la marcó entregada, y no cambia ni la fecha, ni el
+-- estado, ni el chofer. Sin esto entraba en una rendición cerrada sin ningún freno.
+DO $trigger$
+BEGIN
+  IF (SELECT md5(pg_get_triggerdef(oid)) FROM pg_trigger
+       WHERE tgrelid = 'public.pedidos'::regclass AND tgname = 'trg_pedidos_anular_control')
+     IS DISTINCT FROM '52ee6cbf8c3192bc81e829eebdf5d714' THEN
+    RAISE EXCEPTION 'mig NNN · trg_pedidos_anular_control cambió desde que se leyó: rehacer sobre el vigente';
+  END IF;
+END
+$trigger$;
+DROP TRIGGER trg_pedidos_anular_control ON public.pedidos;
+CREATE TRIGGER trg_pedidos_anular_control
+  AFTER UPDATE OF fecha_entrega, estado, transportista_id, retiro_deposito ON public.pedidos
+  FOR EACH ROW
+  WHEN (old.fecha_entrega IS DISTINCT FROM new.fecha_entrega
+        OR old.estado IS DISTINCT FROM new.estado
+        OR old.transportista_id IS DISTINCT FROM new.transportista_id
+        OR old.retiro_deposito IS DISTINCT FROM new.retiro_deposito)
+  EXECUTE FUNCTION public.anular_control_por_cambio_fecha_entrega();
+
 -- -------------------------------------------------------------------------
 -- 3 · Su espejo de REST: pedidos_proteger_columnas
 -- -------------------------------------------------------------------------
@@ -257,8 +282,11 @@ $a$    -- Rend-B10 / VTA-11 (mig NNN): la rendición del retiro es la de quien l
        AND COALESCE(OLD.transportista_id, CASE WHEN OLD.retiro_deposito THEN OLD.entregado_por END) IS NOT NULL
        AND OLD.estado = 'entregado'$a$, 1);
   v_def := pg_temp.rr_parche(v_def,
-$a$      IF public.control_rendicion_cerrado(OLD.transportista_id, OLD.sucursal_id,$a$,
-$a$      IF public.control_rendicion_cerrado(COALESCE(OLD.transportista_id, CASE WHEN OLD.retiro_deposito THEN OLD.entregado_por END), OLD.sucursal_id,$a$, 1);
+$a$            OR OLD.transportista_id IS DISTINCT FROM NEW.transportista_id) THEN
+      IF public.control_rendicion_cerrado(OLD.transportista_id, OLD.sucursal_id,$a$,
+$a$            OR OLD.transportista_id IS DISTINCT FROM NEW.transportista_id
+            OR OLD.retiro_deposito IS DISTINCT FROM NEW.retiro_deposito) THEN
+      IF public.control_rendicion_cerrado(COALESCE(OLD.transportista_id, CASE WHEN OLD.retiro_deposito THEN OLD.entregado_por END), OLD.sucursal_id,$a$, 1);
   v_def := pg_temp.rr_parche(v_def,
 $a$    IF NEW.fecha_entrega IS NOT NULL AND NEW.transportista_id IS NOT NULL AND NEW.estado = 'entregado'
 $a$,
@@ -268,8 +296,11 @@ $a$    IF NEW.fecha_entrega IS NOT NULL AND NEW.estado = 'entregado'
                          THEN CASE WHEN OLD.estado = 'entregado' THEN NEW.entregado_por ELSE auth.uid() END END) IS NOT NULL
 $a$, 1);
   v_def := pg_temp.rr_parche(v_def,
-$a$      IF public.control_rendicion_cerrado(NEW.transportista_id, NEW.sucursal_id,$a$,
-$a$      IF public.control_rendicion_cerrado(COALESCE(NEW.transportista_id,
+$a$            OR OLD.transportista_id IS DISTINCT FROM NEW.transportista_id) THEN
+      IF public.control_rendicion_cerrado(NEW.transportista_id, NEW.sucursal_id,$a$,
+$a$            OR OLD.transportista_id IS DISTINCT FROM NEW.transportista_id
+            OR OLD.retiro_deposito IS DISTINCT FROM NEW.retiro_deposito) THEN
+      IF public.control_rendicion_cerrado(COALESCE(NEW.transportista_id,
                                                    CASE WHEN NEW.retiro_deposito
                                                         THEN CASE WHEN OLD.estado = 'entregado' THEN NEW.entregado_por ELSE auth.uid() END END),
                                           NEW.sucursal_id,$a$, 1);

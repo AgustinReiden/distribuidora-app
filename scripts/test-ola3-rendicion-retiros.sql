@@ -4,12 +4,12 @@
 --
 -- Un único DO que arma sus propios datos (gente, un cliente habilitado para vale blanco, un producto y
 -- pedidos nuevos en la sucursal 1) y termina SIEMPRE en una excepción (ENSAYO OK / ENSAYO FALLÓ): no deja
--- rastro. Corre sobre la base de CI sin datos. Sin la migración falla (R1, R2, R3, R4, R5 y R6); con ella,
+-- rastro. Corre sobre la base de CI sin datos. Sin la migración falla (R1 a R6 y R8); con ella,
 -- ENSAYO OK. Usa el día argentino (`_tablero_hoy()`).
 --
 -- Gente: E encargado y AD admin de la 1; A chofer de la 1.
 --   R7 · Una entrega del chofer A sigue en la rendición de A (no cambia nada para un chofer).
---   R5 · AD marca un retiro (r3): cuenta en su rendición. Si queda en rendicion_retiros_fuera con su
+--   R5 · Un retiro de AD (r3, nace entregado): cuenta en su rendición. Si queda en rendicion_retiros_fuera con su
 --        entregado_at (un retiro de antes de la NNN que no entra) no cuenta; con otro entregado_at (se
 --        volvió a entregar), sí.
 --   R6 · AD pasa r3 a vale blanco: cambiar_tipo_factura_pedido toma la rendición de AD (#1744).
@@ -19,6 +19,8 @@
 --   R3 · VTA-11: E revierte r1 por REST con la rendición cerrada: 42501, y r1 sigue entregado. Por el server
 --        (sin sesión), lo mismo: lo frena el AFTER.
 --   R4 · E marca otro retiro (r2) hoy, con su rendición cerrada: 42501.
+--   R8 · Ponerle la marca de retiro a una entrega vieja sin chofer que marcó E (p8), con la rendición de E
+--        cerrada: 42501 por REST y por el server (el trigger de la entrega mira también la marca).
 
 DO $ensayo$
 DECLARE
@@ -33,6 +35,7 @@ DECLARE
   v_r2     bigint;
   v_r3     bigint;
   v_pa     bigint;
+  v_p8     bigint;
   v_at     timestamptz;
   v_txt    text;
   v_fallas text[] := '{}';
@@ -56,13 +59,25 @@ BEGIN
   VALUES (v_cli, v_hoy, 'pendiente', 1000, 0, 'pendiente', 'app', v_ad, v_ad, 1) RETURNING id INTO v_r1;
   INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por, sucursal_id)
   VALUES (v_cli, v_hoy, 'pendiente', 1000, 0, 'pendiente', 'app', v_ad, v_ad, 1) RETURNING id INTO v_r2;
-  INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por, sucursal_id)
-  VALUES (v_cli, v_hoy, 'pendiente', 1000, 0, 'pendiente', 'app', v_ad, v_ad, 1) RETURNING id INTO v_r3;
+  -- r3 nace retiro entregado (un INSERT no dispara el trigger de la entrega, así que nada toma la rendición
+  -- de AD antes de R6; entregado_por sale de usuario_id, sin sesión).
+  INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por,
+                       sucursal_id, retiro_deposito, fecha_entrega)
+  VALUES (v_cli, v_hoy, 'entregado', 1000, 0, 'pendiente', 'app', v_ad, v_ad, 1, true,
+          (v_hoy::text || 'T12:00:00-03:00')::timestamptz) RETURNING id INTO v_r3;
   INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por,
                        sucursal_id, transportista_id, fecha_entrega)
   VALUES (v_cli, v_hoy, 'entregado', 1000, 0, 'pendiente', 'app', v_ad, v_ad, 1, v_a, now()) RETURNING id INTO v_pa;
+  -- p8: una entrega vieja sin chofer y sin marca de retiro, que marcó E hoy (como las de antes del retiro en
+  -- depósito). Hoy no se puede crear así: se inserta sin triggers, con su entregado_por.
+  SET LOCAL session_replication_role = replica;
+  INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por,
+                       sucursal_id, fecha_entrega, entregado_por, entregado_at)
+  VALUES (v_cli, v_hoy, 'entregado', 1000, 0, 'pendiente', 'app', v_ad, v_ad, 1,
+          (v_hoy::text || 'T12:00:00-03:00')::timestamptz, v_e, now()) RETURNING id INTO v_p8;
+  SET LOCAL session_replication_role = origin;
   INSERT INTO pedido_items (pedido_id, producto_id, cantidad, precio_unitario, subtotal, sucursal_id)
-  SELECT x.p, v_prod, 10, 100, 1000, 1 FROM unnest(ARRAY[v_r1, v_r2, v_r3, v_pa]) AS x(p);
+  SELECT x.p, v_prod, 10, 100, 1000, 1 FROM unnest(ARRAY[v_r1, v_r2, v_r3, v_pa, v_p8]) AS x(p);
 
   -- ---------------------------------------------------------------- helpers -
   CREATE OR REPLACE FUNCTION pg_temp.como(p_uid uuid) RETURNS void LANGUAGE plpgsql AS $f$
@@ -120,12 +135,12 @@ BEGIN
   END IF;
 
   -- ------------------------------------------------------------------- R5 ---
-  v_txt := pg_temp.r(v_ad, pg_temp.retiro(v_r3));
   SELECT entregado_at INTO v_at FROM pedidos WHERE id = v_r3;
-  IF v_txt NOT LIKE 'PASA%' OR (SELECT entregado_por FROM pedidos WHERE id = v_r3) IS DISTINCT FROM v_ad
-     OR pg_temp.entregado(v_ad) <> 1000 THEN
-    v_fallas := v_fallas || format('R5 · el retiro que marcó AD no cuenta en su rendición (%s; entregado %s)',
-                                   v_txt, pg_temp.entregado(v_ad));
+  IF (SELECT entregado_por FROM pedidos WHERE id = v_r3) IS DISTINCT FROM v_ad OR pg_temp.entregado(v_ad) <> 1000 THEN
+    v_fallas := v_fallas || format('R5 · el retiro de AD no cuenta en su rendición (entregado %s)', pg_temp.entregado(v_ad));
+  END IF;
+  IF pg_temp.tomada(v_ad) THEN
+    v_fallas := v_fallas || 'R5 · la rendición de AD ya estaba tomada antes de R6: R6 no mediría nada'::text;
   END IF;
   IF to_regclass('public.rendicion_retiros_fuera') IS NULL THEN
     v_fallas := v_fallas || 'R5 · no existe rendicion_retiros_fuera'::text;
@@ -180,17 +195,27 @@ BEGIN
     IF v_txt NOT LIKE '42501%ya fue controlada%' OR (SELECT estado FROM pedidos WHERE id = v_r2) <> 'pendiente' THEN
       v_fallas := v_fallas || format('R4 · E marcó otro retiro hoy con su rendición cerrada (%s)', v_txt);
     END IF;
+    -- --------------------------------------------------------------- R8 ---
+    -- Ponerle la marca de retiro a una entrega vieja de E (p8) la pasaría a su rendición cerrada.
+    v_txt := pg_temp.r(v_e, format('UPDATE pedidos SET retiro_deposito = true WHERE id = %s RETURNING id::text', v_p8));
+    IF v_txt NOT LIKE '42501%ya fue controlada%' OR (SELECT retiro_deposito FROM pedidos WHERE id = v_p8) THEN
+      v_fallas := v_fallas || format('R8 · E marcó como retiro una entrega vieja con su rendición cerrada (%s)', v_txt);
+    END IF;
+    v_txt := pg_temp.r(NULL, format('UPDATE pedidos SET retiro_deposito = true WHERE id = %s RETURNING id::text', v_p8));
+    IF v_txt NOT LIKE '42501%ya fue controlada%' OR (SELECT retiro_deposito FROM pedidos WHERE id = v_p8) THEN
+      v_fallas := v_fallas || format('R8 · el server marcó como retiro una entrega vieja de E con su rendición cerrada (%s)', v_txt);
+    END IF;
     IF NOT EXISTS (SELECT 1 FROM rendiciones_control WHERE transportista_id = v_e AND sucursal_id = 1
                       AND fecha = v_hoy AND estado = 'confirmada' AND total_entregado_confirmado = 1000)
        OR pg_temp.entregado(v_e) <> 1000 THEN
-      v_fallas := v_fallas || format('R3/R4 · la rendición cerrada de E cambió (vivo %s)', pg_temp.entregado(v_e));
+      v_fallas := v_fallas || format('R3/R4/R8 · la rendición cerrada de E cambió (vivo %s)', pg_temp.entregado(v_e));
     END IF;
   END IF;
 
   IF cardinality(v_fallas) > 0 THEN
     RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = 'ENSAYO FALLÓ · ' || array_to_string(v_fallas, ' | ');
   END IF;
-  RAISE EXCEPTION USING ERRCODE = 'ZZ0OK', MESSAGE = format('ENSAYO OK · R1 R2 R3 R4 R5 R6 R7 (hoy %s)', v_hoy);
+  RAISE EXCEPTION USING ERRCODE = 'ZZ0OK', MESSAGE = format('ENSAYO OK · R1 R2 R3 R4 R5 R6 R7 R8 (hoy %s)', v_hoy);
  EXCEPTION
    WHEN SQLSTATE 'ZZ0OK' OR SQLSTATE 'ZZ0FA' THEN RAISE;
    WHEN OTHERS THEN
