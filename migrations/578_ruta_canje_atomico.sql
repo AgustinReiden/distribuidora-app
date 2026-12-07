@@ -1,5 +1,5 @@
 -- =========================================================================
--- NNN_ruta_canje_atomico.sql  (ola 3, #1677: «guardar la ruta y el canje desde la ruta en una
+-- 578_ruta_canje_atomico.sql  (ola 3, #1677: «guardar la ruta y el canje desde la ruta en una
 -- sola operación»; la ola 2 los había dejado en varios pasos)
 --
 -- Un guardado que escribe varias filas o tablas va en UNA RPC, y el front no compensa (C4b de
@@ -59,16 +59,16 @@ BEGIN
     ) AS x(f, h)
   LOOP
     IF to_regprocedure(r.f) IS NULL THEN
-      RAISE EXCEPTION 'mig NNN · % no existe: rehacer sobre lo vigente', r.f;
+      RAISE EXCEPTION 'mig 578 · % no existe: rehacer sobre lo vigente', r.f;
     END IF;
     SELECT md5(prosrc) INTO v FROM pg_proc WHERE oid = r.f::regprocedure;
     IF v IS DISTINCT FROM r.h THEN
-      RAISE EXCEPTION 'mig NNN · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
+      RAISE EXCEPTION 'mig 578 · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
     END IF;
   END LOOP;
   IF to_regproc('public.completar_cambio_de_parada') IS NOT NULL
      OR to_regproc('public.aplicar_ordenes_rutas') IS NOT NULL THEN
-    RAISE EXCEPTION 'mig NNN · una de las funciones nuevas ya existe';
+    RAISE EXCEPTION 'mig 578 · una de las funciones nuevas ya existe';
   END IF;
 END
 $premisas$;
@@ -353,7 +353,7 @@ BEGIN
   SELECT array_agg(m[1] ORDER BY n) INTO v_ops
     FROM regexp_matches(v_def, '''([^'']+)''::text', 'g') WITH ORDINALITY AS x(m, n);
   IF 'comanda_cambio' = ANY (v_ops) THEN
-    RAISE NOTICE 'mig NNN · altas_por_clave ya admite comanda_cambio: el CHECK queda como está';
+    RAISE NOTICE 'mig 578 · altas_por_clave ya admite comanda_cambio: el CHECK queda como está';
     RETURN;
   END IF;
   ALTER TABLE public.altas_por_clave DROP CONSTRAINT altas_por_clave_operacion_check;
@@ -398,7 +398,7 @@ BEGIN
     RAISE EXCEPTION 'No autorizado';
   END IF;
 
-  -- mig NNN (#1677): la comanda con la clave del formulario, como registrar_cambio_producto
+  -- mig 578 (#1677): la comanda con la clave del formulario, como registrar_cambio_producto
   -- (Rut-B8). La misma clave con lo mismo devuelve la comanda del primer intento; con otra
   -- cosa, de otra operación, de otro usuario o de otra sucursal: 22023. Sin clave (un PWA de
   -- antes), como siempre. Dos intentos a la vez esperan en la PK de altas_por_clave.

@@ -1,4 +1,4 @@
--- Ensayo de la migración NNN_ruta_canje_atomico (ola 3, #1677: «guardar la ruta y el canje desde
+-- Ensayo de la migración 578_ruta_canje_atomico (ola 3, #1677: «guardar la ruta y el canje desde
 -- la ruta en una sola operación»).
 --
 -- Un único DO que arma sus propios datos (un encargado, choferes, un cliente, dos productos y

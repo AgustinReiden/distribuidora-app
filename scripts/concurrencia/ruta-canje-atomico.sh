@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# La ruta y el canje desde la ruta en una sola operación (#1677, migración NNN_ruta_canje_atomico). Dos
+# La ruta y el canje desde la ruta en una sola operación (#1677, migración 578_ruta_canje_atomico). Dos
 # sesiones psql reales contra una base DESCARTABLE de Docker. NUNCA contra prod.
 #
 #   CONTENEDOR=<contenedor> bash scripts/concurrencia/ruta-canje-atomico.sh
