@@ -355,8 +355,9 @@ export function cargoEnvioConExcepcion(
 }
 
 /**
- * El motivo falta: la venta se exceptúa (del mínimo o del envío) y el motivo está vacío.
- * El server lo rechaza igual; el formulario no deja guardar.
+ * El motivo falta: la venta se exceptúa (del mínimo o del envío) y el motivo está vacío o
+ * en blanco. Es obligatorio por decisión del dueño (D4b de #1656, 07/12): el server lo
+ * rechaza igual; el formulario lo pone en rojo y no deja guardar.
  */
 export function faltaMotivoExcepcion(
   excepciones: Pick<ExcepcionesDelPedido, 'porVentaMinimo' | 'porVentaEnvio'>,

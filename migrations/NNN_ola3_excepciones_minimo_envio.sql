@@ -12,10 +12,11 @@
 --     en la cola sin señal (pasa por la misma RPC) y en el bot.
 --   · Por venta: el admin, al cargar el pedido, lo exceptúa del mínimo, del envío o de los
 --     dos (p_excepcion de crear_pedido_completo y crear_pedido_idempotente). Queda anotado
---     quién y cuándo (pedidos.excepcion_por / excepcion_at) y el motivo (D4b).
---   D4b (motivo obligatorio), D4c (sólo el admin exceptúa una venta) y D4d (una venta bajo el
---   mínimo por escalas, exceptuada, no paga envío) van según la recomendación y siguen
---   pendientes del dueño.
+--     quién y cuándo (pedidos.excepcion_por / excepcion_at) y el motivo.
+--   D4b «1» (07/12): el motivo es obligatorio. Una venta exceptuada sin motivo (vacío o en
+--   blanco) se rechaza con su mensaje, y el CHECK pedidos_excepcion_venta_anotada lo cierra.
+--   D4c (sólo el admin exceptúa una venta) y D4d (una venta bajo el mínimo por escalas,
+--   exceptuada, no paga envío) van según la recomendación y siguen pendientes del dueño.
 --
 -- Cómo queda en el pedido: pedidos.excepcion_minimo y pedidos.excepcion_envio dicen de dónde
 -- vino cada una ('cliente' o 'venta'; NULL = sin excepción). Un pedido exceptuado del envío
@@ -185,11 +186,12 @@ ALTER TABLE public.pedidos
     CHECK (excepcion_minimo IS NULL OR excepcion_minimo IN ('cliente', 'venta')) NOT VALID,
   ADD CONSTRAINT pedidos_excepcion_envio_check
     CHECK (excepcion_envio IS NULL OR excepcion_envio IN ('cliente', 'venta')) NOT VALID,
-  -- La de una venta dice quién, cuándo y por qué.
+  -- La de una venta dice quién, cuándo y por qué (D4b, decisión del dueño del 07/12: el
+  -- motivo es obligatorio; en blanco, también con tabs o saltos de línea, no vale).
   ADD CONSTRAINT pedidos_excepcion_venta_anotada
     CHECK ((excepcion_minimo IS DISTINCT FROM 'venta' AND excepcion_envio IS DISTINCT FROM 'venta')
            OR (excepcion_por IS NOT NULL AND excepcion_at IS NOT NULL
-               AND NULLIF(btrim(excepcion_motivo), '') IS NOT NULL)) NOT VALID,
+               AND NULLIF(btrim(excepcion_motivo, E' \t\n\r'), '') IS NOT NULL)) NOT VALID,
   -- Exceptuado del envío ⇒ sin cargo.
   ADD CONSTRAINT pedidos_excepcion_envio_sin_cargo
     CHECK (excepcion_envio IS NULL OR cargo_envio = 0) NOT VALID;
@@ -205,7 +207,7 @@ COMMENT ON COLUMN public.pedidos.excepcion_envio IS
 COMMENT ON COLUMN public.pedidos.excepcion_por IS
   '#1656: el admin que exceptuó la venta (sólo con ''venta'').';
 COMMENT ON COLUMN public.pedidos.excepcion_motivo IS
-  '#1656 (D4b): por qué el admin exceptuó la venta.';
+  '#1656 (decisión del dueño D4b, 07/12): por qué el admin exceptuó la venta. Obligatorio.';
 
 -- =========================================================================
 -- 3 · crear_pedido_completo con p_excepcion
@@ -254,14 +256,15 @@ $a$    -- #1656 (decisión del dueño D4a): las excepciones a la compra mínima 
         INTO v_exc_minimo, v_exc_envio
         FROM clientes c
        WHERE c.id = p_cliente_id AND c.sucursal_id = v_sucursal;
-      -- Por venta: la pone el admin al cargar el pedido (D4c), con su motivo (D4b).
+      -- Por venta: la pone el admin al cargar el pedido (D4c), con su motivo obligatorio
+      -- (D4b, decisión del dueño del 07/12).
       IF jsonb_typeof(p_excepcion) = 'object'
          AND (p_excepcion->'minimo' = 'true'::jsonb OR p_excepcion->'envio' = 'true'::jsonb) THEN
         IF v_user_role IS DISTINCT FROM 'admin' THEN
           RETURN jsonb_build_object('success', false, 'errores', jsonb_build_array(
             'Sólo un administrador puede exceptuar una venta de la compra mínima o del cargo de envío. El pedido no se creó.'));
         END IF;
-        v_exc_motivo := NULLIF(btrim(p_excepcion->>'motivo'), '');
+        v_exc_motivo := NULLIF(btrim(p_excepcion->>'motivo', E' \t\n\r'), '');
         IF v_exc_motivo IS NULL THEN
           RETURN jsonb_build_object('success', false, 'errores', jsonb_build_array(
             'Para exceptuar la venta de la compra mínima o del envío, escribí el motivo. El pedido no se creó.'));
