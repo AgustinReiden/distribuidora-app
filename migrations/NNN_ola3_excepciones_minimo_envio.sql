@@ -49,7 +49,7 @@ END
 $lf$;
 
 -- ---------------------------------------------------------------------------
--- Premisas: los cuerpos vivos de producción en la 574 (el bot, después de Bot-B8).
+-- Premisas: los cuerpos vivos de producción en la 576 (después de la 575 de rendición y de Bot-B8).
 -- ---------------------------------------------------------------------------
 DO $premisas$
 DECLARE
@@ -60,10 +60,10 @@ BEGIN
     ('public.crear_pedido_completo(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid)', '18a774b42cba9bcb9cbfb7fbee0f0680'),
     ('public.crear_pedido_idempotente(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid,text)', '153a687adf8278c7a5c1ae9c3872e4ed'),
     ('public.guardar_cliente(jsonb)', '4e291fa6c77c1406bad58400b493d70b'),
-    ('public.cambiar_tipo_factura_pedido(bigint,character varying,uuid)', 'b22c82d8d45127b50e0d70e8999c55be'),
+    ('public.cambiar_tipo_factura_pedido(bigint,character varying,uuid)', '2f73746b0e2aa2d3105fe547d1b9ad72'),
     ('public.auditoria_definer_sin_rol()', '33af32ca1e9116e6dca510a20d00704a'),
-    -- Por ancla: Bot-B8 (la migración de antes) lo acaba de cambiar.
-    ('public.crear_pedido_completo_bot(uuid,uuid)', NULL)
+    -- Con Bot-B8 (576) ya aplicada.
+    ('public.crear_pedido_completo_bot(uuid,uuid)', '4f3a4932427cf745c0f647799fe89a47')
   ) AS t(f, h) LOOP
     IF to_regprocedure(r.f) IS NULL THEN
       RAISE EXCEPTION 'mig NNN · % no existe: rehacer sobre lo vigente', r.f;
