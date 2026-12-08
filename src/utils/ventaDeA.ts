@@ -26,10 +26,13 @@ export function sumarDeA(cantidad: number, paso: number | null | undefined): num
   return Math.floor(cantidad / paso) * paso + paso
 }
 
-/** El − del carrito: el múltiplo del paso anterior, sin bajar del piso (de a 1 sin paso). */
+/**
+ * El − del carrito: el múltiplo del paso anterior, sin bajar del piso (de a 1 sin paso). Con paso,
+ * el piso es el primer múltiplo que lo alcanza: de a 3 sin mínimo, el − no baja de 3.
+ */
 export function restarDeA(cantidad: number, paso: number | null | undefined, piso: number): number {
-  const anterior = conPaso(paso) ? Math.ceil(cantidad / paso) * paso - paso : cantidad - 1
-  return Math.max(anterior, piso)
+  if (!conPaso(paso)) return Math.max(cantidad - 1, piso)
+  return Math.max(Math.ceil(cantidad / paso) * paso - paso, cantidadInicialDeA(piso, paso))
 }
 
 /**
@@ -69,4 +72,29 @@ export function pasosDeProductos(
     if (conPaso(p.venta_de_a)) m.set(String(p.id), p.venta_de_a)
   }
   return m
+}
+
+interface ProductoConPasoYMinimo {
+  id: string | number
+  nombre: string
+  venta_de_a?: number | null
+  cantidad_minima_venta?: number | null
+}
+
+/**
+ * Carga masiva del paso (D3): los productos cuyo mínimo no sería múltiplo del paso nuevo (D1). Con
+ * alguno, la base no aplica nada (`actualizar_venta_de_a_masivo`): la pantalla los nombra antes.
+ */
+export function chocanConPaso<T extends ProductoConPasoYMinimo>(productos: readonly T[], paso: number | null | undefined): T[] {
+  if (!conPaso(paso)) return []
+  return productos.filter(p => errorMinimoNoMultiplo(p.cantidad_minima_venta, paso) !== null)
+}
+
+/**
+ * Carga masiva del mínimo: los productos cuyo paso no divide el mínimo nuevo (D1). Es lo que rechaza
+ * `actualizar_minimo_venta_masivo` desde la 589.
+ */
+export function chocanConMinimo<T extends ProductoConPasoYMinimo>(productos: readonly T[], minimo: number | null | undefined): T[] {
+  if (!minimo || minimo <= 0) return []
+  return productos.filter(p => errorMinimoNoMultiplo(minimo, p.venta_de_a) !== null)
 }

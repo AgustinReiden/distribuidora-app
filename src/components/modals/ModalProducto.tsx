@@ -36,6 +36,7 @@ import { soloLoCambiado } from '../../utils/fichaProductoCambios';
 import { codigoParaGuardar } from '../../utils/codigoProducto';
 import { RegistroIlegiblesContext, useRegistroIlegibles } from '../../hooks/useRegistroIlegibles';
 import { AvisoCamposEnRojo } from '../ui/AvisoCamposEnRojo';
+import { VENTA_DE_A_MAXIMA, errorMinimoNoMultiplo } from '../../utils/ventaDeA';
 
 // Lazy: solo hace falta al editar, y arrastra la query de grupos de precio.
 const ProductoCondicionesMayoristas = lazyWithReload(() => import('../productos/ProductoCondicionesMayoristas'));
@@ -97,6 +98,16 @@ export const modalProductoSchema = z.object({
     .optional()
     .nullable(),
 
+  // Se vende de a N (#1774). 0, 1 o vacío = de a 1: el modal lo normaliza a null (la columna
+  // pide de 2 a 99.999.999).
+  venta_de_a: z.coerce
+    .number({ error: 'La venta de a N debe ser un número' })
+    .int({ message: 'La venta de a N es un número entero' })
+    .nonnegative({ message: 'La venta de a N no puede ser negativa' })
+    .max(VENTA_DE_A_MAXIMA, { message: 'La venta de a N va hasta 99.999.999' })
+    .optional()
+    .nullable(),
+
   porcentaje_iva: z.coerce.number().min(0).max(100).default(21),
   condicion_iva: condicionIvaSchema,
   costo_sin_iva: z.coerce.number().nonnegative().optional(),
@@ -139,6 +150,11 @@ export const modalProductoSchema = z.object({
     .positive({ message: 'Debe ser mayor a 0' })
     .optional()
     .nullable()
+}).superRefine((v, ctx) => {
+  // D1 de #1774 (decisión del dueño, 08/12): el mínimo de venta es múltiplo de la venta de a N. Es
+  // el CHECK productos_minimo_multiplo_del_paso: acá en rojo y con su motivo, no con el 23514.
+  const error = errorMinimoNoMultiplo(Number(v.cantidad_minima_venta) || null, Number(v.venta_de_a) || null);
+  if (error) ctx.addIssue({ code: 'custom', path: ['cantidad_minima_venta'], message: error });
 })
 
 // =============================================================================
@@ -182,6 +198,8 @@ export interface ProductoFormData {
    * `null`/`undefined` = sin mínimo. No confundir con `stock_minimo`.
    */
   cantidad_minima_venta?: number | null;
+  /** Se vende de a N (#1774). `null`/`undefined`/0/1 = de a 1. */
+  venta_de_a?: number | null;
   porcentaje_iva: number;
   /** Condición frente al IVA (mig 177). Va siempre en par con porcentaje_iva. */
   condicion_iva: CondicionIva;
@@ -299,6 +317,7 @@ const ModalProducto = memo(function ModalProducto({ producto, categorias, subrub
     stock: producto.stock ?? '',
     stock_minimo: producto.stock_minimo ?? null,
     cantidad_minima_venta: producto.cantidad_minima_venta ?? undefined,
+    venta_de_a: producto.venta_de_a ?? undefined,
     // Atributo fiscal del producto: preservar el real (ej: 10.5) en vez de resetear a 21.
     // Un exento sin porcentaje (una importación) no es 21: manda la condición (#1380).
     porcentaje_iva: alicuotaIvaVenta(producto),
@@ -323,6 +342,7 @@ const ModalProducto = memo(function ModalProducto({ producto, categorias, subrub
     stock: '',
     stock_minimo: 10,
     cantidad_minima_venta: undefined,
+    venta_de_a: undefined,
     porcentaje_iva: 21,
     condicion_iva: 'gravado',
     costo_sin_iva: '',
@@ -549,8 +569,12 @@ const ModalProducto = memo(function ModalProducto({ producto, categorias, subrub
     ? subrubroNuevo
     : '';
 
+  // D1 de #1774: el mínimo que no es múltiplo de la venta de a N va en rojo en vivo, con su motivo, y
+  // no se guarda (el schema lo repite al guardar).
+  const errorMinimoPaso = errorMinimoNoMultiplo(Number(form.cantidad_minima_venta) || null, Number(form.venta_de_a) || null);
+
   const handleSubmit = (): void => {
-    if (ilegibles.hay) return;
+    if (ilegibles.hay || errorMinimoPaso) return;
     // La etiqueta es accesoria al fardo: sin unidades configuradas no tiene
     // sentido persistirla. Normalizar acá hace de defensa en profundidad por
     // si la UI dejó pasar un valor (ej. autocompletado del browser).
@@ -596,6 +620,8 @@ const ModalProducto = memo(function ModalProducto({ producto, categorias, subrub
         cantidad_minima_venta: Number(formNormalizado.cantidad_minima_venta) > 0
           ? Number(formNormalizado.cantidad_minima_venta)
           : null,
+        // De a 1 es lo de siempre: 0, 1 y vacío se guardan NULL (el CHECK pide de 2 en adelante).
+        venta_de_a: Number(formNormalizado.venta_de_a) > 1 ? Number(formNormalizado.venta_de_a) : null,
         // Vacío = "no cargado": la columna es NULL, no 0 (CHECK > 0, mig XXX).
         unidades_por_bulto: Number(formNormalizado.unidades_por_bulto) > 0
           ? Number(formNormalizado.unidades_por_bulto)
@@ -727,12 +753,37 @@ const ModalProducto = memo(function ModalProducto({ producto, categorias, subrub
               value={form.cantidad_minima_venta ?? 0}
               onChange={(n) => handleFieldChange('cantidad_minima_venta', n > 0 ? n : 0)}
               commitOnChange
-              className={inputClass('cantidad_minima_venta')}
+              aria-label="Mínimo de venta (por pedido)"
+              aria-invalid={errorMinimoPaso ? true : undefined}
+              className={errorMinimoPaso ? 'w-full px-3 py-2 border rounded-lg border-red-500 bg-red-50' : inputClass('cantidad_minima_venta')}
               placeholder="0"
             />
-            {errores.cantidad_minima_venta && <p className="text-red-500 text-xs mt-1">{errores.cantidad_minima_venta}</p>}
+            {(errorMinimoPaso ?? errores.cantidad_minima_venta) && (
+              <p role="alert" className="text-red-500 text-xs mt-1">{errorMinimoPaso ?? errores.cantidad_minima_venta}</p>
+            )}
             <p className="text-xs text-gray-500 mt-1">
               Lo menos que se puede pedir de este sabor. Bloquea el pedido en la app y en el bot. 0 = sin mínimo.
+            </p>
+          </div>
+
+          <div>
+            <label htmlFor="producto-venta-de-a" className="block text-sm font-medium mb-1">Se vende de a</label>
+            <NumberInput
+              id="producto-venta-de-a"
+              integer
+              min={0}
+              max={VENTA_DE_A_MAXIMA}
+              motivoMax="La venta de a N va hasta 99.999.999"
+              emptyValue={0}
+              value={form.venta_de_a ?? 0}
+              onChange={(n) => handleFieldChange('venta_de_a', n > 0 ? n : 0)}
+              commitOnChange
+              className={inputClass('venta_de_a')}
+              placeholder="1"
+            />
+            {errores.venta_de_a && <p className="text-red-500 text-xs mt-1">{errores.venta_de_a}</p>}
+            <p className="text-xs text-gray-500 mt-1">
+              Con 3, el pedido lleva 3, 6, 9… y el + y el − del carrito van de a 3. El mínimo tiene que ser múltiplo. Vacío o 1 = de a una.
             </p>
           </div>
         </div>
@@ -1258,7 +1309,7 @@ const ModalProducto = memo(function ModalProducto({ producto, categorias, subrub
             oscuro: el className pisa también dark:text/dark:hover para que
             siga siendo texto oscuro sobre fondo claro, como el <button> original. */}
         <Button variant="ghost" size="md" onClick={onClose} className="text-gray-700 hover:bg-gray-200 dark:text-gray-700 dark:hover:bg-gray-200">Cancelar</Button>
-        <Button variant="primary" size="md" onClick={handleSubmit} disabled={guardando || ilegibles.hay} loading={guardando}>Guardar</Button>
+        <Button variant="primary" size="md" onClick={handleSubmit} disabled={guardando || ilegibles.hay || !!errorMinimoPaso} loading={guardando}>Guardar</Button>
       </div>
     </ModalBase>
     </RegistroIlegiblesContext.Provider>

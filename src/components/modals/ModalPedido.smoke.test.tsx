@@ -213,6 +213,7 @@ import type { PatchHorarioCliente } from '../ui/BloqueHorarioRequerido'
 import { fechaLocalISO } from '../../utils/formatters'
 import type { ClienteDB, ProductoDB } from '../../types'
 import type { VeredictoDuplicadoRPC } from '../../utils/duplicadoCliente'
+import { sumarDeA } from '../../utils/ventaDeA'
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -376,11 +377,12 @@ function Harness({
       onAgregarItem={(productoId, cantidad = 1, precio) => {
         setPedido(prev => {
           const existe = prev.items.find(i => i.productoId === productoId)
+          const todos = [...PRODUCTOS, ...estadoMock.productosExtra] as ProductoDB[]
           if (existe) {
             return {
               ...prev,
               items: prev.items.map(i =>
-                i.productoId === productoId ? { ...i, cantidad: i.cantidad + 1 } : i,
+                i.productoId === productoId ? { ...i, cantidad: sumarDeA(i.cantidad, todos.find(p => p.id === productoId)?.venta_de_a as number | undefined) } : i,
               ),
             }
           }
@@ -996,6 +998,59 @@ describe('ModalPedido — guardas del confirmar', () => {
     await user.click(botonCarrito())
     expect(screen.getByText('Min: 3 uds')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '-' })).toBeDisabled()
+  })
+
+  describe('venta de a N (#1774)', () => {
+    const DE_A_3 = { id: '9', nombre: 'Agua Saborizada de a 3', precio: 500, stock: 40, categoria: 'Bebidas', venta_de_a: 3 }
+
+    it('entra de a 3, el + y el − van de a 3 y el − no baja de 3', async () => {
+      estadoMock.productosExtra = [DE_A_3]
+      const { user } = montar()
+
+      expect(screen.getByText('De a 3')).toBeInTheDocument()
+      await agregarProducto(user, 'Agua Saborizada')
+      expect(botonCarrito()).toHaveAccessibleName(/3 unidades/)
+      // Tocar otra vez el producto suma un paso, no una unidad.
+      await user.click(screen.getByText('+ Mas'))
+      expect(botonCarrito()).toHaveAccessibleName(/6 unidades/)
+
+      await user.click(botonCarrito())
+      expect(screen.getByText('De a 3 uds')).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: '+' }))
+      expect(screen.getByRole('textbox', { name: 'Cantidad' })).toHaveValue('9')
+      await user.click(screen.getByRole('button', { name: '-' }))
+      await user.click(screen.getByRole('button', { name: '-' }))
+      expect(screen.getByRole('textbox', { name: 'Cantidad' })).toHaveValue('3')
+      expect(screen.getByRole('button', { name: '-' })).toBeDisabled()
+    })
+
+    it('lo tipeado que no es múltiplo queda en rojo con su motivo y no deja confirmar', async () => {
+      estadoMock.productosExtra = [DE_A_3]
+      const { user, onGuardarSpy } = montar()
+      await elegirCliente(user, 'Kiosco El Sol')
+      await agregarProducto(user, 'Agua Saborizada')
+      await user.click(botonCarrito())
+
+      const cantidad = screen.getByRole('textbox', { name: 'Cantidad' })
+      await user.clear(cantidad)
+      await user.type(cantidad, '4')
+      expect(screen.getByText('Se vende de a 3')).toBeInTheDocument()
+      expect(botonConfirmar()).toBeDisabled()
+      expect(onGuardarSpy).not.toHaveBeenCalled()
+    })
+
+    it('el admin está exento: 4 no va en rojo (D2)', async () => {
+      estadoMock.productosExtra = [DE_A_3]
+      const { user } = montar({ isAdmin: true })
+      await agregarProducto(user, 'Agua Saborizada')
+      await user.click(botonCarrito())
+
+      const cantidad = screen.getByRole('textbox', { name: 'Cantidad' })
+      await user.clear(cantidad)
+      await user.type(cantidad, '4')
+      expect(screen.queryByText('Se vende de a 3')).not.toBeInTheDocument()
+      expect(screen.queryByText(/se venden de a varios/)).not.toBeInTheDocument()
+    })
   })
 
   it('las violaciones de mínimo de venta listan el producto y apagan el confirmar', async () => {

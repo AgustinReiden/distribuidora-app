@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   cantidadInicialDeA,
+  chocanConMinimo,
+  chocanConPaso,
   errorDeVentaDeA,
   errorMinimoNoMultiplo,
   motivoVentaDeA,
@@ -26,8 +28,10 @@ describe('venta de a N: el + y el − del carrito (#1774)', () => {
     expect(restarDeA(5, 3, 3)).toBe(3)
   })
 
-  it('el − no baja del piso (el mínimo de venta)', () => {
+  it('el − no baja del piso (el mínimo de venta), y con paso el piso es un múltiplo', () => {
     expect(restarDeA(6, 3, 6)).toBe(6)
+    expect(restarDeA(3, 3, 1)).toBe(3)
+    expect(restarDeA(6, 3, 1)).toBe(3)
   })
 
   it('al agregar el producto entra con su mínimo o con un paso, lo que sea más', () => {
@@ -74,5 +78,27 @@ describe('venta de a N en la ficha (#1774)', () => {
       { id: 4, venta_de_a: 1 },
     ])
     expect([...m]).toEqual([['1', 3]])
+  })
+})
+
+describe('venta de a N en la carga masiva por rubro (D1 y D3)', () => {
+  const rubro = [
+    { id: 1, nombre: 'A', cantidad_minima_venta: 4, venta_de_a: null },
+    { id: 2, nombre: 'B', cantidad_minima_venta: 6, venta_de_a: 2 },
+    { id: 3, nombre: 'C', cantidad_minima_venta: null, venta_de_a: 4 },
+  ]
+
+  it('un paso nuevo choca con los mínimos que no son múltiplos', () => {
+    expect(chocanConPaso(rubro, 3).map(p => p.nombre)).toEqual(['A'])
+    expect(chocanConPaso(rubro, 2).map(p => p.nombre)).toEqual([])
+    expect(chocanConPaso(rubro, null)).toEqual([])
+    expect(chocanConPaso(rubro, 1)).toEqual([])
+  })
+
+  it('un mínimo nuevo choca con los pasos que no lo dividen', () => {
+    expect(chocanConMinimo(rubro, 6).map(p => p.nombre)).toEqual(['C'])
+    expect(chocanConMinimo(rubro, 8).map(p => p.nombre)).toEqual([])
+    expect(chocanConMinimo(rubro, 0)).toEqual([])
+    expect(chocanConMinimo(rubro, null)).toEqual([])
   })
 })

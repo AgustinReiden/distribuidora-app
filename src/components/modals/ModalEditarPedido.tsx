@@ -32,7 +32,8 @@ import { AvisoCamposEnRojo } from '../ui/AvisoCamposEnRojo';
 import { alicuotaIvaVenta } from '../../utils/alicuotaIvaVenta';
 import { esTipoVB } from '../../utils/valeBlanco';
 import { aplicarDescuentoClienteItems, resolverDescuentoPctCliente, esDescuentoDeCategoria } from '../../utils/descuentoCliente';
-import { cantidadesPorProducto, moqQueBloqueaLaEdicion, obtenerMOQ } from '../../utils/precioMayorista';
+import { cantidadesPorProducto, moqQueBloqueaLaEdicion, obtenerMOQ, pasoQueBloqueaLaEdicion, validarPasoPedido } from '../../utils/precioMayorista';
+import { cantidadInicialDeA, motivoVentaDeA, pasosDeProductos, restarDeA, sumarDeA } from '../../utils/ventaDeA';
 import { motivoPisoDeVentaEnLaEdicion, pisoDeVentaEnLaEdicion } from '../../utils/minimoVentaEdicion';
 import { esProductoMostrable } from '../../utils/productosOperativos';
 import { tienePrecioDeVenta } from '../../utils/precioVenta';
@@ -749,6 +750,16 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
   const pisoDeVenta = (productoId: string): number =>
     pisoDeVentaEnLaEdicion(productoId, moqMap.get(String(productoId)) || 1, cantidadesOriginales);
 
+  // Venta de a N (#1774): el + y el − van de a N para todos. La regla rige como el mínimo: no para el
+  // vale blanco ni para el admin (D2), y no es retroactiva: un producto que el pedido ya tenía con una
+  // cantidad que no es múltiplo (el paso cambió después) no traba mientras no cambie. Es la regla del
+  // server (validar_venta_de_a_item).
+  const pasos = useMemo(() => pasosDeProductos(productos), [productos]);
+  const pasoExento = isAdmin || esTipoVB(pedido?.tipo_factura);
+  const bloqueoPaso = puedeEditarItems && !pedidoEntregado && !pasoExento
+    ? pasoQueBloqueaLaEdicion(validarPasoPedido(items, pasos), cantidadesOriginales)
+    : [];
+
   // Quitar una promo del pedido (con alerta). Se aplica al guardar: la promo
   // excluida no genera bonificación y el RPC borra su regalo + restaura stock.
   const handleQuitarPromo = (promoId: string, promoNombre: string): void => {
@@ -1125,7 +1136,10 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
     setErrorStock(null);
     setItems(prev => prev.map(item => {
       if (item.productoId === productoId) {
-        const nuevaCantidad = Math.max(pisoDeVenta(productoId), item.cantidad + delta);
+        const paso = pasos.get(String(productoId));
+        const nuevaCantidad = delta > 0
+          ? Math.max(pisoDeVenta(productoId), sumarDeA(item.cantidad, paso))
+          : restarDeA(item.cantidad, paso, pisoDeVenta(productoId));
         // Verificar stock disponible
         const producto = productos.find(p => p.id === productoId);
         const cantidadOriginal = itemsOriginales.find(o => o.productoId === productoId)?.cantidad || 0;
@@ -1181,7 +1195,7 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
     // undefined y entraba con cantidad 1 — en violación de su propio mínimo y
     // reventando el guardado entero contra `validar_minimo_venta_item`.
     // Mismo criterio que ModalPedido.
-    const cantidadInicial = obtenerMOQ(String(producto.id), minimosProducto);
+    const cantidadInicial = cantidadInicialDeA(obtenerMOQ(String(producto.id), minimosProducto), pasos.get(String(producto.id)));
     // El precio entra a lista a propósito: el descuento del cliente y la escala
     // mayorista los aplica el pipeline (usePromocionPedido →
     // aplicarDescuentoClienteItems → preciosResueltosMap), que es lo que se
@@ -1647,7 +1661,10 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
                           }`}
                         >
                           <div>
-                            <p className="text-sm font-medium dark:text-white">{producto.nombre}</p>
+                            <p className="text-sm font-medium dark:text-white">
+                              {producto.nombre}
+                              {pasos.get(String(producto.id)) && <span className="ml-1.5 px-1.5 py-0.5 bg-sky-100 text-sky-700 rounded text-xs font-medium">De a {pasos.get(String(producto.id))}</span>}
+                            </p>
                             <p className="text-xs text-gray-500">{producto.codigo} - Stock: {producto.stock}</p>
                           </div>
                           {sinPrecio ? (
@@ -1689,7 +1706,10 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
                           los controles fuera del modal, que recortaba el basurero. */}
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-1.5">
-                          <p className="font-medium text-sm dark:text-white min-w-0">{item.nombre}</p>
+                          <p className="font-medium text-sm dark:text-white min-w-0">
+                            {item.nombre}
+                            {pasos.get(String(item.productoId)) && <span className="ml-1.5 px-1.5 py-0.5 bg-sky-100 text-sky-700 rounded text-xs font-medium">De a {pasos.get(String(item.productoId))}</span>}
+                          </p>
                           {item.precioOverride && (
                             <span className="inline-flex items-center gap-0.5 text-xs px-1.5 py-0.5 bg-orange-100 text-orange-700 rounded-full font-medium shrink-0">
                               <Pencil className="w-3 h-3" />
@@ -1781,7 +1801,7 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
                         <div className="flex items-center border dark:border-gray-600 rounded-lg">
                           <Button
                             onClick={() => handleCantidadChange(item.productoId, -1)}
-                            disabled={item.cantidad <= pisoDeVenta(item.productoId)}
+                            disabled={item.cantidad <= cantidadInicialDeA(pisoDeVenta(item.productoId), pasos.get(String(item.productoId)))}
                             variant="ghost"
                             size="iconSm"
                             className="rounded-l-lg rounded-r-none"
@@ -1792,6 +1812,9 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
                             integer
                             min={pisoDeVenta(item.productoId)}
                             motivoMin={motivoPisoDeVentaEnLaEdicion(moqMap.get(String(item.productoId)) || 1, pisoDeVenta(item.productoId))}
+                            multiplo={pasoExento ? undefined : pasos.get(String(item.productoId))}
+                            motivoMultiplo={motivoVentaDeA(pasos.get(String(item.productoId)) ?? 1)}
+                            multiploExento={cantidadesOriginales.get(String(item.productoId))}
                             max={stockDisponible}
                             motivoMax={`Hay ${stockDisponible} disponibles`}
                             motivoVacio="Poné una cantidad"
@@ -2250,6 +2273,23 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
         </div>
       )}
 
+      {/* Venta de a N incumplida (bloquea guardar, #1774) */}
+      {bloqueoPaso.length > 0 && (
+        <div role="alert" className="mx-4 mb-2 p-3 bg-amber-50 dark:bg-amber-900/30 border border-amber-300 dark:border-amber-600 rounded-lg text-sm text-amber-900 dark:text-amber-200">
+          <strong>No se puede guardar:</strong> estos productos se venden de a varios:
+          <ul className="list-disc ml-5 mt-1">
+            {bloqueoPaso.map(v => {
+              const producto = productos.find(p => String(p.id) === String(v.productoId));
+              return (
+                <li key={v.productoId}>
+                  {producto?.nombre || v.productoId}: se vende de a {v.paso}, cargaste {v.cantidadActual}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+
       {/* VTA-2 (#1543): las promos no cargaron y se están guardando ítems. */}
       {guardaItems && promosNoListas && !promosLoading && (
         <div role="alert" className="mx-4 mb-2 p-3 bg-amber-50 dark:bg-amber-900/30 border border-amber-300 dark:border-amber-600 rounded-lg text-sm text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3">
@@ -2316,7 +2356,7 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
         </Button>
         <Button
           onClick={handleGuardar}
-          disabled={ilegibles.hay || guardando || guardandoLocal || sustitucionesCargando || esperandoPromos || bloqueoMOQ.length > 0 || (guardaItems && regalosCaros.length > 0) || (puedeEditarItems && !pedidoEntregado && items.length === 0)}
+          disabled={ilegibles.hay || guardando || guardandoLocal || sustitucionesCargando || esperandoPromos || bloqueoMOQ.length > 0 || bloqueoPaso.length > 0 || (guardaItems && regalosCaros.length > 0) || (puedeEditarItems && !pedidoEntregado && items.length === 0)}
           loading={guardando || guardandoLocal}
           variant="primary"
           size="md"

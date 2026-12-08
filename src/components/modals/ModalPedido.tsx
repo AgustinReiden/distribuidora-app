@@ -24,7 +24,8 @@ import { CompactErrorBoundary } from '../ErrorBoundary';
 import { useMediaQuery, CONSULTA_CELULAR } from '../../hooks/state/useMediaQuery';
 import ModalConfirmacion, { type ModalConfirmacionConfig } from './ModalConfirmacion';
 import { Button } from '../ui/Button';
-import { obtenerMOQ } from '../../utils/precioMayorista';
+import { obtenerMOQ, validarPasoPedido } from '../../utils/precioMayorista';
+import { cantidadInicialDeA, motivoVentaDeA, pasosDeProductos, restarDeA, sumarDeA } from '../../utils/ventaDeA';
 import { motivoDatosDePrecio, sePuedeReintentarDatos } from '../../utils/datosDePrecio';
 import {
   motivoRechazoMinimoConExcepcion, cargoEnvioConExcepcion, faltanteParaEnvioGratis, reglaMinimoDe,
@@ -749,6 +750,14 @@ const ModalPedido = memo(function ModalPedido({
 
   // Un VB no tiene mínimo de venta por producto (N6): no hay violación que mostrar.
   const violacionesMOQ = esVB ? [] : violacionesMOQCrudas;
+  // Venta de a N (#1774): el + y el − van de a N para todos; la regla (múltiplo del paso) no rige
+  // para el vale blanco ni para el admin (D2), igual que en el server.
+  const pasos = useMemo(() => pasosDeProductos(productos), [productos]);
+  const pasoExento = esVB || !!isAdmin;
+  const violacionesPaso = useMemo(
+    () => (pasoExento ? [] : validarPasoPedido(nuevoPedido.items, pasos)),
+    [pasoExento, nuevoPedido.items, pasos],
+  );
 
   // Bonificaciones agrupadas por promo: un regalo repartido en sabores llega
   // como N líneas de la misma promo y se muestra en un solo bloque. `total` es
@@ -1296,6 +1305,7 @@ const ModalPedido = memo(function ModalPedido({
                 // agregado daba undefined — entraba con cantidad 1 violando su
                 // propio mínimo y sin mostrar el badge "Min: N".
                 const moq = esVB ? null : obtenerMOQ(String(p.id), minimosProducto)
+                const paso = pasos.get(String(p.id));
                 const yaAgregado = nuevoPedido.items.some(i => i.productoId === p.id);
                 // Sin precio de venta cargado no se puede vender (el backend lo
                 // rechaza, mig 139). Se muestra igual —deshabilitado y con el
@@ -1326,7 +1336,7 @@ const ModalPedido = memo(function ModalPedido({
                           ? 'bg-blue-50 dark:bg-blue-900/20 cursor-pointer'
                           : 'hover:bg-gray-50 dark:hover:bg-gray-700 cursor-pointer'
                     }`}
-                    onClick={noDisponible ? undefined : () => onAgregarItem(p.id, moq || 1)}
+                    onClick={noDisponible ? undefined : () => onAgregarItem(p.id, cantidadInicialDeA(moq, paso))}
                     aria-disabled={noDisponible}
                     title={
                       sinPrecio
@@ -1342,6 +1352,7 @@ const ModalPedido = memo(function ModalPedido({
                         Stock: {p.stock}
                         {p.categoria && <span className="ml-1.5 px-1.5 py-0.5 bg-gray-100 dark:bg-gray-600 rounded text-xs">{p.categoria}</span>}
                         {moq && moq > 1 && <span className="ml-1.5 px-1.5 py-0.5 bg-amber-100 text-amber-700 rounded text-xs font-medium">Min: {moq}</span>}
+                        {paso && <span className="ml-1.5 px-1.5 py-0.5 bg-sky-100 text-sky-700 rounded text-xs font-medium">De a {paso}</span>}
                       </span>
                     </span>
                     <span className="text-right ml-3 shrink-0">
@@ -1502,6 +1513,23 @@ const ModalPedido = memo(function ModalPedido({
                 </div>
               )}
 
+              {/* Venta de a N (bloquea confirmar, #1774) */}
+              {violacionesPaso.length > 0 && (
+                <div role="alert" className="p-3 bg-amber-50 border border-amber-300 rounded-lg text-sm text-amber-900 dark:bg-amber-900/30 dark:border-amber-600 dark:text-amber-200">
+                  <strong>No se puede confirmar:</strong> estos productos se venden de a varios:
+                  <ul className="list-disc ml-5 mt-1">
+                    {violacionesPaso.map(v => {
+                      const nombre = productos.find(p => String(p.id) === v.productoId)?.nombre || v.productoId;
+                      return (
+                        <li key={v.productoId}>
+                          {nombre}: se vende de a {v.paso}, cargaste {v.cantidadActual}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+
               {/* Faltantes de stock (bloquean confirmar) */}
               {violacionesStock.length > 0 && (
                 <div role="alert" className="p-3 bg-rose-50 border border-rose-300 rounded-lg text-sm text-rose-900 dark:bg-rose-900/30 dark:border-rose-600 dark:text-rose-200">
@@ -1537,6 +1565,9 @@ const ModalPedido = memo(function ModalPedido({
                         const subtotal = combosDelItem ? combosDelItem.subtotal : precioMostrar * item.cantidad;
                         const itemMoq = esVB ? undefined : moqMap.get(String(item.productoId));
                         const minCantidad = itemMoq && itemMoq > 1 ? itemMoq : 1;
+                        const pasoItem = pasos.get(String(item.productoId));
+                        // El − no baja del primer múltiplo del paso que alcanza el mínimo.
+                        const pisoMenos = cantidadInicialDeA(minCantidad, pasoItem);
                         const isEditingPrice = editingPriceId === item.productoId;
                         return (
                           <div key={item.productoId} className="px-3 py-2.5">
@@ -1679,17 +1710,22 @@ const ModalPedido = memo(function ModalPedido({
                                     Sueltas: {formatPrecio(combosDelItem.sueltaPrecio)} c/u
                                   </p>
                                 )}
+                                {pasoItem && (
+                                  <p className="text-xs text-sky-700 mt-0.5">De a {pasoItem} uds</p>
+                                )}
                                 {itemMoq && itemMoq > 1 && (
                                   <p className="text-xs text-amber-600 mt-0.5">Min: {itemMoq} uds</p>
                                 )}
                               </div>
                               <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
                                 <button onClick={(e) => { e.stopPropagation(); onActualizarCantidad(item.productoId, 0); }} className="p-1 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 rounded" title="Eliminar producto"><Trash2 className="w-4 h-4" /></button>
-                                <button onClick={(e) => { e.stopPropagation(); onActualizarCantidad(item.productoId, Math.max(item.cantidad - 1, minCantidad)); }} className={`w-7 h-7 rounded-full text-sm ${item.cantidad <= minCantidad ? 'bg-gray-100 text-gray-400 dark:bg-gray-700' : 'bg-gray-200 hover:bg-gray-300 dark:bg-gray-600 dark:hover:bg-gray-500'}`} disabled={item.cantidad <= minCantidad}>-</button>
+                                <button onClick={(e) => { e.stopPropagation(); onActualizarCantidad(item.productoId, restarDeA(item.cantidad, pasoItem, minCantidad)); }} className={`w-7 h-7 rounded-full text-sm ${item.cantidad <= pisoMenos ? 'bg-gray-100 text-gray-400 dark:bg-gray-700' : 'bg-gray-200 hover:bg-gray-300 dark:bg-gray-600 dark:hover:bg-gray-500'}`} disabled={item.cantidad <= pisoMenos}>-</button>
                                 <NumberInput
                                   integer
                                   min={minCantidad}
                                   motivoMin={minCantidad > 1 ? `El mínimo de venta es ${minCantidad}` : undefined}
+                                  multiplo={pasoExento ? undefined : pasoItem}
+                                  motivoMultiplo={pasoItem ? motivoVentaDeA(pasoItem) : undefined}
                                   motivoVacio="Poné una cantidad"
                                   contenedorMotivo={() => motivosCantidadRef.current.get(String(item.productoId)) ?? null}
                                   value={item.cantidad}
@@ -1698,7 +1734,7 @@ const ModalPedido = memo(function ModalPedido({
                                   aria-label="Cantidad"
                                   className="w-12 text-center font-medium text-sm border dark:border-gray-600 rounded px-1 py-0.5 dark:bg-gray-700 dark:text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
                                 />
-                                <button onClick={(e) => { e.stopPropagation(); onActualizarCantidad(item.productoId, item.cantidad + 1); }} className="w-7 h-7 rounded-full text-sm bg-gray-200 hover:bg-gray-300 dark:bg-gray-600 dark:hover:bg-gray-500">+</button>
+                                <button onClick={(e) => { e.stopPropagation(); onActualizarCantidad(item.productoId, sumarDeA(item.cantidad, pasoItem)); }} className="w-7 h-7 rounded-full text-sm bg-gray-200 hover:bg-gray-300 dark:bg-gray-600 dark:hover:bg-gray-500">+</button>
                                 {!esVB && <p className="w-20 text-right font-semibold text-sm dark:text-white">{formatPrecio(subtotal)}</p>}
                               </div>
                             </div>
@@ -2193,6 +2229,12 @@ const ModalPedido = memo(function ModalPedido({
           </div>
         )}
 
+        {violacionesPaso.length > 0 && (
+          <div role="alert" className="flex-shrink-0 px-4 py-1.5 bg-amber-100 dark:bg-amber-900/40 border-t border-amber-300 dark:border-amber-700 text-xs text-amber-900 dark:text-amber-200">
+            {violacionesPaso.length} producto{violacionesPaso.length > 1 ? 's no van' : ' no va'} de a lo que se vende — revisá el carrito.
+          </div>
+        )}
+
         {/* Aviso compacto de violaciones (siempre visible cuando aplican) */}
         {violacionesMOQ.length > 0 && (
           <div role="alert" className="flex-shrink-0 px-4 py-1.5 bg-amber-100 dark:bg-amber-900/40 border-t border-amber-300 dark:border-amber-700 text-xs text-amber-900 dark:text-amber-200">
@@ -2250,7 +2292,7 @@ const ModalPedido = memo(function ModalPedido({
             // habilitado y sólo lo frenaba un aviso del container. Se mira el
             // id y no `clienteSeleccionado`: un cliente recién creado por el
             // alta rápida tiene id antes de que la lista de clientes refetchee.
-            disabled={guardando || ilegibles.hay || !nuevoPedido.clienteId || violacionesMOQ.length > 0 || violacionesStock.length > 0 || !hayItems || debeElegirPreventista || faltaHorarioCliente || motivoMinimo !== null || repartosRegaloInvalidos.length > 0 || regalosSinBulto.length > 0 || vbNoHabilitado || motivoDatosPrecio !== null || fechaFueraDeRango !== null || motivoExcepcionFalta}
+            disabled={guardando || ilegibles.hay || !nuevoPedido.clienteId || violacionesMOQ.length > 0 || violacionesPaso.length > 0 || violacionesStock.length > 0 || !hayItems || debeElegirPreventista || faltaHorarioCliente || motivoMinimo !== null || repartosRegaloInvalidos.length > 0 || regalosSinBulto.length > 0 || vbNoHabilitado || motivoDatosPrecio !== null || fechaFueraDeRango !== null || motivoExcepcionFalta}
             loading={guardando}
             variant="success"
             size="lg"
