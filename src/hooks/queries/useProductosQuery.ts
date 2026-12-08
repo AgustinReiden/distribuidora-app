@@ -599,6 +599,41 @@ export function useActualizarPreciosMasivoMutation() {
 // Carga masiva del mínimo de venta por categoría (mig 147)
 // ===========================================================================
 
+export interface ActualizarVentaDeAMasivoInput {
+  /** Categoría destino (`categorias.id`). */
+  categoriaId: string
+  /** El paso (2 o más), o null para volver a «de a una». */
+  paso: number | null
+}
+
+/**
+ * Carga la venta de a N a todos los productos de una categoría (#1774, D3) vía el RPC
+ * `actualizar_venta_de_a_masivo` (admin/encargado, sucursal activa). Si algún mínimo no quedaría
+ * múltiplo del paso (D1), la base no aplica nada y dice cuáles.
+ */
+export function useActualizarVentaDeAMasivoMutation() {
+  const queryClient = useQueryClient()
+  const { currentSucursalId } = useSucursal()
+
+  return useMutation({
+    mutationFn: async ({ categoriaId, paso }: ActualizarVentaDeAMasivoInput): Promise<ActualizarMinimoVentaMasivoResult> => {
+      const { data, error } = await supabase.rpc('actualizar_venta_de_a_masivo', {
+        p_categoria_id: categoriaId,
+        p_paso: paso ?? 0,
+      })
+      if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar que la venta de a N se haya aplicado. Revisá antes de reintentar.')
+      const result = data as ActualizarMinimoVentaMasivoResult | null
+      if (!result || result.success === false) {
+        throw new Error('No se pudo aplicar la venta de a N')
+      }
+      return result
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: productosKeys.lists(currentSucursalId) })
+    },
+  })
+}
+
 export interface ActualizarMinimoVentaMasivoInput {
   /** Categoría destino (`categorias.id`). */
   categoriaId: string

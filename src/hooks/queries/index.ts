@@ -16,6 +16,7 @@ export {
   useEliminarProductoMutation,
   useActualizarPreciosMasivoMutation,
   useActualizarMinimoVentaMasivoMutation,
+  useActualizarVentaDeAMasivoMutation,
 } from './useProductosQuery'
 export { catalogoDepositoKeys, useCatalogoDepositoQuery } from './useCatalogoDepositoQuery'
 export type {
@@ -24,6 +25,7 @@ export type {
   ErrorPreciosMasivo,
   ActualizarMinimoVentaMasivoInput,
   ActualizarMinimoVentaMasivoResult,
+  ActualizarVentaDeAMasivoInput,
 } from './useProductosQuery'
 
 // Categorías

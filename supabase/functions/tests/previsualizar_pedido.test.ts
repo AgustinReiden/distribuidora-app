@@ -115,6 +115,7 @@ const PRODUCTO_BASE = {
   porcentaje_iva: 0,
   impuestos_internos: 0,
   cantidad_minima_venta: null,
+  venta_de_a: null as number | null,
   sucursal_id: 1,
   activo: true,
 };
@@ -590,4 +591,50 @@ Deno.test("previsualizar_pedido: sin compra mínima NO saca el envío, y sin env
     )
   );
   assert(msg.includes("compra mínima"), `esperaba el rechazo por mínimo, vino: ${msg}`);
+});
+
+// ============================================================================
+// Venta de a N (#1774)
+// ============================================================================
+
+const CLIENTE_HUERFANO = {
+  id: 45,
+  codigo: 10,
+  nombre_fantasia: "Almacén Cualquiera",
+  razon_social: "Cualquiera SA",
+  saldo_cuenta: 0,
+  limite_credito: 0,
+  descuento_porcentaje: 0,
+  activo: true,
+  sucursal_id: 1,
+  reservado_admin: false,
+};
+
+async function previsualizarDeA(cantidad: number): Promise<string> {
+  const tables = baseTables(CLIENTE_HUERFANO);
+  tables.productos = {
+    select: { data: [{ ...PRODUCTO_BASE, venta_de_a: 3 }], error: null },
+  };
+  const ctx = makeCtx(createMockSupabase(tables));
+  try {
+    await previsualizarPedidoTool.handler(
+      { cliente_id: 45, items: [{ producto_id: 900, cantidad }] },
+      ctx,
+    );
+    return "";
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+}
+
+Deno.test("previsualizar_pedido: de a 3, pedir 4 se rechaza con el motivo (#1774)", async () => {
+  assertEquals(
+    await previsualizarDeA(4),
+    "Hay productos que se venden de a varios. «Aceite 900ml» se vende de a 3 (pediste 4)",
+  );
+});
+
+Deno.test("previsualizar_pedido: de a 3, pedir 6 no choca con la venta de a N (#1774)", async () => {
+  const msg = await previsualizarDeA(6);
+  assertEquals(msg.includes("se venden de a varios"), false);
 });

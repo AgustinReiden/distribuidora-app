@@ -31,6 +31,8 @@ import {
 } from "../../pricing/cargoEnvio.ts";
 import {
   validarMOQPedido,
+  validarPasoPedido,
+  type PasosProducto,
   type ItemPedido,
   type MinimosProducto,
   type PrecioResuelto,
@@ -125,6 +127,8 @@ interface ProductoRow {
   impuestos_internos: number | null;
   /** Mínimo de unidades por pedido (mig 147). null = sin mínimo. */
   cantidad_minima_venta: number | null;
+  /** Venta de a N (#1774): la cantidad del producto en el pedido es múltiplo. null = de a una. */
+  venta_de_a: number | null;
   sucursal_id: number;
   /** Baja lógica. Un producto inactivo no se puede vender. */
   activo: boolean;
@@ -167,6 +171,9 @@ export const previsualizarPedidoTool: Tool<
     "los items + total + alertas. Forma de pago siempre 'efectivo' por default — " +
     "se ajusta en la app web si hace falta. Para preventistas: el cliente " +
     "debe estar asignado a ellos o ser huérfano (sin preventista asignado). " +
+    "Un producto con mínimo de venta no se pide por debajo, y uno que se vende " +
+    "de a N (de a 3, de a 6…) se pide en múltiplos de N: si no, el resumen " +
+    "falla con el motivo y hay que corregir la cantidad. " +
     "Para tomar el pedido el usuario debe haber confirmado explícitamente " +
     "con el callback de Telegram — vos NO crees el pedido.",
   parameters: {
@@ -306,6 +313,27 @@ export const previsualizarPedidoTool: Tool<
         })
         .join("; ");
       throw new Error(`No se alcanza la compra mínima. ${detalle}`);
+    }
+
+    // ---- Venta de a N (#1774) ----
+    // Mismo util que la app web. El trigger de la base (validar_venta_de_a_item) rechaza igual al
+    // confirmar —el bot corre como server, sin la exención del admin—, pero acá el preventista recibe
+    // el motivo antes.
+    const pasosProducto: PasosProducto = new Map();
+    for (const prod of productosById.values()) {
+      if (prod.venta_de_a && prod.venta_de_a > 1) {
+        pasosProducto.set(String(prod.id), prod.venta_de_a);
+      }
+    }
+    const violacionesPaso = validarPasoPedido(itemsParaUtils, pasosProducto);
+    if (violacionesPaso.length > 0) {
+      const detalle = violacionesPaso
+        .map((v) => {
+          const nombre = productosById.get(Number(v.productoId))?.nombre ?? v.productoId;
+          return `«${nombre}» se vende de a ${v.paso} (pediste ${v.cantidadActual})`;
+        })
+        .join("; ");
+      throw new Error(`Hay productos que se venden de a varios. ${detalle}`);
     }
 
     // ---- Resolver precios: promo -> mayorista -> descuento del cliente ----
@@ -673,7 +701,7 @@ async function loadProductos(
   // en crear_pedido_completo_bot.)
   const { data, error } = await sb
     .from("productos")
-    .select("id, codigo, nombre, precio, stock, categoria, porcentaje_iva, impuestos_internos, cantidad_minima_venta, sucursal_id, activo")
+    .select("id, codigo, nombre, precio, stock, categoria, porcentaje_iva, impuestos_internos, cantidad_minima_venta, venta_de_a, sucursal_id, activo")
     .in("id", uniqIds)
     .eq("sucursal_id", sucursalId);
   if (error) {
@@ -693,7 +721,7 @@ async function loadProducto(
 ): Promise<ProductoRow | null> {
   const { data, error } = await sb
     .from("productos")
-    .select("id, codigo, nombre, precio, stock, categoria, porcentaje_iva, impuestos_internos, cantidad_minima_venta, sucursal_id, activo")
+    .select("id, codigo, nombre, precio, stock, categoria, porcentaje_iva, impuestos_internos, cantidad_minima_venta, venta_de_a, sucursal_id, activo")
     .eq("id", id)
     .eq("sucursal_id", sucursalId)
     .maybeSingle();

@@ -337,6 +337,24 @@ describe('condicionMayorista \u2014 el texto aprobado por el dueño (2026-10-13)
     ])
   })
 
+  // --- Venta de a N (#1774).
+
+  it('de a N, las escalas arrancan en el primer múltiplo que se puede cargar', () => {
+    const grupos = [
+      grupo('1/2 FARDO', ['140'], [{ cantidad: 6, precio: 990 }]),
+      grupo('FARDO', ['140'], [{ cantidad: 10, precio: 950 }]),
+    ]
+    expect(condicion({ ...codito, venta_de_a: 3 }, grupos)).toEqual([
+      'Desde 6 u. $ 990,00 c/u',
+      'Desde 12 u. $ 950,00 c/u',
+    ])
+  })
+
+  it('la fila dice que se vende de a N, tenga o no condición mayorista', () => {
+    const secciones = armarListaPrecios({ productos: [{ ...codito, venta_de_a: 3 }], grupos: [] })
+    expect(secciones[0].filas[0].condicion).toEqual(['Se vende de a 3 u.'])
+  })
+
   it('la lista no mira promociones: el mayorista que muestra se cobra quitando la promo del pedido', () => {
     // Decisión del dueño: queda como está. Si el pedido dispara una promo sobre
     // el producto, cobra precio de lista + regalo; quien arma el pedido puede
