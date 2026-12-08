@@ -67,7 +67,9 @@ describe('fetch de supabase.ts', () => {
     const [, storage] = pedidoA('/storage/v1/')!
     for (const init of [rest, storage]) {
       const info = new Headers(init.headers).get('X-Client-Info') ?? ''
-      expect(info).toMatch(/^supabase-js-/)
+      // supabase-js 2.120 pasó de `supabase-js-web/<v>` a `supabase-js/<v>; platform=browser`: sigue
+      // siendo lo suyo adelante, y lo nuestro (el build) atrás, una sola vez.
+      expect(info).toMatch(/^supabase-js[-/]/)
       expect(info.endsWith(` ${MARCA_DE_BUILD}`)).toBe(true)
       expect(info.split(MARCA_DE_BUILD)).toHaveLength(2)
     }
