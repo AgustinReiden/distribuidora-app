@@ -5,8 +5,9 @@
 -- `cerrar_recorridos_vencidos` cerraba una ruta a las 20:59 de Argentina en vez de las 23:59
 -- (Rut-B3, arreglado en la 578), y el gate del día argentino (`auditoria_fechas_utc`, que corre
 -- `scripts/check-fechas-utc.mjs`) no lo veía. Se suma el patrón: una suma entre paréntesis
--- convertida a timestamptz (`(x + y)::timestamptz`, `::timestamp with time zone` o
--- `CAST(x + y AS timestamptz)`). La forma buena, `(fecha + hora) AT TIME ZONE 'America/…'`, no
+-- convertida a timestamptz (`(x + y)::timestamptz`, `::timestamp with time zone`,
+-- `CAST(x + y AS timestamptz)`, y la forma deparseada de una vista o un CHECK, `((x + y))::…`); un
+-- `+ interval` no cuenta. La forma buena, `(fecha + hora) AT TIME ZONE 'America/…'`, no
 -- lo dispara. Hoy no hay ninguna función, vista, policy, default ni CHECK de `public` que lo use
 -- (medido en prod el 08/12), así que el gate sigue verde y la lista de permitidas no cambia. Su
 -- control negativo está en `scripts/ci/gates-muerden.sh`.
@@ -53,7 +54,9 @@ BEGIN
   END IF;
   v_def := replace(v_def, v_anc,
 $a$    -- #1695: una suma convertida a timestamptz lee la hora en la zona de la sesión (UTC).
-    ('(fecha + hora)::timestamptz', '(\([^()]*\+[^()]*\)\s*::\s*(timestamptz|timestamp\s+with\s+time\s+zone)\M|\mcast\s*\(\s*[^()]*\+[^()]*\s+as\s+(timestamptz|timestamp\s+with\s+time\s+zone)\M)', false),
+    -- `\)?` deja pasar la forma deparseada de una vista, policy, default o CHECK, `((a + b))::…`;
+    -- un `+ interval` es aritmética de timestamptz, no una hora leída en UTC, y no cuenta.
+    ('(fecha + hora)::timestamptz', '(\([^()]*\+(?!\s*interval\M)[^()]*\)\)?\s*::\s*(timestamptz|timestamp\s+with\s+time\s+zone)\M|\mcast\s*\(\s*\(?[^()]*\+(?!\s*interval\M)[^()]*\)?\s+as\s+(timestamptz|timestamp\s+with\s+time\s+zone)\M)', false),
     ('CURRENT_DATE',$a$);
   EXECUTE v_def;
 END
@@ -82,7 +85,29 @@ BEGIN
     AS $f$ SELECT (p + TIME '23:59')::timestamptz $f$;
   CREATE FUNCTION public.zz_m587_buena(p date) RETURNS timestamptz LANGUAGE sql
     AS $f$ SELECT (p + TIME '23:59') AT TIME ZONE 'America/Argentina/Buenos_Aires' $f$;
+  CREATE FUNCTION public.zz_m587_cast(p date) RETURNS timestamptz LANGUAGE sql
+    AS $f$ SELECT CAST((p + TIME '23:59') AS timestamptz) $f$;
+  CREATE FUNCTION public.zz_m587_intervalo(p timestamptz) RETURNS timestamptz LANGUAGE sql
+    AS $f$ SELECT (p + interval '1 day')::timestamptz $f$;
+  -- Una vista vuelve deparseada, con la suma entre dos pares de paréntesis.
+  CREATE VIEW public.zz_m587_vista AS
+    SELECT (CURRENT_DATE + TIME '23:59')::timestamptz AS t;
   v_r := public.auditoria_fechas_utc();
+  IF NOT EXISTS (SELECT 1 FROM jsonb_array_elements(v_r->'funciones') f
+                  WHERE f->>'firma' = 'zz_m587_cast(date)'
+                    AND f->'patrones' ? '(fecha + hora)::timestamptz') THEN
+    RAISE EXCEPTION 'mig 587 · el patrón no ve CAST((fecha + hora) AS timestamptz)';
+  END IF;
+  IF EXISTS (SELECT 1 FROM jsonb_array_elements(v_r->'funciones') f
+              WHERE f->>'firma' = 'zz_m587_intervalo(timestamp with time zone)'
+                AND f->'patrones' ? '(fecha + hora)::timestamptz') THEN
+    RAISE EXCEPTION 'mig 587 · el patrón marca un timestamptz + interval';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM jsonb_array_elements(v_r->'vistas') x
+                  WHERE x->>'nombre' LIKE '%zz_m587_vista%'
+                    AND x->'patrones' ? '(fecha + hora)::timestamptz') THEN
+    RAISE EXCEPTION 'mig 587 · el patrón no ve (fecha + hora)::timestamptz en una vista (forma deparseada)';
+  END IF;
   IF NOT EXISTS (SELECT 1 FROM jsonb_array_elements(v_r->'funciones') f
                   WHERE f->>'firma' = 'zz_m587_mala(date)'
                     AND f->'patrones' ? '(fecha + hora)::timestamptz') THEN
@@ -93,6 +118,9 @@ BEGIN
   END IF;
   DROP FUNCTION public.zz_m587_mala(date);
   DROP FUNCTION public.zz_m587_buena(date);
+  DROP FUNCTION public.zz_m587_cast(date);
+  DROP FUNCTION public.zz_m587_intervalo(timestamptz);
+  DROP VIEW public.zz_m587_vista;
 END
 $pos$;
 
