@@ -1,6 +1,6 @@
 -- Ensayo de la migración 586_cambio_cliente_marca_y_cierre_de_rutas (#1732 y casilla 2 de #1695).
 --
--- Un único DO que arma sus propios datos (un encargado de la sucursal 1, dos choferes, un cliente,
+-- Un único DO que arma sus propios datos (un admin y un encargado de la sucursal 1, dos choferes, un cliente,
 -- tres pedidos y dos rutas) y termina SIEMPRE en una excepción (ENSAYO OK / ENSAYO FALLÓ): no deja
 -- rastro. Corre sobre la base de CI sin datos. Usa el día argentino (`_tablero_hoy()`).
 -- Sin la migración falla (M2, M4, R1 y R2); con ella, ENSAYO OK.
@@ -22,6 +22,7 @@ DECLARE
   v_hoy    date := public._tablero_hoy();
   v_tag    text := '1732 ' || left(gen_random_uuid()::text, 8);
   v_e      uuid := gen_random_uuid();
+  v_ad     uuid := gen_random_uuid();
   v_t1     uuid := gen_random_uuid();
   v_t2     uuid := gen_random_uuid();
   v_cli    bigint;
@@ -40,7 +41,7 @@ BEGIN
          'e1732-' || u.id || '@ensayo.invalid',
          jsonb_build_object('rol', u.rol, 'sucursal_id', u.suc),
          jsonb_build_object('nombre', v_tag || ' ' || u.que), now(), now()
-    FROM (VALUES (v_e, 'encargado', 1, 'E'), (v_t1, 'transportista', 1, 'T1'),
+    FROM (VALUES (v_e, 'encargado', 1, 'E'), (v_ad, 'admin', 1, 'AD'), (v_t1, 'transportista', 1, 'T1'),
                  (v_t2, 'transportista', 2, 'T2')) AS u(id, rol, suc, que);
 
   INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id)
@@ -52,9 +53,14 @@ BEGIN
   INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por, sucursal_id)
   VALUES (v_cli, v_hoy, 'pendiente', 0, 0, 'pendiente', 'app', v_e, v_e, 1) RETURNING id INTO v_p3;
 
+  -- La cancelación es del admin de la sucursal 1 (como la llama cambiar_cliente_pedido).
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_ad, 'role', 'authenticated')::text, true);
+  PERFORM set_config('request.jwt.claim.sub', v_ad::text, true);
+  PERFORM set_config('request.headers', json_build_object('x-sucursal-id', '1')::text, true);
+
   -- ------------------------------------------------------------------- M1 ---
   PERFORM set_config('app.cancelacion_cambio_cliente', '', true);
-  v_j := public.cancelar_pedido_con_stock(v_p1, 'ensayo 1732', NULL, 'cambio_de_cliente');
+  v_j := public.cancelar_pedido_con_stock(v_p1, 'ensayo 1732', v_ad, 'cambio_de_cliente');
   IF COALESCE((v_j->>'success')::boolean, false) OR v_j->>'error' NOT LIKE '%lo pone el cambio de cliente%'
      OR (SELECT estado FROM pedidos WHERE id = v_p1) <> 'pendiente' THEN
     v_fallas := v_fallas || ('M1 · por llamada directa no se rechazó: ' || v_j::text);
@@ -62,7 +68,7 @@ BEGIN
 
   -- ------------------------------------------------------------------- M3 ---
   PERFORM set_config('app.cancelacion_cambio_cliente', v_p2::text, true);
-  v_j := public.cancelar_pedido_con_stock(v_p3, 'ensayo 1732', NULL, 'cambio_de_cliente');
+  v_j := public.cancelar_pedido_con_stock(v_p3, 'ensayo 1732', v_ad, 'cambio_de_cliente');
   IF COALESCE((v_j->>'success')::boolean, false) OR (SELECT estado FROM pedidos WHERE id = v_p3) <> 'pendiente' THEN
     v_fallas := v_fallas || ('M3 · la marca de otro pedido sirvió: ' || v_j::text);
   END IF;
@@ -70,7 +76,7 @@ BEGIN
   -- ------------------------------------------------------------------- M2 ---
   PERFORM set_config('app.cancelacion_cambio_cliente', v_p1::text, true);
   BEGIN
-    v_j := public.cancelar_pedido_con_stock(v_p1, 'ensayo 1732', NULL, 'cambio_de_cliente');
+    v_j := public.cancelar_pedido_con_stock(v_p1, 'ensayo 1732', v_ad, 'cambio_de_cliente');
   EXCEPTION WHEN OTHERS THEN
     v_j := jsonb_build_object('success', false, 'error', SQLSTATE || ' ' || SQLERRM);
   END;
@@ -83,7 +89,7 @@ BEGIN
   IF COALESCE(current_setting('app.cancelacion_cambio_cliente', true), '') <> '' THEN
     v_fallas := v_fallas || ('M4 · la marca no se consumió: ' || current_setting('app.cancelacion_cambio_cliente', true));
   END IF;
-  v_j := public.cancelar_pedido_con_stock(v_p2, 'ensayo 1732', NULL, 'cambio_de_cliente');
+  v_j := public.cancelar_pedido_con_stock(v_p2, 'ensayo 1732', v_ad, 'cambio_de_cliente');
   IF COALESCE((v_j->>'success')::boolean, false) OR (SELECT estado FROM pedidos WHERE id = v_p2) <> 'pendiente' THEN
     v_fallas := v_fallas || ('M4 · una segunda llamada directa pasó: ' || v_j::text);
   END IF;

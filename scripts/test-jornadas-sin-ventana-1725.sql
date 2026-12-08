@@ -49,9 +49,9 @@ BEGIN
   INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id)
   VALUES (v_tag, v_tag, 'Calle 1725', 1) RETURNING id INTO v_cli;
 
-  INSERT INTO pedidos (cliente_id, fecha, estado, total, cargo_envio, monto_pagado, estado_pago, canal, usuario_id,
-                       creado_por, sucursal_id, transportista_id, fecha_entrega)
-  VALUES (v_cli, v_hoy - 120, 'entregado', 7000, 500, 0, 'pendiente', 'app', v_v, v_ad, 1, v_t, now())
+  INSERT INTO pedidos (cliente_id, fecha, estado, total, cargo_envio, cargo_envio_estado, monto_pagado, estado_pago, canal,
+                       usuario_id, creado_por, sucursal_id, transportista_id, fecha_entrega)
+  VALUES (v_cli, v_hoy - 120, 'entregado', 7000, 500, 'cobrado', 0, 'pendiente', 'app', v_v, v_ad, 1, v_t, now())
   RETURNING id INTO v_e1;
   INSERT INTO pedidos (cliente_id, fecha, estado, total, cargo_envio, monto_pagado, estado_pago, canal, usuario_id,
                        creado_por, sucursal_id, transportista_id, fecha_entrega)
