@@ -132,6 +132,10 @@ BEGIN
   IF v_txt !~ ('^P0001 Los km no pueden bajar: el ' || pg_temp.dia(10) || ' el vehículo marcaba 1\.000 km y esta lectura dice 900\.') THEN
     v_fallas := v_fallas || ('K1 · una carga con km que bajan no se rechazó con el motivo de la serie: ' || v_txt);
   END IF;
+  -- El motivo dice qué carga es (confirmar_rendicion y resolver_rendicion guardan varios gastos).
+  IF v_txt !~ (' Es la carga de combustible de KM[0-9A-F]{5} del ' || pg_temp.dia(5) || '\.$') THEN
+    v_fallas := v_fallas || ('K1 · el rechazo no dice qué carga es: ' || v_txt);
+  END IF;
   v_txt := pg_temp.mutante(E'      IF v_motivo_km IS NOT NULL THEN\n', E'      IF false THEN\n', v_ad, v_sql, '^P0001 ');
   IF v_txt <> 'muerde' THEN v_fallas := v_fallas || ('M1 · K1 ' || v_txt); END IF;
 

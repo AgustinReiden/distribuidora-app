@@ -7,21 +7,25 @@
 --
 -- QUÉ PASABA (la revisión adversarial de la T1 de la ola 3, PR #1692)
 --   Los seis checks de la 548 cubren lo que pedían #1392 y #1426, pero dejaban huecos. Ninguno aparece
---   hoy en producción (medido el 08/12: no hay liquidaciones, ni faltantes, ni movimientos del
---   personal) y ninguno es un defecto de la app: son huecos de la auditoría.
+--   hoy en producción (medido el 08/12: no hay liquidaciones ni faltantes, y los únicos movimientos del
+--   personal son 13 de mercadería, sin liquidación ni rendición) y ninguno es un defecto de la app: son
+--   huecos de la auditoría.
 --
 -- QUÉ CAMBIA
 --   1 · rendiciones_control.total_pagos_personal_confirmado (columna nueva): el cierre guarda en la foto
 --       el total de los pagos al personal de la rendición (tipo 'pago', como total_pagos_personal), y
 --       reabrirla la borra, igual que total_entregado_confirmado. Las cerradas antes de esta migración
 --       quedan en NULL: no tienen foto de los pagos y LIQ-F no las mira. Sin backfill: hoy no hay
---       movimientos del personal en producción.
+--       pagos al personal en producción (los 13 movimientos son de mercadería, sin rendición).
 --   2 · auditoria_integridad(), seis checks nuevos, todos 'high':
 --       LIQ-D  · un movimiento de una liquidación anulada sin su compensación (el espejo: mismo empleado,
 --                mismo tipo, monto en negativo). anular_liquidacion no compensa el pago de una
 --                rendición cerrada (lo saltea con control_rendicion_cerrado): no cuenta el movimiento
---                de una rendición que hoy está cerrada (confirmada, resuelta o en disconformidad) o
---                que se reabrió después de la anulación (estaba cerrada al anular).
+--                de una rendición que ya estaba cerrada al anular: hoy cerrada (confirmada, resuelta o
+--                en disconformidad) desde antes de la anulación (controlada_at o disconformidad_at), o
+--                reabierta después de la anulación. Límite conocido: una que se cerró después de anular
+--                y se reabrió también después cae en la segunda rama (rendicion_reaperturas no guarda
+--                desde cuándo estaba cerrada); la que se cerró después y sigue cerrada sí se ve.
 --       LIQ-E  · una liquidación (vigente o anulada) cuyos conceptos no cruzan con sus líneas: la
 --                comisión es la suma de las líneas iniciales y el ajuste la de las demás, al centavo
 --                (como las escribe liquidar_empleado; un concepto en 0 no tiene fila).
@@ -162,7 +166,8 @@ BEGIN
   v_def := pg_temp.lf_parche(v_def, v_ancla, $n$,
     -- #1693 · anular una liquidación compensa cada movimiento suyo con su espejo, salvo el pago de
     -- una rendición cerrada, que anular_liquidacion saltea (control_rendicion_cerrado). Esa rendición
-    -- hoy está cerrada, o se reabrió después de la anulación (rendicion_reaperturas).
+    -- estaba cerrada al anular: hoy cerrada y desde antes de la anulación, o reabierta después de la
+    -- anulación (rendicion_reaperturas). Una que se cerró después de anular no excusa el pago.
     ('LIQ-D','high','movimientos de una liquidación anulada sin su compensación, fuera del pago de una rendición cerrada (#1693)',
       (SELECT count(*) FROM empleado_movimientos m
          JOIN empleado_liquidaciones l ON l.id = m.liquidacion_id
@@ -175,7 +180,8 @@ BEGIN
                    AND (EXISTS (SELECT 1 FROM rendiciones_control rc
                                  WHERE rc.transportista_id = m.rendicion_transportista_id
                                    AND rc.fecha = m.rendicion_fecha AND rc.sucursal_id = m.rendicion_sucursal_id
-                                   AND rc.estado IN ('confirmada', 'resuelta', 'disconformidad'))
+                                   AND rc.estado IN ('confirmada', 'resuelta', 'disconformidad')
+                                   AND LEAST(rc.controlada_at, rc.disconformidad_at) <= l.anulada_at)
                         OR EXISTS (SELECT 1 FROM rendicion_reaperturas ra
                                     WHERE ra.transportista_id = m.rendicion_transportista_id
                                       AND ra.fecha = m.rendicion_fecha AND ra.sucursal_id = m.rendicion_sucursal_id

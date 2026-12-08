@@ -16,7 +16,12 @@
 --   · Antes de escribir la lectura de la carga, si es nueva o cambia (otro vehículo, otra fecha u otros
 --     km), toma el vehículo (FOR NO KEY UPDATE, como registrar_km_vehiculo: dos cargas o una carga y una
 --     lectura a mano a la vez no pasan las dos) y la mide con _km_lectura_fuera_de_serie, sin compararla
---     consigo misma. Si no entra, se rechaza con el mismo motivo de la lectura a mano.
+--     consigo misma. Si no entra, se rechaza con el mismo motivo de la lectura a mano, más qué carga es
+--     («Es la carga de combustible de ABC123 del 03/12/2026.»): confirmar_rendicion y resolver_rendicion
+--     guardan varios gastos y el rechazo tiene que decir cuál.
+--   · Consecuencias conocidas (a propósito): dos cargas del mismo vehículo, el mismo día y los mismos km
+--     se rechazan («Esa lectura ya está cargada»); y una carga con km fuera de la serie hace fallar entero
+--     el cierre o la resolución de la rendición que la trae (el mensaje nombra la carga).
 --   · El orden de locks del personal (GTO-E) no cambia: el empleado (7b), la rendición y la fila del
 --     gasto (8b) van antes; el vehículo es lo último que se toma, justo antes de escribir la lectura.
 --     registrar_km_vehiculo toma sólo el vehículo, así que no hay ciclo. FOR NO KEY UPDATE no choca con
@@ -101,7 +106,11 @@ $a$  -- La lectura de km de la carga es la del gasto: la crea, la corrige o la b
       PERFORM 1 FROM vehiculos WHERE id = v_veh AND sucursal_id = v_suc FOR NO KEY UPDATE;
       v_motivo_km := public._km_lectura_fuera_de_serie(v_veh, v_fecha, v_km, v_lectura.id);
       IF v_motivo_km IS NOT NULL THEN
-        RAISE EXCEPTION '%', v_motivo_km;
+        -- El motivo dice qué carga es: confirmar_rendicion y resolver_rendicion guardan varios gastos y,
+        -- sin esto, el rechazo no decía cuál.
+        RAISE EXCEPTION '% Es la carga de combustible de % del %.', v_motivo_km,
+          COALESCE((SELECT v.patente FROM vehiculos v WHERE v.id = v_veh), 'vehículo ' || v_veh),
+          to_char(v_fecha, 'DD/MM/YYYY');
       END IF;
     END IF;
 $a$, 1);

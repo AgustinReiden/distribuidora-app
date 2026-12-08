@@ -10,7 +10,9 @@
 --       el ajuste con una compensación por otro monto (sí), un pago de una rendición confirmada sin
 --       compensar (no: anular_liquidacion la saltea), uno de una rendición abierta (sí), uno de una
 --       rendición que se reabrió después de la anulación (no: estaba cerrada al anular) y uno de una
---       que se reabrió antes (sí). Y una liquidación vigente con su sueldo sin compensar (no). Ve 4.
+--       que se reabrió antes (sí), y uno de una rendición que se cerró después de la anulación y sigue
+--       cerrada (sí: estaba abierta al anular). Y una liquidación vigente con su sueldo sin compensar
+--       (no). Ve 5.
 --   2 · LIQ-E · cinco liquidaciones: una cuya comisión es la suma redondeada de sus líneas iniciales
 --       (10,005 + 20 = 30,01; no), una con un ajuste en las líneas y sin el concepto (sí), una con el
 --       concepto de comisión y sin líneas (sí), una anulada con sus líneas no vigentes que cruzan (no)
@@ -51,7 +53,7 @@ DECLARE
   v_n      numeric;
   v_aud    jsonb;
   v_id     text;
-  v_esp    jsonb := '{"LIQ-D": 4, "LIQ-E": 2, "LIQ-F": 2, "FALT-D": 2, "FALT-E": 5, "FALT-F": 1}';
+  v_esp    jsonb := '{"LIQ-D": 5, "LIQ-E": 2, "LIQ-F": 2, "FALT-D": 2, "FALT-E": 5, "FALT-F": 1}';
   v_fallas text[] := '{}';
 BEGIN
  BEGIN
@@ -192,6 +194,9 @@ BEGIN
   PERFORM pg_temp.mov(v_e, 'pago', -250, v_tra, 44, NULL, v_l, v_adm);                   -- reabierta antes: sí
   INSERT INTO rendicion_reaperturas (sucursal_id, transportista_id, fecha, estado_anterior, reabierta_por, reabierta_at, motivo)
   VALUES (1, v_tra, v_hoy - 44, 'confirmada', v_adm, now() - interval '3 hours', 'C1693 ensayo');
+  PERFORM pg_temp.mov(v_e, 'pago', -150, v_tra, 45, NULL, v_l, v_adm);                   -- cerrada después: sí
+  v_m := pg_temp.rend(v_tra, 45, 'confirmada', v_adm);
+  UPDATE rendiciones_control SET controlada_at = now() - interval '1 hour' WHERE id = v_m;
   v_l := pg_temp.liq(v_e, 50, NULL, v_adm);
   PERFORM pg_temp.mov(v_e, 'sueldo', 700, NULL, NULL, NULL, v_l, v_adm);                 -- vigente: no
 
