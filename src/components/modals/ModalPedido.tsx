@@ -696,11 +696,14 @@ const ModalPedido = memo(function ModalPedido({
       precioDe: (pid: string) => Number(porId.get(pid)?.precio ?? 0),
       puedeAgregar: (pid: string, _agregar: number, total: number) => {
         const p = porId.get(pid);
-        return !!p && esProductoMostrable(p, { mostrarSinStock }) && Number(p.stock) >= total;
+        // #1774: no sugerir lo que dejaría el carrito trabado por la venta de a N (salvo VB y admin).
+        const paso = esVB || isAdmin ? null : p?.venta_de_a;
+        return !!p && esProductoMostrable(p, { mostrarSinStock }) && Number(p.stock) >= total
+          && !(paso && paso > 1 && total % paso !== 0);
       },
       descartados: combosDescartados,
     };
-  }, [productos, mostrarSinStock, combosDescartados]);
+  }, [productos, mostrarSinStock, combosDescartados, esVB, isAdmin]);
   const { preciosResueltos, faltantes, faltantesBonificacion, promoResolucion, bonificacionesBase, promoMap, totalOriginal, moqMap, minimosProducto, violacionesMOQ: violacionesMOQCrudas, hayDescuentoTotal, combosAplicados, lineasConCombos, totalConCombos, sugerenciasCombos, datosPrecio, reintentarDatosPrecio } = usePromocionPedido(
     nuevoPedido.items,
     fechaRefPromo,

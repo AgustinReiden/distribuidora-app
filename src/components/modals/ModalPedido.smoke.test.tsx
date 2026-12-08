@@ -1763,6 +1763,19 @@ describe('ModalPedido — sugerencia de combos (#1194)', () => {
     // Un producto que no está en el catálogo.
     expect(op?.puedeAgregar('99', 1, 1)).toBe(false)
   })
+
+  it('no sugiere lo que dejaría el carrito trabado por la venta de a N, salvo al admin (#1774)', () => {
+    estadoMock.productosExtra = [{ id: '9', nombre: 'Agua de a 6', precio: 500, stock: 40, categoria: 'Bebidas', venta_de_a: 6 }]
+    montar()
+    expect(estadoMock.opcionesSugerencia?.puedeAgregar('9', 1, 1)).toBe(false)
+    expect(estadoMock.opcionesSugerencia?.puedeAgregar('9', 6, 6)).toBe(true)
+  })
+
+  it('al admin sí le sugiere aunque no sea múltiplo (D2)', () => {
+    estadoMock.productosExtra = [{ id: '9', nombre: 'Agua de a 6', precio: 500, stock: 40, categoria: 'Bebidas', venta_de_a: 6 }]
+    montar({ isAdmin: true })
+    expect(estadoMock.opcionesSugerencia?.puedeAgregar('9', 1, 1)).toBe(true)
+  })
 })
 
 describe('ModalPedido — alta rápida de cliente', () => {

@@ -638,11 +638,13 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
         return !!p
           && esProductoMostrable(p, { mostrarSinStock })
           && Number(p.stock) + reservadas >= total
-          && total >= obtenerMOQ(pid, minimosProducto);
+          && total >= obtenerMOQ(pid, minimosProducto)
+          // #1774: no sugerir lo que dejaría el pedido trabado por la venta de a N (salvo VB y admin).
+          && (isAdmin || esTipoVB(pedido?.tipo_factura) || !(Number(p.venta_de_a) > 1 && total % Number(p.venta_de_a) !== 0));
       },
       descartados: combosDescartados,
     });
-  }, [combos, itemsConPrecioBase, productos, promoMap, pricingMap, promosEliminadasSet, overridesRegaloDelPedido, clienteDelPedido, resultadoCombos, itemsOriginales, mostrarSinStock, minimosProducto, combosDescartados]);
+  }, [combos, itemsConPrecioBase, productos, promoMap, pricingMap, promosEliminadasSet, overridesRegaloDelPedido, clienteDelPedido, resultadoCombos, itemsOriginales, mostrarSinStock, minimosProducto, combosDescartados, isAdmin, pedido?.tipo_factura]);
   const agregarSugerencia = (s: SugerenciaCombo): void => {
     setErrorStock(null);
     for (const a of s.agregar) {
