@@ -9,6 +9,7 @@ import { usePaginado } from '../../../hooks/state/usePaginado';
 import { Button } from '../../ui/Button';
 import QueryErrorState from '../../layout/QueryErrorState';
 import { fechaLocalISO } from '../../../utils/formatters';
+import { textoRedondeo } from '../../../utils/redondeoCobrado';
 import type { ClienteDB, ReporteCuentaPorCobrar } from '../../../types';
 
 export interface ReporteCuentasPorCobrarProps {
@@ -38,6 +39,8 @@ export function ReporteCuentasPorCobrar({
   const total60 = reporte.reduce((s, r) => s + r.aging.vencido60, 0);
   const total90 = reporte.reduce((s, r) => s + r.aging.vencido90, 0);
   const totalGeneral = reporte.reduce((s, r) => s + r.saldoPendiente, 0);
+  // #1769: la columna Redondeo del Excel sólo sale si algún cliente lo tiene.
+  const hayRedondeo = reporte.some((r) => (r.totalRedondeo ?? 0) !== 0);
 
   const exportar = async (): Promise<void> => {
     if (reporte.length === 0) return;
@@ -57,7 +60,10 @@ export function ReporteCuentasPorCobrar({
         // saldo. "Pagado" NO es el histórico del cliente — mezclarlos era el
         // bug de #521, que hacía desaparecer deudores de la lista.
         'Total facturado (pedidos con saldo)': r.totalDeuda,
-        'Pagado a cuenta de esos pedidos': r.totalPagado,
+        // #1769: la plata que entró; el Redondeo (signo de `pagos.redondeo`) es la diferencia
+        // con lo que canceló.
+        'Pagado a cuenta de esos pedidos': r.totalPagado + (r.totalRedondeo ?? 0),
+        ...(hayRedondeo ? { Redondeo: r.totalRedondeo ?? 0 } : {}),
         // COB-4: el saldo y el aging ya vienen descontados de este crédito.
         'Saldo a favor aplicado': r.creditoAplicado ?? 0,
         Saldo: r.saldoPendiente,
@@ -90,10 +96,11 @@ export function ReporteCuentasPorCobrar({
           {
             name: 'Por cliente',
             data: detalle,
-            columnWidths: [34, 34, 20, 15, 16, 8, 17, 15, 18, 15, 14, 13, 13, 13, 18, 19, 12],
+            columnWidths: [34, 34, 20, 15, 16, 8, 17, 15, ...(hayRedondeo ? [14] : []), 18, 15, 14, 13, 13, 13, 18, 19, 12],
             formatos: {
               'Total facturado (pedidos con saldo)': 'moneda',
               'Pagado a cuenta de esos pedidos': 'moneda',
+              Redondeo: 'moneda',
               'Saldo a favor aplicado': 'moneda',
               Saldo: 'moneda',
               Corriente: 'moneda',
@@ -191,6 +198,11 @@ export function ReporteCuentasPorCobrar({
                   <td className="px-4 py-3">
                     <p className="font-medium">{r.cliente.nombre_fantasia}</p>
                     <p className="text-sm text-gray-500">{r.cliente.zona || 'Sin zona'}</p>
+                    {!!r.totalRedondeo && (
+                      <p className="text-xs text-gray-500 dark:text-gray-400">
+                        {`Pagado ${formatPrecio(r.totalPagado + r.totalRedondeo)} ${textoRedondeo(r.totalRedondeo, formatPrecio)}`}
+                      </p>
+                    )}
                   </td>
                   <td className="px-4 py-3 text-right font-bold text-red-600">
                     {formatPrecio(r.saldoPendiente)}

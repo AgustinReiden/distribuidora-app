@@ -1437,6 +1437,8 @@ export interface EstadisticaTransportista {
   pedidosEntregados: number;
   totalFacturado: number;
   totalCobrado: number;
+  /** #1769: `pagos.redondeo` de lo cobrado; la plata que entró es `totalCobrado + totalRedondeo`. */
+  totalRedondeo?: number;
   distanciaTotal: number;
 }
 
@@ -1522,6 +1524,8 @@ export interface ReporteCuentaPorCobrar {
   totalPagado: number;
   /** COB-4: saldo a favor del cliente que la RPC ya descontó del saldo y del aging. Opcional por compat con respuestas viejas. */
   creditoAplicado?: number;
+  /** #1769: `pagos.redondeo` de las boletas con saldo; la plata que entró es `totalPagado + totalRedondeo`. */
+  totalRedondeo?: number;
   saldoPendiente: number;
   limiteCredito: number;
   creditoDisponible: number;

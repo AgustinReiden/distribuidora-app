@@ -8,6 +8,7 @@
  */
 import { useState } from 'react'
 import { supabase, notifyError } from './base'
+import { traerTodo } from '../../utils/paginacion'
 import { errorDeSupabase } from '../../utils/errorDeSupabase'
 import { useSucursal } from '../../contexts/SucursalContext'
 import type {
@@ -17,6 +18,35 @@ import type {
 } from '../../types'
 
 const AVISO_SIN_SUCURSAL = 'No hay una sucursal activa seleccionada.'
+
+/**
+ * #1769: la RPC da lo cancelado (`monto_pagado`); para decir la plata que entró hace falta el
+ * `pagos.redondeo` de las boletas que todavía deben. Son pocas (el redondeo salda la boleta:
+ * sólo queda saldo si después subió su total). Si no se puede leer, el reporte falla.
+ */
+async function conRedondeo(filas: ReporteCuentaPorCobrar[], sucursalId: number): Promise<ReporteCuentaPorCobrar[]> {
+  if (filas.length === 0) return filas
+  const pagos = await traerTodo<{ cliente_id: number; redondeo: number }>(
+    () => supabase
+      .from('pagos')
+      .select('cliente_id, redondeo, pedido:pedidos!inner(estado, estado_pago)')
+      .eq('sucursal_id', sucursalId)
+      .neq('redondeo', 0)
+      .neq('pedido.estado', 'cancelado')
+      .neq('pedido.estado_pago', 'pagado')
+      .order('id'),
+    { etiqueta: 'el redondeo de los cobros' },
+  )
+  const porCliente = new Map<string, number>()
+  for (const p of pagos) {
+    const id = String(p.cliente_id)
+    porCliente.set(id, Math.round(((porCliente.get(id) ?? 0) + Number(p.redondeo)) * 100) / 100)
+  }
+  return filas.map((f) => {
+    const redondeo = porCliente.get(String(f.cliente.id))
+    return redondeo ? { ...f, totalRedondeo: redondeo } : f
+  })
+}
 
 export function useReportesFinancieros(): UseReportesFinancierosReturn {
   const [loading, setLoading] = useState<boolean>(false)
@@ -69,7 +99,7 @@ export function useReportesFinancieros(): UseReportesFinancierosReturn {
         )
       }
 
-      return (res?.clientes ?? []) as ReporteCuentaPorCobrar[]
+      return await conRedondeo((res?.clientes ?? []) as ReporteCuentaPorCobrar[], currentSucursalId)
     } catch (error) {
       setErrorCuentas(true)
       notifyError('Error al generar reporte: ' + (error as Error).message)
