@@ -21,6 +21,8 @@ import {
   moqQueBloqueaLaEdicion,
   cantidadesPorProducto,
   validarMOQPedido,
+  validarPasoPedido,
+  pasoQueBloqueaLaEdicion,
   type EscalaPrecio,
   type GrupoPrecioInfo,
   type ItemPedido,
@@ -515,5 +517,40 @@ describe('moqQueBloqueaLaEdicion (#1559, CAT-3)', () => {
   it('un producto nuevo debajo de su mínimo bloquea', () => {
     expect(moqQueBloqueaLaEdicion(validarMOQPedido([item('p1', 5), item('p3', 3)], minimos), originales))
       .toEqual([{ productoId: 'p3', cantidadActual: 3, cantidadMinima: 10 }])
+  })
+})
+
+describe('venta de a N (#1774)', () => {
+  const pasos = new Map([['p1', 3], ['p2', 4]])
+
+  it('la suma del producto es múltiplo del paso: sin violación', () => {
+    expect(validarPasoPedido([item('p1', 6), item('p3', 5)], pasos)).toEqual([])
+  })
+
+  it('un producto que no es múltiplo viola, con su paso', () => {
+    expect(validarPasoPedido([item('p1', 4)], pasos))
+      .toEqual([{ productoId: 'p1', cantidadActual: 4, paso: 3 }])
+  })
+
+  it('suma las líneas del producto: un combo que lo parte en 2 + 4 no viola', () => {
+    expect(validarPasoPedido([item('p1', 2), item('p1', 4)], pasos)).toEqual([])
+  })
+
+  it('sin paso, o de a 1, no hay nada que medir', () => {
+    expect(validarPasoPedido([item('p3', 7)], pasos)).toEqual([])
+    expect(validarPasoPedido([item('p1', 7)], new Map([['p1', 1]]))).toEqual([])
+    expect(validarPasoPedido([item('p1', 7)])).toEqual([])
+  })
+
+  it('en la edición, el producto que ya estaba y no cambió pasa', () => {
+    const v = validarPasoPedido([item('p1', 4), item('p2', 6)], pasos)
+    expect(v).toHaveLength(2)
+    expect(pasoQueBloqueaLaEdicion(v, new Map([['p1', 4], ['p2', 6]]))).toEqual([])
+  })
+
+  it('en la edición, el que cambió o es nuevo cumple el paso de hoy', () => {
+    const v = validarPasoPedido([item('p1', 5), item('p2', 6)], pasos)
+    expect(pasoQueBloqueaLaEdicion(v, new Map([['p1', 4]])))
+      .toEqual([{ productoId: 'p1', cantidadActual: 5, paso: 3 }, { productoId: 'p2', cantidadActual: 6, paso: 4 }])
   })
 })

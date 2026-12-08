@@ -137,6 +137,8 @@ async function createProducto(producto: ProductoFormInput, sucursalId: number | 
       stock_minimo: producto.stock_minimo ?? 10,
       // Mínimo de venta (mig 147): distinto de stock_minimo. null = sin mínimo.
       cantidad_minima_venta: producto.cantidad_minima_venta ?? null,
+      // Venta de a N (#1774). null = de a 1.
+      venta_de_a: producto.venta_de_a ?? null,
       categoria: producto.categoria || null,
       // Subrubro (mig 270): un trigger valida que sea hijo del rubro.
       subcategoria_id: producto.subcategoria_id || null,
@@ -198,6 +200,7 @@ async function updateProducto({ id, data: producto }: { id: string; data: Partia
   if (producto.stock !== undefined) updateData.stock = producto.stock
   if (producto.stock_minimo !== undefined) updateData.stock_minimo = producto.stock_minimo
   if (producto.cantidad_minima_venta !== undefined) updateData.cantidad_minima_venta = producto.cantidad_minima_venta
+  if (producto.venta_de_a !== undefined) updateData.venta_de_a = producto.venta_de_a
   if (producto.categoria !== undefined) updateData.categoria = producto.categoria || null
   if (producto.subcategoria_id !== undefined) updateData.subcategoria_id = producto.subcategoria_id || null
   if (producto.marca_id !== undefined) updateData.marca_id = producto.marca_id || null

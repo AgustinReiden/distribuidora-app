@@ -22,6 +22,15 @@ describe('soloLoCambiado (#1561, FRG-5)', () => {
     expect(r.id).toBe('7')
   })
 
+  it('venta de a N (#1774): cambiar el paso manda también el mínimo, que la base compara con él (D1)', () => {
+    const conMinimo = { ...abierta, cantidad_minima_venta: 6, venta_de_a: null }
+    const guardada = { ...conMinimo, venta_de_a: 3 }
+    const r = soloLoCambiado({ ...guardada }, conMinimo, guardada)
+    expect(r.venta_de_a).toBe(3)
+    expect(r.cantidad_minima_venta).toBe(6)
+    expect(camposSinCambios(conMinimo, { ...conMinimo })).toEqual(expect.arrayContaining(['cantidad_minima_venta', 'venta_de_a']))
+  })
+
   it('un número tipeado igual al que estaba no cuenta como cambio', () => {
     const guardada = { ...abierta, precio: '1210.00', precio_sin_iva: '1000.00', stock_minimo: '10' }
     expect(camposSinCambios(abierta, guardada)).toEqual(expect.arrayContaining(['precio', 'precio_sin_iva', 'stock_minimo']))

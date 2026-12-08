@@ -409,6 +409,13 @@ describe('errorDeSupabase — CHECK violado (23514)', () => {
     expect(e.message).toMatch(/cantidad mínima de venta.*99\.999\.999/)
   })
 
+  it('venta de a N (#1774): el mínimo que no es múltiplo y el paso fuera de rango dicen qué dato es', () => {
+    expect(errorDeSupabase(check('productos_minimo_multiplo_del_paso'), SIN_CONEXION).message)
+      .toBe('El mínimo de venta tiene que ser múltiplo de la venta de a N (con de a 3: 3, 6, 9…).')
+    expect(errorDeSupabase(check('productos_venta_de_a_check'), SIN_CONEXION).message)
+      .toBe('La venta de a N va de 2 a 99.999.999 unidades (vacía o 1: de a una).')
+  })
+
   it('un número inventado en el documento de un cliente dice qué hacer (B17)', () => {
     const e = errorDeSupabase(check('clientes_documento_con_su_tipo'), SIN_CONEXION)
     expect(e.message).toBe('Ese número no es un CUIT ni un DNI. Si el cliente no tiene documento, dejá el campo vacío.')

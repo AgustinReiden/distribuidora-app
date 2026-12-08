@@ -503,6 +503,9 @@ describe('NumberInput fuera de su límite, en un formulario con registro', () =>
     ['sobre el máximo', { min: 1, max: 5, motivoMax: 'Quedan 5 para devolver' }, '50', 'Quedan 5 para devolver'],
     ['sobre el máximo, con el motivo de siempre', { max: 100 }, '150', 'No puede pasar de 100'],
     ['bajo el mínimo, con el motivo de siempre', { min: 6 }, '2', 'El mínimo es 6'],
+    // #1774: venta de a N. Lo que no es múltiplo no se redondea: queda en rojo.
+    ['no es múltiplo del paso', { min: 3, multiplo: 3, motivoMultiplo: 'Se vende de a 3' }, '4', 'Se vende de a 3'],
+    ['no es múltiplo, con el motivo de siempre', { multiplo: 3 }, '7', 'Va de a 3'],
   ])('%s: queda en rojo, con su motivo, y Guardar no guarda (ni en vivo)', async (_caso, limites, texto, motivo) => {
     for (const commitOnChange of [false, true]) {
       const user = userEvent.setup()
@@ -520,6 +523,20 @@ describe('NumberInput fuera de su límite, en un formulario con registro', () =>
       expect(screen.getByRole('alert')).toHaveTextContent(motivo)
       expect(screen.getByText('Hay un campo en rojo para corregir')).toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'Guardar' })).toBeDisabled()
+      unmount()
+    }
+  })
+
+  it('venta de a N (#1774): un múltiplo se guarda, y el valor exento (lo que el pedido ya tenía) también', async () => {
+    for (const [texto, esperado] of [['9', 9], ['4', 4]] as const) {
+      const user = userEvent.setup()
+      const onGuardar = vi.fn()
+      const { unmount } = render(<Formulario inicial={6} multiplo={3} multiploExento={4} onGuardar={onGuardar} />)
+      const input = screen.getByLabelText('num')
+      await user.clear(input)
+      await user.type(input, texto)
+      await user.click(screen.getByRole('button', { name: 'Guardar' }))
+      expect(onGuardar).toHaveBeenCalledWith(esperado)
       unmount()
     }
   })
