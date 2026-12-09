@@ -444,6 +444,10 @@ export interface ProductoFormInput {
   cantidad_minima_venta?: number | null;
   /** Se vende de a N (#1774). null = de a 1. */
   venta_de_a?: number | null;
+  /** «Se compra en…» (mig 591, #1775). null las tres = 1:1. */
+  compra_unidades_factura?: number | null;
+  compra_unidades_stock?: number | null;
+  compra_etiqueta?: string | null;
   proveedor_id?: string | null;
   costo_sin_iva?: number | string;
   costo_con_iva?: number | string;
