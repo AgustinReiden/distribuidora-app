@@ -429,20 +429,20 @@ BEGIN
     -- El encargado lee la lectura de km de su combustible (el modal la precarga
     -- al editar): con el mismo km_tablero queda, sin km_tablero se borra.
     g_enc_comb := pg_temp.como(v_enc, v_a, pg_temp.gg(v_base || jsonb_build_object(
-                    'rubro_id', r_comb, 'monto_total', 40000, 'vehiculo_id', v_veh, 'litros', 30, 'km_tablero', 150000)))::bigint;
+                    'rubro_id', r_comb, 'monto_total', 40000, 'vehiculo_id', v_veh, 'litros', 30, 'km_tablero', 185000)))::bigint;
     v_txt := pg_temp.como(v_enc, v_a, format('SELECT km FROM public.vehiculo_km WHERE gasto_id = %s', g_enc_comb));
-    v_fallas := v_fallas || pg_temp.chk(v_txt = '150000', format('7 el encargado lee km %s de su combustible (esperado 150000)', v_txt));
+    v_fallas := v_fallas || pg_temp.chk(v_txt = '185000', format('7 el encargado lee km %s de su combustible (esperado 185000)', v_txt));
     PERFORM pg_temp.como(v_enc, v_a, pg_temp.gg(v_base || jsonb_build_object(
               'id', g_enc_comb, 'rubro_id', r_comb, 'monto_total', 40000, 'vehiculo_id', v_veh, 'litros', 30,
               'km_tablero', v_txt::integer, 'observacion', 'editado')));
     v_txt := pg_temp.como(v_enc, v_a, format('SELECT km FROM public.vehiculo_km WHERE gasto_id = %s', g_enc_comb));
-    v_fallas := v_fallas || pg_temp.chk(v_txt = '150000' AND (SELECT count(*) FROM vehiculo_km WHERE gasto_id = g_enc_comb) = 1,
-                  format('7 el encargado edita con el mismo km y la lectura queda en %s (esperado 150000)', v_txt));
+    v_fallas := v_fallas || pg_temp.chk(v_txt = '185000' AND (SELECT count(*) FROM vehiculo_km WHERE gasto_id = g_enc_comb) = 1,
+                  format('7 el encargado edita con el mismo km y la lectura queda en %s (esperado 185000)', v_txt));
     -- GAS-1 (gastos 4): sin la clave km_tablero la lectura se conserva...
     PERFORM pg_temp.como(v_enc, v_a, pg_temp.gg(v_base || jsonb_build_object(
               'id', g_enc_comb, 'rubro_id', r_comb, 'monto_total', 40000, 'vehiculo_id', v_veh, 'litros', 30)));
     v_txt := pg_temp.como(v_enc, v_a, format('SELECT count(*) FROM public.vehiculo_km WHERE gasto_id = %s', g_enc_comb));
-    v_fallas := v_fallas || pg_temp.chk(v_txt = '1' AND (SELECT km FROM vehiculo_km WHERE gasto_id = g_enc_comb) = 150000,
+    v_fallas := v_fallas || pg_temp.chk(v_txt = '1' AND (SELECT km FROM vehiculo_km WHERE gasto_id = g_enc_comb) = 185000,
                   '7 el encargado edita sin la clave km_tablero y la lectura no se conserva (GAS-1)');
     -- ... y con km_tablero null explicito se borra.
     PERFORM pg_temp.como(v_enc, v_a, pg_temp.gg(v_base || jsonb_build_object(
@@ -509,20 +509,20 @@ BEGIN
     -- el admin de todas, parado en B, ve su lectura de km y la conserva al editar.
     g_comp_comb := pg_temp.como(v_adm_a, v_a, pg_temp.gg(v_base || jsonb_build_object(
                      'rubro_id', r_comb, 'monto_total', 30000, 'vehiculo_id', v_veh, 'litros', 20,
-                     'km_tablero', 160000, 'compartido', true)))::bigint;
+                     'km_tablero', 186000, 'compartido', true)))::bigint;
     v_txt := pg_temp.como(v_todas, v_b, format('SELECT km FROM public.vehiculo_km WHERE gasto_id = %s', g_comp_comb));
-    v_fallas := v_fallas || pg_temp.chk(v_txt = '160000',
-                  format('8 el admin de todas, en B, lee km %s del compartido de A (esperado 160000)', v_txt));
+    v_fallas := v_fallas || pg_temp.chk(v_txt = '186000',
+                  format('8 el admin de todas, en B, lee km %s del compartido de A (esperado 186000)', v_txt));
     PERFORM pg_temp.como(v_todas, v_b, pg_temp.gg(v_base || jsonb_build_object(
               'id', g_comp_comb, 'rubro_id', r_comb, 'monto_total', 30000, 'vehiculo_id', v_veh, 'litros', 20,
               'km_tablero', v_txt::integer, 'compartido', true, 'observacion', 'editado desde B')));
-    v_fallas := v_fallas || pg_temp.chk((SELECT km FROM vehiculo_km WHERE gasto_id = g_comp_comb) = 160000
+    v_fallas := v_fallas || pg_temp.chk((SELECT km FROM vehiculo_km WHERE gasto_id = g_comp_comb) = 186000
                                          AND (SELECT observacion FROM gastos WHERE id = g_comp_comb) = 'editado desde B',
                   '8 el admin de todas edita el compartido desde B y la lectura de km no quedo');
     v_fallas := v_fallas || pg_temp.falla('8 el admin de todas manda el compartido de A a B', v_todas, v_b,
                   pg_temp.gg(v_base || jsonb_build_object('id', g_comp_comb, 'sucursal_id', v_b, 'rubro_id', r_comb,
                                                            'monto_total', 30000, 'vehiculo_id', v_veh, 'litros', 20,
-                                                           'km_tablero', 160000, 'compartido', true)),
+                                                           'km_tablero', 186000, 'compartido', true)),
                   'Un gasto no cambia de sucursal');
     -- El encargado ve solo las lecturas de su sucursal: no la de un compartido de B.
     v_veh_b := pg_temp.como(v_adm_b, v_b,
