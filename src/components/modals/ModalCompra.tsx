@@ -596,7 +596,8 @@ function useUnidadesDeCompra(
     (producto: ProductoDB) => razonPorDefecto(equivalencias, producto).razon,
     [equivalencias],
   )
-  return { equivalencias, contexto, razonInicial }
+  // isLoading: sin proveedor la consulta está apagada y no se espera nada.
+  return { equivalencias, contexto, razonInicial, cargando: candidatos.isLoading }
 }
 
 export default function ModalCompra(props: ModalCompraProps) {
@@ -1447,6 +1448,8 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
         <Suspense fallback={null}>
           <ModalImportarCompra
             productos={productos}
+            razonInicial={razonInicial}
+            cargandoUnidades={unidades.cargando}
             onImportar={(items) => {
               dispatch({ type: 'IMPORTAR_ITEMS', payload: items })
               setModalImportarOpen(false)
