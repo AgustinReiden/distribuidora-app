@@ -50,5 +50,8 @@ export function precargaConBonificacion(
   if (!Number.isFinite(costoPrecargado) || costoPrecargado <= 0) return null
   const netoBonificado = lista * (1 - bonificacion / 100)
   if (Math.abs(netoBonificado - costoPrecargado) > TOLERANCIA) return null
-  return { costoUnitario: lista, bonificacion }
+  // Al centavo: desde la mig 590 (#1775) el costo de un renglón convertido desde otra unidad
+  // tiene 6 decimales (83,333333), y un renglón 1:1 va al centavo (FRG-1). Precargado crudo,
+  // el subtotal salía de 83,333333 y el server lo rechazaba contra 83,33.
+  return { costoUnitario: Math.round(lista * 100) / 100, bonificacion }
 }
