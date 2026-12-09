@@ -1,5 +1,5 @@
 -- Ensayo del 1:1 explícito en las equivalencias del proveedor (#1786).
--- Migración: NNN_equivalencia_uno_a_uno.
+-- Migración: 592_equivalencia_uno_a_uno.
 --
 -- Un único DO con datos propios que termina SIEMPRE en una excepción: no deja rastro (salvo
 -- valores de secuencia). Veredicto: 'ENSAYO OK' o 'ENSAYO FALLÓ' con la lista. Sin la migración
