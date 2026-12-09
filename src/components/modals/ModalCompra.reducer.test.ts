@@ -6,6 +6,8 @@
  * con el vector cuando cambian las líneas. Un peso que queda pegado al producto
  * equivocado no rompe ninguna pantalla; sólo reparte mal el flete.
  */
+import { montoRenglon } from '../../utils/renglonUnidadCompra'
+import type { RazonCompra } from '../../utils/renglonUnidadCompra'
 import { describe, it, expect } from 'vitest'
 import {
   compraReducer, initialState, lineasParaMotor, cargosParaMotor,
@@ -37,6 +39,10 @@ const correr = (acciones: Accion[], desde: CompraState = initialState): CompraSt
   acciones.reduce(compraReducer, desde)
 
 /** Un renglón impreso de la factura. */
+
+/** #1775: «f de la factura son s de stock», sin rótulo. */
+const rz = (f: number, st: number): RazonCompra => ({ unidadesFactura: f, unidadesStock: st, etiqueta: null })
+
 const impresa = (descripcion: string, cantidad: number, costoUnitario: number, codigo: string | null = null): LineaImpresa =>
   ({ codigo, descripcion, cantidad, costoUnitario, bonificacion: 0, iva: 21 })
 
@@ -47,7 +53,7 @@ const lineaRev = (imp: LineaImpresa, productoId?: string, match: Partial<LineaRe
     estado: productoId ? 'vinculado' : 'sin_match', productoId, confianza: productoId ? 1 : 0, motivo: '', alternativas: [], ...match,
   },
   resolucion: productoId
-    ? { tipo: 'producto', productoId, productoNombre: `Producto ${productoId}`, via: 'automatico', unidadesPorBulto: match.unidadesPorBulto ?? null, conversionConfirmada: false }
+    ? { tipo: 'producto', productoId, productoNombre: `Producto ${productoId}`, via: 'automatico', razon: match.razon ?? null, conversionConfirmada: false }
     : { tipo: 'pendiente' },
   advertencias: [],
 })
@@ -823,20 +829,19 @@ describe('escaneo: el origen de cada línea sobrevive hasta el guardado', () => 
     expect(item.origenesEscaneo).toEqual([{ codigo: 'AB12', descripcion: 'AGUA VILLAM S/G 600X12' }])
   })
 
-  it('la conversión de la equivalencia multiplica la cantidad y divide el costo', () => {
-    const item = construirCompraItemDesdeScan(producto('a', 1000), scan(null, 'CAJA X 12'), 12)
-    expect(item.cantidad).toBe(24)
-    expect(item.costoUnitario).toBe(100)
+  it('la razón de la equivalencia guarda el papel y convierte la cantidad y el costo (#1775)', () => {
+    const item = construirCompraItemDesdeScan(producto('a', 1000), scan(null, 'CAJA X 12'), rz(1, 12))
+    expect(item).toMatchObject({ cantidadFactura: 2, precioFactura: 1200, razon: rz(1, 12), cantidad: 24, costoUnitario: 100 })
   })
 
-  // FRG-1 (#1557): compra_items.costo_unitario es numeric(12,2). Sin redondear,
-  // el renglón cerraba con 4,1666… y se guardaba a 4,17: reabrir movía la
-  // cabecera a 10.008 y una NC por todo acreditaba 10.008.
-  it('el costo del bulto dividido va al centavo, y el renglón cierra contra su subtotal', () => {
-    const item = construirCompraItemDesdeScan(producto('a', 1000), { ...scan(null, 'BULTO X 2400'), cantidad: 1, costoUnitario: 10000 }, 2400)
+  // #1775 (antes FRG-1): el costo del bulto dividido ya no va al centavo. Con la razón, el costo por
+  // unidad de stock va a 6 decimales (mig 590) y la plata es la del papel: 1 × 10.000, no 10.008.
+  it('el costo del bulto dividido va a 6 decimales y la plata es la del papel', () => {
+    const item = construirCompraItemDesdeScan(producto('a', 1000), { ...scan(null, 'BULTO X 2400'), cantidad: 1, costoUnitario: 10000 }, rz(1, 2400))
     expect(item.cantidad).toBe(2400)
-    expect(item.costoUnitario).toBe(4.17)
-    expect(redondearSQL(item.cantidad * item.costoUnitario, 2)).toBe(10008)
+    expect(item.costoUnitario).toBe(4.166667)
+    expect(montoRenglon(item)).toBe(10000)
+    expect(redondearSQL(item.cantidad * item.costoUnitario, 2)).toBe(10000)
   })
 
   it('dos renglones del mismo producto se fusionan sin perder ninguno de los dos orígenes', () => {
@@ -863,7 +868,7 @@ describe('escaneo: el origen de cada línea sobrevive hasta el guardado', () => 
   })
 
   it('la conversión sugerida sólo se aplica si se vincula al producto sugerido', () => {
-    const pendiente = lineaRev(scan(null, 'CAJA COLA'), undefined, { estado: 'sugerido', productoId: 'a', confianza: 0.8, unidadesPorBulto: 6 })
+    const pendiente = lineaRev(scan(null, 'CAJA COLA'), undefined, { estado: 'sugerido', productoId: 'a', confianza: 0.8, razon: rz(1, 6) })
     const aplicar = (prod: ProductoDB) => correr([
       aplicarEscaneo([pendiente]),
       { type: 'RESOLVER_LINEA_ESCANEO', payload: { index: 0, producto: prod, via: 'manual' } },
@@ -1304,20 +1309,43 @@ describe('revisión del escaneo: los renglones entran y salen de items', () => {
     expect(s.revisionEscaneo?.lineas.map(l => l.resolucion.tipo)).toEqual(['producto', 'producto', 'pendiente'])
   })
 
-  it('la conversión confirmada multiplica la cantidad, divide el costo y viaja a la equivalencia', () => {
-    const s = correr([tresLineas(), { type: 'SET_CONVERSION_LINEA_ESCANEO', payload: { index: 0, unidadesPorBulto: 12 } }])
-    expect(s.items[0]).toMatchObject({ cantidad: 24, costoUnitario: 100 })
-    expect(s.items[0].origenesEscaneo).toEqual([{ codigo: 'C1', descripcion: 'COLA 3L', unidadesPorBulto: 12 }])
-    expect(s.revisionEscaneo?.lineas[0].resolucion).toMatchObject({ unidadesPorBulto: 12, conversionConfirmada: true })
-    // Volver a 1:1 también es una decisión: viaja como null.
-    const unoAUno = correr([{ type: 'SET_CONVERSION_LINEA_ESCANEO', payload: { index: 0, unidadesPorBulto: null } }], s)
-    expect(unoAUno.items[0]).toMatchObject({ cantidad: 2, costoUnitario: 1200 })
-    expect(unoAUno.items[0].origenesEscaneo?.[0].unidadesPorBulto).toBeNull()
+  // H2 de la revisión de #1775: sola en su renglón, la línea cambia de unidad en su lugar y no
+  // pierde lo editado (la bonificación, los vencimientos, el lineaId de los pesos de un cargo).
+  it('cambiar la razón de una línea sola en su renglón conserva lo editado', () => {
+    const antes = correr([tresLineas(), { type: 'ACTUALIZAR_ITEM', payload: { index: 0, campo: 'bonificacion', valor: 10 } }])
+    const lineaId = antes.items[0].lineaId
+    const s = correr([{ type: 'SET_CONVERSION_LINEA_ESCANEO', payload: { index: 0, razon: rz(1, 12) } }], antes)
+    expect(s.items).toHaveLength(1)
+    expect(s.items[0]).toMatchObject({ bonificacion: 10, lineaId, cantidad: 24, costoUnitario: 100, cantidadFactura: 2, precioFactura: 1200 })
+    expect(s.items[0].origenesEscaneo?.[0].razon).toEqual(rz(1, 12))
+    expect(s.revisionEscaneo?.lineas[0].resolucion).toMatchObject({ razon: rz(1, 12), conversionConfirmada: true })
   })
 
-  it('FRG-1 (#1557): la conversión deja el costo al centavo (1.200 / 7 = 171,43, no 171,428…)', () => {
-    const s = correr([tresLineas(), { type: 'SET_CONVERSION_LINEA_ESCANEO', payload: { index: 0, unidadesPorBulto: 7 } }])
-    expect(s.items[0]).toMatchObject({ cantidad: 14, costoUnitario: 171.43 })
+  // H3 de la revisión de #1775: la unidad elegida en el pie de un renglón escaneado es la confirmada
+  // de sus líneas: viaja a la equivalencia y la revisión la conserva.
+  it('cambiar la razón desde el renglón de una línea escaneada la confirma en la revisión', () => {
+    const s = correr([tresLineas(), { type: 'SET_RAZON_ITEM', payload: { index: 0, razon: rz(1, 6) } }])
+    expect(s.items[0]).toMatchObject({ cantidad: 12, cantidadFactura: 2 })
+    expect(s.items[0].origenesEscaneo?.[0].razon).toEqual(rz(1, 6))
+    expect(s.revisionEscaneo?.lineas[0].resolucion).toMatchObject({ razon: rz(1, 6), conversionConfirmada: true })
+  })
+
+  it('la razón confirmada convierte la cantidad y el costo, guarda el papel y viaja a la equivalencia', () => {
+    const s = correr([tresLineas(), { type: 'SET_CONVERSION_LINEA_ESCANEO', payload: { index: 0, razon: rz(1, 12) } }])
+    expect(s.items[0]).toMatchObject({ cantidad: 24, costoUnitario: 100, cantidadFactura: 2, precioFactura: 1200 })
+    expect(s.items[0].origenesEscaneo).toEqual([{ codigo: 'C1', descripcion: 'COLA 3L', razon: rz(1, 12) }])
+    expect(s.revisionEscaneo?.lineas[0].resolucion).toMatchObject({ razon: rz(1, 12), conversionConfirmada: true })
+    // Volver a 1:1 también es una decisión: viaja como null.
+    const unoAUno = correr([{ type: 'SET_CONVERSION_LINEA_ESCANEO', payload: { index: 0, razon: null } }], s)
+    expect(unoAUno.items[0]).toMatchObject({ cantidad: 2, costoUnitario: 1200 })
+    expect(unoAUno.items[0].razon).toBeUndefined()
+    expect(unoAUno.items[0].origenesEscaneo?.[0].razon).toBeNull()
+  })
+
+  it('#1775: la conversión deja el costo a 6 decimales (1.200 / 7 = 171,428571) y la plata del papel', () => {
+    const s = correr([tresLineas(), { type: 'SET_CONVERSION_LINEA_ESCANEO', payload: { index: 0, razon: rz(1, 7) } }])
+    expect(s.items[0]).toMatchObject({ cantidad: 14, costoUnitario: 171.428571 })
+    expect(montoRenglon(s.items[0])).toBe(2400)
   })
 
   it('una línea cargada a mano que suma un renglón se queda con lo suyo si el renglón se va', () => {

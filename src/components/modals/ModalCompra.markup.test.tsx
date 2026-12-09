@@ -165,6 +165,12 @@ const itemsDelExcel = vi.hoisted(() => {
   ]
 })
 
+// #1775: el modal pide las equivalencias del proveedor para la unidad de la factura del renglón.
+vi.mock('../../hooks/queries/useEscaneoQuery', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../hooks/queries/useEscaneoQuery')>()),
+  useCandidatosEscaneoQuery: () => ({ data: undefined, isLoading: false }),
+}))
+
 import ModalCompra, { type ModalCompraProps } from './ModalCompra'
 
 // El alta de proveedor y el import desde Excel son chunks lazy: la primera vez
@@ -577,6 +583,7 @@ describe('ModalCompra — cargar y guardar una factura', () => {
         condicionIva: 'gravado',
         impuestosInternos: 0,
         vencimientos: [],
+        razon: null,
       },
     ])
     expect(onClose).toHaveBeenCalledTimes(1)
