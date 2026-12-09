@@ -22,6 +22,7 @@ import { lazyWithReload } from '../../utils/lazyWithReload'
 // Lazy load de componentes
 const VistaProveedores = lazyWithReload(() => import('../vistas/VistaProveedores'))
 const ModalProveedor = lazyWithReload(() => import('../modals/ModalProveedor'))
+const ModalComoFactura = lazyWithReload(() => import('../modals/ModalComoFactura'))
 const ModalConfirmacion = lazyWithReload(() => import('../modals/ModalConfirmacion'))
 
 function LoadingState() {
@@ -41,7 +42,7 @@ interface ConfirmConfig {
 }
 
 export default function ProveedoresContainer(): React.ReactElement {
-  const { isAdmin } = useAuthData()
+  const { isAdmin, isAdminOrEncargado } = useAuthData()
   const notify = useNotification()
 
   // Queries
@@ -59,12 +60,15 @@ export default function ProveedoresContainer(): React.ReactElement {
 
   // Estado de edición
   const [proveedorEditando, setProveedorEditando] = useState<ProveedorDBExtended | null>(null)
+  // «Cómo factura» (#1775): el proveedor cuyas equivalencias se están mirando.
+  const [proveedorEquivalencias, setProveedorEquivalencias] = useState<ProveedorDBExtended | null>(null)
   const [confirmConfig, setConfirmConfig] = useState<ConfirmConfig>({ visible: false })
 
   // Cerrar modal al cambiar de sucursal.
   useResetOnSucursalChange(() => {
     setModalProveedorOpen(false)
     setProveedorEditando(null)
+    setProveedorEquivalencias(null)
     setConfirmConfig({ visible: false })
   })
 
@@ -143,6 +147,8 @@ export default function ProveedoresContainer(): React.ReactElement {
           error={isError && proveedores.length === 0}
           onRetry={() => { void refetch() }}
           isAdmin={isAdmin}
+          puedeEquivalencias={isAdminOrEncargado}
+          onComoFactura={setProveedorEquivalencias}
           onNuevoProveedor={handleNuevoProveedor}
           onEditarProveedor={handleEditarProveedor as Parameters<typeof VistaProveedores>[0]['onEditarProveedor']}
           onEliminarProveedor={handleEliminarProveedor}
@@ -160,6 +166,15 @@ export default function ProveedoresContainer(): React.ReactElement {
               setModalProveedorOpen(false)
               setProveedorEditando(null)
             }}
+          />
+        </Suspense>
+      )}
+
+      {isAdminOrEncargado && proveedorEquivalencias && (
+        <Suspense fallback={null}>
+          <ModalComoFactura
+            proveedor={proveedorEquivalencias}
+            onClose={() => setProveedorEquivalencias(null)}
           />
         </Suspense>
       )}

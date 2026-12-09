@@ -32,7 +32,14 @@ import type { CompraMismaFactura } from '../../hooks/queries/useComprasQuery'
 // Ídem: del módulo (mig 292).
 import { CANDIDATOS_VACIOS, useCandidatosEscaneoQuery } from '../../hooks/queries/useEscaneoQuery'
 import type { CandidatosEscaneo } from '../../hooks/queries/useEscaneoQuery'
-import { equivalenciasParaRegistrar, matchEscaneo, matchProveedor } from '../../utils/matchEscaneo'
+import { equivalenciasParaRecordar, equivalenciasParaRegistrar, matchEscaneo, matchProveedor } from '../../utils/matchEscaneo'
+import {
+  montoRenglon, motivoConversion, multiploFactura, plural, razonDeProducto, razonPorDefecto, razonesDelProveedor,
+  tieneRazon, toleranciaControl,
+} from '../../utils/renglonUnidadCompra'
+import { UnidadCompraContext } from './ModalCompra.unidadContexto'
+import type { UnidadCompraContexto } from './ModalCompra.unidadContexto'
+import { PieUnidadRenglon } from './ModalCompra.unidad'
 import type { ResultadoMatchLinea } from '../../utils/matchEscaneo'
 import {
   bonificacionDelPie, construirLineasRevision, controlConBonificacionDelPie, estadoDeRevision, sugerenciaEsLaDelPie,
@@ -560,6 +567,38 @@ function useReferenciaMedidas(state: CompraState, dispatch: React.Dispatch<Compr
   }, [bases, fichaEstable, state.medidas.bases, state.medidas.ficha, dispatch])
 }
 
+/**
+ * #1775: la unidad de la factura de los renglones. Las equivalencias del proveedor (las mismas que
+ * usa el escaneo, `candidatos_escaneo`) y la ficha deciden con qué razón nace un renglón cargado a
+ * mano (`razonInicial`, D2), y el contexto le da al renglón las opciones para cambiarla.
+ * `conRecordar`: la casilla «Recordar para este proveedor» (decisión 3), sólo con un proveedor
+ * existente al cargar.
+ */
+function useUnidadesDeCompra(
+  proveedorId: string | null,
+  productos: ProductoDB[],
+  dispatch: React.Dispatch<CompraActionType>,
+  conRecordar: boolean,
+) {
+  const candidatos = useCandidatosEscaneoQuery(proveedorId)
+  const equivalencias = useMemo(() => candidatos.data?.equivalencias ?? [], [candidatos.data])
+  const porId = useMemo(() => new Map(productos.map(p => [String(p.id), p])), [productos])
+  const contexto = useMemo<UnidadCompraContexto>(() => ({
+    delProveedor: (productoId: string) => razonesDelProveedor(equivalencias, productoId),
+    delProducto: (productoId: string) => razonDeProducto(porId.get(productoId)),
+    onRazon: (index, razon) => dispatch({ type: 'SET_RAZON_ITEM', payload: { index, razon } }),
+    // Sin las equivalencias cargadas no se sabe qué llave tomar: no se ofrece recordar.
+    ...(conRecordar && candidatos.isSuccess
+      ? { onRecordar: (index: number, recordar: boolean) => dispatch({ type: 'SET_RECORDAR_RAZON_ITEM', payload: { index, recordar } }) }
+      : {}),
+  }), [equivalencias, porId, dispatch, conRecordar, candidatos.isSuccess])
+  const razonInicial = useCallback(
+    (producto: ProductoDB) => razonPorDefecto(equivalencias, producto).razon,
+    [equivalencias],
+  )
+  return { equivalencias, contexto, razonInicial }
+}
+
 export default function ModalCompra(props: ModalCompraProps) {
   if (props.modo === 'ver') {
     return props.compra ? <ModalCompraVer {...props} compra={props.compra} /> : null
@@ -729,10 +768,15 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
   )
   const productosFiltrados = useProductosFiltrados(productos, state.busquedaProducto)
 
+  // #1775: la unidad de la factura de cada renglón (equivalencias del proveedor y ficha).
+  const proveedorExistente = !state.usarProveedorNuevo && state.proveedorId ? String(state.proveedorId) : null
+  const unidades = useUnidadesDeCompra(proveedorExistente, productos, dispatch, !!proveedorExistente)
+
   // Handlers con useCallback para evitar re-renders
+  const { razonInicial } = unidades
   const handleAgregarItem = useCallback((producto: ProductoDB) => {
-    dispatch({ type: 'AGREGAR_ITEM', payload: producto })
-  }, [])
+    dispatch({ type: 'AGREGAR_ITEM', payload: producto, razon: razonInicial(producto) })
+  }, [razonInicial])
 
   const handleActualizarItem = useCallback((index: number, campo: keyof CompraItemForm, valor: number | string) => {
     dispatch({ type: 'ACTUALIZAR_ITEM', payload: { index, campo, valor } })
@@ -813,7 +857,8 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
     // las líneas de la compra; lo sugerido y lo que no se encontró espera a la
     // persona, con la sugerencia a un Enter.
     const porId = new Map(productos.map(p => [String(p.id), p]))
-    const lineas = construirLineasRevision(scan.items, resultados, scan.advertencias ?? [], id => porId.get(id)?.nombre)
+    const lineas = construirLineasRevision(scan.items, resultados, scan.advertencias ?? [], id => porId.get(id)?.nombre,
+      id => razonDeProducto(porId.get(id)))
     const productosResueltos: Record<string, ProductoDB> = {}
     for (const l of lineas) {
       if (l.resolucion.tipo !== 'producto') continue
@@ -934,9 +979,16 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
     // costo >= 0, bonificación de 0 a 100) y, desde #1557 (CMP-5), sin costo 0
     // salvo con bonificación del 100 %, que es el regalo.
     for (const item of state.items) {
+      // #1775, decisión 1: lo que no da unidades enteras de stock no se guarda; se parte a mano.
+      const noCierra = motivoConversion(item)
+      if (noCierra) {
+        dispatch({ type: 'SET_ERROR', payload: `"${item.productoNombre}": ${noCierra}.` })
+        return
+      }
       const motivo = motivoLineaFueraDeRango({
         cantidad: item.cantidad,
-        costoUnitario: item.costoUnitario || 0,
+        // Con razón, el rango se mide sobre el precio de la factura, como el server (mig 590).
+        costoUnitario: (tieneRazon(item) ? item.precioFactura : item.costoUnitario) || 0,
         bonificacion: item.bonificacion || 0,
       })
       if (motivo) {
@@ -1003,14 +1055,20 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
         // Lo que esta factura le enseña al escáner (mig 292): cada línea
         // escaneada contra el producto con el que quedó. Va después de la
         // compra, sin bloquearla.
-        equivalenciasEscaneo: equivalenciasParaRegistrar(state.items),
+        // #1775, decisión 3: y la unidad de los renglones marcados «Recordar para este proveedor».
+        equivalenciasEscaneo: [
+          ...equivalenciasParaRegistrar(state.items),
+          ...equivalenciasParaRecordar(state.items, unidades.equivalencias),
+        ],
         items: state.items.map(item => {
-          const costoConBonif = (item.costoUnitario || 0) * (1 - (item.bonificacion || 0) / 100)
           return {
             productoId: item.productoId,
             cantidad: item.cantidad,
             costoUnitario: item.costoUnitario || 0,
-            subtotal: item.cantidad * costoConBonif,
+            // #1775: con razón, la plata del papel (cantidad y precio de la factura), como STK-9.
+            subtotal: montoRenglon(item),
+            razon: item.razon ?? null,
+            ...(tieneRazon(item) ? { cantidadFactura: item.cantidadFactura, precioFactura: item.precioFactura } : {}),
             bonificacion: item.bonificacion || 0,
             porcentajeIva: alicuotaIvaCompra(item.condicionIva, item.porcentajeIva),
             condicionIva: item.condicionIva ?? 'gravado',
@@ -1224,6 +1282,7 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
               {duplicadas.length > 0 && <AvisoFacturaDuplicada compras={duplicadas} />}
 
               {/* Productos */}
+              <UnidadCompraContext.Provider value={unidades.contexto}>
               <ProductosSection
                 state={state}
                 dispatch={dispatch}
@@ -1239,6 +1298,7 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
                 onImportarExcel={() => setModalImportarOpen(true)}
                 lineasNoVigentes={lineasNoVigentes}
               />
+              </UnidadCompraContext.Provider>
 
               {/* Cargos y prorrateo. También en ZZ —el 47,9% de las compras—: el
                   tipo de comprobante decide si se agregan impuestos encima, no si
@@ -1288,6 +1348,7 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
             <BarraCuadre
               total={total}
               totalFactura={state.controlFactura.total}
+              tolerancia={toleranciaControl(state.items)}
               conControl={state.tipoFactura === 'FC'}
               onTotalFactura={(n) => dispatch({ type: 'SET_CONTROL', payload: { total: n } })}
             />
@@ -1723,6 +1784,8 @@ function ModalCompraEditar({
   }), [hidratada, compra.proveedor?.cuit])
 
   const puedeCambiarProveedor = Boolean(canCambiarProveedor && onCambiarProveedor && compra.estado !== 'cancelada')
+  // #1775: la unidad de la factura de los renglones. Al editar no se recuerda (la casilla es de la carga).
+  const unidadesEdicion = useUnidadesDeCompra(compra.proveedor_id ? String(compra.proveedor_id) : null, productos, dispatch, false)
 
   const handleGuardar = async () => {
     if (ilegibles.hay) return
@@ -1812,12 +1875,13 @@ function ModalCompraEditar({
                 </div>
               )}
 
+              <UnidadCompraContext.Provider value={unidadesEdicion.contexto}>
               <ProductosSection
                 state={state}
                 dispatch={dispatch}
                 productosFiltrados={productosFiltrados}
                 condicionMaster={condicionMaster}
-                onAgregarItem={(producto) => dispatch({ type: 'AGREGAR_ITEM', payload: producto })}
+                onAgregarItem={(producto) => dispatch({ type: 'AGREGAR_ITEM', payload: producto, razon: unidadesEdicion.razonInicial(producto) })}
                 onActualizarItem={(index, campo, valor) => dispatch({ type: 'ACTUALIZAR_ITEM', payload: { index, campo, valor } })}
                 onCondicionItem={(index, clave) => dispatch({ type: 'SET_CONDICION_ITEM', payload: { index, clave } })}
                 onEliminarItem={(index) => dispatch({ type: 'ELIMINAR_ITEM', payload: index })}
@@ -1825,6 +1889,7 @@ function ModalCompraEditar({
                 catalogo={catalogoAlta}
                 onCrearProductoRapido={onCrearProductoRapido}
               />
+              </UnidadCompraContext.Provider>
 
               {state.items.length > 0 && (
                 <>
@@ -2318,16 +2383,19 @@ function AvisoOtraPestana({ cambio, onCerrar }: { cambio: NonNullable<CambioEnOt
  * Calculado contra impreso, con la diferencia. La misma regla del panel
  * "Control contra factura": sin cargar no hay veredicto, y ± $1 es redondeo.
  */
-function cuadreContraFactura(calculado: number, impreso: number) {
+function cuadreContraFactura(calculado: number, impreso: number, tolerancia = 1) {
   const cargado = impreso > 0
   const diff = impreso - calculado
-  return { cargado, diff, ok: Math.abs(diff) <= 1 }
+  // D3 (#1775): `tolerancia` suma $ 0,50 por renglón convertido (`toleranciaControl`).
+  return { cargado, diff, ok: Math.abs(diff) <= tolerancia + 1e-9 }
 }
 
 /** El cuadre del total, fijo al pie del modal. */
-function BarraCuadre({ total, totalFactura, conControl, onTotalFactura, totalOriginal }: {
+function BarraCuadre({ total, totalFactura, conControl, onTotalFactura, totalOriginal, tolerancia = 1 }: {
   total: number;
   totalFactura: number;
+  /** ± $ 1, más $ 0,50 por renglón convertido (D3, #1775). */
+  tolerancia?: number;
   /** FC: hay "Factura dice". En ZZ sólo se muestra el total. */
   conControl: boolean;
   onTotalFactura: (n: number) => void;
@@ -2357,7 +2425,7 @@ function BarraCuadre({ total, totalFactura, conControl, onTotalFactura, totalOri
       </div>
     )
   }
-  const { cargado, diff, ok } = cuadreContraFactura(total, totalFactura)
+  const { cargado, diff, ok } = cuadreContraFactura(total, totalFactura, tolerancia)
   return (
     <div role="group" aria-label="Cuadre contra la factura" className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm">
       <span className="text-gray-600 dark:text-gray-400">
@@ -2971,6 +3039,63 @@ function ItemRow({ item, index, onActualizarItem, onCondicionItem, onEliminarIte
       <Trash2 className="w-4 h-4" />
     </button>
   )
+  // #1775: con razón, la cantidad y el precio se tipean en la unidad de la factura (el papel), y la
+  // cantidad y el costo de stock los calcula el reducer. Lo que no da entero va en rojo (decisión 1).
+  const conRazon = tieneRazon(item)
+  const rotuloUnidad = conRazon && item.razon?.etiqueta ? plural(item.razon.etiqueta) : 'factura'
+  const rotuloCantidad = conRazon ? `Cant. (${rotuloUnidad})` : 'Cant.'
+  const rotuloPrecio = conRazon ? `Neto por ${item.razon?.etiqueta ?? 'unidad de la factura'}` : 'Neto'
+  const precioVisible = conRazon ? item.precioFactura ?? 0 : item.costoUnitario
+  const claseCampo = 'w-full px-2 py-1 text-center border dark:border-gray-600 rounded focus:ring-2 focus:ring-green-500 dark:bg-gray-700 dark:text-white text-sm'
+  const noCierra = conRazon && motivoConversion(item) !== null
+  const multiplo = multiploFactura(item.razon)
+  const campoCantidad = conRazon ? (
+    <NumberInput
+      integer
+      min={1}
+      motivoVacio="Poné una cantidad"
+      multiplo={multiplo}
+      // Corto: va en la columna de la cantidad. La razón está escrita en el pie del renglón.
+      motivoMultiplo={`Va de a ${multiplo.toLocaleString('es-AR')}: partí el renglón`}
+      value={item.cantidadFactura ?? null}
+      onChange={(n) => onActualizarItem(index, 'cantidadFactura', n)}
+      commitOnChange
+      aria-label={`Cantidad de ${item.productoNombre} en la factura`}
+      className={`${claseCampo} ${noCierra ? '!border-red-500' : ''}`}
+    />
+  ) : (
+    <NumberInput
+      integer
+      min={1}
+      motivoVacio="Poné una cantidad"
+      value={item.cantidad}
+      onChange={(n) => onActualizarItem(index, 'cantidad', n)}
+      commitOnChange
+      aria-label={`Cantidad de ${item.productoNombre}`}
+      className={claseCampo}
+    />
+  )
+  const campoPrecio = conRazon ? (
+    <NumberInput
+      min={0}
+      emptyValue={0}
+      decimales={4}
+      value={item.precioFactura ?? 0}
+      onChange={(n) => onActualizarItem(index, 'precioFactura', n)}
+      commitOnChange
+      aria-label={`Precio de ${item.productoNombre} en la factura`}
+      className={claseCampo}
+    />
+  ) : (
+    <NumberInput
+      min={0}
+      emptyValue={0}
+      value={item.costoUnitario}
+      onChange={(n) => onActualizarItem(index, 'costoUnitario', n)}
+      commitOnChange
+      className={claseCampo}
+    />
+  )
   const selectCondicion = (extraClass = '') => (
     <select
       value={claveCondicionLinea(item)}
@@ -3007,17 +3132,8 @@ function ItemRow({ item, index, onActualizarItem, onCondicionItem, onEliminarIte
         </div>
         <div className="grid grid-cols-4 gap-2">
           <div>
-            <label className="block text-xs text-gray-500 mb-1">Cant.</label>
-            <NumberInput
-              integer
-              min={1}
-              motivoVacio="Poné una cantidad"
-              value={item.cantidad}
-              onChange={(n) => onActualizarItem(index, 'cantidad', n)}
-              commitOnChange
-              aria-label={`Cantidad de ${item.productoNombre}`}
-              className="w-full px-2 py-1 text-center border dark:border-gray-600 rounded focus:ring-2 focus:ring-green-500 dark:bg-gray-700 dark:text-white text-sm"
-            />
+            <label className="block text-xs text-gray-500 mb-1">{rotuloCantidad}</label>
+            {campoCantidad}
           </div>
           <div>
             <label className="block text-xs text-gray-500 mb-1">Bonif.%</label>
@@ -3035,17 +3151,10 @@ function ItemRow({ item, index, onActualizarItem, onCondicionItem, onEliminarIte
             />
           </div>
           <div>
-            <label className="block text-xs text-gray-500 mb-1">Neto</label>
-            <NumberInput
-              min={0}
-              emptyValue={0}
-              value={item.costoUnitario}
-              onChange={(n) => onActualizarItem(index, 'costoUnitario', n)}
-              commitOnChange
-              className="w-full px-2 py-1 text-center border dark:border-gray-600 rounded focus:ring-2 focus:ring-green-500 dark:bg-gray-700 dark:text-white text-sm"
-            />
+            <label className="block text-xs text-gray-500 mb-1">{rotuloPrecio}</label>
+            {campoPrecio}
             {/* 1557-c5: cómo leyó la app lo tipeado, a la vista en el mismo campo y no recién en el subtotal. */}
-            {!ver && <MontoLeido monto={item.costoUnitario} />}
+            {!ver && <MontoLeido monto={precioVisible} />}
           </div>
           <div>
             <label className="block text-xs text-gray-500 mb-1">IVA</label>
@@ -3063,7 +3172,7 @@ function ItemRow({ item, index, onActualizarItem, onCondicionItem, onEliminarIte
         )}
         <div className="flex justify-between items-center pt-2 border-t dark:border-gray-600">
           <span className="text-sm text-gray-500">Subtotal:</span>
-          <span className="font-semibold text-gray-800 dark:text-white">{formatPrecio(item.cantidad * item.costoUnitario * (1 - (item.bonificacion || 0) / 100))}</span>
+          <span className="font-semibold text-gray-800 dark:text-white">{formatPrecio(montoRenglon(item))}</span>
         </div>
       </div>
 
@@ -3074,16 +3183,8 @@ function ItemRow({ item, index, onActualizarItem, onCondicionItem, onEliminarIte
           <p className="text-xs text-gray-500">{lineaStock}</p>
         </div>
         <div className="col-span-1">
-          <NumberInput
-            integer
-            min={1}
-            motivoVacio="Poné una cantidad"
-            value={item.cantidad}
-            onChange={(n) => onActualizarItem(index, 'cantidad', n)}
-            commitOnChange
-            aria-label={`Cantidad de ${item.productoNombre}`}
-            className="w-full px-2 py-1 text-center border dark:border-gray-600 rounded focus:ring-2 focus:ring-green-500 dark:bg-gray-700 dark:text-white text-sm"
-          />
+          {campoCantidad}
+          {conRazon && <span className="block text-center text-[10px] text-gray-500">{rotuloCantidad}</span>}
         </div>
         <div className="col-span-1">
           <NumberInput
@@ -3100,15 +3201,9 @@ function ItemRow({ item, index, onActualizarItem, onCondicionItem, onEliminarIte
           />
         </div>
         <div className="col-span-2">
-          <NumberInput
-            min={0}
-            emptyValue={0}
-            value={item.costoUnitario}
-            onChange={(n) => onActualizarItem(index, 'costoUnitario', n)}
-            commitOnChange
-            className="w-full px-2 py-1 text-center border dark:border-gray-600 rounded focus:ring-2 focus:ring-green-500 dark:bg-gray-700 dark:text-white text-sm"
-          />
-          {!ver && <MontoLeido monto={item.costoUnitario} />}
+          {campoPrecio}
+          {conRazon && <span className="block text-center text-[10px] text-gray-500">{rotuloPrecio}</span>}
+          {!ver && <MontoLeido monto={precioVisible} />}
         </div>
         <div className="col-span-2">
           {selectCondicion()}
@@ -3117,7 +3212,7 @@ function ItemRow({ item, index, onActualizarItem, onCondicionItem, onEliminarIte
           <TasaIILinea item={item} />
         </div>
         <div className="col-span-1 text-right font-medium text-gray-800 dark:text-white text-sm">
-          {formatPrecio(item.cantidad * item.costoUnitario * (1 - (item.bonificacion || 0) / 100))}
+          {formatPrecio(montoRenglon(item))}
         </div>
         <div className="col-span-1 text-right">
           {!ver && papelera}
@@ -3130,6 +3225,8 @@ function ItemRow({ item, index, onActualizarItem, onCondicionItem, onEliminarIte
       )}
       {/* Al pie de la card y fuera de los dos layouts: así aparece UNA sola vez
           en mobile y en desktop, en vez de duplicarse. */}
+      {/* #1775: la unidad de la factura y lo que da en stock. */}
+      <PieUnidadRenglon item={item} index={index} />
       {ver ? (
         // Los lotes que cargó esta compra (migs 223/224), como texto.
         ver.vencimientosPorProducto.get(String(item.productoId))?.length ? (
@@ -4486,13 +4583,15 @@ function VistaPreviaCostosSection({ state, anteriores }: VistaPreviaCostosProps)
 }
 
 /** Fila del panel de control: calculado vs impreso en la factura */
-function ControlRow({ label, calculado, impreso, onChange }: {
+function ControlRow({ label, calculado, impreso, onChange, tolerancia = 1 }: {
   label: string;
   calculado: number;
   impreso: number;
   onChange: (n: number) => void;
+  /** ± $ 1, más $ 0,50 por renglón convertido (D3, #1775). */
+  tolerancia?: number;
 }) {
-  const { cargado, diff, ok } = cuadreContraFactura(calculado, impreso)
+  const { cargado, diff, ok } = cuadreContraFactura(calculado, impreso, tolerancia)
   return (
     <div className="grid grid-cols-12 gap-2 items-center text-sm">
       <span className="col-span-4 text-gray-600 dark:text-gray-400">{label}</span>
@@ -4807,7 +4906,7 @@ function ResumenSection({ totales, state, dispatch, resolucion }: ResumenSection
                 <span className="col-span-3 text-right">Factura dice</span>
                 <span className="col-span-2 text-right">Dif.</span>
               </div>
-              <ControlRow label="Gravado" calculado={netoGravado} impreso={ctrl.gravado}
+              <ControlRow label="Gravado" calculado={netoGravado} impreso={ctrl.gravado} tolerancia={toleranciaControl(state.items)}
                 onChange={(n) => dispatch({ type: 'SET_CONTROL', payload: { gravado: n } })} />
               {/* Solo informativos: la factura los imprime abiertos y sin esto
                   no se puede cuadrar una mixta contra el papel. */}
@@ -4920,7 +5019,7 @@ function ResumenSection({ totales, state, dispatch, resolucion }: ResumenSection
                 ))}
               <ControlRow label="Percepciones" calculado={percepcionesCalc} impreso={ctrl.percepciones}
                 onChange={(n) => dispatch({ type: 'SET_CONTROL', payload: { percepciones: n } })} />
-              <ControlRow label="TOTAL" calculado={total} impreso={ctrl.total}
+              <ControlRow label="TOTAL" calculado={total} impreso={ctrl.total} tolerancia={toleranciaControl(state.items)}
                 onChange={(n) => dispatch({ type: 'SET_CONTROL', payload: { total: n } })} />
               <p className="text-xs text-gray-500 pt-1">
                 Tipeá los totales impresos en la factura: si una diferencia no da ✓ (± $1), revisá

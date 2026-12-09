@@ -30,6 +30,7 @@
  *  - Los vencimientos van en cada item; el hook llama a
  *    `sincronizarLotesDeCompra(..., forzar=true)` aunque la lista esté vacía.
  */
+import { mismaRazon, montoRenglon, motivoConversion, tieneRazon } from './renglonUnidadCompra'
 import { validarCargos, cargosParaRPC, iiDeclaradoParaMotor, validarMedidasCargos } from '../components/modals/ModalCompra.reducer'
 import { alicuotaIvaCompra } from './condicionIva'
 import { medidasParaFicha } from './medidasCargo'
@@ -96,6 +97,11 @@ function lineaDistinta(a: CompraItemForm, b: CompraItemForm): boolean {
     a.porcentajeIva !== b.porcentajeIva ||
     a.condicionIva !== b.condicionIva ||
     a.impuestosInternos !== b.impuestosInternos ||
+    // #1775: la unidad de la factura y el papel (el rótulo también se guarda).
+    !mismaRazon(a.razon, b.razon) ||
+    (a.razon?.etiqueta ?? null) !== (b.razon?.etiqueta ?? null) ||
+    (a.cantidadFactura ?? null) !== (b.cantidadFactura ?? null) ||
+    (a.precioFactura ?? null) !== (b.precioFactura ?? null) ||
     vencimientosDistintos(a.vencimientos, b.vencimientos)
   )
 }
@@ -168,6 +174,9 @@ export function validarEdicionCompra(state: CompraState): string | null {
     return 'La compra debe tener al menos un item. Si querés vaciarla, anulala desde la lista.'
   }
   for (const it of state.items) {
+    // #1775, decisión 1: lo que no da unidades enteras de stock no se guarda (se parte a mano).
+    const noCierra = motivoConversion(it)
+    if (noCierra) return `"${it.productoNombre}": ${noCierra}.`
     if (!Number.isInteger(it.cantidad) || it.cantidad <= 0) {
       return `Cantidad inválida en "${it.productoNombre}". Debe ser un entero mayor a 0.`
     }
@@ -177,8 +186,9 @@ export function validarEdicionCompra(state: CompraState): string | null {
     if (!Number.isFinite(it.bonificacion) || it.bonificacion < 0 || it.bonificacion > 100) {
       return `Bonificación fuera de rango en "${it.productoNombre}" (0 a 100).`
     }
-    // CMP-5 (#1557): el regalo legal es la bonificación del 100 %.
-    const costoCero = motivoCostoCero(it.costoUnitario, it.bonificacion)
+    // CMP-5 (#1557): el regalo legal es la bonificación del 100 %. Con razón, sobre el precio de
+    // la factura, como lo mide el server (mig 590).
+    const costoCero = motivoCostoCero(tieneRazon(it) ? it.precioFactura : it.costoUnitario, it.bonificacion)
     if (costoCero) return `"${it.productoNombre}": ${costoCero}.`
   }
   // El cargo huérfano, con un texto que nombra la causa típica al editar: se
@@ -247,12 +257,14 @@ export function armarEdicionCompra({ compra, state, totales, usuarioId }: ArmarE
   const leidos = cargosLeidos(compra)
 
   const items = state.items.map(it => {
-    const neto = (it.costoUnitario || 0) * (1 - (it.bonificacion || 0) / 100)
     return {
       productoId: String(it.productoId),
       cantidad: it.cantidad,
       costoUnitario: it.costoUnitario || 0,
-      subtotal: it.cantidad * neto,
+      // #1775: con razón, la plata del papel (cantidad y precio de la factura), como STK-9.
+      subtotal: montoRenglon(it),
+      razon: it.razon ?? null,
+      ...(tieneRazon(it) ? { cantidadFactura: it.cantidadFactura, precioFactura: it.precioFactura } : {}),
       bonificacion: it.bonificacion || 0,
       // En ZZ no se discrimina: la RPC lo normaliza igual, mandarlo así deja a
       // las dos puntas diciendo lo mismo.

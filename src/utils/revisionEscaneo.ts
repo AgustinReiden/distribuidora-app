@@ -13,6 +13,8 @@ import type { EstadoMatch } from './matchEscaneo'
 import { normalizarDescripcion } from './matchEscaneo'
 import { redondearSQL } from './calculations'
 import { mismoCostoYBonificacion } from './renglonCompra'
+import { cantidadConRotulo, crearRazon, mismaRazon } from './renglonUnidadCompra'
+import type { RazonCompra } from './renglonUnidadCompra'
 
 // =============================================================================
 // Tipos
@@ -46,9 +48,9 @@ export type ResolucionLinea =
       productoNombre: string;
       /** equivalencia/código (solo) · sugerencia aceptada · elegido a mano · creado acá. */
       via: 'automatico' | 'sugerencia' | 'manual' | 'creado';
-      /** Unidades nuestras por unidad facturada. null = 1:1. */
-      unidadesPorBulto: number | null;
-      /** La persona tocó la conversión en la tabla: se manda a la equivalencia. */
+      /** #1775: la unidad de la factura de la línea («F de la factura son S de stock»). null = 1:1. */
+      razon: RazonCompra | null;
+      /** La persona tocó la razón en la tabla: se manda a la equivalencia. */
       conversionConfirmada: boolean;
     }
   | { tipo: 'omitida' }
@@ -63,8 +65,11 @@ export interface LineaRevision {
     motivo: string;
     /** Ids de las alternativas, en orden. */
     alternativas: string[];
-    /** Conversión de la equivalencia aprendida. */
-    unidadesPorBulto?: number;
+    /**
+     * La razón de la equivalencia aprendida (null = la equivalencia dice 1:1). Ausente: no vino de
+     * una equivalencia, y vale la del producto.
+     */
+    razon?: RazonCompra | null;
   };
   resolucion: ResolucionLinea;
   /** Advertencias de la extracción que apuntan a esta línea. */
@@ -95,7 +100,7 @@ export interface MatchParaRevision {
   confianza: number;
   motivo: string;
   alternativas: Array<{ productoId: string }>;
-  unidadesPorBulto?: number;
+  razon?: RazonCompra | null;
 }
 
 /**
@@ -103,12 +108,15 @@ export interface MatchParaRevision {
  * (equivalencia aprendida o nuestro código, único) nace resuelta; lo sugerido
  * y lo que no se encontró esperan a la persona. `nombreDe` da el nombre del
  * producto vinculado (si no está en el catálogo, la línea queda pendiente).
+ * `razonDelProducto` da la unidad de compra de la ficha (#1775), que vale si la
+ * equivalencia no trae la suya.
  */
 export function construirLineasRevision(
   impresas: LineaImpresa[],
   matches: MatchParaRevision[],
   advertencias: Array<{ mensaje: string; linea?: number }>,
   nombreDe: (productoId: string) => string | undefined,
+  razonDelProducto: (productoId: string) => RazonCompra | null = () => null,
 ): LineaRevision[] {
   return impresas.map((impresa, i) => {
     const m = matches[i]
@@ -116,7 +124,7 @@ export function construirLineasRevision(
     const resolucion: ResolucionLinea = m?.estado === 'vinculado' && m.productoId && nombre !== undefined
       ? {
           tipo: 'producto', productoId: m.productoId, productoNombre: nombre, via: 'automatico',
-          unidadesPorBulto: m.unidadesPorBulto && m.unidadesPorBulto > 0 ? m.unidadesPorBulto : null,
+          razon: m.razon !== undefined ? m.razon : razonDelProducto(m.productoId),
           conversionConfirmada: false,
         }
       : { tipo: 'pendiente' }
@@ -128,7 +136,7 @@ export function construirLineasRevision(
         confianza: m?.confianza ?? 0,
         motivo: m?.motivo ?? '',
         alternativas: (m?.alternativas ?? []).map(a => a.productoId),
-        ...(m?.unidadesPorBulto ? { unidadesPorBulto: m.unidadesPorBulto } : {}),
+        ...(m?.razon !== undefined ? { razon: m.razon } : {}),
       },
       resolucion,
       advertencias: advertencias.filter(a => a.linea === i + 1).map(a => a.mensaje),
@@ -196,15 +204,21 @@ export function duplicadosPorProducto(lineas: LineaRevision[]): Map<string, numb
 
 /**
  * Si dos líneas de la revisión (del mismo producto) terminan sumadas en un solo
- * renglón de la compra: mismo costo —el que queda tras la conversión del
- * bulto— y misma bonificación. Si no, quedan como dos líneas (FRG2-1). Es la
- * misma regla que aplica el reducer sobre los items ya armados.
+ * renglón de la compra: la misma unidad de la factura (#1775), el mismo precio
+ * impreso y la misma bonificación. Si no, quedan como dos líneas (FRG2-1). Es la
+ * misma regla que aplica el reducer sobre los items ya armados
+ * (`mismoRenglonCompra`).
  */
 export function seSumanEnUnRenglon(a: LineaRevision, b: LineaRevision): boolean {
-  const costo = (l: LineaRevision) => redondearSQL((l.impresa.costoUnitario || 0) / factorDeLinea(l), 2)
+  const ra = razonDeLinea(a), rb = razonDeLinea(b)
+  if (!mismaRazon(ra, rb)) return false
+  if (ra) {
+    return redondearSQL(a.impresa.costoUnitario || 0, 4) === redondearSQL(b.impresa.costoUnitario || 0, 4)
+      && redondearSQL(a.impresa.bonificacion || 0, 4) === redondearSQL(b.impresa.bonificacion || 0, 4)
+  }
   return mismoCostoYBonificacion(
-    { costoUnitario: costo(a), bonificacion: a.impresa.bonificacion },
-    { costoUnitario: costo(b), bonificacion: b.impresa.bonificacion },
+    { costoUnitario: a.impresa.costoUnitario, bonificacion: a.impresa.bonificacion },
+    { costoUnitario: b.impresa.costoUnitario, bonificacion: b.impresa.bonificacion },
   )
 }
 
@@ -241,41 +255,61 @@ export function ordenConPendientesPrimero(lineas: LineaRevision[]): number[] {
 }
 
 // =============================================================================
-// Conversión bulto → unidad
+// La unidad de la factura (#1775)
 // =============================================================================
 
-/** Unidades nuestras por unidad facturada de la línea resuelta (1 = 1:1). */
-export function factorDeLinea(linea: LineaRevision): number {
-  return linea.resolucion.tipo === 'producto' && linea.resolucion.unidadesPorBulto && linea.resolucion.unidadesPorBulto > 0
-    ? linea.resolucion.unidadesPorBulto
-    : 1
+/** La razón de la línea resuelta (null = 1:1). */
+export function razonDeLinea(linea: LineaRevision): RazonCompra | null {
+  return linea.resolucion.tipo === 'producto' ? linea.resolucion.razon : null
+}
+
+/** Unidades de stock que da la línea (la cantidad impresa convertida; puede no ser entera). */
+export function unidadesStockDeLinea(linea: LineaRevision): number {
+  const r = razonDeLinea(linea)
+  const cantidad = linea.impresa.cantidad || 0
+  return r ? (cantidad * r.unidadesStock) / r.unidadesFactura : cantidad
 }
 
 const numero = (n: number) => n.toLocaleString('es-AR', { maximumFractionDigits: 3 })
 
 /**
- * "2 bultos × 12 = 24 u" si hay conversión; si no, la cantidad con la unidad
- * impresa ("10 bultos", "3 u"; sin unidad, el número solo).
+ * «2 cajas = 24 u» si hay razón; si no, la cantidad con la unidad impresa
+ * («10 bultos», «3 u»; sin unidad, el número solo).
  */
 export function textoCantidad(linea: LineaRevision): string {
   const { cantidad, unidad } = linea.impresa
-  const factor = factorDeLinea(linea)
-  const bultos = `${numero(cantidad)} ${cantidad === 1 ? 'bulto' : 'bultos'}`
-  if (factor !== 1) return `${bultos} × ${numero(factor)} = ${numero(redondearSQL(cantidad * factor, 3))} u`
-  if (unidad === 'bulto') return bultos
+  const r = razonDeLinea(linea)
+  if (r) {
+    const papel = r.etiqueta ? cantidadConRotulo(cantidad, r) : `${numero(cantidad)} ${cantidad === 1 ? 'bulto' : 'bultos'}`
+    return `${papel} = ${numero(redondearSQL(unidadesStockDeLinea(linea), 3))} u`
+  }
+  if (unidad === 'bulto') return `${numero(cantidad)} ${cantidad === 1 ? 'bulto' : 'bultos'}`
   if (unidad === 'unidad') return `${numero(cantidad)} u`
   return numero(cantidad)
 }
 
 /**
- * La conversión que la factura SUGIERE y no está aplicada: la cantidad viene en
- * bultos, dice cuántas unidades trae, y la línea está 1:1. Se ofrece con un
- * clic porque en este catálogo el producto suele SER el bulto (mig 292).
+ * La razón que la factura SUGIERE y no está aplicada: la cantidad viene en
+ * bultos, dice cuántas unidades trae, y la línea está 1:1 (1 bulto = N u). Se
+ * ofrece con un clic porque en este catálogo el producto suele SER el bulto
+ * (mig 292).
  */
-export function conversionOfrecida(linea: LineaRevision): number | null {
-  if (linea.resolucion.tipo !== 'producto' || factorDeLinea(linea) !== 1) return null
+export function conversionOfrecida(linea: LineaRevision): RazonCompra | null {
+  if (linea.resolucion.tipo !== 'producto' || razonDeLinea(linea) !== null) return null
   const n = linea.impresa.unidadesPorBulto
-  return linea.impresa.unidad === 'bulto' && n && n > 1 ? n : null
+  return linea.impresa.unidad === 'bulto' && n && Number.isInteger(n) && n > 1 ? crearRazon(1, n, 'bulto') : null
+}
+
+/**
+ * D3 (#1775): el importe impreso del renglón contra la cantidad por el precio
+ * impresos. Hasta ± $ 0,50 es el redondeo del precio que imprimió el proveedor y
+ * no se avisa. Devuelve la diferencia (impreso − calculado) si pasa de eso, o null.
+ */
+export function difImporteLinea(impresa: LineaImpresa): number | null {
+  if (impresa.importeNeto == null || !Number.isFinite(impresa.importeNeto)) return null
+  const calculado = (impresa.cantidad || 0) * (impresa.costoUnitario || 0) * (1 - (impresa.bonificacion || 0) / 100)
+  const dif = redondearSQL(impresa.importeNeto - calculado, 2)
+  return Math.abs(dif) > 0.5 ? dif : null
 }
 
 // =============================================================================

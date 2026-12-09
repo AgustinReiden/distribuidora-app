@@ -24,6 +24,7 @@ type Campos = Record<string, unknown>
 /** Los campos que se comparan como número ('' y null son "vacío"). */
 const NUMERICOS = new Set([
   'stock_minimo', 'cantidad_minima_venta', 'venta_de_a', 'unidades_por_bulto', 'unidades_de_venta_por_fardo',
+  'compra_unidades_factura', 'compra_unidades_stock',
   'porcentaje_iva', 'precio', 'precio_sin_iva', 'costo_sin_iva', 'costo_con_iva', 'impuestos_internos',
 ])
 
@@ -64,6 +65,9 @@ export function camposSinCambios(inicial: object, actual: object, novedades: Nov
     [['cantidad_minima_venta', 'venta_de_a'], alguno('cantidad_minima_venta', 'venta_de_a')],
     [['unidades_por_bulto'], alguno('unidades_por_bulto')],
     [['unidades_de_venta_por_fardo', 'etiqueta_bulto'], alguno('unidades_de_venta_por_fardo', 'etiqueta_bulto')],
+    // La razón de compra va entera o no va (los CHECK piden los dos números juntos y el rótulo con ellos).
+    [['compra_unidades_factura', 'compra_unidades_stock', 'compra_etiqueta'],
+      alguno('compra_unidades_factura', 'compra_unidades_stock', 'compra_etiqueta')],
     [['marca_id'], alguno('marca_id') || !!novedades.marcaNueva],
     [['categoria', 'subcategoria_id'], alguno('categoria', 'subcategoria_id') || !!novedades.categoriaNueva || !!novedades.subrubroNuevo],
     [['condicion_iva', 'porcentaje_iva'], fiscal],

@@ -8,6 +8,7 @@ import type { EstadoPedido } from './index'
 import type { CambiosGastosRendicion, FaltanteDeRendicion, GastoDeRendicion, ResolucionRendicion } from './gastos'
 import type { CambioDeVersion } from '../utils/versionPedido'
 import type { CargoRotura } from './personal'
+import type { RazonCompra } from '../utils/renglonUnidadCompra'
 
 export type { CondicionIva }
 
@@ -444,6 +445,10 @@ export interface ProductoFormInput {
   cantidad_minima_venta?: number | null;
   /** Se vende de a N (#1774). null = de a 1. */
   venta_de_a?: number | null;
+  /** «Se compra en…» (mig 591, #1775). null las tres = 1:1. */
+  compra_unidades_factura?: number | null;
+  compra_unidades_stock?: number | null;
+  compra_etiqueta?: string | null;
   proveedor_id?: string | null;
   costo_sin_iva?: number | string;
   costo_con_iva?: number | string;
@@ -856,6 +861,15 @@ export interface CompraItemDBExtended {
   /** Stock del producto antes y después de esta línea, al registrarla. */
   stock_anterior?: number | null;
   stock_nuevo?: number | null;
+  /**
+   * El papel (mig 590, #1775): lo que dice la factura, en su unidad, y la razón «unidades_factura
+   * de la factura son unidades_stock de stock». NULL las cinco = un renglón 1:1.
+   */
+  cantidad_factura?: number | null;
+  precio_factura?: number | string | null;
+  unidades_factura?: number | null;
+  unidades_stock?: number | null;
+  etiqueta_factura?: string | null;
 }
 
 export interface CompraDBExtended {
@@ -1045,6 +1059,10 @@ export interface CompraFormInputExtended {
     porcentajeIva?: number;
     condicionIva?: CondicionIva;
     impuestosInternos?: number;
+    /** #1775: la unidad de la factura y el papel (ver `CompraItemForm`). Ausente = 1:1. */
+    razon?: RazonCompra | null;
+    cantidadFactura?: number;
+    precioFactura?: number;
     /**
      * Vencimientos de la línea (migs 223/224). NO viajan en `p_items`: se
      * mandan aparte con `sincronizar_lotes_compra` una vez que la compra existe.
@@ -1070,7 +1088,15 @@ export interface CompraFormInputExtended {
    * que la próxima del mismo proveedor la reconozca sola. NO viaja en la compra:
    * lo manda `registrar_equivalencias_proveedor` DESPUÉS, sin bloquearla.
    */
-  equivalenciasEscaneo?: Array<{ producto_id: string; codigo_proveedor: string | null; descripcion: string }>;
+  equivalenciasEscaneo?: Array<{
+    producto_id: string;
+    codigo_proveedor: string | null;
+    descripcion: string;
+    /** La razón (mig 590, #1775), sólo si se confirmó o se pidió recordar. */
+    unidades_factura?: number | null;
+    unidades_stock?: number | null;
+    etiqueta?: string | null;
+  }>;
 }
 
 export interface ProveedorFormInputExtended {
