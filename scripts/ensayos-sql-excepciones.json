@@ -41,10 +41,6 @@
       "firma": "ENSAYO · faltan personas: adm <uuid>, admN <uuid>, otra N, enc <uuid>, P <NULL>, ajeno <uuid>",
       "motivo": "falla al nacer el gate, sobre la base de CI"
     },
-    "test-contadores-recorrido-1397.sql": {
-      "firma": "ENSAYO FALLÓ · LN recalcular_recorrido no bloquea la ruta entre las paradas y los contadores",
-      "motivo": "falla al nacer el gate, sobre la base de CI"
-    },
     "test-desactivado-sin-rol-1490.sql": {
       "firma": "ENSAYO FALLÓ · sin fixtures: a <uuid> e <uuid> prev <uuid> tg <NULL> pedido <NULL> entregado <NULL> item <NULL> cli N prod N lote <NULL> compra <NULL> prov N zona N",
       "motivo": "falla al nacer el gate, sobre la base de CI"

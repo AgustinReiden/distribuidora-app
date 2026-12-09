@@ -132,6 +132,16 @@ muerde "Cruce por ids: una RPC que cambia un cliente de otra sucursal" check-cru
   "CREATE FUNCTION public.zz_gate_cruce(p_cliente_id bigint) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public' AS \$f\$ BEGIN UPDATE clientes SET direccion = 'tocada' WHERE id = p_cliente_id; END \$f\$; GRANT EXECUTE ON FUNCTION public.zz_gate_cruce(bigint) TO authenticated" \
   "DROP FUNCTION IF EXISTS public.zz_gate_cruce(bigint)"
 
+# El día argentino (#1695): una suma de fecha y hora convertida a timestamptz lee la hora en la zona de
+# la sesión (UTC). Así se escondió Rut-B3 en cerrar_recorridos_vencidos. La forma buena (AT TIME ZONE) pasa.
+muerde "Día argentino: (fecha + hora)::timestamptz" check-fechas-utc.mjs zz_gate_fecha_hora \
+  "CREATE FUNCTION public.zz_gate_fecha_hora(p date) RETURNS timestamptz LANGUAGE sql AS \$f\$ SELECT (p + TIME '23:59')::timestamptz \$f\$; REVOKE EXECUTE ON FUNCTION public.zz_gate_fecha_hora(date) FROM PUBLIC, anon, authenticated" \
+  "DROP FUNCTION IF EXISTS public.zz_gate_fecha_hora(date)"
+
+no_muerde "Día argentino: (fecha + hora) AT TIME ZONE pasa" check-fechas-utc.mjs \
+  "CREATE FUNCTION public.zz_gate_fecha_hora_bien(p date) RETURNS timestamptz LANGUAGE sql AS \$f\$ SELECT (p + TIME '23:59') AT TIME ZONE 'America/Argentina/Buenos_Aires' \$f\$; REVOKE EXECUTE ON FUNCTION public.zz_gate_fecha_hora_bien(date) FROM PUBLIC, anon, authenticated" \
+  "DROP FUNCTION IF EXISTS public.zz_gate_fecha_hora_bien(date)"
+
 # El disparo del resumen desde pg_cron (#1454): el job apagado y una respuesta 500 de la edge function.
 muerde "Resumen del bot: el job telegram-digest de pg_cron apagado" check-bot.mjs "pg_cron está apagado" \
   "SELECT cron.alter_job((SELECT jobid FROM cron.job WHERE jobname = 'telegram-digest'), active := false)" \
