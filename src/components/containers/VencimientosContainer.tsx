@@ -14,7 +14,7 @@ import {
   useRegistrarNotaCreditoLoteMutation,
 } from '../../hooks/queries/useLotesQuery'
 import { useParametrosVencimientoQuery } from '../../hooks/queries/usePoliticasComercialesQuery'
-import { useRestanteDevolucionCompraQuery } from '../../hooks/queries/useNotasCreditoQuery'
+import { useRazonDevolucionLoteQuery, useRestanteDevolucionCompraQuery } from '../../hooks/queries/useNotasCreditoQuery'
 import { useAuth } from '../../hooks/supabase/useAuth'
 import { useNotification } from '../../contexts/NotificationContext'
 import { useSucursal } from '../../contexts/SucursalContext'
@@ -44,6 +44,9 @@ export default function VencimientosContainer() {
   // queda por acreditar si tiene tope (un ajuste vigente).
   const [compraDevolucion, setCompraDevolucion] = useState<number | null>(null)
   const { data: restanteCompra = null } = useRestanteDevolucionCompraQuery(compraDevolucion)
+  // #1775: y en qué medida vino el producto del lote, para mostrar la equivalencia.
+  const [loteDevolucion, setLoteDevolucion] = useState<{ compraId: number; productoId: number } | null>(null)
+  const { data: razonLote = null } = useRazonDevolucionLoteQuery(loteDevolucion)
 
   // El horizonte es el umbral amarillo, no "todo": traer los lotes cargados a
   // dos años para mostrar los veinte que importan es tráfico puro. Lo ya
@@ -122,6 +125,8 @@ export default function VencimientosContainer() {
         nombreSucursal={currentSucursalNombre}
         onCompraDevolucion={setCompraDevolucion}
         restanteCompra={restanteCompra}
+        onLoteDevolucion={setLoteDevolucion}
+        razonLote={razonLote}
       />
     </Suspense>
     </>

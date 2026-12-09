@@ -37,6 +37,8 @@ import { codigoParaGuardar } from '../../utils/codigoProducto';
 import { RegistroIlegiblesContext, useRegistroIlegibles } from '../../hooks/useRegistroIlegibles';
 import { AvisoCamposEnRojo } from '../ui/AvisoCamposEnRojo';
 import { VENTA_DE_A_MAXIMA, errorMinimoNoMultiplo } from '../../utils/ventaDeA';
+import { CampoNumero } from '../ui/CampoNumero';
+import { ETIQUETA_COMPRA_MAXIMA, erroresRazon, hayErroresRazon, leerRazon, razonATexto } from '../../utils/razonCompra';
 
 // Lazy: solo hace falta al editar, y arrastra la query de grupos de precio.
 const ProductoCondicionesMayoristas = lazyWithReload(() => import('../productos/ProductoCondicionesMayoristas'));
@@ -224,6 +226,11 @@ export interface ProductoFormData {
    * Placer 500 = 12, papas = 1. `undefined`/`null` = no cargado.
    */
   unidades_por_bulto?: number | null;
+  /** «Se compra en…» (mig 591, #1775): `compra_unidades_factura` de la factura son `compra_unidades_stock` de stock. null las dos = 1:1. */
+  compra_unidades_factura?: number | null;
+  compra_unidades_stock?: number | null;
+  /** El rótulo de la unidad de la factura. null = sin rótulo. */
+  compra_etiqueta?: string | null;
 }
 
 /** Validation errors map */
@@ -331,7 +338,10 @@ const ModalProducto = memo(function ModalProducto({ producto, categorias, subrub
     // ProductoDB usa `?: T | null`; el form usa `?: T`. Mapeo explícito null → undefined.
     unidades_de_venta_por_fardo: producto.unidades_de_venta_por_fardo ?? undefined,
     etiqueta_bulto: producto.etiqueta_bulto ?? undefined,
-    unidades_por_bulto: producto.unidades_por_bulto ?? undefined
+    unidades_por_bulto: producto.unidades_por_bulto ?? undefined,
+    compra_unidades_factura: producto.compra_unidades_factura ?? null,
+    compra_unidades_stock: producto.compra_unidades_stock ?? null,
+    compra_etiqueta: producto.compra_etiqueta ?? null
   } : {
     nombre: '',
     codigo: '',
@@ -353,8 +363,16 @@ const ModalProducto = memo(function ModalProducto({ producto, categorias, subrub
     precio: '', // precio_con_iva (precio final al cliente)
     unidades_de_venta_por_fardo: undefined,
     etiqueta_bulto: undefined,
-    unidades_por_bulto: undefined
+    unidades_por_bulto: undefined,
+    compra_unidades_factura: null,
+    compra_unidades_stock: null,
+    compra_etiqueta: null
   });
+  // «Se compra en…» se tipea como texto (CampoNumero) y se lee al guardar con el mismo lector que
+  // decide el rojo (`razonCompra`).
+  const [compraTexto, setCompraTexto] = useState(() =>
+    razonATexto(producto?.compra_unidades_factura, producto?.compra_unidades_stock, producto?.compra_etiqueta));
+  const erroresCompra = erroresRazon(compraTexto);
   // El formulario como se abrió: en la edición se guarda sólo lo que cambió (#1561,
   // FRG-5). Sin esto, guardar un cambio de subrubro volvía el precio y los costos a
   // los de la apertura si una compra o un aumento masivo los cambió en el medio.
@@ -574,13 +592,17 @@ const ModalProducto = memo(function ModalProducto({ producto, categorias, subrub
   const errorMinimoPaso = errorMinimoNoMultiplo(Number(form.cantidad_minima_venta) || null, Number(form.venta_de_a) || null);
 
   const handleSubmit = (): void => {
-    if (ilegibles.hay || errorMinimoPaso) return;
+    if (ilegibles.hay || errorMinimoPaso || hayErroresRazon(erroresCompra)) return;
     // La etiqueta es accesoria al fardo: sin unidades configuradas no tiene
     // sentido persistirla. Normalizar acá hace de defensa en profundidad por
     // si la UI dejó pasar un valor (ej. autocompletado del browser).
-    const formNormalizado: ProductoFormData = form.unidades_de_venta_por_fardo
-      ? form
-      : { ...form, etiqueta_bulto: undefined };
+    const razonCompra = leerRazon(compraTexto);
+    const formNormalizado: ProductoFormData = {
+      ...(form.unidades_de_venta_por_fardo ? form : { ...form, etiqueta_bulto: undefined }),
+      compra_unidades_factura: razonCompra.unidadesFactura,
+      compra_unidades_stock: razonCompra.unidadesStock,
+      compra_etiqueta: razonCompra.etiqueta,
+    };
     const result = validate(formNormalizado);
     if (result.success) {
       // `costo_real` lo fija la compra, con el flete y los cargos adentro. La
@@ -966,6 +988,59 @@ const ModalProducto = memo(function ModalProducto({ producto, categorias, subrub
           )}
         </div>
 
+
+        {/* «Se compra en…» (#1775): la unidad de la factura cuando no es la de stock. */}
+        <fieldset className="border rounded-lg p-3" aria-labelledby="producto-se-compra-en">
+          <legend id="producto-se-compra-en" className="px-1 text-sm font-medium">Se compra en…</legend>
+          <div className="flex flex-wrap items-start gap-2 text-sm">
+            <div className="w-24">
+              <CampoNumero
+                id="producto-compra-unidades-factura"
+                aria-label="Unidades de la factura"
+                entero
+                value={compraTexto.unidadesFactura}
+                onChange={(t) => setCompraTexto(c => ({ ...c, unidadesFactura: t }))}
+                motivo={erroresCompra.unidadesFactura ?? null}
+                className={inputClass('compra_unidades_factura')}
+                placeholder="1"
+              />
+            </div>
+            <span className="pt-2">de la factura son</span>
+            <div className="w-24">
+              <CampoNumero
+                id="producto-compra-unidades-stock"
+                aria-label="Unidades de stock"
+                entero
+                value={compraTexto.unidadesStock}
+                onChange={(t) => setCompraTexto(c => ({ ...c, unidadesStock: t }))}
+                motivo={erroresCompra.unidadesStock ?? null}
+                className={inputClass('compra_unidades_stock')}
+                placeholder="12"
+              />
+            </div>
+            <span className="pt-2">de stock</span>
+          </div>
+          <div className="mt-2">
+            <label htmlFor="producto-compra-etiqueta" className="block text-xs font-medium mb-1 text-gray-600">
+              Rótulo de la unidad de la factura (opcional)
+            </label>
+            <input
+              id="producto-compra-etiqueta"
+              type="text"
+              value={compraTexto.etiqueta}
+              onChange={(e: ChangeEvent<HTMLInputElement>) => setCompraTexto(c => ({ ...c, etiqueta: e.target.value }))}
+              className={`w-full px-3 py-2 border rounded-lg ${erroresCompra.etiqueta ? 'border-red-500 bg-red-50' : ''}`}
+              placeholder="caja"
+              maxLength={ETIQUETA_COMPRA_MAXIMA + 10}
+            />
+            {erroresCompra.etiqueta && <p className="text-red-500 text-xs mt-1">{erroresCompra.etiqueta}</p>}
+          </div>
+          <p className="text-xs text-gray-500 mt-2">
+            Para productos que el proveedor factura en otra unidad que la que stockeás: «1 de la factura son 12 de stock»
+            (caja de 12 facturada, stock en unidades) o «12 de la factura son 1 de stock». Vacío = 1 a 1. Una equivalencia del proveedor lo pisa.
+          </p>
+        </fieldset>
+
         {/* Seccion de IVA */}
         <div className="border-t pt-4">
           <h3 className="text-sm font-semibold text-gray-700 mb-3">Configuracion Impositiva</h3>
@@ -1309,7 +1384,7 @@ const ModalProducto = memo(function ModalProducto({ producto, categorias, subrub
             oscuro: el className pisa también dark:text/dark:hover para que
             siga siendo texto oscuro sobre fondo claro, como el <button> original. */}
         <Button variant="ghost" size="md" onClick={onClose} className="text-gray-700 hover:bg-gray-200 dark:text-gray-700 dark:hover:bg-gray-200">Cancelar</Button>
-        <Button variant="primary" size="md" onClick={handleSubmit} disabled={guardando || ilegibles.hay || !!errorMinimoPaso} loading={guardando}>Guardar</Button>
+        <Button variant="primary" size="md" onClick={handleSubmit} disabled={guardando || ilegibles.hay || !!errorMinimoPaso || hayErroresRazon(erroresCompra)} loading={guardando}>Guardar</Button>
       </div>
     </ModalBase>
     </RegistroIlegiblesContext.Provider>

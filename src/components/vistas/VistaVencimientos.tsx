@@ -46,6 +46,7 @@ import { bajaDeLotePideMotivo, estadoVencimiento, formatearFechaVencimiento } fr
 import type { EstadoVencimiento } from '../../utils/vencimientos'
 import BadgeVencimiento from '../vencimientos/BadgeVencimiento'
 import { formatPrecio } from '../../utils/formatters'
+import { textoEnMedidaFactura, type RazonRenglonNC } from '../../utils/notaCredito'
 
 // Schema CO-LOCADO a propósito (no en `lib/schemas.ts`): si viviera en ese chunk
 // compartido, un bundle viejo del PWA validaría contra un schema desincronizado
@@ -119,6 +120,10 @@ export interface VistaVencimientosProps {
    * `restanteDevolucionCompra`). null = sin tope, o todavía sin leer.
    */
   restanteCompra?: { compraId: number; restante: number } | null
+  /** #1775: el lote cuya devolución está abierta (null al cerrarla), para leer en qué medida vino. */
+  onLoteDevolucion?: (lote: { compraId: number; productoId: number } | null) => void
+  /** La medida de la factura de ese producto en esa compra; `razon` null = 1:1 o mezcla. */
+  razonLote?: { compraId: number; productoId: number; razon: RazonRenglonNC | null } | null
 }
 
 export default function VistaVencimientos({
@@ -137,6 +142,8 @@ export default function VistaVencimientos({
   nombreSucursal,
   onCompraDevolucion,
   restanteCompra,
+  onLoteDevolucion,
+  razonLote,
 }: VistaVencimientosProps) {
   const [filtro, setFiltro] = useState<Filtro>('todos')
   const [paginaActual, setPaginaActual] = useState(1)
@@ -232,6 +239,7 @@ export default function VistaVencimientos({
     cerrarBaja()
     setDevolviendo(lote.lote_id)
     onCompraDevolucion?.(lote.compra_id)
+    onLoteDevolucion?.(lote.compra_id == null ? null : { compraId: lote.compra_id, productoId: lote.producto_id })
     setCantidadDevolucion(numeroConMiles(Number(lote.cantidad_restante)))
     setNumeroNota('')
     setMotivoDevolucion('')
@@ -239,7 +247,10 @@ export default function VistaVencimientos({
   }
 
   function cerrarDevolucion() {
-    if (devolviendo !== null) onCompraDevolucion?.(null)
+    if (devolviendo !== null) {
+      onCompraDevolucion?.(null)
+      onLoteDevolucion?.(null)
+    }
     setDevolviendo(null)
     setCantidadDevolucion('')
     setNumeroNota('')
@@ -458,6 +469,16 @@ export default function VistaVencimientos({
                           placeholder="Unidades"
                           className="w-28 px-2 py-1 border rounded text-sm text-right dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                         />
+                        {/* #1775 (decisión 4): la devolución va en unidades de stock; si la compra
+                            trajo el producto en otra medida, se muestra a cuánto equivale. */}
+                        {razonLote?.razon
+                          && razonLote.compraId === lote.compra_id
+                          && razonLote.productoId === lote.producto_id
+                          && (leerEntero(cantidadDevolucion) ?? 0) > 0 && (
+                          <span data-testid="devolucion-equivalencia" className="text-xs text-stone-600 dark:text-gray-400">
+                            {textoEnMedidaFactura(leerEntero(cantidadDevolucion)!, razonLote.razon)}
+                          </span>
+                        )}
                         <input
                           type="text"
                           value={numeroNota}

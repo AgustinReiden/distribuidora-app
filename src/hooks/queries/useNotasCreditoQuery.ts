@@ -10,7 +10,7 @@ import type { NotaCreditoDB, NotaCreditoFormInput } from '../../types'
 import { comprasKeys } from './useComprasQuery'
 import { lotesKeys } from './useLotesQuery'
 import { PRODUCTO_COLUMNAS } from '../../lib/productoColumnas'
-import { avisosAnulacionNotaCredito, restanteDevolucionCompra, resumirNotasCreditoPorCompra } from '../../utils/notaCredito'
+import { avisosAnulacionNotaCredito, razonComunDeRenglones, restanteDevolucionCompra, resumirNotasCreditoPorCompra, type RazonRenglonNC } from '../../utils/notaCredito'
 
 // Resumen ligero de NCs por compra (para badges en lista)
 export interface NCResumen {
@@ -107,6 +107,12 @@ async function registrarNotaCredito(data: NotaCreditoFormInput): Promise<void> {
     cantidad: item.cantidad,
     costo_unitario: item.costoUnitario,
     subtotal: item.subtotal,
+    // #1775 (D4): un renglón en la medida de la factura dice de qué renglón sale y cuántas
+    // unidades de la factura son; el server convierte con la razón del renglón y rechaza si
+    // `cantidad` (stock) no es esa conversión. Sin estas claves, como siempre.
+    ...(item.compraItemId !== undefined && item.cantidadFactura !== undefined
+      ? { compra_item_id: Number(item.compraItemId), cantidad_factura: item.cantidadFactura }
+      : {}),
   }))
 
   const { data: result, error } = await supabase.rpc('registrar_nota_credito', {
@@ -173,6 +179,31 @@ export function useRestanteDevolucionCompraQuery(compraId: number | null) {
       return restante === null ? null : { compraId: compraId!, restante }
     },
     enabled: compraId != null,
+  })
+}
+
+/**
+ * La medida en la que la compra del lote trajo ese producto (#1775), para mostrar la equivalencia
+ * en la devolución desde Vencimientos. `razon` null = 1:1, o en medidas distintas. Sólo mientras la
+ * devolución está abierta (`lote` null = cerrada).
+ */
+export function useRazonDevolucionLoteQuery(lote: { compraId: number; productoId: number } | null) {
+  const { currentSucursalId } = useSucursal()
+  return useQuery({
+    queryKey: [
+      ...notasCreditoKeys.byCompra(currentSucursalId, String(lote?.compraId ?? '')),
+      'razon', lote?.productoId ?? null,
+    ] as const,
+    queryFn: async (): Promise<{ compraId: number; productoId: number; razon: RazonRenglonNC | null }> => {
+      const { data, error } = await supabase
+        .from('compra_items')
+        .select('unidades_factura, unidades_stock, etiqueta_factura')
+        .eq('compra_id', lote!.compraId)
+        .eq('producto_id', lote!.productoId)
+      if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo leer la compra del lote.')
+      return { ...lote!, razon: razonComunDeRenglones(data ?? []) }
+    },
+    enabled: lote != null,
   })
 }
 

@@ -445,6 +445,10 @@ export interface ProductoFormInput {
   cantidad_minima_venta?: number | null;
   /** Se vende de a N (#1774). null = de a 1. */
   venta_de_a?: number | null;
+  /** «Se compra en…» (mig 591, #1775). null las tres = 1:1. */
+  compra_unidades_factura?: number | null;
+  compra_unidades_stock?: number | null;
+  compra_etiqueta?: string | null;
   proveedor_id?: string | null;
   costo_sin_iva?: number | string;
   costo_con_iva?: number | string;
@@ -1180,6 +1184,12 @@ export interface NotaCreditoItemDB {
   subtotal: number;
   stock_anterior: number;
   stock_nuevo: number;
+  /** mig 590 (#1775, D4): de qué renglón de la compra sale (NULL = nota por producto, en unidades de stock). */
+  compra_item_id?: number | string | null;
+  /** mig 590: la cantidad en la medida de la factura (NULL = en unidades de stock). */
+  cantidad_factura?: number | null;
+  unidades_factura?: number | null;
+  unidades_stock?: number | null;
   created_at?: string;
 }
 
@@ -1232,6 +1242,10 @@ export interface NotaCreditoFormInput {
     cantidad: number;
     costoUnitario: number;
     subtotal: number;
+    /** #1775 (D4): de qué renglón de la compra sale; sólo en un renglón en la medida de la factura. */
+    compraItemId?: string;
+    /** #1775 (D4): la cantidad en la medida de la factura; `cantidad` es su conversión a stock. */
+    cantidadFactura?: number;
   }>;
 }
 
