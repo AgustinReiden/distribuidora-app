@@ -17,6 +17,8 @@ import { escaneoKeys, guardarEquivalenciasDeCompra } from './useEscaneoQuery'
 import { lotesKeys } from './useLotesQuery'
 import type { CostoAnterior, FilaCostoAnterior, ReferenciaCostoAnterior } from '../../utils/costoAnterior'
 import { alicuotaIvaCompra } from '../../utils/condicionIva'
+import { papelParaRPC } from '../../utils/renglonUnidadCompra'
+import type { PapelRPC, RazonCompra } from '../../utils/renglonUnidadCompra'
 import { compraQueFijaCosto } from '../../utils/desgloseCostoCompra'
 import type { FilaCompraDelProducto } from '../../utils/desgloseCostoCompra'
 import type {
@@ -46,7 +48,7 @@ export const comprasKeys = {
   costosAnteriores: (sucursalId: number | null) => [...comprasKeys.all(sucursalId), 'costos-anteriores'] as const,
 }
 
-interface CompraItemRPC {
+interface CompraItemRPC extends PapelRPC {
   producto_id: string
   cantidad: number
   costo_unitario: number
@@ -509,7 +511,9 @@ async function registrarCompra(compraData: CompraFormInputExtended): Promise<Reg
     bonificacion: item.bonificacion || 0,
     porcentaje_iva: alicuotaIvaCompra(item.condicionIva, item.porcentajeIva),
     condicion_iva: item.condicionIva ?? 'gravado',
-    impuestos_internos: item.impuestosInternos ?? 0
+    impuestos_internos: item.impuestosInternos ?? 0,
+    // #1775: el papel y la clave unidades_factura en todo renglón (null en un 1:1).
+    ...papelParaRPC(item),
   }))
 
   // Los conceptos nuevos ("+ Crear 'X'") se dan de alta ANTES, para que la
@@ -893,6 +897,10 @@ export interface ActualizarCompraItemsInput {
     porcentajeIva?: number
     condicionIva?: CondicionIva
     impuestosInternos?: number
+    /** #1775: la unidad de la factura y el papel. Ausente = 1:1. */
+    razon?: RazonCompra | null
+    cantidadFactura?: number
+    precioFactura?: number
     /** Vencimientos de la línea (migs 223/224). Ver CompraFormInputExtended. */
     vencimientos?: Array<{ fecha: string; cantidad: number }>
   }>
@@ -960,6 +968,9 @@ export function paramsActualizarCompraItems(input: ActualizarCompraItemsInput): 
     porcentaje_iva: alicuotaIvaCompra(item.condicionIva, item.porcentajeIva),
     condicion_iva: item.condicionIva ?? 'gravado',
     impuestos_internos: item.impuestosInternos ?? 0,
+    // #1775: el papel y, siempre, la clave unidades_factura (null en un 1:1). Sin ella, la
+    // edición de una compra con renglones convertidos se rechaza: es la marca del PWA viejo.
+    ...papelParaRPC(item),
   }))
 
   return {

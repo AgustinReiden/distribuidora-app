@@ -14,6 +14,7 @@ import { supabase } from '../supabase/base'
 import { useSucursal } from '../../contexts/SucursalContext'
 import type { CompradoAntes, EquivalenciaARegistrar, EquivalenciaProveedor } from '../../utils/matchEscaneo'
 import { errorDeSupabase } from '../../utils/errorDeSupabase'
+import { crearRazon } from '../../utils/renglonUnidadCompra'
 
 export const escaneoKeys = {
   all: (sucursalId: number | null) => ['escaneo', sucursalId] as const,
@@ -32,7 +33,12 @@ interface FilaEquivalencia {
   producto_id: number | string
   codigo_proveedor: string | null
   descripcion_normalizada: string
-  unidades_por_bulto: number | string | null
+  descripcion_original?: string | null
+  /** mig 590 (#1775): la razón. Una base anterior trae sólo unidades_por_bulto (1:N). */
+  unidades_factura?: number | string | null
+  unidades_stock?: number | string | null
+  etiqueta?: string | null
+  unidades_por_bulto?: number | string | null
 }
 
 interface FilaComprado {
@@ -62,7 +68,10 @@ export async function fetchCandidatosEscaneo(proveedorId: string): Promise<Candi
       productoId: String(e.producto_id),
       codigoProveedor: e.codigo_proveedor,
       descripcionNormalizada: e.descripcion_normalizada,
-      unidadesPorBulto: numeroONull(e.unidades_por_bulto),
+      descripcionOriginal: e.descripcion_original ?? null,
+      razon: e.unidades_factura !== undefined || e.unidades_stock !== undefined
+        ? crearRazon(numeroONull(e.unidades_factura ?? null), numeroONull(e.unidades_stock ?? null), e.etiqueta)
+        : crearRazon(1, numeroONull(e.unidades_por_bulto ?? null)),
     })),
     comprados: (res.comprados ?? []).map(c => ({
       productoId: String(c.producto_id),

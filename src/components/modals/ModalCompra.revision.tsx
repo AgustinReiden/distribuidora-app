@@ -21,7 +21,6 @@ import type { KeyboardEvent, ReactNode } from 'react'
 import { AlertTriangle, Ban, CheckCircle, ExternalLink, FileText, ListChecks, Plus, Undo2, ZoomIn, ZoomOut, X } from 'lucide-react'
 import { Button } from '../ui/Button'
 import { Combobox } from '../ui/Combobox'
-import NumberInput from '../ui/NumberInput'
 import { AvisoCamposEnRojo } from '../ui/AvisoCamposEnRojo'
 import { useCamposEnRojo } from '../../hooks/useRegistroIlegibles'
 import { formatPrecio } from '../../utils/formatters'
@@ -31,9 +30,11 @@ import type { CatalogoPreparado } from '../../utils/matchEscaneo'
 // Del módulo y no del barrel (modal lazy).
 import { CANDIDATOS_VACIOS, useCandidatosEscaneoQuery } from '../../hooks/queries/useEscaneoQuery'
 import {
-  UMBRAL_ACEPTAR_TODAS, conversionOfrecida, duplicadosPorProducto, estadoDeRevision, factorDeLinea, seSumanEnUnRenglon,
-  ordenConPendientesPrimero, siguientePendiente, textoCantidad, tieneSugerencia,
+  UMBRAL_ACEPTAR_TODAS, conversionOfrecida, difImporteLinea, duplicadosPorProducto, estadoDeRevision, razonDeLinea,
+  seSumanEnUnRenglon, ordenConPendientesPrimero, siguientePendiente, textoCantidad, tieneSugerencia, unidadesStockDeLinea,
 } from '../../utils/revisionEscaneo'
+import { textoRazon } from '../../utils/renglonUnidadCompra'
+import { EditorRazon } from './ModalCompra.unidad'
 import type { LineaRevision, RevisionEscaneo } from '../../utils/revisionEscaneo'
 import type { ProductoDB } from '../../types'
 import type { CompraActionType } from './ModalCompra.reducer'
@@ -72,6 +73,43 @@ function ChipEstado({ linea }: { linea: LineaRevision }) {
 }
 
 /** El buscador de la fila: alternativas primero, después el matcher. */
+/** La unidad de la factura de una línea resuelta (#1775): la que tiene y, para cambiarla, el editor. */
+function RazonDeLinea({ index, razon, ofrecida, onRazon }: {
+  index: number;
+  razon: ReturnType<typeof razonDeLinea>;
+  ofrecida: ReturnType<typeof conversionOfrecida>;
+  onRazon: (razon: ReturnType<typeof razonDeLinea>) => void;
+}) {
+  const [editando, setEditando] = useState(false)
+  return (
+    <span className="mt-1 block text-xs text-gray-500">
+      <span className="flex flex-wrap items-center gap-1">
+        <span>{razon ? textoRazon(razon) : '1:1'}</span>
+        <button type="button" className="text-blue-700 underline dark:text-blue-300"
+                aria-label={`Cambiar la unidad de la factura de la línea ${index + 1}`}
+                onClick={() => setEditando(e => !e)}>
+          cambiar
+        </button>
+        {ofrecida && (
+          <button type="button" className="text-blue-700 underline dark:text-blue-300"
+                  aria-label={`Convertir a unidades: ${ofrecida.unidadesStock} por bulto`}
+                  onClick={() => onRazon(ofrecida)}>
+            ×{ofrecida.unidadesStock}?
+          </button>
+        )}
+      </span>
+      {editando && (
+        <EditorRazon
+          idBase={`revision-razon-${index}`}
+          inicial={razon}
+          onAplicar={r => { setEditando(false); onRazon(r) }}
+          onCancelar={() => setEditando(false)}
+        />
+      )}
+    </span>
+  )
+}
+
 function SelectorProductoLinea({ index, linea, productos, porId, preparado, alfabetico, ultimoCosto, onElegir }: {
   index: number;
   linea: LineaRevision;
@@ -352,14 +390,16 @@ export default function RevisionEscaneoTabla({
             const resuelta = resolucion.tipo === 'producto'
             const grupo = resuelta ? duplicados.get(resolucion.productoId) : undefined
             const otras = grupo?.filter(j => j !== index) ?? []
-            const factor = factorDeLinea(linea)
+            const razon = razonDeLinea(linea)
             const ofrecida = conversionOfrecida(linea)
             const importe = impresa.importeNeto ?? impresa.cantidad * impresa.costoUnitario * (1 - (impresa.bonificacion || 0) / 100)
+            // D3 (#1775): el importe impreso contra la cantidad por el precio, sin aviso hasta ± $ 0,50.
+            const difImporte = difImporteLinea(impresa)
             // Sólo se suman las de igual costo y bonificación; el resto del
             // mismo producto queda como línea aparte (FRG2-1).
             const sumadas = otras.filter(j => seSumanEnUnRenglon(linea, lineas[j]))
             const aparte = otras.filter(j => !sumadas.includes(j))
-            const totalGrupo = [index, ...sumadas].reduce((acc, j) => acc + lineas[j].impresa.cantidad * factorDeLinea(lineas[j]), 0)
+            const totalGrupo = [index, ...sumadas].reduce((acc, j) => acc + unidadesStockDeLinea(lineas[j]), 0)
             return [
               // Lo ya agregado u omitido va debajo de lo que falta, con su rótulo:
               // así se ve qué entró a la compra y no estorba para seguir.
@@ -419,34 +459,35 @@ export default function RevisionEscaneoTabla({
                 <td className="px-2 py-2 whitespace-nowrap">
                   <span className="tabular-nums">{textoCantidad(linea)}</span>
                   {resuelta && (
-                    <span className="mt-1 flex items-center gap-1 text-xs text-gray-500">
-                      <label htmlFor={`revision-upb-${index}`}>u/bulto</label>
-                      <NumberInput
-                        id={`revision-upb-${index}`}
-                        aria-label={`Unidades por bulto de la línea ${index + 1}`}
-                        min={1}
-                        motivoMin="Al menos 1 por bulto"
-                        emptyValue={1}
-                        value={factor}
-                        onChange={n => dispatch({ type: 'SET_CONVERSION_LINEA_ESCANEO', payload: { index, unidadesPorBulto: n > 1 ? n : null } })}
-                        className="w-14 rounded border px-1 py-0.5 text-right text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
-                      />
-                      {ofrecida && (
-                        <button type="button" className="text-blue-700 underline dark:text-blue-300"
-                                aria-label={`Convertir a unidades: ${ofrecida} por bulto`}
-                                onClick={() => dispatch({ type: 'SET_CONVERSION_LINEA_ESCANEO', payload: { index, unidadesPorBulto: ofrecida } })}>
-                          ×{ofrecida}?
-                        </button>
-                      )}
-                    </span>
+                    <RazonDeLinea
+                      index={index}
+                      razon={razon}
+                      ofrecida={ofrecida}
+                      onRazon={r => dispatch({
+                        type: 'SET_CONVERSION_LINEA_ESCANEO',
+                        payload: { index, razon: r, producto: porId.get(resolucion.productoId) },
+                      })}
+                    />
                   )}
                 </td>
                 <td className="px-2 py-2 text-right tabular-nums whitespace-nowrap">
                   {formatPrecio(impresa.costoUnitario)}
-                  {factor !== 1 && <span className="block text-xs text-gray-500">{formatPrecio(impresa.costoUnitario / factor)} /u</span>}
+                  {razon && (
+                    <span className="block text-xs text-gray-500">
+                      {formatPrecio((impresa.costoUnitario * razon.unidadesFactura) / razon.unidadesStock)} /u de stock
+                    </span>
+                  )}
                 </td>
                 <td className="px-2 py-2 text-right tabular-nums">{impresa.bonificacion ? `${impresa.bonificacion}%` : '—'}</td>
-                <td className="px-2 py-2 text-right tabular-nums whitespace-nowrap">{formatPrecio(importe)}</td>
+                <td className="px-2 py-2 text-right tabular-nums whitespace-nowrap">
+                  {formatPrecio(importe)}
+                  {difImporte !== null && (
+                    <span role="status" className="block text-xs text-amber-700 dark:text-amber-300"
+                          title="El importe impreso no es la cantidad por el precio impresos (más de $ 0,50 de diferencia)">
+                      ⚠ {formatPrecio(difImporte)} contra cant. × precio
+                    </span>
+                  )}
+                </td>
                 <td className="px-2 py-2">
                   {/* Compactas y en una fila: apiladas y con rótulo largo se
                       llevaban el ancho que necesita el nombre del producto. */}

@@ -10,13 +10,16 @@ import {
   seSumanEnUnRenglon, siguientePendiente, soltarDelEscaneo, sugerenciaEsLaDelPie, textoCantidad, UMBRAL_ACEPTAR_TODAS,
 } from './revisionEscaneo'
 import type { LineaImpresa, LineaRevision, ResolucionLinea } from './revisionEscaneo'
+import type { RazonCompra } from './renglonUnidadCompra'
+
+const rz = (f: number, s: number, etiqueta: string | null = null): RazonCompra => ({ unidadesFactura: f, unidadesStock: s, etiqueta })
 
 const impresa = (descripcion: string, extra: Partial<LineaImpresa> = {}): LineaImpresa => ({
   codigo: null, descripcion, cantidad: 2, costoUnitario: 1200, bonificacion: 0, iva: 21, ...extra,
 })
 
-const conProducto = (productoId: string, unidadesPorBulto: number | null = null): ResolucionLinea => ({
-  tipo: 'producto', productoId, productoNombre: `P${productoId}`, via: 'manual', unidadesPorBulto, conversionConfirmada: false,
+const conProducto = (productoId: string, porBulto: number | null = null): ResolucionLinea => ({
+  tipo: 'producto', productoId, productoNombre: `P${productoId}`, via: 'manual', razon: porBulto ? rz(1, porBulto) : null, conversionConfirmada: false,
 })
 
 const linea = (
@@ -36,7 +39,7 @@ const OMITIDA: ResolucionLinea = { tipo: 'omitida' }
 describe('construirLineasRevision', () => {
   const impresas = [impresa('COLA 3L'), impresa('AGUA S/G'), impresa('RARO'), impresa('BAJA')]
   const matches = [
-    { estado: 'vinculado' as const, productoId: '1', confianza: 1, motivo: 'eq', alternativas: [], unidadesPorBulto: 6 },
+    { estado: 'vinculado' as const, productoId: '1', confianza: 1, motivo: 'eq', alternativas: [], razon: rz(1, 6) },
     { estado: 'sugerido' as const, productoId: '2', confianza: 0.8, motivo: 'parecido', alternativas: [{ productoId: '3' }] },
     { estado: 'sin_match' as const, confianza: 0.1, motivo: 'nada', alternativas: [] },
     // Vinculado a un producto que no está en el catálogo: no puede nacer resuelta.
@@ -48,7 +51,7 @@ describe('construirLineasRevision', () => {
 
   it('sólo lo vinculado nace resuelto, con la conversión de la equivalencia', () => {
     expect(lineas[0].resolucion).toEqual({
-      tipo: 'producto', productoId: '1', productoNombre: 'Cola', via: 'automatico', unidadesPorBulto: 6, conversionConfirmada: false,
+      tipo: 'producto', productoId: '1', productoNombre: 'Cola', via: 'automatico', razon: rz(1, 6), conversionConfirmada: false,
     })
     expect(lineas.slice(1).map(l => l.resolucion.tipo)).toEqual(['pendiente', 'pendiente', 'pendiente'])
   })
@@ -100,11 +103,16 @@ describe('FRG2-1: dos renglones del mismo producto se suman sólo con igual cost
   it('otro costo: quedan aparte', () => {
     expect(seSumanEnUnRenglon(linea(conProducto('a')), linea(conProducto('a'), {}, { costoUnitario: 900 }))).toBe(false)
   })
-  it('compara el costo ya convertido a unidades', () => {
-    // 1200 por bulto de 12 = 100 la unidad; la otra ya viene a 100 la unidad.
+  // #1775: el renglón guarda el papel, así que dos líneas se suman sólo con la misma razón y el
+  // mismo precio de la factura (FRG2-1): 1 caja de 12 a 1.200 no es lo mismo que 12 u a 100.
+  it('con otra razón no se suman aunque el costo por unidad de stock coincida', () => {
     expect(seSumanEnUnRenglon(
       linea(conProducto('a', 12), {}, { costoUnitario: 1200 }),
       linea(conProducto('a'), {}, { costoUnitario: 100 }),
+    )).toBe(false)
+    expect(seSumanEnUnRenglon(
+      linea(conProducto('a', 12), {}, { costoUnitario: 1200 }),
+      linea(conProducto('a', 12), {}, { costoUnitario: 1200 }),
     )).toBe(true)
   })
 })
@@ -126,8 +134,8 @@ describe('duplicados: dos renglones al mismo producto se muestran juntos', () =>
 })
 
 describe('conversión bulto → unidad', () => {
-  it('"2 bultos × 12 = 24 u" con la conversión aplicada', () => {
-    expect(textoCantidad(linea(conProducto('a', 12), {}, { cantidad: 2, unidad: 'bulto' }))).toBe('2 bultos × 12 = 24 u')
+  it('"2 bultos = 24 u" con la razón aplicada', () => {
+    expect(textoCantidad(linea(conProducto('a', 12), {}, { cantidad: 2, unidad: 'bulto' }))).toBe('2 bultos = 24 u')
   })
   it('sin conversión, la cantidad con la unidad impresa', () => {
     expect(textoCantidad(linea(conProducto('a'), {}, { cantidad: 1, unidad: 'bulto' }))).toBe('1 bulto')
@@ -135,7 +143,7 @@ describe('conversión bulto → unidad', () => {
     expect(textoCantidad(linea(PENDIENTE, {}, { cantidad: 3, unidad: null }))).toBe('3')
   })
   it('se OFRECE la del papel sólo si viene en bultos, la línea está resuelta y 1:1', () => {
-    expect(conversionOfrecida(linea(conProducto('a'), {}, { unidad: 'bulto', unidadesPorBulto: 12 }))).toBe(12)
+    expect(conversionOfrecida(linea(conProducto('a'), {}, { unidad: 'bulto', unidadesPorBulto: 12 }))).toEqual(rz(1, 12, 'bulto'))
     expect(conversionOfrecida(linea(conProducto('a', 12), {}, { unidad: 'bulto', unidadesPorBulto: 12 }))).toBeNull()
     expect(conversionOfrecida(linea(PENDIENTE, {}, { unidad: 'bulto', unidadesPorBulto: 12 }))).toBeNull()
     expect(conversionOfrecida(linea(conProducto('a'), {}, { unidad: 'unidad', unidadesPorBulto: 12 }))).toBeNull()

@@ -67,6 +67,12 @@ vi.mock('./ModalProveedor', () => ({
 
 vi.mock('./ModalImportarCompra', () => ({ default: () => null }))
 
+// #1775: el modal pide las equivalencias del proveedor para la unidad de la factura del renglón.
+vi.mock('../../hooks/queries/useEscaneoQuery', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../hooks/queries/useEscaneoQuery')>()),
+  useCandidatosEscaneoQuery: () => ({ data: undefined, isLoading: false }),
+}))
+
 import ModalCompra, { type ModalCompraProps } from './ModalCompra'
 import { claveBorradorCompra, serializarBorrador } from '../../utils/borradorCompra'
 import { compraReducer, initialState } from './ModalCompra.reducer'
