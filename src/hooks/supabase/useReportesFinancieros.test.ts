@@ -23,11 +23,19 @@ import { renderHook, act } from '@testing-library/react'
 
 const mockRpc = vi.fn()
 const mockNotifyError = vi.fn()
+// #1769: los cobros con redondeo de las boletas que todavía deben.
+let mockRedondeos: { data: unknown[] | null; error: unknown } = { data: [], error: null }
+const consultaPagos = () => {
+  const cadena: Record<string, unknown> = {}
+  for (const m of ['select', 'neq', 'eq', 'order']) cadena[m] = () => cadena
+  cadena.range = () => Promise.resolve(mockRedondeos)
+  return cadena
+}
 // La sucursal activa (#1052): los reportes muestran SÓLO esa, no la red.
 let mockSucursalId: number | null = 2
 
 vi.mock('./base', () => ({
-  supabase: { rpc: (...args: unknown[]) => mockRpc(...args) },
+  supabase: { rpc: (...args: unknown[]) => mockRpc(...args), from: () => consultaPagos() },
   notifyError: (...args: unknown[]) => mockNotifyError(...args),
 }))
 
@@ -41,6 +49,7 @@ describe('useReportesFinancieros', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockSucursalId = 2
+    mockRedondeos = { data: [], error: null }
   })
 
   describe('generarReporteCuentasPorCobrar', () => {
@@ -61,6 +70,33 @@ describe('useReportesFinancieros', () => {
 
       expect(mockRpc).toHaveBeenCalledWith('reporte_cuentas_por_cobrar', { p_sucursal_id: 2 })
       expect(filas).toEqual(clientes)
+    })
+
+    it('suma a cada cliente el redondeo de sus boletas con saldo (#1769)', async () => {
+      mockRpc.mockResolvedValue({
+        data: { clientes: [{ cliente: { id: 1 }, saldoPendiente: 6000 }, { cliente: { id: 2 }, saldoPendiente: 10 }] },
+        error: null,
+      })
+      mockRedondeos = { data: [{ cliente_id: 1, redondeo: -21 }, { cliente_id: 1, redondeo: 9 }, { cliente_id: 3, redondeo: 5 }], error: null }
+
+      const { result } = renderHook(() => useReportesFinancieros())
+      let filas!: Array<{ totalRedondeo?: number }>
+      await act(async () => { filas = await result.current.generarReporteCuentasPorCobrar() })
+
+      expect(filas[0].totalRedondeo).toBe(-12)
+      expect(filas[1].totalRedondeo).toBeUndefined()
+    })
+
+    it('si no se puede leer el redondeo, el reporte falla en vez de mostrar otro número (#1769)', async () => {
+      mockRpc.mockResolvedValue({ data: { clientes: [{ cliente: { id: 1 } }] }, error: null })
+      mockRedondeos = { data: null, error: { message: 'boom' } }
+
+      const { result } = renderHook(() => useReportesFinancieros())
+      let filas!: unknown[]
+      await act(async () => { filas = await result.current.generarReporteCuentasPorCobrar() })
+
+      expect(filas).toEqual([])
+      expect(result.current.errorCuentas).toBe(true)
     })
 
     // #1052: null en el RPC significa "toda la red". Mientras la sucursal activa

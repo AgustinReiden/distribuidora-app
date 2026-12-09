@@ -125,6 +125,21 @@ describe('ReporteCuentasPorCobrar › export', () => {
     expect(hojas[1].formatos?.['Pedidos pendientes']).toBe('entero');
   });
 
+  // #1769: Pagado es la plata que entró (monto + redondeo) y el redondeo va aparte.
+  it('con redondeo, la pantalla y el Excel dicen la plata que entró y el redondeo', async () => {
+    const user = userEvent.setup();
+    renderReporte([{ ...reporte[0], totalPagado: 3571, totalRedondeo: -21 }] as never);
+
+    expect(screen.getByText('Pagado $3.550 + Redondeo $21')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Exportar a Excel/i }));
+    await waitFor(() => expect(mockCrearExcel).toHaveBeenCalledTimes(1));
+    const [hojas] = mockCrearExcel.mock.calls[0] as unknown as [{ data: Record<string, unknown>[]; columnWidths: number[]; formatos: Record<string, string> }[], string];
+    expect(hojas[1].data[0]).toMatchObject({ 'Pagado a cuenta de esos pedidos': 3550, Redondeo: -21, Saldo: 6000 });
+    expect(hojas[1].formatos.Redondeo).toBe('moneda');
+    expect(hojas[1].columnWidths).toHaveLength(Object.keys(hojas[1].data[0]).length);
+  });
+
   it('los clientes dados de baja siguen en el informe', async () => {
     // Un reporte de deuda que esconde al que debe y ya no opera no sirve para
     // cobrarle. La baja lógica existe justamente para que el historial lo siga

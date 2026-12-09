@@ -9,6 +9,10 @@ import { useDepositoCoords } from '../../hooks/queries';
 import { decodePolylines } from '../../utils/polyline';
 import { esTipoVB, ETIQUETA_CONSUMO_INTERNO } from '../../utils/valeBlanco';
 import { pendienteDeRuta, type ParadaParaPendiente } from '../../utils/pendienteRuta';
+import {
+  efectivoDeBoleta, redondeoDeBoleta, redondeoDeRecorrido, textoRedondeo,
+  type PagoConRedondeo, type ParadaConPagos
+} from '../../utils/redondeoCobrado';
 
 import PanelNoEntregados from '../recorridos/PanelNoEntregados';
 
@@ -79,6 +83,7 @@ interface ResumenDia {
   pedidosEntregados: number;
   totalFacturado: number;
   totalCobrado: number;
+  totalRedondeo: number;
 }
 
 interface PedidoRecorridoCardProps {
@@ -128,6 +133,8 @@ function PedidoRecorridoCard({ pedido, orden }: PedidoRecorridoCardProps): React
   const items = (pedidoData as PedidoDB).items || pedido.items || [];
   const notas = (pedidoData as PedidoDB).notas || pedido.notas;
   const pedidoId = (pedidoData as PedidoDB).id || pedido.id || pedido.pedido_id;
+  const pagos = (pedidoData as { pagos?: PagoConRedondeo[] }).pagos;
+  const redondeo = redondeoDeBoleta(pagos);
 
   return (
     <div className={`bg-white dark:bg-gray-800 rounded-lg border shadow-sm ${
@@ -177,6 +184,11 @@ function PedidoRecorridoCard({ pedido, orden }: PedidoRecorridoCardProps): React
                 </span>
               )}
             </div>
+            {redondeo !== 0 && (
+              <p className="text-xs text-gray-500 dark:text-gray-400">
+                Efectivo {formatPrecio(efectivoDeBoleta(pagos))} {textoRedondeo(redondeo, formatPrecio)}
+              </p>
+            )}
 
             {/* Direccion */}
             <a
@@ -263,6 +275,7 @@ function RecorridoCard({ recorrido, defaultExpanded = false, onRecalcular }: Rec
   const pedidosEntregados = recorrido.pedidos_entregados ||
     pedidosOrdenados.filter(p => ((p.pedido as PedidoDB)?.estado || p.estado) === 'entregado').length;
   const progreso = totalPedidos > 0 ? Math.round((pedidosEntregados / totalPedidos) * 100) : 0;
+  const redondeo = redondeoDeRecorrido(recorrido.pedidos as ParadaConPagos[] | undefined);
 
   const estadoRecorrido: EstadoRecorrido = recorrido.estado === 'completado'
     ? { label: 'Completado', color: 'bg-green-100 text-green-700 border-green-300' }
@@ -339,8 +352,11 @@ function RecorridoCard({ recorrido, defaultExpanded = false, onRecalcular }: Rec
           </div>
           <div className="bg-white/50 dark:bg-gray-700/50 rounded-lg p-2 text-center">
             <p className="text-lg font-bold text-green-600">
-              {formatPrecio(recorrido.total_cobrado || 0)}
+              {formatPrecio((recorrido.total_cobrado || 0) + redondeo)}
             </p>
+            {redondeo !== 0 && (
+              <p className="text-xs text-gray-500 dark:text-gray-400">{textoRedondeo(redondeo, formatPrecio)}</p>
+            )}
             <p className="text-xs text-gray-500 dark:text-gray-400">Cobrado</p>
           </div>
           <div className="bg-white/50 dark:bg-gray-700/50 rounded-lg p-2 text-center">
@@ -447,15 +463,19 @@ export default function VistaRecorridos({
       totalPedidos: acc.totalPedidos + (r.total_pedidos || 0),
       pedidosEntregados: acc.pedidosEntregados + (r.pedidos_entregados || 0),
       totalFacturado: acc.totalFacturado + (r.total_facturado || 0),
-      totalCobrado: acc.totalCobrado + (r.total_cobrado || 0)
+      totalCobrado: acc.totalCobrado + (r.total_cobrado || 0),
+      totalRedondeo: acc.totalRedondeo + redondeoDeRecorrido(r.pedidos as ParadaConPagos[] | undefined)
     }), {
       totalRecorridos: 0,
       totalPedidos: 0,
       pedidosEntregados: 0,
       totalFacturado: 0,
-      totalCobrado: 0
+      totalCobrado: 0,
+      totalRedondeo: 0
     });
   }, [recorridos]);
+
+  const redondeoEstadisticas = estadisticas?.porTransportista?.reduce((s, t) => s + (t.totalRedondeo ?? 0), 0) || 0;
 
   const hoy = fechaLocalISO();
   const esHoy = fechaSeleccionada === hoy;
@@ -613,8 +633,11 @@ export default function VistaRecorridos({
                 </div>
                 <div className="bg-emerald-50 dark:bg-emerald-900/20 rounded-lg p-4 text-center">
                   <p className="text-2xl font-bold text-emerald-600">
-                    {formatPrecio(estadisticas.porTransportista?.reduce((s, t) => s + t.totalCobrado, 0) || 0)}
+                    {formatPrecio((estadisticas.porTransportista?.reduce((s, t) => s + t.totalCobrado, 0) || 0) + redondeoEstadisticas)}
                   </p>
+                  {redondeoEstadisticas !== 0 && (
+                    <p className="text-xs text-gray-500 dark:text-gray-400">{textoRedondeo(redondeoEstadisticas, formatPrecio)}</p>
+                  )}
                   <p className="text-sm text-gray-600 dark:text-gray-400">Total cobrado</p>
                 </div>
               </div>
@@ -645,7 +668,10 @@ export default function VistaRecorridos({
                         </div>
                         <div className="text-right">
                           <p className="font-bold text-blue-600">{formatPrecio(t.totalFacturado)}</p>
-                          <p className="text-sm text-green-600">Cobrado: {formatPrecio(t.totalCobrado)}</p>
+                          <p className="text-sm text-green-600">
+                            Cobrado: {formatPrecio(t.totalCobrado + (t.totalRedondeo ?? 0))}
+                            {t.totalRedondeo ? ` ${textoRedondeo(t.totalRedondeo, formatPrecio)}` : ''}
+                          </p>
                         </div>
                       </div>
                     ))}
@@ -683,7 +709,10 @@ export default function VistaRecorridos({
               <p className="text-sm text-blue-100">Facturado</p>
             </div>
             <div className="bg-white/10 rounded-lg p-3 text-center">
-              <p className="text-xl font-bold">{formatPrecio(resumenDia.totalCobrado)}</p>
+              <p className="text-xl font-bold">{formatPrecio(resumenDia.totalCobrado + resumenDia.totalRedondeo)}</p>
+              {resumenDia.totalRedondeo !== 0 && (
+                <p className="text-xs text-blue-100">{textoRedondeo(resumenDia.totalRedondeo, formatPrecio)}</p>
+              )}
               <p className="text-sm text-blue-100">Cobrado</p>
             </div>
           </div>

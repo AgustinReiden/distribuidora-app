@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react'
 import { supabase } from './base'
 import { fechaLocalISO } from '../../utils/formatters'
+import { redondeoDeRecorrido, type ParadaConPagos } from '../../utils/redondeoCobrado'
 import type {
   RecorridoDBExtended,
   RecorridoParada,
@@ -48,7 +49,8 @@ const RECORRIDO_SELECT = `*,
   recorrido_pedidos(id, orden_entrega, estado_entrega, hora_entrega,
     pedido:pedidos(id, estado, estado_pago, total, monto_pagado, tipo_factura, notas,
       cliente:clientes(nombre_fantasia, direccion, telefono, latitud, longitud),
-      items:pedido_items(id)))`
+      items:pedido_items(id),
+      pagos(forma_pago, monto, redondeo, de_saldo_a_favor, nota_credito_id)))`
 
 // Mapea la fila cruda al shape que espera VistaRecorridos (recorrido.pedidos)
 function mapRecorrido(r: RecorridoRaw): RecorridoDBExtended {
@@ -148,7 +150,9 @@ export function useRecorridos(): UseRecorridosReturnExtended {
         .from('recorridos')
         .select(`
           *,
-          transportista:perfiles!transportista_id(id, nombre)
+          transportista:perfiles!transportista_id(id, nombre),
+          recorrido_pedidos(estado_entrega,
+            pedido:pedidos(estado, tipo_factura, pagos(redondeo, de_saldo_a_favor, nota_credito_id)))
         `)
         // Los cancelados no cuentan, como en la lista (`fetchRecorridosDeFecha`): dos pantallas
         // con dos números distintos para el mismo rango (Fr-B3).
@@ -173,6 +177,7 @@ export function useRecorridos(): UseRecorridosReturnExtended {
             pedidosEntregados: 0,
             totalFacturado: 0,
             totalCobrado: 0,
+            totalRedondeo: 0,
             distanciaTotal: 0
           }
         }
@@ -181,6 +186,8 @@ export function useRecorridos(): UseRecorridosReturnExtended {
         porTransportista[tid].pedidosEntregados += r.pedidos_entregados || 0
         porTransportista[tid].totalFacturado += r.total_facturado || 0
         porTransportista[tid].totalCobrado += r.total_cobrado || 0
+        porTransportista[tid].totalRedondeo = (porTransportista[tid].totalRedondeo ?? 0)
+          + redondeoDeRecorrido((r.recorrido_pedidos ?? []) as ParadaConPagos[])
         porTransportista[tid].distanciaTotal += r.distancia_total || 0
       })
 
