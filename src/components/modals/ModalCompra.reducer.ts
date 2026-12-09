@@ -32,7 +32,7 @@ import { mismoCostoYBonificacion } from '../../utils/renglonCompra'
 import type { LineaAnteriorPrecarga } from '../../utils/precargaCostoCompra'
 import { iiDelPiePorTasa, prellenarCampos, soltarDelEscaneo } from '../../utils/revisionEscaneo'
 import {
-  aplicarPapel, conRazon, mismaRazon, multiploFactura, precioFacturaDesdeCostoStock, razonDeProducto, tieneRazon,
+  aplicarPapel, conRazon, mismaRazon, multiploFactura, precioFacturaDesdeCostoStock, razonDeProducto, razonPorDefecto, tieneRazon,
 } from '../../utils/renglonUnidadCompra'
 import type { RazonCompra } from '../../utils/renglonUnidadCompra'
 import type { LineaImpresa, LineaRevision, ResolucionLinea, RevisionEscaneo } from '../../utils/revisionEscaneo'
@@ -1169,12 +1169,14 @@ function resolucionConProducto(
   linea: LineaRevision,
   producto: ProductoDB,
   via: 'sugerencia' | 'manual' | 'creado',
+  equivalencias: RevisionEscaneo['equivalencias'],
 ): ResolucionLinea {
   // La razón de la equivalencia vale sólo para el producto que la aprendió (#1775: la del
-  // proveedor pisa a la del producto); elegir otro a mano toma la del producto elegido.
+  // proveedor pisa a la del producto); elegir otro a mano, o una fila «sin dato», toma la por
+  // defecto del producto elegido: la del proveedor si la dijo en otra fila (#1786), si no la ficha.
   const razon = linea.match.productoId === String(producto.id) && linea.match.razon !== undefined
     ? linea.match.razon
-    : razonDeProducto(producto)
+    : razonPorDefecto(equivalencias, producto).razon
   return {
     tipo: 'producto', productoId: String(producto.id), productoNombre: producto.nombre, via,
     razon, conversionConfirmada: false,
@@ -1715,7 +1717,7 @@ function aplicarAccion(state: CompraState, action: CompraActionType): CompraStat
       const { index, producto, via } = action.payload
       const linea = state.revisionEscaneo?.lineas[index]
       if (!linea) return state
-      return cambiarResolucion(state, index, resolucionConProducto(linea, producto, via), producto)
+      return cambiarResolucion(state, index, resolucionConProducto(linea, producto, via, state.revisionEscaneo?.equivalencias), producto)
     }
 
     case 'ACEPTAR_SUGERIDAS_ESCANEO':
@@ -1723,7 +1725,7 @@ function aplicarAccion(state: CompraState, action: CompraActionType): CompraStat
         const linea = s.revisionEscaneo?.lineas[index]
         // Sólo lo que sigue pendiente y es lo sugerido: el lote no pisa decisiones.
         if (!linea || linea.resolucion.tipo !== 'pendiente' || linea.match.productoId !== String(producto.id)) return s
-        return cambiarResolucion(s, index, resolucionConProducto(linea, producto, 'sugerencia'), producto)
+        return cambiarResolucion(s, index, resolucionConProducto(linea, producto, 'sugerencia', s.revisionEscaneo?.equivalencias), producto)
       }, state)
 
     case 'OMITIR_LINEA_ESCANEO':

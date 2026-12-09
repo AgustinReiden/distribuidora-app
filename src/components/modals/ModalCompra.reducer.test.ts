@@ -1360,6 +1360,26 @@ describe('revisión del escaneo: los renglones entran y salen de items', () => {
     expect(sinRenglon.items[0].origenesEscaneo).toBeUndefined()
   })
 
+  // #1786 (hallazgo 1 de la revisión): una línea que se resuelve a mano, o que cayó en una fila
+  // «sin dato», toma la razón por defecto con todas las equivalencias del proveedor, como un
+  // renglón cargado a mano: el 1:1 dicho en otra fila pisa la ficha de 1 caja = 12 u.
+  it('#1786: resolver una línea toma el 1:1 dicho por el proveedor en otra fila, no la ficha', () => {
+    const cola = { ...producto('c', 100), compra_unidades_factura: 1, compra_unidades_stock: 12 } as ProductoDB
+    const resolver = (equivalencias?: Array<{ productoId: string; razon: RazonCompra | null; unoAUno?: boolean }>) => {
+      const accion = aplicarEscaneo([lineaRev(impresa('COLA 500 UNIDAD', 10, 100))])
+      if (accion.type !== 'APLICAR_ESCANEO') throw new Error('x')
+      return correr([
+        { ...accion, payload: { ...accion.payload, revision: { ...accion.payload.revision, equivalencias } } },
+        { type: 'RESOLVER_LINEA_ESCANEO', payload: { index: 0, producto: cola, via: 'manual' } },
+      ])
+    }
+    const conUnoAUno = resolver([{ productoId: 'c', razon: null, unoAUno: true }, { productoId: 'c', razon: null }])
+    expect(conUnoAUno.items[0]).toMatchObject({ productoId: 'c', cantidad: 10, costoUnitario: 100 })
+    // Control: sin el 1:1 dicho (sólo «sin dato»), la ficha manda.
+    const sinDato = resolver([{ productoId: 'c', razon: null }])
+    expect(sinDato.items[0]).toMatchObject({ productoId: 'c', cantidad: 120 })
+  })
+
   it('borrar la línea de compra omite sus renglones en la revisión', () => {
     const s = correr([tresLineas(), { type: 'ELIMINAR_ITEM', payload: 0 }])
     expect(s.items).toHaveLength(0)

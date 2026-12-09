@@ -14,7 +14,7 @@ import { supabase } from '../supabase/base'
 import { useSucursal } from '../../contexts/SucursalContext'
 import type { CompradoAntes, EquivalenciaARegistrar, EquivalenciaProveedor } from '../../utils/matchEscaneo'
 import { errorDeSupabase } from '../../utils/errorDeSupabase'
-import { crearRazon } from '../../utils/renglonUnidadCompra'
+import { crearRazon, razonDeEquivalencia } from '../../utils/renglonUnidadCompra'
 
 export const escaneoKeys = {
   all: (sucursalId: number | null) => ['escaneo', sucursalId] as const,
@@ -69,9 +69,10 @@ export async function fetchCandidatosEscaneo(proveedorId: string): Promise<Candi
       codigoProveedor: e.codigo_proveedor,
       descripcionNormalizada: e.descripcion_normalizada,
       descripcionOriginal: e.descripcion_original ?? null,
-      razon: e.unidades_factura !== undefined || e.unidades_stock !== undefined
-        ? crearRazon(numeroONull(e.unidades_factura ?? null), numeroONull(e.unidades_stock ?? null), e.etiqueta)
-        : crearRazon(1, numeroONull(e.unidades_por_bulto ?? null)),
+      // #1786: 1 y 1 es «el proveedor lo factura 1:1»; null las dos, «sin dato».
+      ...(e.unidades_factura !== undefined || e.unidades_stock !== undefined
+        ? razonDeEquivalencia(numeroONull(e.unidades_factura ?? null), numeroONull(e.unidades_stock ?? null), e.etiqueta)
+        : { razon: crearRazon(1, numeroONull(e.unidades_por_bulto ?? null)) }),
     })),
     comprados: (res.comprados ?? []).map(c => ({
       productoId: String(c.producto_id),

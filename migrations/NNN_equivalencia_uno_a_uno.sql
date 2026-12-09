@@ -203,7 +203,8 @@ BEGIN
     END IF;
 
     -- La razón: la nueva (dos enteros; null las dos = 1:1 confirmado) o la vieja
-    -- (unidades_por_bulto). Sin claves, no se toca.
+    -- (unidades_por_bulto). Sin claves, no se toca; y una sola clave en null tampoco: el 1:1
+    -- se dice con las dos.
     v_tiene_razon := false;
     v_f := NULL;
     v_s := NULL;
@@ -218,9 +219,11 @@ BEGIN
         END IF;
         v_f := (v_item->>'unidades_factura')::integer;
         v_s := (v_item->>'unidades_stock')::integer;
-      ELSE
+      ELSIF v_item ? 'unidades_factura' AND v_item ? 'unidades_stock' THEN
         v_f := 1;   -- null las dos: la persona confirmó 1:1
         v_s := 1;
+      ELSE
+        v_tiene_razon := false;
       END IF;
     ELSIF v_item ? 'unidades_por_bulto' AND jsonb_typeof(v_item->'unidades_por_bulto') <> 'null' THEN
       -- Un PWA de antes de la 590: entera es 1:N (1 es 1:1). Una con decimales (la 292 la
@@ -275,7 +278,9 @@ BEGIN
                               WHEN producto_id <> v_prod THEN NULL
                               ELSE unidades_stock END,
       etiqueta         = CASE WHEN v_tiene_razon AND v_f = v_s THEN NULL
-                              WHEN v_tiene_et THEN v_et
+                              -- Un rótulo sin razón sólo va a una fila del mismo producto que tiene una.
+                              WHEN v_tiene_et AND (v_tiene_razon OR (producto_id = v_prod AND unidades_factura <> unidades_stock))
+                                THEN v_et
                               WHEN producto_id <> v_prod THEN NULL
                               WHEN v_tiene_razon
                                    AND (v_f IS DISTINCT FROM unidades_factura OR v_s IS DISTINCT FROM unidades_stock) THEN NULL
@@ -301,7 +306,8 @@ BEGIN
                                 WHEN producto_id <> v_prod THEN NULL
                                 ELSE unidades_stock END,
         etiqueta         = CASE WHEN v_tiene_razon AND v_f = v_s THEN NULL
-                                WHEN v_tiene_et THEN v_et
+                                WHEN v_tiene_et AND (v_tiene_razon OR (producto_id = v_prod AND unidades_factura <> unidades_stock))
+                                  THEN v_et
                                 WHEN producto_id <> v_prod THEN NULL
                                 WHEN v_tiene_razon
                                      AND (v_f IS DISTINCT FROM unidades_factura OR v_s IS DISTINCT FROM unidades_stock) THEN NULL
@@ -503,7 +509,7 @@ DECLARE
   x record;
 BEGIN
   FOR r IN SELECT * FROM (VALUES
-    ('public.registrar_equivalencias_proveedor(bigint,jsonb)', '5143f34b58e74c399a5dbc9da0556fc1', true),
+    ('public.registrar_equivalencias_proveedor(bigint,jsonb)', '65f92ca93899849d69028190234b6bf7', true),
     ('public.candidatos_escaneo(bigint)', 'f1d1b5105c138461cf7996e8bfa51b78', false),
     ('public.guardar_equivalencia_proveedor(bigint,bigint,bigint,text,text,integer,integer,text,boolean)', '114a1dfe3e21d2a6d34beba035c8a29c', true)
   ) AS v(fn, h, def) LOOP

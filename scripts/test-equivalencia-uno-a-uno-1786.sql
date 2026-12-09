@@ -137,6 +137,31 @@ BEGIN
       IF v_t IS DISTINCT FROM '1:1:, 1:1:, 1:12:caja, 1:1:, ::' THEN
         v_fallas := v_fallas || format('ESC · sobre lo guardado tenía que dar 1:1, 1:1, 1:12:caja, 1:1 y sin dato al cambiar de producto: %s', v_t);
       END IF;
+
+      -- Hallazgos 2 y 4 de la revisión: una sola clave en null no dice 1:1 (ni en una fila nueva ni
+      -- sobre una 1:12), y un rótulo sin razón no va a una fila 1:1 ni sin dato (sí a una 1:12).
+      PERFORM pg_temp.escanear(v_prov, jsonb_build_object('producto_id', v_p, 'descripcion', 'Esc una clave', 'unidades_factura', NULL));
+      PERFORM pg_temp.escanear(v_prov, jsonb_build_object('producto_id', v_p, 'descripcion', 'Esc sin', 'unidades_stock', NULL));
+      PERFORM pg_temp.escanear(v_prov, jsonb_build_object('producto_id', v_p, 'descripcion', 'Esc uno', 'etiqueta', 'pack'));
+      PERFORM pg_temp.escanear(v_prov, jsonb_build_object('producto_id', v_q, 'descripcion', 'Esc cuatro', 'etiqueta', 'pack'));
+      PERFORM pg_temp.escanear(v_prov, jsonb_build_object('producto_id', v_p, 'descripcion', 'Esc sin', 'etiqueta', 'bulto'));
+      v_t := concat_ws(', ', pg_temp.razon(v_prov, 'Esc una clave'), pg_temp.razon(v_prov, 'Esc sin'),
+                       pg_temp.razon(v_prov, 'Esc uno'), pg_temp.razon(v_prov, 'Esc cuatro'));
+      IF v_t IS DISTINCT FROM '::, 1:12:bulto, 1:1:, ::' THEN
+        v_fallas := v_fallas || format('ESC · una clave sola y el rótulo sin razón tenían que dar sin dato, 1:12:bulto, 1:1 y sin dato: %s', v_t);
+      END IF;
+
+      -- El camino de dos filas: el código está en una y la descripción en otra; el 1:1 va a las dos.
+      PERFORM pg_temp.escanear(v_prov, jsonb_build_object('producto_id', v_p, 'codigo_proveedor', 'EQ-C2', 'descripcion', 'Esc dos A',
+                'unidades_factura', 1, 'unidades_stock', 12));
+      PERFORM pg_temp.escanear(v_prov, jsonb_build_object('producto_id', v_p, 'descripcion', 'Esc dos B',
+                'unidades_factura', 1, 'unidades_stock', 6));
+      PERFORM pg_temp.escanear(v_prov, jsonb_build_object('producto_id', v_p, 'codigo_proveedor', 'EQ-C2', 'descripcion', 'Esc dos B',
+                'unidades_factura', NULL, 'unidades_stock', NULL));
+      v_t := concat_ws(', ', pg_temp.razon(v_prov, 'Esc dos A'), pg_temp.razon(v_prov, 'Esc dos B'));
+      IF v_t IS DISTINCT FROM '1:1:, 1:1:' THEN
+        v_fallas := v_fallas || format('ESC · con el código en una fila y la descripción en otra, el 1:1 tenía que ir a las dos: %s', v_t);
+      END IF;
     END;
   EXCEPTION WHEN OTHERS THEN
     v_fallas := v_fallas || ('ESC · ' || SQLERRM);

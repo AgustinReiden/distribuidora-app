@@ -5,7 +5,8 @@
 import { describe, it, expect } from 'vitest'
 import {
   aplicarPapel, conRazon, crearRazon, motivoConversion, montoRenglon, multiploFactura, papelDesdeFila,
-  papelParaRPC, precioFacturaDesdeCostoStock, razonPorDefecto, textoRazon, toleranciaControl,
+  papelParaRPC, precioFacturaDesdeCostoStock, razonDeEquivalencia, razonesDelProveedor, razonParaEquivalencia, razonPorDefecto,
+  textoRazon, toleranciaControl,
 } from './renglonUnidadCompra'
 import type { RazonCompra, RenglonConPapel } from './renglonUnidadCompra'
 import { equivalenciasParaRecordar } from './matchEscaneo'
@@ -128,6 +129,32 @@ describe('razonPorDefecto (D2): proveedor → producto → 1:1', () => {
   it('sin nada: 1:1', () => {
     expect(razonPorDefecto([], { id: '7' })).toEqual({ razon: null, origen: 'ninguna' })
   })
+  // #1786: el proveedor que factura por unidad sobre una ficha de 1 pack = 6
+  it('una equivalencia que dice 1:1 sí opina y pisa la ficha; con «sin dato» al lado, igual', () => {
+    expect(razonPorDefecto([{ productoId: '7', razon: null, unoAUno: true }], producto)).toEqual({ razon: null, origen: 'proveedor' })
+    expect(razonPorDefecto([{ productoId: '7', razon: null, unoAUno: true }, { productoId: '7', razon: null }], producto))
+      .toEqual({ razon: null, origen: 'proveedor' })
+  })
+  it('1:1 y una razón del mismo proveedor son dos: manda la ficha', () => {
+    expect(razonPorDefecto([{ productoId: '7', razon: null, unoAUno: true }, { productoId: '7', razon: rz(1, 12) }], producto))
+      .toEqual({ razon: rz(1, 6, 'pack'), origen: 'producto' })
+    expect(razonesDelProveedor([{ productoId: '7', razon: null, unoAUno: true }, { productoId: '7', razon: rz(1, 12) }, { productoId: '7', razon: null }], '7'))
+      .toEqual([null, rz(1, 12)])
+  })
+})
+
+describe('#1786: la razón de una equivalencia, de la base y a la base', () => {
+  it('1 y 1 (o k y k) es 1:1 dicho; null las dos es sin dato', () => {
+    expect(razonDeEquivalencia(1, 1)).toEqual({ razon: null, unoAUno: true })
+    expect(razonDeEquivalencia('4', '4')).toEqual({ razon: null, unoAUno: true })
+    expect(razonDeEquivalencia(null, null)).toEqual({ razon: null })
+    expect(razonDeEquivalencia(1, 12, 'caja')).toEqual({ razon: rz(1, 12, 'caja') })
+    expect(razonDeEquivalencia(0, 0)).toEqual({ razon: null })
+  })
+  it('a la base, 1:1 va 1 y 1 y nunca null', () => {
+    expect(razonParaEquivalencia(null)).toEqual({ unidades_factura: 1, unidades_stock: 1, etiqueta: null })
+    expect(razonParaEquivalencia(rz(1, 12, 'caja'))).toEqual({ unidades_factura: 1, unidades_stock: 12, etiqueta: 'caja' })
+  })
 })
 
 describe('papelParaRPC: el papel y la clave unidades_factura en todo renglón', () => {
@@ -164,5 +191,11 @@ describe('equivalenciasParaRecordar (decisión 3): sólo lo marcado, nunca solo'
     ] as never, [])
     expect(r).toHaveLength(1)
     expect(r[0]).toMatchObject({ producto_id: '1', unidades_factura: 1, unidades_stock: 12, etiqueta: 'caja' })
+  })
+  it('#1786: un renglón 1:1 marcado recuerda 1:1 como 1 y 1 (null en la base es «sin dato»)', () => {
+    const [r] = equivalenciasParaRecordar([
+      { productoId: '1', productoNombre: 'Agua', razon: null, recordarRazon: true },
+    ] as never, [])
+    expect(r).toMatchObject({ producto_id: '1', descripcion: 'Agua', unidades_factura: 1, unidades_stock: 1, etiqueta: null })
   })
 })

@@ -21,7 +21,7 @@ import {
 } from '../../hooks/queries/useEquivalenciasProveedorQuery'
 import {
   ETIQUETA_COMPRA_MAXIMA,
-  describirRazon,
+  describirRazonEquivalencia,
   erroresRazon,
   hayErroresRazon,
   leerRazon,
@@ -88,7 +88,7 @@ export default function ModalComoFactura({ proveedor, onClose }: ModalComoFactur
     return recortada
   }, [productos, filtroActual, productoElegido])
 
-  const errores = borrador ? erroresRazon(borrador.razon) : {}
+  const errores = borrador ? erroresRazon(borrador.razon, { unoAUnoVale: true }) : {}
   const faltaProducto = !!borrador && borrador.productoId === ''
   const faltaDescripcion = !!borrador && borrador.descripcion.trim() === ''
   const hayErrores = hayErroresRazon(errores)
@@ -145,7 +145,8 @@ export default function ModalComoFactura({ proveedor, onClose }: ModalComoFactur
         <div className="p-4 space-y-4 max-h-[70vh] overflow-y-auto">
           <p className="text-sm text-gray-600 dark:text-gray-400">
             Cada código o descripción que imprime el proveedor, con nuestro producto y la unidad en que factura.
-            Sin razón es 1 a 1. Se aprenden solas al escanear una factura; acá se corrigen o se cargan a mano.
+            Sin dato, la compra usa la unidad de la ficha del producto; 1 a 1 dice que este proveedor factura de a
+            uno aunque la ficha diga otra cosa. Se aprenden solas al escanear una factura; acá se corrigen o se cargan a mano.
           </p>
 
           {isLoading && <p className="text-sm text-gray-500">Cargando…</p>}
@@ -178,7 +179,7 @@ export default function ModalComoFactura({ proveedor, onClose }: ModalComoFactur
                       <td className="py-2 pr-2">{nombreDe.get(f.producto_id) ?? `Producto ${f.producto_id}`}</td>
                       <td className="py-2 pr-2">{f.codigo_proveedor ?? '—'}</td>
                       <td className="py-2 pr-2">{f.descripcion}</td>
-                      <td className="py-2 pr-2">{describirRazon(f.unidades_factura, f.unidades_stock, f.etiqueta)}</td>
+                      <td className="py-2 pr-2">{describirRazonEquivalencia(f.unidades_factura, f.unidades_stock, f.etiqueta)}</td>
                       <td className="py-2 text-right whitespace-nowrap">
                         {borrando === f.id ? (
                           <span className="inline-flex items-center gap-1">
@@ -297,7 +298,9 @@ export default function ModalComoFactura({ proveedor, onClose }: ModalComoFactur
                   maxLength={ETIQUETA_COMPRA_MAXIMA + 10}
                 />
                 {errores.etiqueta && <p className="text-red-500 text-xs mt-1">{errores.etiqueta}</p>}
-                <p className="text-xs text-gray-500 mt-1">Vacío = 1 a 1.</p>
+                <p className="text-xs text-gray-500 mt-1">
+                  Vacío = sin dato: usa la de la ficha del producto. Si este proveedor factura de a uno, poné 1 y 1.
+                </p>
               </div>
               {(faltaProducto || faltaDescripcion) && (
                 <p className="text-xs text-gray-500">

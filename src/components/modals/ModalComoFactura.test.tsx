@@ -14,6 +14,8 @@ const filas = [
     unidades_factura: 1, unidades_stock: 12, etiqueta: 'caja', veces_usada: 3, ultimo_uso: '2026-12-01T10:00:00Z' },
   { id: 6, producto_id: 8, codigo_proveedor: null, descripcion_original: null, descripcion_normalizada: 'LIMON 1L',
     unidades_factura: null, unidades_stock: null, etiqueta: null, veces_usada: 1, ultimo_uso: null },
+  { id: 7, producto_id: 7, codigo_proveedor: 'AB2', descripcion_original: 'COLA 500 UN', descripcion_normalizada: 'COLA 500 UN',
+    unidades_factura: 1, unidades_stock: 1, etiqueta: null, veces_usada: 0, ultimo_uso: null },
 ]
 
 vi.mock('../../hooks/supabase/base', () => ({
@@ -51,11 +53,13 @@ describe('ModalComoFactura (#1775)', () => {
 
   it('lista producto, código, descripción y razón', async () => {
     renderModal()
-    expect(await screen.findByText('GASEOSA COLA 500 (C500)')).toBeTruthy()
+    expect((await screen.findAllByText('GASEOSA COLA 500 (C500)')).length).toBe(2)
     expect(screen.getByText('AB1')).toBeTruthy()
     expect(screen.getByText('COLA 500 CJ')).toBeTruthy()
     expect(screen.getByText('1 caja = 12 de stock')).toBeTruthy()
     expect(screen.getByText('LIMON 1L')).toBeTruthy()
+    // #1786: sin razón es «sin dato» (manda la ficha); 1 y 1 es 1 a 1
+    expect(screen.getByText('Sin dato (la de la ficha)')).toBeTruthy()
     expect(screen.getByText('1 a 1')).toBeTruthy()
   })
 
@@ -69,8 +73,34 @@ describe('ModalComoFactura (#1775)', () => {
     await waitFor(() => expect(rpc).toHaveBeenCalled())
     expect(rpc).toHaveBeenCalledWith('guardar_equivalencia_proveedor', {
       p_id: 5, p_proveedor_id: 3, p_producto_id: 7, p_codigo: 'AB1', p_descripcion: 'COLA 500 CJ',
-      p_unidades_factura: 2, p_unidades_stock: 12, p_etiqueta: 'caja',
+      p_unidades_factura: 2, p_unidades_stock: 12, p_etiqueta: 'caja', p_sin_razon: false,
     })
+  })
+
+  it('#1786: guarda que el proveedor factura 1:1 con 1 y 1, y vacío es sin dato', async () => {
+    renderModal()
+    await userEvent.click(await screen.findByRole('button', { name: 'Corregir COLA 500 CJ' }))
+    const s = screen.getByLabelText('Unidades de stock')
+    await userEvent.clear(s)
+    await userEvent.type(s, '1')
+    // 1 a 1 no lleva rótulo
+    expect(screen.getByText('1 a 1 no lleva rótulo: borralo')).toBeTruthy()
+    await userEvent.clear(screen.getByLabelText(/Rótulo de la unidad/))
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar' }))
+    await waitFor(() => expect(rpc).toHaveBeenCalled())
+    expect(rpc).toHaveBeenLastCalledWith('guardar_equivalencia_proveedor', expect.objectContaining({
+      p_id: 5, p_unidades_factura: 1, p_unidades_stock: 1, p_etiqueta: null, p_sin_razon: false,
+    }))
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Corregir COLA 500 UN' }))
+    expect((screen.getByLabelText('Unidades de la factura') as HTMLInputElement).value).toBe('1')
+    await userEvent.clear(screen.getByLabelText('Unidades de la factura'))
+    await userEvent.clear(screen.getByLabelText('Unidades de stock'))
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar' }))
+    await waitFor(() => expect(rpc).toHaveBeenCalledTimes(2))
+    expect(rpc).toHaveBeenLastCalledWith('guardar_equivalencia_proveedor', expect.objectContaining({
+      p_id: 7, p_unidades_factura: null, p_unidades_stock: null, p_sin_razon: true,
+    }))
   })
 
   it('da de alta una equivalencia a mano', async () => {
@@ -82,7 +112,7 @@ describe('ModalComoFactura (#1775)', () => {
     await waitFor(() => expect(rpc).toHaveBeenCalled())
     expect(rpc).toHaveBeenCalledWith('guardar_equivalencia_proveedor', expect.objectContaining({
       p_id: null, p_proveedor_id: 3, p_producto_id: 8, p_codigo: null, p_descripcion: 'Limon 1 lt',
-      p_unidades_factura: null, p_unidades_stock: null, p_etiqueta: null,
+      p_unidades_factura: null, p_unidades_stock: null, p_etiqueta: null, p_sin_razon: true,
     }))
   })
 
@@ -92,8 +122,7 @@ describe('ModalComoFactura (#1775)', () => {
     await userEvent.selectOptions(screen.getByLabelText('Producto'), '8')
     await userEvent.type(screen.getByLabelText(/Descripción en la factura/), 'Limon')
     await userEvent.type(screen.getByLabelText('Unidades de la factura'), '12')
-    await userEvent.type(screen.getByLabelText('Unidades de stock'), '12')
-    expect(screen.getByText(/es 1 a 1, dejá los dos vacíos/)).toBeTruthy()
+    expect(screen.getByText('Falta cuántos de stock')).toBeTruthy()
     expect((screen.getByRole('button', { name: 'Guardar' }) as HTMLButtonElement).disabled).toBe(true)
     expect(rpc).not.toHaveBeenCalled()
   })
