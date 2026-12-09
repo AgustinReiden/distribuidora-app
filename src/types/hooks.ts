@@ -1184,6 +1184,12 @@ export interface NotaCreditoItemDB {
   subtotal: number;
   stock_anterior: number;
   stock_nuevo: number;
+  /** mig 590 (#1775, D4): de qué renglón de la compra sale (NULL = nota por producto, en unidades de stock). */
+  compra_item_id?: number | string | null;
+  /** mig 590: la cantidad en la medida de la factura (NULL = en unidades de stock). */
+  cantidad_factura?: number | null;
+  unidades_factura?: number | null;
+  unidades_stock?: number | null;
   created_at?: string;
 }
 
@@ -1236,6 +1242,10 @@ export interface NotaCreditoFormInput {
     cantidad: number;
     costoUnitario: number;
     subtotal: number;
+    /** #1775 (D4): de qué renglón de la compra sale; sólo en un renglón en la medida de la factura. */
+    compraItemId?: string;
+    /** #1775 (D4): la cantidad en la medida de la factura; `cantidad` es su conversión a stock. */
+    cantidadFactura?: number;
   }>;
 }
 
