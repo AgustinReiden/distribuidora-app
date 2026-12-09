@@ -123,6 +123,14 @@ export interface ProductoDB {
    * El mínimo de venta es múltiplo de N (D1, CHECK de la base).
    */
   venta_de_a?: number | null;
+  /**
+   * La unidad en que se compra (mig 591, #1775): «compra_unidades_factura de la factura son
+   * compra_unidades_stock de stock». null las dos = 1:1. La equivalencia del proveedor la pisa.
+   */
+  compra_unidades_factura?: number | null;
+  compra_unidades_stock?: number | null;
+  /** El rótulo de la unidad de la factura («caja», «unidad»). */
+  compra_etiqueta?: string | null;
   proveedor_id?: string | null;
   costo_sin_iva?: number | null;
   costo_con_iva?: number | null;

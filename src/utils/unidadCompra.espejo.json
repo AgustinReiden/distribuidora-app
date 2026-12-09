@@ -1,0 +1,17 @@
+{
+  "_": "Casos de _compra_convertir_renglones (SQL, mig 590) y convertirRenglonFactura (TS): la misma cantidad de stock y el mismo costo por unidad de stock. «cantidad» null: el server rechaza, con el «motivo» (no da unidades enteras, o el costo por unidad de stock no llega a $ 0,0001). Lo corren unidadCompra.espejo.test.ts y scripts/test-unidad-compra-1775.sql, que trae la misma tabla entre las marcas «espejo:desde» y «espejo:hasta» (el test compara las dos).",
+  "casos": [
+    { "caso": "caja de 12 facturada, stock en unidades: 100 cajas a 1.000", "cantidad_factura": 100, "precio_factura": 1000, "unidades_factura": 1, "unidades_stock": 12, "cantidad": 1200, "costo_unitario": 83.333333 },
+    { "caso": "unidades facturadas, stock en cajas de 12: 24 u a 83,33", "cantidad_factura": 24, "precio_factura": 83.33, "unidades_factura": 12, "unidades_stock": 1, "cantidad": 2, "costo_unitario": 999.96 },
+    { "caso": "13 unidades no son cajas de 12 enteras", "cantidad_factura": 13, "precio_factura": 83.33, "unidades_factura": 12, "unidades_stock": 1, "cantidad": null, "costo_unitario": null, "motivo": "no_entero" },
+    { "caso": "6 son 6: es 1:1 y el costo va al centavo", "cantidad_factura": 5, "precio_factura": 10.5, "unidades_factura": 6, "unidades_stock": 6, "cantidad": 5, "costo_unitario": 10.5 },
+    { "caso": "2 de la factura son 3 de stock: 4 dan 6", "cantidad_factura": 4, "precio_factura": 7.5, "unidades_factura": 2, "unidades_stock": 3, "cantidad": 6, "costo_unitario": 5 },
+    { "caso": "2 de la factura son 3 de stock: 3 no dan entero", "cantidad_factura": 3, "precio_factura": 7.5, "unidades_factura": 2, "unidades_stock": 3, "cantidad": null, "costo_unitario": null, "motivo": "no_entero" },
+    { "caso": "9.999 cajas de 7 a 1.234,5678", "cantidad_factura": 9999, "precio_factura": 1234.5678, "unidades_factura": 1, "unidades_stock": 7, "cantidad": 69993, "costo_unitario": 176.366829 },
+    { "caso": "caja de 3 a 1.000: el tercio a 6 decimales", "cantidad_factura": 10, "precio_factura": 1000, "unidades_factura": 1, "unidades_stock": 3, "cantidad": 30, "costo_unitario": 333.333333 },
+    { "caso": "un precio que en unidades de stock no llega a $ 0,0001", "cantidad_factura": 7, "precio_factura": 0.0001, "unidades_factura": 3, "unidades_stock": 9999, "cantidad": null, "costo_unitario": null, "motivo": "costo_cero" },
+    { "caso": "un pack de 1.000 a $ 4: $ 0,004 por unidad", "cantidad_factura": 10, "precio_factura": 4, "unidades_factura": 1, "unidades_stock": 1000, "cantidad": 10000, "costo_unitario": 0.004 },
+    { "caso": "una caja de regalo a precio 0", "cantidad_factura": 2, "precio_factura": 0, "unidades_factura": 1, "unidades_stock": 24, "cantidad": 48, "costo_unitario": 0 },
+    { "caso": "6 de la factura son 4 de stock", "cantidad_factura": 30, "precio_factura": 99.99, "unidades_factura": 6, "unidades_stock": 4, "cantidad": 20, "costo_unitario": 149.985 }
+  ]
+}
