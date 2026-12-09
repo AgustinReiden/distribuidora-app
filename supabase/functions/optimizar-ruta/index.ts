@@ -319,8 +319,8 @@ async function atender(req: Request): Promise<Response> {
       console.error("[optimizar-ruta] navegar_tramo error:", err);
       return jsonResponse({
         success: false,
+        // #1695: el detalle (que puede ser el de la API de Google) queda sólo en el log.
         error: "No se pudo calcular el tramo de navegación",
-        mensaje: err instanceof Error ? err.message : "Error al calcular la ruta",
       });
     }
   }
@@ -449,8 +449,8 @@ async function atender(req: Request): Promise<Response> {
       console.error("[optimizar-ruta] split multi error:", err);
       return jsonResponse({
         success: false,
+        // #1695: el detalle queda sólo en el log.
         error: "Error al dividir la ruta",
-        mensaje: err instanceof Error ? err.message : "No se pudo optimizar el split",
       });
     }
   }
@@ -508,8 +508,8 @@ async function atender(req: Request): Promise<Response> {
     console.error("[optimizar-ruta] Error de optimización:", err);
     return jsonResponse({
       success: false,
+      // #1695: el detalle (que puede ser el de la API de Google) queda sólo en el log.
       error: "Error al optimizar la ruta",
-      mensaje: err instanceof Error ? err.message : "No se pudo calcular la ruta",
     });
   }
 

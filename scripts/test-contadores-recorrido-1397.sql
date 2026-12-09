@@ -207,12 +207,14 @@ BEGIN
      OR position('FOR NO KEY UPDATE' IN v_txt) > position('UPDATE recorridos r' IN v_txt) THEN
     v_fallas := v_fallas || 'L1 actualizar_recorrido_entrega no bloquea las rutas antes de recalcular'::text;
   END IF;
-  -- recalcular_recorrido: el lock va después de las paradas (a y b) y antes de los contadores (c).
+  -- recalcular_recorrido: desde #1406 el lock va antes de tocar las paradas (a y b), en el orden de
+  -- la 439 (pedidos, rutas, paradas), y por lo tanto antes de los contadores (c). Antes de #1406 iba
+  -- entre las paradas y los contadores, que es lo que este chequeo pedía (#1695).
   v_txt := (SELECT prosrc FROM pg_proc WHERE oid = 'public.recalcular_recorrido(bigint)'::regprocedure);
   IF position('FOR NO KEY UPDATE' IN v_txt) = 0
-     OR position('FOR NO KEY UPDATE' IN v_txt) > position('UPDATE recorridos r' IN v_txt)
-     OR position('FOR NO KEY UPDATE' IN v_txt) < position('GET DIAGNOSTICS v_revertidas' IN v_txt) THEN
-    v_fallas := v_fallas || 'L1 recalcular_recorrido no bloquea la ruta entre las paradas y los contadores'::text;
+     OR position('FOR NO KEY UPDATE' IN v_txt) > position('UPDATE recorrido_pedidos rp' IN v_txt)
+     OR position('FOR NO KEY UPDATE' IN v_txt) > position('UPDATE recorridos r' IN v_txt) THEN
+    v_fallas := v_fallas || 'L1 recalcular_recorrido no bloquea la ruta antes de las paradas y los contadores'::text;
   END IF;
 
   IF cardinality(v_fallas) > 0 THEN
