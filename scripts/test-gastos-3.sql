@@ -486,7 +486,8 @@ BEGIN
                   pg_temp.gg(v_base || '{"origen_pago": "empleado"}'),
                   'Elegí qué empleado pagó el gasto');
     -- La oficina descarta lo que venga de rendicion.
-    g_of := pg_temp.como(v_adm, v_a, pg_temp.gg(v_base || '{"origen_pago": "oficina"}'))::bigint;
+    -- (otros km: desde la 583, #1706, la misma lectura dos veces en el mismo día y vehículo se rechaza)
+    g_of := pg_temp.como(v_adm, v_a, pg_temp.gg(v_base || '{"origen_pago": "oficina", "km_tablero": 184300}'))::bigint;
     SELECT * INTO g FROM gastos WHERE id = g_of;
     v_fallas := v_fallas || pg_temp.chk(g.origen_pago = 'oficina' AND g.rendicion_transportista_id IS NULL AND g.rendicion_fecha IS NULL,
                   format('3 un gasto de la oficina quedo con %s / %s', g.rendicion_transportista_id, g.rendicion_fecha));

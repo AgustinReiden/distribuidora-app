@@ -47,6 +47,51 @@ describe('modalProductoSchema — mínimo de venta', () => {
   })
 })
 
+describe('modalProductoSchema — venta de a N (#1774)', () => {
+  it('D1: el mínimo que no es múltiplo del paso va en rojo en el mínimo, con su motivo', () => {
+    expect(mensajes({ cantidad_minima_venta: 4, venta_de_a: 3 })).toEqual([
+      'cantidad_minima_venta: Se vende de a 3: el mínimo tiene que ser múltiplo de 3 (3, 6, 9…)',
+    ])
+    expect(mensajes({ cantidad_minima_venta: 6, venta_de_a: 3 })).toEqual([])
+    expect(mensajes({ cantidad_minima_venta: 4, venta_de_a: 1 })).toEqual([])
+    expect(mensajes({ venta_de_a: 3 })).toEqual([])
+  })
+
+  it('negativo, decimal y más de 99.999.999 se rechazan', () => {
+    expect(mensajes({ venta_de_a: -3 })).not.toEqual([])
+    expect(mensajes({ venta_de_a: 2.5 })).not.toEqual([])
+    expect(mensajes({ venta_de_a: 100000000 })).not.toEqual([])
+  })
+})
+
+describe('ModalProducto — venta de a N (#1774)', () => {
+  const producto = {
+    id: '341', nombre: 'AGUA 500', precio: 100, stock: 1, stock_minimo: 10,
+    categoria: 'AGUAS', porcentaje_iva: 21, condicion_iva: 'gravado',
+    cantidad_minima_venta: 4, venta_de_a: 3,
+  } as unknown as ProductoDB
+
+  it('el mínimo que no es múltiplo va en rojo al abrir y no deja guardar', () => {
+    const onSave = vi.fn()
+    render(
+      <ModalProducto
+        producto={producto}
+        categorias={['AGUAS']}
+        subrubros={[]}
+        rubrosConFila={['AGUAS']}
+        proveedores={[]}
+        onSave={onSave}
+        onClose={vi.fn()}
+        guardando={false}
+        esAdmin
+      />,
+    )
+    expect(screen.getByText('Se vende de a 3: el mínimo tiene que ser múltiplo de 3 (3, 6, 9…)')).toHaveAttribute('role', 'alert')
+    expect(screen.getByLabelText('Se vende de a')).toHaveValue('3')
+    expect(screen.getByRole('button', { name: 'Guardar' })).toBeDisabled()
+  })
+})
+
 describe('modalProductoSchema — impuesto interno', () => {
   it('llega hasta 9900 (99 % nominal), no hasta 100', () => {
     expect(mensajes({ impuestos_internos: 150 })).toEqual([])

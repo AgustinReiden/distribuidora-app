@@ -149,6 +149,7 @@ import { mensajeCobroMasivo, avisoNoCobrados } from '../../utils/avisoCobroMasiv
 import { mensajeEntregaConSalvedades, avisoSalvedadesVigentes } from '../../utils/salvedades'
 import { useAnularSalvedadMutation, useAnularSalvedadSoloMarcaMutation } from '../../hooks/queries/useAnularSalvedadMutation'
 import { usePedidosGpsQuery } from '../../hooks/queries/pedidoGps'
+import { sumarDeA } from '../../utils/ventaDeA'
 
 // Lazy load de componentes
 const VistaPedidos = lazyWithReload(() => import('../vistas/VistaPedidos'))
@@ -3188,9 +3189,10 @@ export default function PedidosContainer(): React.ReactElement {
                 const producto = productos.find(p => p.id === productoId)
                 // El mínimo es un piso, no un múltiplo: sólo manda al agregar el
                 // producto por primera vez. Si ya está en el carrito el piso ya
-                // se cumplió y cada toque suma de a uno, como siempre.
+                // se cumplió y cada toque suma un paso: de a uno, o de a N si el
+                // producto se vende de a N (#1774).
                 if (existe) {
-                  return { ...prev, items: prev.items.map(i => i.productoId === productoId ? { ...i, cantidad: i.cantidad + 1 } : i) }
+                  return { ...prev, items: prev.items.map(i => i.productoId === productoId ? { ...i, cantidad: sumarDeA(i.cantidad, producto?.venta_de_a) } : i) }
                 }
                 return { ...prev, items: [...prev.items, { productoId, cantidad, precioUnitario: precio ?? producto?.precio ?? 0 }] }
               })

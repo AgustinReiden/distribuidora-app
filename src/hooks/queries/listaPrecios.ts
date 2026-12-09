@@ -18,7 +18,7 @@ import { fetchGruposPrecio } from './useGruposPrecioQuery'
 import { traerTodo } from '../../utils/paginacion'
 import type { EntradaListaPrecios, ProductoListaPrecios } from '../../utils/listaPrecios'
 
-const COLUMNAS_LISTA_PRECIOS = 'id, nombre, precio, activo, categoria, subcategoria_id, cantidad_minima_venta'
+const COLUMNAS_LISTA_PRECIOS = 'id, nombre, precio, activo, categoria, subcategoria_id, cantidad_minima_venta, venta_de_a'
 
 const SIN_CONEXION = 'Sin conexión: no se pudo armar la lista de precios. Revisá la señal e intentá de nuevo.'
 

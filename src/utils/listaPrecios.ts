@@ -29,6 +29,7 @@ import { describirReglaEscala } from './describirReglaEscala'
 import { formatPrecio } from './formatters'
 import { resolverPreciosMayorista, type GrupoPrecioInfo } from './precioMayorista'
 import { esProductoOperativo } from './productosOperativos'
+import { cantidadInicialDeA } from './ventaDeA'
 
 /** Lo único que la lista lee de un producto. */
 export interface ProductoListaPrecios {
@@ -45,6 +46,11 @@ export interface ProductoListaPrecios {
    * hace que las escalas arranquen en él (#1120).
    */
   cantidad_minima_venta?: number | string | null
+  /**
+   * Venta de a N (`productos.venta_de_a`, #1774). Se muestra («Se vende de a 3 u.») y las escalas
+   * arrancan en un múltiplo: con de a 3, «Desde 10 u.» es «Desde 12 u.», lo primero que se puede cargar.
+   */
+  venta_de_a?: number | null
 }
 
 export interface EntradaListaPrecios {
@@ -158,7 +164,10 @@ function condicionEnContexto(producto: ProductoListaPrecios, ctx: ContextoCondic
   const umbrales = [...new Set(
     escalasActivas
       .filter(({ e }) => e.escala.minProductosDistintos <= 1)
-      .map(({ e }) => Math.max(e.cantidadMinima, e.escala.minimosPorProducto.get(pid)?.cantidad ?? 0, minimoVenta)),
+      .map(({ e }) => cantidadInicialDeA(
+        Math.max(e.cantidadMinima, e.escala.minimosPorProducto.get(pid)?.cantidad ?? 0, minimoVenta),
+        producto.venta_de_a,
+      )),
   )].sort((a, b) => a - b)
 
   const lineas: LineaEscala[] = []
@@ -285,7 +294,10 @@ export function armarListaPrecios(entrada: EntradaListaPrecios): SeccionListaPre
     seccion.filas.push({
       nombre: producto.nombre.trim(),
       precio,
-      condicion: condicionEnContexto(producto, ctx),
+      condicion: [
+        ...(Number(producto.venta_de_a) > 1 ? [`Se vende de a ${producto.venta_de_a} u.`] : []),
+        ...condicionEnContexto(producto, ctx),
+      ],
     })
   }
 

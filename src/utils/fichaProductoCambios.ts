@@ -23,7 +23,7 @@ type Campos = Record<string, unknown>
 
 /** Los campos que se comparan como número ('' y null son "vacío"). */
 const NUMERICOS = new Set([
-  'stock_minimo', 'cantidad_minima_venta', 'unidades_por_bulto', 'unidades_de_venta_por_fardo',
+  'stock_minimo', 'cantidad_minima_venta', 'venta_de_a', 'unidades_por_bulto', 'unidades_de_venta_por_fardo',
   'porcentaje_iva', 'precio', 'precio_sin_iva', 'costo_sin_iva', 'costo_con_iva', 'impuestos_internos',
 ])
 
@@ -59,7 +59,9 @@ export function camposSinCambios(inicial: object, actual: object, novedades: Nov
     [['codigo'], alguno('codigo')],
     [['proveedor_id'], alguno('proveedor_id')],
     [['stock_minimo'], alguno('stock_minimo')],
-    [['cantidad_minima_venta'], alguno('cantidad_minima_venta')],
+    // El mínimo y la venta de a N viajan juntos: la base pide que el mínimo sea múltiplo del paso
+    // (D1 de #1774), y mandar uno solo lo compararía contra el otro de la base.
+    [['cantidad_minima_venta', 'venta_de_a'], alguno('cantidad_minima_venta', 'venta_de_a')],
     [['unidades_por_bulto'], alguno('unidades_por_bulto')],
     [['unidades_de_venta_por_fardo', 'etiqueta_bulto'], alguno('unidades_de_venta_por_fardo', 'etiqueta_bulto')],
     [['marca_id'], alguno('marca_id') || !!novedades.marcaNueva],

@@ -73,6 +73,8 @@ export interface VistaProductosProps {
   onVerHistorialMermas?: () => void;
   onActualizacionMasivaPrecios?: () => void;
   onMinimoVentaMasivo?: () => void;
+  /** Carga masiva de la venta de a N por categoría (#1774). */
+  onVentaDeAMasivo?: () => void;
   onGestionarCategorias?: () => void;
   onGestionarMarcas?: () => void;
   onCambioProducto?: () => void;
@@ -280,6 +282,7 @@ export default function VistaProductos({
   onVerHistorialMermas,
   onActualizacionMasivaPrecios,
   onMinimoVentaMasivo,
+  onVentaDeAMasivo,
   onGestionarCategorias,
   onGestionarMarcas,
   onCambioProducto,
@@ -426,6 +429,7 @@ export default function VistaProductos({
             onCambioProducto={onCambioProducto}
             onActualizacionMasivaPrecios={onActualizacionMasivaPrecios}
             onMinimoVentaMasivo={onMinimoVentaMasivo}
+            onVentaDeAMasivo={onVentaDeAMasivo}
             onControlStock={onControlStock}
             onVerAjustesStock={onVerAjustesStock}
             onVerHistorialMermas={onVerHistorialMermas}

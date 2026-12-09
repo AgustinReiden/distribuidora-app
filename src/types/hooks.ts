@@ -118,6 +118,11 @@ export interface ProductoDB {
    * mínimo. Ojo: NO es `stock_minimo`, que es el umbral de alerta de reposición.
    */
   cantidad_minima_venta?: number | null;
+  /**
+   * Se vende de a N (#1774): la cantidad del producto en un pedido es múltiplo de N. NULL = de a 1.
+   * El mínimo de venta es múltiplo de N (D1, CHECK de la base).
+   */
+  venta_de_a?: number | null;
   proveedor_id?: string | null;
   costo_sin_iva?: number | null;
   costo_con_iva?: number | null;
@@ -429,6 +434,8 @@ export interface ProductoFormInput {
   marca_id?: string | null;
   /** Mínimo de venta del producto (mig 147). null lo quita. */
   cantidad_minima_venta?: number | null;
+  /** Se vende de a N (#1774). null = de a 1. */
+  venta_de_a?: number | null;
   proveedor_id?: string | null;
   costo_sin_iva?: number | string;
   costo_con_iva?: number | string;
