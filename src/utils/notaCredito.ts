@@ -94,6 +94,23 @@ export function textoEnMedidaFactura(stock: number, r: RazonRenglonNC): string {
   return `${rotuloFactura(x / r.unidadesStock, r.etiqueta)} = ${stock} u`;
 }
 
+/**
+ * La razón con la que la compra trajo un producto, si TODOS sus renglones la comparten; `null` si
+ * alguno es 1:1 o vienen en medidas distintas: un lote no dice de qué renglón salió. La usa la
+ * devolución desde un lote (#1775, decisión 4), que sigue en unidades de stock y sólo la muestra.
+ */
+export function razonComunDeRenglones(
+  renglones: ReadonlyArray<Pick<LineaCompraNC, 'unidades_factura' | 'unidades_stock' | 'etiqueta_factura'>>,
+): RazonRenglonNC | null {
+  const razones = renglones.map(r => razonDeRenglon(r as LineaCompraNC));
+  const primera = razones[0];
+  if (!primera) return null;
+  const igual = (r: RazonRenglonNC | null): boolean =>
+    r !== null && r.unidadesFactura === primera.unidadesFactura
+    && r.unidadesStock === primera.unidadesStock && r.etiqueta === primera.etiqueta;
+  return razones.every(igual) ? primera : null;
+}
+
 export interface TotalesNotaCredito {
   subtotal: number;
   iva: number;

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   facturaAStock, maxEnFactura, multiploFactura, razonDeRenglon, repartirAcreditadoPorLinea, textoEnMedidaFactura,
-  calcularTotalesNotaCredito,
+  calcularTotalesNotaCredito, razonComunDeRenglones,
 } from './notaCredito'
 
 const caja = { unidadesFactura: 1, unidadesStock: 12, etiqueta: 'caja' }
@@ -12,6 +12,14 @@ describe('nota de crédito en la medida de la compra (#1775, D4)', () => {
     expect(razonDeRenglon({ id: '1', producto_id: '1', cantidad: 1, costo_unitario: 1 })).toBeNull()
     expect(razonDeRenglon({ id: '1', producto_id: '1', cantidad: 1, costo_unitario: 1, unidades_factura: 3, unidades_stock: 3 })).toBeNull()
     expect(razonDeRenglon({ id: '1', producto_id: '1', cantidad: 1, costo_unitario: 1, unidades_factura: 1, unidades_stock: 12, etiqueta_factura: 'caja' })).toEqual(caja)
+  })
+  it('la razón del lote: sólo si todos los renglones del producto la comparten', () => {
+    const r = { unidades_factura: 1, unidades_stock: 12, etiqueta_factura: 'caja' }
+    expect(razonComunDeRenglones([r, r])).toEqual(caja)
+    expect(razonComunDeRenglones([r, {}])).toBeNull()
+    expect(razonComunDeRenglones([{}, r])).toBeNull()
+    expect(razonComunDeRenglones([r, { ...r, unidades_stock: 6 }])).toBeNull()
+    expect(razonComunDeRenglones([])).toBeNull()
   })
   it('conversión exacta: nunca redondea', () => {
     expect(facturaAStock(2, caja)).toBe(24)
