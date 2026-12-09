@@ -399,7 +399,7 @@ describe('revisión rápida de la factura escaneada', () => {
     fila(2).focus()
     await user.keyboard('{Enter}')
     await user.click(within(fila(2)).getByRole('button', { name: 'Convertir a unidades: 12 por bulto' }))
-    expect(within(fila(2)).getByText('2 bultos × 12 = 24 u')).toBeInTheDocument()
+    expect(within(fila(2)).getByText('2 bultos = 24 u')).toBeInTheDocument()
     // Línea 3: B abre el buscador; "naranja" trae la Naranja aunque el nombre no empiece así.
     fila(3).focus()
     await user.keyboard('b')
@@ -423,7 +423,7 @@ describe('revisión rápida de la factura escaneada', () => {
     }
     expect(payload.equivalenciasEscaneo).toEqual([
       { producto_id: 'p1', codigo_proveedor: 'MC3000', descripcion: 'Manaos Cola 3L' },
-      { producto_id: 'p2', codigo_proveedor: null, descripcion: 'AGUA VILLAMANAOS SIN GAS 600CC X12', unidades_por_bulto: 12 },
+      { producto_id: 'p2', codigo_proveedor: null, descripcion: 'AGUA VILLAMANAOS SIN GAS 600CC X12', unidades_factura: 1, unidades_stock: 12, etiqueta: 'bulto' },
       { producto_id: 'p3', codigo_proveedor: null, descripcion: 'PRODUCTO DESCONOCIDO' },
       { producto_id: 'p3', codigo_proveedor: null, descripcion: 'NARANJA MANAOS 3 LITROS' },
     ])
@@ -432,53 +432,41 @@ describe('revisión rápida de la factura escaneada', () => {
     ])
   })
 
-  // B23 de #1603: las unidades por bulto en 0 quedan en rojo y la compra no se registra. Antes el
-  // blur del toque en «Registrar Compra» las subía a 1. Vacías valen 1 (sin conversión), a la vista.
-  it('las unidades por bulto en 0 quedan en rojo y no se registra; vacías valen 1, en gris', async () => {
+  // B23 de #1603 con la razón de #1775: la unidad de la factura se elige en un editor con su propio
+  // «Usar». Lo que queda en rojo (un 0) no se aplica: la línea sigue como estaba, a la vista, y la
+  // compra se registra con lo que se ve. Con dos enteros, «Usar» la aplica y viaja a la equivalencia.
+  it('la razón en 0 queda en rojo y no se aplica; con 1 = 12 convierte la línea y viaja', async () => {
     const onSave = vi.fn((..._args: unknown[]) => Promise.resolve())
     const user = await escanearYAplicar(onSave)
     fila(2).focus()
     await user.keyboard('{Enter}')
     await user.click(screen.getByRole('button', { name: 'Omitir la línea 3' }))
     await user.click(screen.getByRole('button', { name: 'Omitir la línea 4' }))
-    const upb = screen.getByLabelText('Unidades por bulto de la línea 1')
+    await user.click(within(fila(1)).getByRole('button', { name: 'Cambiar la unidad de la factura de la línea 1' }))
+    const stock = within(fila(1)).getByLabelText('Cuántas unidades de stock')
 
-    await user.clear(upb)
-    expect(upb).toHaveAttribute('placeholder', '1')
-    expect(upb).not.toHaveAttribute('aria-invalid', 'true')
-    await user.type(upb, '0')
+    await user.clear(stock)
+    await user.type(stock, '0')
+    expect(stock).toHaveAttribute('aria-invalid', 'true')
+    expect(within(fila(1)).getByRole('alert')).toHaveTextContent('Al menos 1')
+    const usar = within(fila(1)).getByRole('button', { name: 'Usar' })
+    expect(usar).toBeDisabled()
+    await user.click(usar)
+    expect(within(fila(1)).getByText('1:1')).toBeInTheDocument()
+
+    await user.clear(stock)
+    await user.type(stock, '12')
+    await user.click(within(fila(1)).getByRole('button', { name: 'Usar' }))
+    expect(within(fila(1)).getByText('10 bultos = 120 u')).toBeInTheDocument()
+
     await user.click(registrar())
-
-    expect(onSave).not.toHaveBeenCalled()
-    expect(upb).toHaveValue('0')
-    expect(upb).toHaveAttribute('aria-invalid', 'true')
-    expect(within(fila(1)).getByRole('alert')).toHaveTextContent('Al menos 1 por bulto')
-  })
-
-  // H3 de la revisión de B23: «Terminar revisión» desmontaba la tabla con el rojo adentro y la compra
-  // quedaba con las unidades por bulto de antes (12) y un 0 tipeado que se perdía sin aviso.
-  it('con unas unidades por bulto en rojo, «Terminar revisión» no termina y dice por qué', async () => {
-    const user = await escanearYAplicar()
-    fila(2).focus()
-    await user.keyboard('{Enter}')
-    await user.click(within(fila(2)).getByRole('button', { name: 'Convertir a unidades: 12 por bulto' }))
-    await user.click(screen.getByRole('button', { name: 'Omitir la línea 3' }))
-    await user.click(screen.getByRole('button', { name: 'Omitir la línea 4' }))
-    const upb = screen.getByLabelText('Unidades por bulto de la línea 2')
-
-    await user.clear(upb)
-    await user.type(upb, '0')
-    const terminar = screen.getByRole('button', { name: /Terminar revisión/ })
-    expect(terminar).toBeDisabled()
-    await user.click(terminar)
-
-    expect(screen.getByRole('table', { name: 'Líneas de la factura' })).toBeInTheDocument()
-    expect(upb).toHaveValue('0')
-    expect(screen.getAllByText('Hay un campo en rojo para corregir').length).toBeGreaterThan(0)
-
-    await user.clear(upb)
-    await user.type(upb, '12')
-    expect(screen.getByRole('button', { name: /Terminar revisión/ })).toBeEnabled()
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
+    const payload = onSave.mock.calls[0][0] as {
+      equivalenciasEscaneo: Array<Record<string, unknown>>;
+      items: Array<{ productoId: string; cantidad: number; costoUnitario: number; cantidadFactura?: number; precioFactura?: number }>;
+    }
+    expect(payload.items[0]).toMatchObject({ productoId: 'p1', cantidad: 120, costoUnitario: 83.333333, cantidadFactura: 10, precioFactura: 1000 })
+    expect(payload.equivalenciasEscaneo[0]).toMatchObject({ producto_id: 'p1', unidades_factura: 1, unidades_stock: 12, etiqueta: null })
   })
 
   it('"Ver factura" la abre al lado con una URL firmada corta', async () => {

@@ -30,6 +30,7 @@ import { initialState, noGravadoDeCargos } from '../components/modals/ModalCompr
 import type { CargoCompraForm, CompraItemForm, CompraState } from '../components/modals/ModalCompra.reducer'
 import type { BaseProrrateoCompra, CompraCargoDBExtended, CompraDBExtended, CompraItemDBExtended, CondicionIva } from '../types'
 import { letraEfectiva, normalizarLetra } from './letraComprobante'
+import { papelDesdeFila } from './renglonUnidadCompra'
 
 const CONDICIONES: CondicionIva[] = ['gravado', 'exento', 'no_gravado']
 const BASES: BaseProrrateoCompra[] = ['monto', 'cantidad', 'unidades', 'medida']
@@ -80,6 +81,10 @@ function lineaDesdeItem(item: CompraItemDBExtended, lineaId: number): CompraItem
     // original; este campo es el "stock actual" de la carga y no aplica.
     stockActual: numero(item.stock_nuevo),
     lineaId,
+    // #1775: el papel, si el renglón se cargó en otra unidad. La cantidad y el costo de arriba
+    // son los de stock que guardó el server (el costo a 6 decimales): no se recalculan, así
+    // reabrir la compra no mueve nada.
+    ...papelDesdeFila(item),
   }
 }
 

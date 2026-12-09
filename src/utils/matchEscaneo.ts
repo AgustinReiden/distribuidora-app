@@ -19,6 +19,7 @@
  *
  * Nunca inventa: todo `productoId` que devuelve es un id del catálogo recibido.
  */
+import type { RazonCompra } from './renglonUnidadCompra'
 
 // =============================================================================
 // Normalización (espejo de la SQL de la mig 292)
@@ -83,7 +84,10 @@ export interface EquivalenciaProveedor {
   productoId: string;
   codigoProveedor: string | null;
   descripcionNormalizada: string;
-  unidadesPorBulto: number | null;
+  /** La descripción como la escribió el proveedor (para volver a guardarla con la misma llave). */
+  descripcionOriginal?: string | null;
+  /** #1775: la unidad de la factura («F de la factura son S de stock»). null = 1:1. */
+  razon: RazonCompra | null;
 }
 
 /** Un producto que ya se le compró a este proveedor, con el último costo unitario. */
@@ -109,8 +113,8 @@ export interface ResultadoMatchLinea {
   motivo: string;
   /** Hasta 3 candidatos más (sin el elegido). */
   alternativas: AlternativaMatch[];
-  /** Conversión de la equivalencia: unidades nuestras por unidad facturada. */
-  unidadesPorBulto?: number;
+  /** La razón de la equivalencia (null = 1:1). Sólo cuando el vínculo salió de una equivalencia. */
+  razon?: RazonCompra | null;
   /** Otras líneas (índices) que resolvieron al mismo producto. C las fusiona. */
   duplicadoCon?: number[];
 }
@@ -541,8 +545,10 @@ export function matchEscaneo(entrada: EntradaMatchEscaneo): ResultadoMatchLinea[
         .filter(r => String(r.c.producto.id) !== excluir && r.puntaje >= 0.25)
         .slice(0, 3)
         .map(r => ({ productoId: String(r.c.producto.id), puntaje: redondear(Math.min(1, r.puntaje)) }))
-    const conConversion = (e: EquivalenciaProveedor) =>
-      e.unidadesPorBulto && e.unidadesPorBulto > 0 ? { unidadesPorBulto: e.unidadesPorBulto } : {}
+    // #1775 (H1 de la revisión): en la base, «1:1» y «nunca se dijo» son el mismo NULL (el CHECK
+    // prohíbe F = S), y toda equivalencia aprendida sin confirmar la razón queda así. Una sin razón
+    // no opina: la línea toma la de la ficha. Si no, pisaba 1 caja = 12 u y cargaba 12 veces el costo.
+    const conConversion = (e: EquivalenciaProveedor) => (e.razon ? { razon: e.razon } : {})
 
     // 1 · equivalencia por código del proveedor
     const cod = normalizarCodigoProveedor(linea.codigo)
@@ -700,11 +706,11 @@ export interface OrigenEscaneo {
   codigo: string | null;
   descripcion: string;
   /**
-   * Entrega C: la conversión que la persona CONFIRMÓ en la pantalla de revisión
-   * (unidades nuestras por unidad facturada; null = 1:1). Ausente = nadie la
-   * tocó, y entonces no se manda: la RPC conserva la que ya estaba aprendida.
+   * La razón que la persona CONFIRMÓ en la pantalla de revisión (#1775; null =
+   * 1:1). Ausente = nadie la tocó, y entonces no se manda: la RPC conserva la
+   * que ya estaba aprendida.
    */
-  unidadesPorBulto?: number | null;
+  razon?: RazonCompra | null;
 }
 
 /** Una fila para `registrar_equivalencias_proveedor`. */
@@ -712,8 +718,20 @@ export interface EquivalenciaARegistrar {
   producto_id: string;
   codigo_proveedor: string | null;
   descripcion: string;
-  /** Sólo si se confirmó en la revisión (ver OrigenEscaneo). null = 1:1. */
-  unidades_por_bulto?: number | null;
+  /**
+   * La razón (mig 590), sólo si se confirmó (ver OrigenEscaneo): las tres claves
+   * juntas. null las dos = 1:1. Sin las claves, la RPC conserva la que tenía.
+   */
+  unidades_factura?: number | null;
+  unidades_stock?: number | null;
+  etiqueta?: string | null;
+}
+
+/** Las tres claves de la razón para `registrar_equivalencias_proveedor`. */
+function clavesRazon(r: RazonCompra | null): Pick<EquivalenciaARegistrar, 'unidades_factura' | 'unidades_stock' | 'etiqueta'> {
+  return r
+    ? { unidades_factura: r.unidadesFactura, unidades_stock: r.unidadesStock, etiqueta: r.etiqueta }
+    : { unidades_factura: null, unidades_stock: null, etiqueta: null }
 }
 
 /**
@@ -741,9 +759,53 @@ export function equivalenciasParaRegistrar(
         producto_id: String(item.productoId),
         codigo_proveedor: normalizarCodigoProveedor(o.codigo) || null,
         descripcion: o.descripcion,
-        ...(o.unidadesPorBulto !== undefined ? { unidades_por_bulto: o.unidadesPorBulto } : {}),
+        ...(o.razon !== undefined ? clavesRazon(o.razon) : {}),
       })
     }
+  }
+  return salida
+}
+
+/**
+ * Decisión 3 del dueño (#1775): las razones que la carga a mano manda a recordar («Recordar para
+ * este proveedor», sin marcar, nunca guarda sola). Cada renglón marcado que no vino del escaneo
+ * (ésos aprenden por `equivalenciasParaRegistrar`) le pone su razón a la equivalencia del
+ * proveedor para ese producto: si tiene UNA, a ésa (con su misma llave); si no tiene ninguna, o
+ * tiene varias (el proveedor lo factura de más de una forma), a una con el nombre del producto.
+ * Un renglón 1:1 marcado recuerda 1:1.
+ */
+export function equivalenciasParaRecordar(
+  items: Array<{
+    productoId: string | number;
+    productoNombre: string;
+    razon?: RazonCompra | null;
+    recordarRazon?: boolean;
+    origenesEscaneo?: OrigenEscaneo[];
+  }>,
+  equivalencias: readonly EquivalenciaProveedor[],
+): EquivalenciaARegistrar[] {
+  const salida: EquivalenciaARegistrar[] = []
+  const vistas = new Set<string>()
+  for (const item of items) {
+    if (!item.recordarRazon || (item.origenesEscaneo?.length ?? 0) > 0) continue
+    const propias = equivalencias.filter(e => String(e.productoId) === String(item.productoId))
+    const una = propias.length === 1 ? propias[0] : null
+    const codigo = una ? normalizarCodigoProveedor(una.codigoProveedor) || null : null
+    const descripcion = una ? (una.descripcionOriginal || una.descripcionNormalizada) : item.productoNombre
+    const clave = `${codigo}|${normalizarDescripcion(descripcion)}`
+    if (!normalizarDescripcion(descripcion) || vistas.has(clave)) continue
+    // La llave nueva (el nombre del producto, sin código) no puede ser hoy de otro producto: el
+    // server la reasignaría a éste (H6 de la revisión de #1775).
+    const ajena = !una && equivalencias.some(e => !normalizarCodigoProveedor(e.codigoProveedor)
+      && e.descripcionNormalizada === normalizarDescripcion(descripcion) && String(e.productoId) !== String(item.productoId))
+    if (ajena) continue
+    vistas.add(clave)
+    salida.push({
+      producto_id: String(item.productoId),
+      codigo_proveedor: codigo,
+      descripcion,
+      ...clavesRazon(item.razon ?? null),
+    })
   }
   return salida
 }

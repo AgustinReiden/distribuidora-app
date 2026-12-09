@@ -57,6 +57,12 @@ vi.mock('../../hooks/queries/useImpuestosInternosQuery', () => ({
   useCatalogoIIQuery: () => ({ data: { encuadres: [], alicuotas: [] } }),
 }))
 
+// #1775: el modal pide las equivalencias del proveedor para la unidad de la factura del renglón.
+vi.mock('../../hooks/queries/useEscaneoQuery', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../hooks/queries/useEscaneoQuery')>()),
+  useCandidatosEscaneoQuery: () => ({ data: undefined, isLoading: false }),
+}))
+
 import ModalCompra from './ModalCompra'
 import { paramsActualizarCompraItems } from '../../hooks/queries/useComprasQuery'
 import type { ActualizarCompraItemsInput } from '../../hooks/queries/useComprasQuery'
@@ -153,6 +159,8 @@ describe("ModalCompra 'editar' · abrir la 304 y guardar sin tocar nada", () => 
     const linea = (productoId: string, cantidad: number, costo: number, ii: number) => ({
       productoId, cantidad, costoUnitario: costo, subtotal: cantidad * costo, bonificacion: 0,
       porcentajeIva: 21, condicionIva: 'gravado', impuestosInternos: ii, vencimientos: [],
+      // #1775: una línea 1:1 dice que no tiene unidad de la factura.
+      razon: null,
     })
     expect(input.items).toEqual([
       linea('501', 240, 1000, 0),
@@ -215,14 +223,17 @@ describe("ModalCompra 'editar' · abrir la 304 y guardar sin tocar nada", () => 
   })
 
   it('el payload de la RPC es exacto: p_items_nuevos, p_cargos y los totales', async () => {
+    // #1775: la clave unidades_factura va en todo renglón (null en un 1:1): la RPC mira eso para
+    // saber que el front es nuevo.
+    const PAPEL_1A1 = { cantidad_factura: null, precio_factura: null, unidades_factura: null, unidades_stock: null, etiqueta_factura: null }
     const { user, onGuardarEdicion } = renderEditar()
     await guardar(user)
     const params = paramsActualizarCompraItems(enviado(onGuardarEdicion))
     expect(params.p_items_nuevos).toEqual([
-      { producto_id: '501', cantidad: 240, costo_unitario: 1000, subtotal: 240000, bonificacion: 0, porcentaje_iva: 21, condicion_iva: 'gravado', impuestos_internos: 0 },
-      { producto_id: '502', cantidad: 160, costo_unitario: 1500, subtotal: 240000, bonificacion: 0, porcentaje_iva: 21, condicion_iva: 'gravado', impuestos_internos: 0 },
-      { producto_id: '503', cantidad: 60, costo_unitario: 2000, subtotal: 120000, bonificacion: 0, porcentaje_iva: 21, condicion_iva: 'gravado', impuestos_internos: 10 },
-      { producto_id: '504', cantidad: 75, costo_unitario: 800, subtotal: 60000, bonificacion: 0, porcentaje_iva: 21, condicion_iva: 'gravado', impuestos_internos: 10 },
+      { producto_id: '501', cantidad: 240, costo_unitario: 1000, subtotal: 240000, bonificacion: 0, porcentaje_iva: 21, condicion_iva: 'gravado', impuestos_internos: 0, ...PAPEL_1A1 },
+      { producto_id: '502', cantidad: 160, costo_unitario: 1500, subtotal: 240000, bonificacion: 0, porcentaje_iva: 21, condicion_iva: 'gravado', impuestos_internos: 0, ...PAPEL_1A1 },
+      { producto_id: '503', cantidad: 60, costo_unitario: 2000, subtotal: 120000, bonificacion: 0, porcentaje_iva: 21, condicion_iva: 'gravado', impuestos_internos: 10, ...PAPEL_1A1 },
+      { producto_id: '504', cantidad: 75, costo_unitario: 800, subtotal: 60000, bonificacion: 0, porcentaje_iva: 21, condicion_iva: 'gravado', impuestos_internos: 10, ...PAPEL_1A1 },
     ])
     expect(params.p_cargos).toEqual([
       { concepto: 'Flete', monto: 9000, condicion_iva: 'no_gravado', en_factura: false, prorratea_al_costo: true, afecta_base_ii: false, base_prorrateo: 'cantidad', pesos: { 0: 4, 1: 1, 2: 1, 3: 0.5 }, concepto_id: null, medida_id: null },

@@ -30,7 +30,11 @@ import type { OrigenEscaneo } from '../../utils/matchEscaneo'
 import { precargaConBonificacion } from '../../utils/precargaCostoCompra'
 import { mismoCostoYBonificacion } from '../../utils/renglonCompra'
 import type { LineaAnteriorPrecarga } from '../../utils/precargaCostoCompra'
-import { factorDeLinea, iiDelPiePorTasa, prellenarCampos, soltarDelEscaneo } from '../../utils/revisionEscaneo'
+import { iiDelPiePorTasa, prellenarCampos, soltarDelEscaneo } from '../../utils/revisionEscaneo'
+import {
+  aplicarPapel, conRazon, mismaRazon, multiploFactura, precioFacturaDesdeCostoStock, razonDeProducto, tieneRazon,
+} from '../../utils/renglonUnidadCompra'
+import type { RazonCompra } from '../../utils/renglonUnidadCompra'
 import type { LineaImpresa, LineaRevision, ResolucionLinea, RevisionEscaneo } from '../../utils/revisionEscaneo'
 import { desdeComprobante, letraEfectiva, tipoParaCosto } from '../../utils/letraComprobante'
 import type { Comprobante, LetraComprobante } from '../../utils/letraComprobante'
@@ -114,6 +118,23 @@ export interface CompraItemForm {
    * borrarla como a una línea que nació del escaneo.
    */
   conCargaManual?: boolean;
+  /**
+   * #1775: la unidad de la factura («F de la factura son S de stock»). Ausente o null: el renglón
+   * es 1:1 y se tipea en `cantidad` y `costoUnitario`, como siempre. Con razón, lo tipeado es el
+   * papel (`cantidadFactura`, `precioFactura`) y `cantidad`/`costoUnitario` son los de stock, que
+   * calcula `aplicarPapel` con el espejo del server (utils/renglonUnidadCompra).
+   */
+  razon?: RazonCompra | null;
+  /** Con razón: la cantidad de la factura, entera. */
+  cantidadFactura?: number;
+  /** Con razón: el precio de la factura, en su unidad (hasta 4 decimales). */
+  precioFactura?: number;
+  /**
+   * Decisión 3 del dueño: «Recordar para este proveedor», sin marcar. Marcada, al guardar la
+   * compra la razón del renglón va a la equivalencia del proveedor para ese producto. No viaja en
+   * `p_items`.
+   */
+  recordarRazon?: boolean;
 }
 
 /**
@@ -292,31 +313,27 @@ export type FacturaItemEscaneado = FacturaEscaneada['items'][number]
 /**
  * Construye un CompraItemForm a partir de un producto resuelto + datos de la factura.
  *
- * `unidadesPorBulto` (mig 292): si la equivalencia aprendida dice que el
- * proveedor factura bultos de N unidades nuestras, la cantidad se multiplica y
- * el costo se divide por N — el total de la línea no cambia.
+ * `razon` (#1775): la unidad de la factura de la línea (la de la equivalencia del proveedor, que
+ * pisa a la del producto). Con razón, el renglón guarda el papel tal cual (la cantidad y el precio
+ * impresos) y la cantidad y el costo de stock salen del espejo del server: ya no se multiplica y
+ * divide al centavo (100 cajas de $ 1.000 con 12 u daban 1.200 × 83,33 = 99.996).
  */
 export function construirCompraItemDesdeScan(
   producto: ProductoDB,
   scanItem: FacturaItemEscaneado | LineaImpresa,
-  unidadesPorBulto?: number | null,
-  /** La persona confirmó la conversión en la revisión: viaja a la equivalencia. */
+  razon?: RazonCompra | null,
+  /** La persona confirmó la razón en la revisión: viaja a la equivalencia. */
   conversionConfirmada = false,
 ): CompraItemForm {
-  const factor = unidadesPorBulto && unidadesPorBulto > 0 ? unidadesPorBulto : 1
-  return {
+  const base: CompraItemForm = {
     productoId: producto.id,
     productoNombre: producto.nombre,
     productoCodigo: producto.codigo || scanItem.codigo,
-    cantidad: (scanItem.cantidad || 1) * factor,
+    cantidad: scanItem.cantidad || 1,
     bonificacion: scanItem.bonificacion || 0,
-    // FRG-1 (#1557): al centavo, como lo guarda `compra_items.costo_unitario`
-    // (numeric(12,2)). Sin redondear, el renglón cerraba con un costo y se
-    // guardaba otro: un bulto de $10.000 con 2.400 u. viajaba a 4,1666…, se
-    // guardaba a 4,17 y reabrir la compra la movía a 10.008. Ahora la línea es
-    // 2.400 × 4,17 desde el principio y la diferencia con el papel se ve en el
-    // control contra factura. La base redondea igual y rechaza lo que no cierra.
-    costoUnitario: redondearSQL((scanItem.costoUnitario || 0) / factor, 2),
+    // FRG-1 (#1557): un renglón 1:1 va al centavo, como lo guarda la base. Con razón, el costo
+    // por unidad de stock lo calcula `aplicarPapel` a 6 decimales (mig 590).
+    costoUnitario: redondearSQL(scanItem.costoUnitario || 0, 2),
     // De la ficha, igual que `AGREGAR_ITEM` y que el import de Excel: el escaneo
     // NO trae la alícuota de impuesto interno (no está en `FacturaEscaneada`),
     // así que un 0 acá no era "la factura dice 0" sino "no lo sabemos". Costaba
@@ -331,9 +348,36 @@ export function construirCompraItemDesdeScan(
     origenesEscaneo: [{
       codigo: scanItem.codigo,
       descripcion: scanItem.descripcion,
-      ...(conversionConfirmada ? { unidadesPorBulto: factor > 1 ? factor : null } : {}),
+      ...(conversionConfirmada ? { razon: razon ?? null } : {}),
     }],
   }
+  if (!razon) return base
+  return aplicarPapel({
+    ...base,
+    razon,
+    cantidadFactura: scanItem.cantidad || 1,
+    precioFactura: redondearSQL(scanItem.costoUnitario || 0, 4),
+  })
+}
+
+/**
+ * Dos renglones del mismo producto son el mismo renglón (FRG2-1) si tienen la misma unidad de la
+ * factura (#1775), el mismo precio y la misma bonificación. Con razón, el precio que se compara es
+ * el del papel: el costo por unidad de stock tiene 6 decimales.
+ */
+export function mismoRenglonCompra(a: CompraItemForm, b: CompraItemForm): boolean {
+  if (!mismaRazon(a.razon, b.razon)) return false
+  if (tieneRazon(a) && tieneRazon(b)) {
+    return redondearSQL(a.precioFactura || 0, 4) === redondearSQL(b.precioFactura || 0, 4)
+      && redondearSQL(a.bonificacion || 0, 4) === redondearSQL(b.bonificacion || 0, 4)
+  }
+  return mismoCostoYBonificacion(a, b)
+}
+
+/** Le suma `n` de la factura al renglón (con razón, en su unidad; 1:1, en `cantidad`). */
+function sumarAlRenglon(item: CompraItemForm, n: number): CompraItemForm {
+  if (tieneRazon(item)) return aplicarPapel({ ...item, cantidadFactura: redondearSQL((item.cantidadFactura || 0) + n, 4) })
+  return { ...item, cantidad: redondearSQL((item.cantidad || 0) + n, 4) }
 }
 
 /** Totales impresos en la factura física, para el panel "Control contra factura" (0 = no cargado) */
@@ -449,7 +493,11 @@ export type CompraActionType =
   | { type: 'SET_MOSTRAR_BUSCADOR'; payload: boolean }
   | { type: 'SET_GUARDANDO'; payload: boolean }
   | { type: 'SET_ERROR'; payload: string }
-  | { type: 'AGREGAR_ITEM'; payload: ProductoDB }
+  | { type: 'AGREGAR_ITEM'; payload: ProductoDB; razon?: RazonCompra | null }
+  /** #1775: la unidad de la factura del renglón, para esta compra. */
+  | { type: 'SET_RAZON_ITEM'; payload: { index: number; razon: RazonCompra | null } }
+  /** #1775, decisión 3: «Recordar para este proveedor». */
+  | { type: 'SET_RECORDAR_RAZON_ITEM'; payload: { index: number; recordar: boolean } }
   | { type: 'APLICAR_PRECARGA_BONIFICACION'; payload: ReadonlyMap<string, LineaAnteriorPrecarga> }
   | { type: 'ACTUALIZAR_ITEM'; payload: { index: number; campo: keyof CompraItemForm; valor: number | string } }
   // Condición y alícuota se setean juntas: la condición manda sobre la tasa.
@@ -475,7 +523,7 @@ export type CompraActionType =
   // Deshacer: la línea vuelve a pendiente (y sale de `items`).
   | { type: 'REABRIR_LINEA_ESCANEO'; payload: { index: number } }
   // Unidades por bulto de una línea resuelta. null = 1:1.
-  | { type: 'SET_CONVERSION_LINEA_ESCANEO'; payload: { index: number; unidadesPorBulto: number | null } }
+  | { type: 'SET_CONVERSION_LINEA_ESCANEO'; payload: { index: number; razon: RazonCompra | null; producto?: ProductoDB } }
   // Cierra la tabla (sólo sin pendientes). Las líneas quedan como están.
   | { type: 'CERRAR_REVISION_ESCANEO' }
   | { type: 'SET_EXTRAS'; payload: Partial<Pick<CompraState, 'percepcionIva' | 'percepcionIibb' | 'noGravado'>> }
@@ -1042,7 +1090,9 @@ function quitarLineaRevision(items: CompraItemForm[], index: number, linea: Line
   const item = items[i]
   const restantes = (item.lineasRevision ?? []).filter(x => x !== index)
   if (restantes.length === 0 && !item.conCargaManual) return items.filter((_, k) => k !== i)
-  const aportada = (linea.impresa.cantidad || 1) * factorDeLinea(linea)
+  // Sólo se suman renglones con la misma unidad de la factura (`mismoRenglonCompra`): lo que la
+  // línea aportó es su cantidad impresa, en la unidad del renglón.
+  const aportada = linea.impresa.cantidad || 1
   let sacado = false
   const origenes = (item.origenesEscaneo ?? []).filter(o => {
     if (!sacado && o.codigo === linea.impresa.codigo && o.descripcion === linea.impresa.descripcion) {
@@ -1052,8 +1102,7 @@ function quitarLineaRevision(items: CompraItemForm[], index: number, linea: Line
     return true
   })
   const copia: CompraItemForm = {
-    ...item,
-    cantidad: redondearSQL(Math.max(0, (item.cantidad || 0) - aportada), 4),
+    ...sumarAlRenglon(item, -Math.min(aportada, tieneRazon(item) ? item.cantidadFactura || 0 : item.cantidad || 0)),
     lineasRevision: restantes,
   }
   if (origenes.length > 0) copia.origenesEscaneo = origenes
@@ -1075,18 +1124,17 @@ function agregarLineaRevision(
   producto: ProductoDB,
 ): CompraItemForm[] {
   const r = linea.resolucion
-  const conversion = r.tipo === 'producto' ? r.unidadesPorBulto : null
+  const conversion = r.tipo === 'producto' ? r.razon : null
   const confirmada = r.tipo === 'producto' && r.conversionConfirmada
   const nuevo: CompraItemForm = {
     ...construirCompraItemDesdeScan(producto, linea.impresa, conversion, confirmada),
     lineasRevision: [index],
   }
-  const i = items.findIndex(it => String(it.productoId) === String(producto.id) && mismoCostoYBonificacion(it, nuevo))
+  const i = items.findIndex(it => String(it.productoId) === String(producto.id) && mismoRenglonCompra(it, nuevo))
   if (i >= 0) {
     const previo = items[i]
     return items.map((it, k) => (k !== i ? it : {
-      ...previo,
-      cantidad: (previo.cantidad || 0) + nuevo.cantidad,
+      ...sumarAlRenglon(previo, linea.impresa.cantidad || 1),
       origenesEscaneo: [...(previo.origenesEscaneo ?? []), ...(nuevo.origenesEscaneo ?? [])],
       lineasRevision: [...(previo.lineasRevision ?? []), index].sort((a, b) => a - b),
       ...(previo.lineasRevision === undefined ? { conCargaManual: true } : {}),
@@ -1122,12 +1170,14 @@ function resolucionConProducto(
   producto: ProductoDB,
   via: 'sugerencia' | 'manual' | 'creado',
 ): ResolucionLinea {
-  // La conversión de la equivalencia vale sólo para el producto que la
-  // aprendió: elegir otro a mano es otra decisión.
-  const conversion = linea.match.productoId === String(producto.id) ? linea.match.unidadesPorBulto ?? null : null
+  // La razón de la equivalencia vale sólo para el producto que la aprendió (#1775: la del
+  // proveedor pisa a la del producto); elegir otro a mano toma la del producto elegido.
+  const razon = linea.match.productoId === String(producto.id) && linea.match.razon !== undefined
+    ? linea.match.razon
+    : razonDeProducto(producto)
   return {
     tipo: 'producto', productoId: String(producto.id), productoNombre: producto.nombre, via,
-    unidadesPorBulto: conversion, conversionConfirmada: false,
+    razon, conversionConfirmada: false,
   }
 }
 
@@ -1152,7 +1202,7 @@ function fusionarItems(existentes: CompraItemForm[], nuevos: CompraItemForm[]): 
 
   for (const nuevo of nuevos) {
     const clave = String(nuevo.productoId)
-    const i = salida.findIndex(it => String(it.productoId) === clave && mismoCostoYBonificacion(it, nuevo))
+    const i = salida.findIndex(it => String(it.productoId) === clave && mismoRenglonCompra(it, nuevo))
     if (i < 0) {
       salida.push(nuevo)
       continue
@@ -1161,8 +1211,8 @@ function fusionarItems(existentes: CompraItemForm[], nuevos: CompraItemForm[]): 
     const vencimientos = [...(previo.vencimientos ?? []), ...(nuevo.vencimientos ?? [])]
     const origenesEscaneo = [...(previo.origenesEscaneo ?? []), ...(nuevo.origenesEscaneo ?? [])]
     salida[i] = {
-      ...previo,
-      cantidad: (previo.cantidad || 0) + (nuevo.cantidad || 0),
+      // Misma unidad (mismoRenglonCompra): se suma en la unidad del renglón.
+      ...sumarAlRenglon(previo, tieneRazon(nuevo) ? nuevo.cantidadFactura || 0 : nuevo.cantidad || 0),
       // Sólo si alguno de los dos los traía: un `[]` donde antes había
       // `undefined` significaría "esta línea no carga vencimientos".
       ...(vencimientos.length > 0 ? { vencimientos } : {}),
@@ -1311,6 +1361,55 @@ function resolverAfectaBaseII(
 }
 
 // Reducer
+/**
+ * El renglón con otra razón (#1775). Si el precio sigue siendo el que precargó la ficha (por unidad
+ * de stock), se pasa a la nueva unidad; si alguien lo tipeó, es el del papel y se queda.
+ */
+function conRazonPrecargada(item: CompraItemForm, razon: RazonCompra | null): CompraItemForm {
+  const precargado = item.precargaCosto !== undefined
+  const nuevo = conRazon(item, razon)
+  if (!precargado) return nuevo
+  if (tieneRazon(nuevo)) return aplicarPapel({ ...nuevo, precioFactura: precioFacturaDesdeCostoStock(item.precargaCosto!, nuevo.razon) })
+  return { ...nuevo, costoUnitario: item.precargaCosto! }
+}
+
+/**
+ * La razón `razon`, confirmada, en las líneas `lineas` de la revisión y en los orígenes del
+ * renglón `indiceItem` (lo que viaja a la equivalencia).
+ */
+function conRazonEnRevision(state: CompraState, lineas: number[], razon: RazonCompra | null, indiceItem: number): CompraState {
+  const items = state.items.map((it, i) => (i !== indiceItem || !it.origenesEscaneo
+    ? it
+    : { ...it, origenesEscaneo: it.origenesEscaneo.map(o => ({ ...o, razon })) }))
+  const revision = state.revisionEscaneo
+  if (!revision || lineas.length === 0) return { ...state, items }
+  return {
+    ...state,
+    items,
+    revisionEscaneo: {
+      ...revision,
+      lineas: revision.lineas.map((l, k) => (lineas.includes(k) && l.resolucion.tipo === 'producto'
+        ? { ...l, resolucion: { ...l.resolucion, razon, conversionConfirmada: true } }
+        : l)),
+    },
+  }
+}
+
+/** Lo que `construirCompraItemDesdeScan` necesita del producto, sacado de su renglón. */
+function productoDesdeRenglon(item: CompraItemForm | undefined): ProductoDB | null {
+  if (!item) return null
+  return {
+    id: String(item.productoId),
+    nombre: item.productoNombre,
+    codigo: item.productoCodigo ?? null,
+    precio: 0,
+    stock: item.stockActual,
+    impuestos_internos: item.impuestosInternos,
+    porcentaje_iva: item.porcentajeIva,
+    condicion_iva: item.condicionIva,
+  } as ProductoDB
+}
+
 function aplicarAccion(state: CompraState, action: CompraActionType): CompraState {
   switch (action.type) {
     case 'SET_PROVEEDOR_ID':
@@ -1346,51 +1445,81 @@ function aplicarAccion(state: CompraState, action: CompraActionType): CompraStat
 
     case 'AGREGAR_ITEM': {
       const producto = action.payload
-      const existente = state.items.find(i => i.productoId === producto.id)
+      // #1775: la unidad de la factura con que nace el renglón. La decide quien llama (la
+      // equivalencia del proveedor, si no la del producto); sin decir, la del producto.
+      const razon = action.razon !== undefined ? action.razon : razonDeProducto(producto)
+      const existente = state.items.findIndex(i => i.productoId === producto.id && mismaRazon(i.razon, razon))
 
-      if (existente) {
+      if (existente >= 0) {
         return {
           ...state,
-          items: state.items.map(i =>
-            i.productoId === producto.id
-              ? { ...i, cantidad: i.cantidad + 1 }
-              : i
-          ),
+          // Con razón suma de a lo que da una unidad entera de stock (12 u si 12 son 1).
+          items: state.items.map((i, k) => (k === existente ? sumarAlRenglon(i, multiploFactura(razon)) : i)),
           busquedaProducto: '',
           mostrarBuscador: false
         }
       }
 
+      const nuevo: CompraItemForm = {
+        productoId: producto.id,
+        productoNombre: producto.nombre,
+        productoCodigo: producto.codigo,
+        // Con razón, `conRazon` toma esto como la cantidad de la factura: nace en lo mínimo que da
+        // una unidad entera de stock (12 si 12 de la factura son 1), no en rojo.
+        cantidad: multiploFactura(razon),
+        bonificacion: 0,
+        costoUnitario: producto.costo_sin_iva || 0,
+        impuestosInternos: producto.impuestos_internos || 0,
+        porcentajeIva: alicuotaIvaCompra(producto.condicion_iva, producto.porcentaje_iva),
+        condicionIva: producto.condicion_iva ?? 'gravado',
+        stockActual: producto.stock,
+        ...(producto.costo_sin_iva ? { precargaCosto: producto.costo_sin_iva } : {}),
+      }
       return {
         ...state,
-        items: [...state.items, {
-          productoId: producto.id,
-          productoNombre: producto.nombre,
-          productoCodigo: producto.codigo,
-          cantidad: 1,
-          bonificacion: 0,
-          costoUnitario: producto.costo_sin_iva || 0,
-          impuestosInternos: producto.impuestos_internos || 0,
-          porcentajeIva: alicuotaIvaCompra(producto.condicion_iva, producto.porcentaje_iva),
-          condicionIva: producto.condicion_iva ?? 'gravado',
-          stockActual: producto.stock,
-          ...(producto.costo_sin_iva ? { precargaCosto: producto.costo_sin_iva } : {}),
-        }],
+        items: [...state.items, razon ? conRazonPrecargada(nuevo, razon) : nuevo],
         busquedaProducto: '',
         mostrarBuscador: false
       }
     }
 
     case 'ACTUALIZAR_ITEM': {
-      const tocaCosto = action.payload.campo === 'costoUnitario' || action.payload.campo === 'bonificacion'
+      const { campo } = action.payload
+      const tocaCosto = campo === 'costoUnitario' || campo === 'bonificacion' || campo === 'precioFactura'
       return {
         ...state,
         items: state.items.map((item, i) => {
           if (i !== action.payload.index) return item
-          const nuevo = { ...item, [action.payload.campo]: action.payload.valor }
+          const nuevo = { ...item, [campo]: action.payload.valor }
           if (tocaCosto) delete nuevo.precargaCosto
-          return nuevo
+          // Con razón, lo tipeado es el papel: la cantidad y el costo de stock salen de él.
+          return campo === 'cantidadFactura' || campo === 'precioFactura' ? aplicarPapel(nuevo) : nuevo
         })
+      }
+    }
+
+    case 'SET_RAZON_ITEM': {
+      const { index, razon } = action.payload
+      const item = state.items[index]
+      if (!item) return state
+      // Un renglón escaneado: la unidad elegida es la confirmada de sus líneas, así el escáner la
+      // aprende y la revisión no vuelve a la vieja si la línea se re-resuelve (H3 de la revisión).
+      return conRazonEnRevision({
+        ...state,
+        items: state.items.map((it, i) => (i === index ? conRazonPrecargada(it, razon) : it)),
+      }, item.lineasRevision ?? [], razon, index)
+    }
+
+    case 'SET_RECORDAR_RAZON_ITEM': {
+      const { index, recordar } = action.payload
+      return {
+        ...state,
+        items: state.items.map((item, i) => {
+          if (i !== index) return item
+          if (recordar) return { ...item, recordarRazon: true }
+          const { recordarRazon: _, ...resto } = item
+          return resto
+        }),
       }
     }
 
@@ -1404,6 +1533,14 @@ function aplicarAccion(state: CompraState, action: CompraActionType): CompraStat
         const { precargaCosto, ...resto } = item
         cambio = true
         // Si ya no está como se precargó, alguien la tocó por otro camino.
+        if (tieneRazon(item)) {
+          // #1775: la precarga es por unidad de stock y el renglón se tipea en la de la factura.
+          if (item.precioFactura !== precioFacturaDesdeCostoStock(precargaCosto, item.razon) || (item.bonificacion || 0) !== 0) return resto
+          const precarga = precargaConBonificacion(precargaCosto, anterior)
+          return precarga
+            ? aplicarPapel({ ...resto, bonificacion: precarga.bonificacion, precioFactura: precioFacturaDesdeCostoStock(precarga.costoUnitario, item.razon) })
+            : resto
+        }
         if (item.costoUnitario !== precargaCosto || (item.bonificacion || 0) !== 0) return resto
         const precarga = precargaConBonificacion(precargaCosto, anterior)
         return precarga ? { ...resto, ...precarga } : resto
@@ -1596,36 +1733,24 @@ function aplicarAccion(state: CompraState, action: CompraActionType): CompraStat
       return cambiarResolucion(state, action.payload.index, { tipo: 'pendiente' })
 
     case 'SET_CONVERSION_LINEA_ESCANEO': {
-      const { index, unidadesPorBulto } = action.payload
-      const revision = state.revisionEscaneo
-      const linea = revision?.lineas[index]
-      if (!revision || !linea || linea.resolucion.tipo !== 'producto') return state
-      const factor = unidadesPorBulto && unidadesPorBulto > 0 && unidadesPorBulto !== 1 ? unidadesPorBulto : null
-      const nueva: LineaRevision = {
-        ...linea,
-        resolucion: { ...linea.resolucion, unidadesPorBulto: factor, conversionConfirmada: true },
+      const { index, razon } = action.payload
+      const linea = state.revisionEscaneo?.lineas[index]
+      if (!linea || linea.resolucion.tipo !== 'producto') return state
+      // La línea sale de su renglón con la razón vieja y vuelve a entrar con la nueva: si comparte
+      // renglón con otras, deja de sumarse con las que ahora tienen otra unidad (#1775).
+      const k = state.items.findIndex(it => it.lineasRevision?.includes(index))
+      const propio = k >= 0 ? state.items[k] : undefined
+      // Sola en su renglón: se cambia en su lugar, sin perder lo editado (la bonificación, el IVA,
+      // los vencimientos, el lineaId de los pesos de un cargo; H2 de la revisión de #1775).
+      if (propio && !propio.conCargaManual && propio.lineasRevision?.length === 1 && String(propio.productoId) === linea.resolucion.productoId) {
+        return conRazonEnRevision({
+          ...state,
+          items: state.items.map((it, i) => (i === k ? conRazon(it, razon) : it)),
+        }, [index], razon, k)
       }
-      // Sin el producto a mano: la línea se ajusta en su lugar. Si es la única
-      // de su línea de compra, la cantidad y el costo salen de nuevo del papel
-      // (el total no cambia); si comparte línea, sólo se corre su cantidad.
-      const items = state.items.map(it => {
-        if (!it.lineasRevision?.includes(index)) return it
-        const cantidad = linea.impresa.cantidad || 1
-        const viejo = factorDeLinea(linea), nuevoFactor = factor ?? 1
-        const origenesEscaneo = (it.origenesEscaneo ?? []).map(o =>
-          o.codigo === linea.impresa.codigo && o.descripcion === linea.impresa.descripcion
-            ? { ...o, unidadesPorBulto: factor } : o)
-        if (it.lineasRevision.length === 1 && !it.conCargaManual) {
-          // FRG-1 (#1557): al centavo, como en construirCompraItemDesdeScan.
-          return { ...it, cantidad: cantidad * nuevoFactor, costoUnitario: redondearSQL((linea.impresa.costoUnitario || 0) / nuevoFactor, 2), origenesEscaneo }
-        }
-        return { ...it, cantidad: redondearSQL((it.cantidad || 0) + cantidad * (nuevoFactor - viejo), 4), origenesEscaneo }
-      })
-      return {
-        ...state,
-        items,
-        revisionEscaneo: { ...revision, lineas: revision.lineas.map((l, k) => (k === index ? nueva : l)) },
-      }
+      const producto = action.payload.producto ?? productoDesdeRenglon(propio)
+      if (!producto) return state
+      return cambiarResolucion(state, index, { ...linea.resolucion, razon, conversionConfirmada: true }, producto)
     }
 
     case 'CERRAR_REVISION_ESCANEO':
