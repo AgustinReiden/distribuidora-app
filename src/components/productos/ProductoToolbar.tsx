@@ -13,7 +13,7 @@
 import React from 'react';
 import {
   Plus, ChevronDown, Tag, Package2, AlertTriangle,
-  ArrowLeftRight, Percent, ClipboardCheck, TrendingDown, History, PackageMinus, Award,
+  ArrowLeftRight, Percent, ClipboardCheck, TrendingDown, History, PackageMinus, Layers, Award,
   FileText, Loader2,
   type LucideIcon,
 } from 'lucide-react';
@@ -40,6 +40,8 @@ export interface ProductoToolbarProps {
   onActualizacionMasivaPrecios?: () => void;
   /** Carga masiva del mínimo de venta por categoría (mig 147). */
   onMinimoVentaMasivo?: () => void;
+  /** Carga masiva de la venta de a N por categoría (#1774). */
+  onVentaDeAMasivo?: () => void;
   onControlStock?: () => void;
   onVerAjustesStock?: () => void;
   onVerHistorialMermas?: () => void;
@@ -190,6 +192,7 @@ export default function ProductoToolbar({
   onCambioProducto,
   onActualizacionMasivaPrecios,
   onMinimoVentaMasivo,
+  onVentaDeAMasivo,
   onControlStock,
   onVerAjustesStock,
   onVerHistorialMermas,
@@ -200,7 +203,7 @@ export default function ProductoToolbar({
 }: ProductoToolbarProps): React.ReactElement | null {
   const hayCatálogo = isAdmin && (
     Boolean(onGestionarCategorias) || Boolean(onGestionarMarcas) || Boolean(onCambioProducto) ||
-    Boolean(onActualizacionMasivaPrecios) || Boolean(onMinimoVentaMasivo)
+    Boolean(onActualizacionMasivaPrecios) || Boolean(onMinimoVentaMasivo) || Boolean(onVentaDeAMasivo)
   );
   // Control de stock (Excel) lo ve admin y encargado; el historial de mermas
   // sigue siendo solo admin.
@@ -253,6 +256,17 @@ export default function ProductoToolbar({
             <span className="font-medium">Mínimo de venta por categoría</span>
             <span className="text-xs text-stone-500 dark:text-gray-400">
               Compra mínima por sabor, en bloque
+            </span>
+          </div>
+        </DropdownMenuItem>
+      )}
+      {onVentaDeAMasivo && (
+        <DropdownMenuItem onSelect={onVentaDeAMasivo}>
+          <Layers className="w-4 h-4 text-sky-600" />
+          <div className="flex flex-col gap-0.5 min-w-0">
+            <span className="font-medium">Venta de a N por categoría</span>
+            <span className="text-xs text-stone-500 dark:text-gray-400">
+              Que se venda de a 3, de a 6…, en bloque
             </span>
           </div>
         </DropdownMenuItem>

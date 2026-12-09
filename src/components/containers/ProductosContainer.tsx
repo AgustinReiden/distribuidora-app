@@ -56,6 +56,7 @@ const ModalProducto = lazyWithReload(() => import('../modals/ModalProducto'))
 const ModalMermaStock = lazyWithReload(() => import('../modals/ModalMermaStock'))
 const ModalActualizacionMasivaPrecios = lazyWithReload(() => import('../modals/ModalActualizacionMasivaPrecios'))
 const ModalMinimoVentaMasivo = lazyWithReload(() => import('../modals/ModalMinimoVentaMasivo'))
+const ModalVentaDeAMasivo = lazyWithReload(() => import('../modals/ModalVentaDeAMasivo'))
 const ModalGrupoPrecio = lazyWithReload(() => import('../modals/ModalGrupoPrecio'))
 const ModalConfirmacion = lazyWithReload(() => import('../modals/ModalConfirmacion'))
 const ModalCategorias = lazyWithReload(() => import('../modals/ModalCategorias'))
@@ -150,6 +151,7 @@ export default function ProductosContainer(): React.ReactElement {
   const [modalMermaOpen, setModalMermaOpen] = useState(false)
   const [modalActualizacionMasivaOpen, setModalActualizacionMasivaOpen] = useState(false)
   const [modalMinimoVentaOpen, setModalMinimoVentaOpen] = useState(false)
+  const [modalVentaDeAOpen, setModalVentaDeAOpen] = useState(false)
   // Producto para el que se está creando una condición mayorista desde su ficha.
   const [condicionParaProducto, setCondicionParaProducto] = useState<ProductoDB | null>(null)
   const [modalCategoriasOpen, setModalCategoriasOpen] = useState(false)
@@ -327,6 +329,10 @@ export default function ProductosContainer(): React.ReactElement {
 
   const handleAbrirMinimoVentaMasivo = useCallback(() => {
     setModalMinimoVentaOpen(true)
+  }, [])
+
+  const handleAbrirVentaDeAMasivo = useCallback(() => {
+    setModalVentaDeAOpen(true)
   }, [])
 
   const handleGestionarCategorias = useCallback(() => {
@@ -559,6 +565,7 @@ export default function ProductosContainer(): React.ReactElement {
           onVerHistorialMermas={handleVerHistorialMermas}
           onActualizacionMasivaPrecios={handleAbrirActualizacionMasiva}
           onMinimoVentaMasivo={isAdmin ? handleAbrirMinimoVentaMasivo : undefined}
+          onVentaDeAMasivo={isAdmin ? handleAbrirVentaDeAMasivo : undefined}
           onGestionarCategorias={handleGestionarCategorias}
           onGestionarMarcas={handleGestionarMarcas}
           onCambioProducto={puedeCambiarProductos ? handleAbrirCambioProducto : undefined}
@@ -640,6 +647,17 @@ export default function ProductosContainer(): React.ReactElement {
             productos={productos}
             categorias={categoriasTabla}
             onClose={() => setModalMinimoVentaOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {/* Modal Venta de a N por categoría (#1774) */}
+      {modalVentaDeAOpen && (
+        <Suspense fallback={null}>
+          <ModalVentaDeAMasivo
+            productos={productos}
+            categorias={categoriasTabla}
+            onClose={() => setModalVentaDeAOpen(false)}
           />
         </Suspense>
       )}

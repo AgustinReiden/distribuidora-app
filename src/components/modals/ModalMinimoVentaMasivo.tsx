@@ -19,6 +19,7 @@ import { useNotification } from '../../contexts/NotificationContext'
 import type { CategoriaDB } from '../../hooks/queries/useCategoriasQuery'
 import type { ProductoDB } from '../../types'
 import { errorDeMinimoVenta } from '../../utils/minimoVenta'
+import { chocanConMinimo } from '../../utils/ventaDeA'
 import { RegistroIlegiblesContext, useRegistroIlegibles } from '../../hooks/useRegistroIlegibles'
 import { AvisoCamposEnRojo } from '../ui/AvisoCamposEnRojo'
 
@@ -73,7 +74,10 @@ export default function ModalMinimoVentaMasivo({
   const quitaMinimo = cantidad <= 0
   // La base frena un mínimo de más de 99.999.999 con un CHECK: se avisa acá, antes de mandarlo.
   const errorCantidad = errorDeMinimoVenta(cantidad)
-  const puedeAplicar = Boolean(categoriaId) && afectados.length > 0 && !mutation.isPending && !errorCantidad && !ilegibles.hay
+  // D1 de #1774: el mínimo es múltiplo de la venta de a N de cada producto. Con alguno que choca la
+  // base no aplica nada (mig 589); acá se nombran antes y no se deja aplicar.
+  const choques = useMemo(() => (quitaMinimo ? [] : chocanConMinimo(afectados, cantidad)), [afectados, cantidad, quitaMinimo])
+  const puedeAplicar = Boolean(categoriaId) && afectados.length > 0 && !mutation.isPending && !errorCantidad && !ilegibles.hay && choques.length === 0
 
   const handleAplicar = async (): Promise<void> => {
     if (!puedeAplicar || !categoriaSeleccionada) return
@@ -181,6 +185,21 @@ export default function ModalMinimoVentaMasivo({
                 )}
               </>
             )}
+          </div>
+        )}
+
+        {choques.length > 0 && (
+          <div role="alert" className="p-3 rounded-lg border border-red-300 dark:border-red-700/60 bg-red-50 dark:bg-red-900/20 text-sm text-red-800 dark:text-red-200">
+            <p className="font-medium">
+              {cantidad} no es múltiplo de la venta de a N de {choques.length} producto{choques.length === 1 ? '' : 's'}:
+            </p>
+            <ul className="list-disc ml-5 mt-1 text-xs">
+              {choques.slice(0, PREVIEW_LIMIT).map(p => (
+                <li key={p.id}>{p.nombre} (de a {p.venta_de_a})</li>
+              ))}
+            </ul>
+            {choques.length > PREVIEW_LIMIT && <p className="text-xs mt-1">y {choques.length - PREVIEW_LIMIT} más…</p>}
+            <p className="text-xs mt-1">El mínimo tiene que ser múltiplo: elegí otro o cambiá su venta de a N.</p>
           </div>
         )}
 

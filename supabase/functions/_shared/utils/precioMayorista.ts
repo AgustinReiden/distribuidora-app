@@ -517,3 +517,55 @@ export function moqQueBloqueaLaEdicion(
     return original <= 0 || v.cantidadActual < original
   })
 }
+
+// =============================================================================
+// VENTA DE A N POR PRODUCTO (#1774)
+// =============================================================================
+
+export interface ViolacionPaso {
+  productoId: string
+  cantidadActual: number
+  paso: number
+}
+
+/**
+ * Venta de a N de cada producto (productos.venta_de_a, #1774): productoId → N. Sólo los que
+ * tienen un paso real (> 1); sin entrada, el producto va de a 1. No es el mínimo de venta (un
+ * piso) ni la escala mayorista (que cambia el precio).
+ */
+export type PasosProducto = Map<string, number>
+
+/**
+ * Productos cuya cantidad en el pedido no es múltiplo de su venta de a N. Como el mínimo, se mide
+ * la SUMA del producto en el pedido, la de un combo incluida: un combo parte el producto en dos
+ * líneas y cada una sola no tiene por qué ser múltiplo. El servidor mide igual al confirmar
+ * (`validar_venta_de_a_item`, mig 588). Los regalos no entran (acá no llegan) y el vale blanco y
+ * el admin están exentos: lo decide quien llama.
+ */
+export function validarPasoPedido(
+  items: ItemPedido[],
+  pasosProducto?: PasosProducto,
+): ViolacionPaso[] {
+  if (!pasosProducto || pasosProducto.size === 0) return []
+  const violaciones: ViolacionPaso[] = []
+  for (const [productoId, cantidad] of cantidadesPorProducto(items)) {
+    const paso = pasosProducto.get(productoId)
+    if (paso && paso > 1 && cantidad > 0 && cantidad % paso !== 0) {
+      violaciones.push({ productoId, cantidadActual: cantidad, paso })
+    }
+  }
+  return violaciones
+}
+
+/**
+ * De las violaciones del paso de un pedido que se edita, las que bloquean el guardado. No es
+ * retroactivo: el producto que el pedido ya tenía y cuyo total no cambió pasa (un paso que se
+ * configuró después no traba la edición de lo demás). Lo nuevo y lo que cambia cumplen el paso de
+ * hoy. Es la regla de `validar_venta_de_a_item` con `app.minimo_venta_previo`.
+ */
+export function pasoQueBloqueaLaEdicion(
+  violaciones: ViolacionPaso[],
+  cantidadesOriginales: Map<string, number>,
+): ViolacionPaso[] {
+  return violaciones.filter(v => (cantidadesOriginales.get(String(v.productoId)) ?? 0) !== v.cantidadActual)
+}

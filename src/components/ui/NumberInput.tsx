@@ -97,6 +97,18 @@ export interface NumberInputProps extends InheritedInputProps {
   /** Por qué no puede ser más que `max`, con el dato del que depende («Quedan 5 para devolver»). */
   motivoMax?: string;
   /**
+   * Sólo múltiplos de este número (la venta de a N, #1774): lo que no lo es queda en rojo con
+   * `motivoMultiplo` y no se le manda al padre. Nunca se redondea. 1 o nada: cualquier número.
+   */
+  multiplo?: number;
+  /** Por qué tiene que ser múltiplo, con el dato («Se vende de a 3»). */
+  motivoMultiplo?: string;
+  /**
+   * Un número que vale aunque no sea múltiplo: lo que el pedido ya tenía al editarlo (la venta de a N
+   * no es retroactiva, como `validar_venta_de_a_item`).
+   */
+  multiploExento?: number;
+  /**
    * Qué número vale el campo vacío (un campo opcional; se muestra en gris). Sin esto, vacío vale 0,
    * salvo con un `min` mayor que 0 o un `motivoVacio`: entonces el campo es obligatorio y vacío queda
    * en rojo.
@@ -145,6 +157,9 @@ export function NumberInput({
   max,
   motivoMin,
   motivoMax,
+  multiplo,
+  motivoMultiplo,
+  multiploExento,
   emptyValue,
   motivoVacio,
   contenedorMotivo,
@@ -226,6 +241,9 @@ export function NumberInput({
   function fueraDelLimite(n: number): string | null {
     if (typeof min === 'number' && n < min) return motivoMin ?? `El mínimo es ${mostrar(min)}`
     if (typeof max === 'number' && n > max) return motivoMax ?? `No puede pasar de ${mostrar(max)}`
+    if (typeof multiplo === 'number' && multiplo > 1 && n % multiplo !== 0 && n !== multiploExento) {
+      return motivoMultiplo ?? `Va de a ${mostrar(multiplo)}`
+    }
     return null
   }
 

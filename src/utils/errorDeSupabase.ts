@@ -155,6 +155,9 @@ export async function respuestaDeErrorLegible(res: Response): Promise<Response> 
  * fragmento del nombre de la restricción; el primero que calza gana.
  */
 const CHECKS_CONOCIDOS: Array<[RegExp, string]> = [
+  // #1774: van antes que el del mínimo (su nombre no lo contiene, pero el orden lo deja claro).
+  [/productos_minimo_multiplo_del_paso/, 'El mínimo de venta tiene que ser múltiplo de la venta de a N (con de a 3: 3, 6, 9…).'],
+  [/productos_venta_de_a/, 'La venta de a N va de 2 a 99.999.999 unidades (vacía o 1: de a una).'],
   [/cantidad_minima_venta/, 'La cantidad mínima de venta tiene que ser mayor que 0 y de hasta 99.999.999 unidades (o quedar vacía, sin mínimo).'],
   [/impuestos_internos/, 'El impuesto interno está fuera de rango.'],
   [/clientes_documento/, 'Ese número no es un CUIT ni un DNI. Si el cliente no tiene documento, dejá el campo vacío.'],
