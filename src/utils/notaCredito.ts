@@ -31,6 +31,67 @@ export interface LineaCompraNC {
   /** Snapshots fiscales de la línea original (mig 113/177) */
   porcentaje_iva?: number | null;
   condicion_iva?: CondicionIva | null;
+  /** mig 590 (#1775): la razón del renglón, «unidades_factura de la factura son unidades_stock de stock». NULL = 1:1. */
+  unidades_factura?: number | null;
+  unidades_stock?: number | null;
+  /** mig 590: el rótulo de la unidad del papel («caja»). */
+  etiqueta_factura?: string | null;
+}
+
+/** La razón de un renglón convertido: la nota se carga en la medida de la factura (#1775, D4). */
+export interface RazonRenglonNC {
+  unidadesFactura: number;
+  unidadesStock: number;
+  etiqueta: string;
+}
+
+/**
+ * La razón del renglón, o `null` si es 1:1 (sin papel, o con las dos iguales). Se lee de la fila de
+ * la compra, no del producto de hoy: es la que usa `registrar_nota_credito`.
+ */
+export function razonDeRenglon(item: LineaCompraNC): RazonRenglonNC | null {
+  const f = Number(item.unidades_factura);
+  const st = Number(item.unidades_stock);
+  if (!Number.isInteger(f) || !Number.isInteger(st) || f < 1 || st < 1 || f === st) return null;
+  return { unidadesFactura: f, unidadesStock: st, etiqueta: (item.etiqueta_factura ?? '').trim() };
+}
+
+const mcd = (a: number, b: number): number => (b === 0 ? a : mcd(b, a % b));
+
+/** Cuántas unidades de la factura dan unidades enteras de stock: F / mcd(F, S). */
+export function multiploFactura(r: RazonRenglonNC): number {
+  return r.unidadesFactura / mcd(r.unidadesFactura, r.unidadesStock);
+}
+
+/** La cantidad de la factura pasada a stock, o `null` si no da entera (nunca se redondea). */
+export function facturaAStock(cantidadFactura: number, r: RazonRenglonNC): number | null {
+  const x = cantidadFactura * r.unidadesStock;
+  return Number.isInteger(cantidadFactura) && x % r.unidadesFactura === 0 ? x / r.unidadesFactura : null;
+}
+
+/** Lo más que se puede cargar en la medida de la factura con `stockRestante` unidades de stock: entero y de unidades enteras. */
+export function maxEnFactura(stockRestante: number, r: RazonRenglonNC): number {
+  const g = mcd(r.unidadesFactura, r.unidadesStock);
+  const k = Math.floor(Math.max(stockRestante, 0) / (r.unidadesStock / g));
+  return k * (r.unidadesFactura / g);
+}
+
+/** «caja» → «cajas»; lo que ya termina en s queda igual. */
+export function pluralEtiqueta(etiqueta: string): string {
+  return /s$/i.test(etiqueta) ? etiqueta : `${etiqueta}s`;
+}
+
+/** El rótulo de una cantidad de la factura: «2 cajas», «1 caja», «5 u. de factura» sin rótulo. */
+export function rotuloFactura(n: number, etiqueta: string): string {
+  if (!etiqueta) return `${n} u. de factura`;
+  return `${n} ${n === 1 ? etiqueta : pluralEtiqueta(etiqueta)}`;
+}
+
+/** «2 cajas = 24 u», o «5 u (no dan cajas enteras)» si el stock no da en la medida de la factura. */
+export function textoEnMedidaFactura(stock: number, r: RazonRenglonNC): string {
+  const x = stock * r.unidadesFactura;
+  if (x % r.unidadesStock !== 0) return `${stock} u (no dan ${r.etiqueta ? pluralEtiqueta(r.etiqueta) : 'unidades de factura'} enteras)`;
+  return `${rotuloFactura(x / r.unidadesStock, r.etiqueta)} = ${stock} u`;
 }
 
 export interface TotalesNotaCredito {
@@ -47,6 +108,9 @@ export interface TotalesNotaCredito {
     cantidad: number;
     costoUnitario: number;
     subtotal: number;
+    /** #1775 (D4): sólo en un renglón en la medida de la factura. */
+    compraItemId?: string;
+    cantidadFactura?: number;
   }>;
 }
 
@@ -104,10 +168,19 @@ export function calcularTotalesNotaCredito(
   items: LineaCompraNC[],
   cantidades: Record<string, number>,
 ): TotalesNotaCredito {
+  // `cantidades` va en la medida de cada línea: la de la factura en un renglón convertido (#1775,
+  // D4) y la de stock en uno 1:1. Acá se pasa todo a stock; lo que no da entero cuenta 0 (el campo
+  // lo marca en rojo y la nota no se guarda).
+  const stockDe = (item: LineaCompraNC): number => {
+    const cant = cantidades[item.id] || 0;
+    if (cant <= 0) return 0;
+    const r = razonDeRenglon(item);
+    return r ? (facturaAStock(cant, r) ?? 0) : cant;
+  };
   const devuelto: Record<string, number> = {};
   const orden: string[] = [];
   for (const item of items) {
-    const cant = cantidades[item.id] || 0;
+    const cant = stockDe(item);
     if (cant <= 0) continue;
     if (!(item.producto_id in devuelto)) {
       devuelto[item.producto_id] = 0;
@@ -134,17 +207,78 @@ export function calcularTotalesNotaCredito(
     const itemSub = c.cantidad > 0 ? redondear((cant * c.neto) / c.cantidad) : 0;
     subtotal += itemSub;
     iva += redondear((itemSub * costos[productoId].tasaIva) / 100);
-    itemsConCantidad.push({
-      productoId,
-      cantidad: cant,
-      costoUnitario: costos[productoId].costo,
-      subtotal: itemSub,
+    const lineas = items.filter(i => i.producto_id === productoId && stockDe(i) > 0);
+    if (!lineas.some(i => razonDeRenglon(i))) {
+      itemsConCantidad.push({
+        productoId,
+        cantidad: cant,
+        costoUnitario: costos[productoId].costo,
+        subtotal: itemSub,
+      });
+      continue;
+    }
+    // Con un renglón convertido, un item por línea: el server convierte con la razón de cada
+    // renglón. El subtotal del producto se reparte por unidades, y la última se lleva el resto
+    // para que la suma sea la del producto.
+    let repartido = 0;
+    lineas.forEach((linea, i) => {
+      const stock = stockDe(linea);
+      const parte = i === lineas.length - 1 ? redondear(itemSub - repartido) : redondear((itemSub * stock) / cant);
+      repartido = redondear(repartido + parte);
+      itemsConCantidad.push({
+        productoId,
+        cantidad: stock,
+        costoUnitario: costos[productoId].costo,
+        subtotal: parte,
+        ...(razonDeRenglon(linea) ? { compraItemId: linea.id, cantidadFactura: cantidades[linea.id] } : {}),
+      });
     });
   }
 
   subtotal = redondear(subtotal);
   iva = redondear(iva);
   return { subtotal, iva, total: redondear(subtotal + iva), itemsConCantidad };
+}
+
+/**
+ * Cuánto queda por acreditar en CADA línea (en unidades de stock) y cuánto de lo ya acreditado le
+ * toca a cada una. Lo acreditado viene por producto y se baja a las líneas: primero lo que una
+ * nota dice de ese renglón (`compra_item_id`, #1775), y lo demás se consume en el orden de la
+ * factura. Así la suma de los máximos sigue siendo lo comprado menos lo acreditado.
+ */
+export function repartirAcreditadoPorLinea(
+  items: ReadonlyArray<{ id: string; producto_id: string; cantidad: number }>,
+  notas: ReadonlyArray<{ anulada?: boolean | null; items?: ReadonlyArray<{ producto_id: unknown; cantidad: unknown; compra_item_id?: unknown }> | null }>,
+): { max: Record<string, number>; ya: Record<string, number> } {
+  const porProducto: Record<string, number> = {};
+  const porRenglon: Record<string, number> = {};
+  const idsDeLaCompra = new Set(items.map(i => String(i.id)));
+  for (const nota of notasVigentes(notas)) {
+    for (const it of nota.items || []) {
+      const cant = num(it.cantidad);
+      const pid = String(it.producto_id);
+      porProducto[pid] = (porProducto[pid] || 0) + cant;
+      const ci = it.compra_item_id == null ? null : String(it.compra_item_id);
+      if (ci !== null && idsDeLaCompra.has(ci)) porRenglon[ci] = (porRenglon[ci] || 0) + cant;
+    }
+  }
+  const pendiente: Record<string, number> = { ...porProducto };
+  const max: Record<string, number> = {};
+  const ya: Record<string, number> = {};
+  // 1) lo que una nota dice de ese renglón
+  for (const item of items) {
+    const propio = Math.min(porRenglon[item.id] || 0, item.cantidad);
+    pendiente[item.producto_id] = (pendiente[item.producto_id] || 0) - propio;
+    ya[item.id] = propio;
+  }
+  // 2) lo que no dice (notas por producto) llena las líneas en orden
+  for (const item of items) {
+    const consumido = Math.max(0, Math.min(pendiente[item.producto_id] || 0, item.cantidad - ya[item.id]));
+    pendiente[item.producto_id] = (pendiente[item.producto_id] || 0) - consumido;
+    ya[item.id] += consumido;
+    max[item.id] = item.cantidad - ya[item.id];
+  }
+  return { max, ya };
 }
 
 // ---------------------------------------------------------------------------

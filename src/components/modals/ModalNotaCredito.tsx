@@ -12,7 +12,14 @@ import {
   calcularIINotaCredito,
   calcularTotalesNotaCredito,
   costosAcreditablesPorProducto,
+  maxEnFactura,
+  multiploFactura,
   notasVigentes,
+  pluralEtiqueta,
+  razonDeRenglon,
+  repartirAcreditadoPorLinea,
+  rotuloFactura,
+  textoEnMedidaFactura,
   restanteAcreditableCompra,
   totalesAjusteNotaCredito,
 } from '../../utils/notaCredito'
@@ -35,6 +42,10 @@ interface CompraItem {
   subtotal?: number | string | null
   /** Tasa efectiva de II de la línea, en % (mig 280). */
   impuestos_internos?: number | string | null
+  /** mig 590 (#1775): lo que dice el papel del renglón. `unidades_factura` de la factura son `unidades_stock` de stock. */
+  unidades_factura?: number | null
+  unidades_stock?: number | null
+  etiqueta_factura?: string | null
 }
 
 /** Devolución de mercadería (baja stock) o ajuste sin mercadería (mig 280). */
@@ -95,6 +106,8 @@ export default function ModalNotaCredito({
   // `producto_id`: la misma factura puede traer el mismo producto en dos
   // renglones, y con el producto como clave las dos filas compartían cantidad
   // —tipear 3 en una ponía 3 en la otra y la nota acreditaba 6—.
+  // En un renglón convertido (#1775, D4) la cantidad va en la medida de la factura («2 cajas»), y
+  // el server la pasa a stock con la razón de ESE renglón; en uno 1:1, en unidades de stock.
   const [cantidades, setCantidades] = useState<Record<string, number>>(() => {
     const initial: Record<string, number> = {}
     for (const item of compra.items) {
@@ -103,41 +116,12 @@ export default function ModalNotaCredito({
     return initial
   })
 
-  // Lo ya acreditado sale de las notas existentes, que hablan de PRODUCTO:
-  // `nota_credito_items` no guarda de qué línea salió cada unidad.
-  const yaAcreditado = useMemo(() => {
-    const acreditado: Record<string, number> = {}
-    for (const nota of notasVigentes(notasExistentes)) {  // una anulada ya devolvió lo suyo (mig 523)
-      for (const ncItem of nota.items || []) {
-        acreditado[ncItem.producto_id] = (acreditado[ncItem.producto_id] || 0) + ncItem.cantidad
-      }
-    }
-    return acreditado
-  }, [notasExistentes])
-
-  /**
-   * Cuánto queda por acreditar en CADA línea, y cuánto de lo ya acreditado le
-   * toca a cada una.
-   *
-   * Lo acreditado viene por producto y hay que bajarlo a las líneas: se consume
-   * en el orden de la factura, llenando una línea antes de pasar a la siguiente.
-   * El reparto es una convención —la base no sabe de qué renglón salió cada
-   * unidad— pero conserva el total: la suma de los máximos por línea sigue siendo
-   * lo comprado menos lo acreditado. Repetir el número del producto en las dos
-   * filas, en cambio, habilitaba acreditar el doble.
-   */
+  // Lo ya acreditado sale de las notas existentes: por producto, y por renglón si la nota lo dice
+  // (#1775). Se baja a las líneas en `repartirAcreditadoPorLinea`.
   const { maxCreditable, yaAcreditadoPorLinea } = useMemo(() => {
-    const max: Record<string, number> = {}
-    const yaPorLinea: Record<string, number> = {}
-    const pendiente = { ...yaAcreditado }
-    for (const item of compra.items) {
-      const consumido = Math.min(pendiente[item.producto_id] || 0, item.cantidad)
-      pendiente[item.producto_id] = (pendiente[item.producto_id] || 0) - consumido
-      yaPorLinea[item.id] = consumido
-      max[item.id] = item.cantidad - consumido
-    }
-    return { maxCreditable: max, yaAcreditadoPorLinea: yaPorLinea }
-  }, [compra.items, yaAcreditado])
+    const { max, ya } = repartirAcreditadoPorLinea(compra.items, notasExistentes)
+    return { maxCreditable: max, yaAcreditadoPorLinea: ya }
+  }, [compra.items, notasExistentes])
 
   // #1471: cada producto se acredita al costo neto (con su bonificación)
   // promedio de sus renglones, que es lo que calcula y guarda la base.
@@ -326,14 +310,21 @@ export default function ModalNotaCredito({
                   const ya = yaAcreditadoPorLinea[item.id] || 0
                   const max = maxCreditable[item.id] || 0
                   const cant = cantidades[item.id] || 0
+                  const razon = razonDeRenglon(item)
+                  const nombre = item.producto?.nombre || 'Producto'
+                  // Convertido: el tope y lo que se tipea van en la medida de la factura.
+                  const maxCampo = razon ? maxEnFactura(max, razon) : max
+                  const cantStock = razon ? (cant * razon.unidadesStock) / razon.unidadesFactura : cant
+                  const multiplo = razon ? multiploFactura(razon) : 1
                   const costoAcreditable = costosAcreditables[item.producto_id]?.costo ?? 0
-                  const itemSubtotal = cant * costoAcreditable
+                  const itemSubtotal = cantStock * costoAcreditable
+                  const unidad = razon ? (razon.etiqueta ? pluralEtiqueta(razon.etiqueta) : 'u. de factura') : 'u'
 
                   return (
                     <tr key={item.id}>
                       <td className="px-4 py-3">
                         <p className="font-medium text-gray-800 dark:text-white">
-                          {item.producto?.nombre || 'Producto'}
+                          {nombre}
                         </p>
                         <p className="text-xs text-gray-500 dark:text-gray-400">
                           {formatPrecio(costoAcreditable)} c/u
@@ -345,31 +336,48 @@ export default function ModalNotaCredito({
                         </p>
                       </td>
                       <td className="px-4 py-3 text-center text-gray-800 dark:text-white">
-                        {item.cantidad}
+                        {razon ? textoEnMedidaFactura(item.cantidad, razon) : item.cantidad}
                       </td>
                       <td className="px-4 py-3 text-center">
                         <span className={ya > 0 ? 'text-orange-600 dark:text-orange-400 font-medium' : 'text-gray-400 dark:text-gray-500'}>
-                          {ya}
+                          {razon && ya > 0 ? textoEnMedidaFactura(ya, razon) : ya}
                         </span>
                       </td>
                       <td className="px-4 py-3 text-center">
                         <NumberInput
                           integer
                           min={0}
-                          max={max}
-                          motivoMax={`Quedan ${max} para devolver`}
+                          max={maxCampo}
+                          motivoMax={razon
+                            ? `Quedan ${rotuloFactura(maxCampo, razon.etiqueta)} para devolver`
+                            : `Quedan ${max} para devolver`}
+                          multiplo={multiplo}
+                          motivoMultiplo={razon
+                            ? `No da unidades enteras de stock (${textoEnMedidaFactura((multiplo * razon.unidadesStock) / razon.unidadesFactura, razon)}): va de a ${multiplo}`
+                            : undefined}
                           emptyValue={0}
                           commitOnChange
                           value={cant}
-                          aria-label={`Cantidad a acreditar de ${item.producto?.nombre || 'Producto'}`}
+                          aria-label={razon
+                            ? `Cantidad a acreditar de ${nombre} en ${unidad}`
+                            : `Cantidad a acreditar de ${nombre}`}
                           onChange={(n) => handleCantidadChange(item.id, String(n))}
                           // H6a de la revisión de C7: con un valor cargado no se deshabilita (si el límite bajó a 0
                           // queda en rojo y hay que poder corregirlo).
-                          disabled={max <= 0 && cant <= 0}
+                          disabled={maxCampo <= 0 && cant <= 0}
                           className="w-20 px-2 py-1 text-center border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-800 dark:text-white disabled:opacity-50 disabled:cursor-not-allowed focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                         />
-                        {max > 0 && (
-                          <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">max: {max}</p>
+                        {razon && <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">{unidad}</p>}
+                        {razon && cant > 0 && (
+                          <p className="text-xs text-gray-500 dark:text-gray-400" data-testid={`nc-equivalencia-${item.id}`}>= {cantStock} u</p>
+                        )}
+                        {maxCampo > 0 && (
+                          <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">
+                            max: {razon ? rotuloFactura(maxCampo, razon.etiqueta) : maxCampo}
+                          </p>
+                        )}
+                        {razon && max > 0 && maxCampo <= 0 && (
+                          <p className="text-xs text-amber-700 dark:text-amber-400 mt-1">{textoEnMedidaFactura(max, razon)}</p>
                         )}
                       </td>
                       <td className="px-4 py-3 text-right font-medium text-gray-800 dark:text-white">

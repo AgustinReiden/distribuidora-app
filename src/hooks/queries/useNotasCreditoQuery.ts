@@ -107,6 +107,12 @@ async function registrarNotaCredito(data: NotaCreditoFormInput): Promise<void> {
     cantidad: item.cantidad,
     costo_unitario: item.costoUnitario,
     subtotal: item.subtotal,
+    // #1775 (D4): un renglón en la medida de la factura dice de qué renglón sale y cuántas
+    // unidades de la factura son; el server convierte con la razón del renglón y rechaza si
+    // `cantidad` (stock) no es esa conversión. Sin estas claves, como siempre.
+    ...(item.compraItemId !== undefined && item.cantidadFactura !== undefined
+      ? { compra_item_id: Number(item.compraItemId), cantidad_factura: item.cantidadFactura }
+      : {}),
   }))
 
   const { data: result, error } = await supabase.rpc('registrar_nota_credito', {
