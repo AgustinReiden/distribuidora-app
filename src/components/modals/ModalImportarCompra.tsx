@@ -3,8 +3,13 @@
  *
  * Permite importar ítems de compra desde un archivo Excel.
  * Mapea código de producto, cantidad, costo unitario y bonificación.
+ *
+ * #1775: el archivo viene en la medida de la factura (decisión 2 del dueño). La cantidad y el costo
+ * son los del papel, y la razón es la de «Unidades por bulto» si la fila la trae; si no, la del
+ * renglón cargado a mano (`razonInicial`). La cuenta es la del paquete 3
+ * (`utils/renglonUnidadCompra`): lo que no da unidades enteras de stock va en rojo y no se importa.
  */
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useMemo } from 'react';
 import type { ChangeEvent, DragEvent } from 'react';
 import { X, Upload, FileSpreadsheet, AlertCircle, CheckCircle, Download } from 'lucide-react';
 import { Button } from '../ui/Button';
@@ -12,7 +17,12 @@ import { useAtrasCierraModal } from '../../hooks/useAtrasCierraModal';
 const loadExcelUtils = () => import('../../utils/excel');
 import { alicuotaIvaCompra } from '../../utils/condicionIva';
 import { validateExcelFile, validateAndSanitizeExcelData, FILE_LIMITS } from '../../utils/fileValidation';
-import { esCeldaIlegible, normalizarNumero } from '../../utils/normalizarNumero';
+import { esCeldaIlegible, leerEntero, normalizarNumero } from '../../utils/normalizarNumero';
+import {
+  MAX_RAZON, aplicarPapel, cantidadConRotulo, crearRazon, mismaRazon, motivoConversion, razonDeProducto, tieneRazon,
+} from '../../utils/renglonUnidadCompra';
+import type { RazonCompra } from '../../utils/renglonUnidadCompra';
+import { PieUnidadRenglon } from './ModalCompra.unidad';
 import { redondearSQL } from '../../utils/calculations';
 import { parsearCantidadExcel } from '../../utils/parsearCantidadExcel';
 import { parsearFechaVencimientoExcel } from '../../utils/parsearFechaVencimientoExcel';
@@ -28,9 +38,13 @@ import type { CompraItemForm } from './ModalCompra.reducer';
 export interface CompraImportPreviewItem {
   fila: number;
   codigo: string;
+  /** La cantidad de la factura, en su unidad. */
   cantidad: number;
+  /** El costo de la celda, en la unidad de la factura, sin redondear. */
   costoUnitario: number;
   bonificacion: number;
+  /** La columna «Unidades por bulto», o null si la fila no la trae. */
+  unidadesPorBulto: number | null;
   productoId: string | null;
   productoNombre: string | null;
   vencimientoFecha: string | null;
@@ -41,6 +55,68 @@ export interface ModalImportarCompraProps {
   productos: ProductoDB[];
   onImportar: (items: CompraItemForm[]) => void;
   onClose: () => void;
+  /**
+   * La razón con que nace un renglón cargado a mano (D2: equivalencia del proveedor, si no la ficha).
+   * Sin decirla, la de la ficha.
+   */
+  razonInicial?: (producto: ProductoDB) => RazonCompra | null;
+  /** Las equivalencias del proveedor todavía no llegaron: importar ya usaría la razón equivocada. */
+  cargandoUnidades?: boolean;
+}
+
+/** Una fila con lo que entra a la compra: el renglón, y por qué no se puede, si no se puede. */
+interface RenglonImportable {
+  fila: CompraImportPreviewItem;
+  item: CompraItemForm | null;
+  motivo: string | null;
+}
+
+/** «Unidades por bulto», «u/bulto», «uxb»: no es la cantidad ni el costo. */
+function columnaPorBulto(k: string): boolean {
+  const palabras = k.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z0-9]+/);
+  if (palabras.includes('uxb')) return true;
+  return palabras.some(p => p.startsWith('bulto'))
+    && palabras.some(p => p === 'u' || p.startsWith('unid'))
+    && !palabras.some(p => p === 'costo' || p === 'precio' || p === 'neto');
+}
+
+function armarRenglon(
+  fila: CompraImportPreviewItem,
+  producto: ProductoDB,
+  porDefecto: RazonCompra | null,
+): CompraItemForm {
+  let razon = porDefecto;
+  if (fila.unidadesPorBulto !== null) {
+    const deColumna = crearRazon(1, fila.unidadesPorBulto, 'bulto');
+    // La misma cuenta que ya conocíamos conserva su rótulo («caja»).
+    if (!mismaRazon(deColumna, porDefecto)) razon = deColumna;
+  }
+  const base: CompraItemForm = {
+    productoId: fila.productoId!,
+    productoNombre: fila.productoNombre || producto.nombre || '',
+    productoCodigo: fila.codigo,
+    cantidad: fila.cantidad,
+    bonificacion: fila.bonificacion,
+    // CMP-5 (#1557): el costo es el del Excel. Un 0 se cambiaba en silencio
+    // por el costo de la ficha, o quedaba en 0 si el producto no tenía:
+    // ahora una fila a costo 0 sin bonificación del 100 % no pasa del
+    // parseo (`motivoLineaFueraDeRango`), y la que sí la tiene es un regalo.
+    // FRG-1 (#1557): al centavo; con razón, el costo de stock lo calcula `aplicarPapel`.
+    costoUnitario: redondearSQL(fila.costoUnitario, 2),
+    impuestosInternos: producto.impuestos_internos || 0,
+    // Los atributos fiscales salen de la ficha, no de un 21% fijo: el Excel
+    // no los trae y hardcodearlos gravaba productos exentos.
+    porcentajeIva: alicuotaIvaCompra(producto.condicion_iva, producto.porcentaje_iva),
+    condicionIva: producto.condicion_iva ?? 'gravado',
+    stockActual: producto.stock || 0,
+  };
+  const item = razon
+    ? aplicarPapel({ ...base, razon, cantidadFactura: fila.cantidad, precioFactura: redondearSQL(fila.costoUnitario, 4) })
+    : base;
+  // Los lotes son stock: el vencimiento va en unidades de stock.
+  return fila.vencimientoFecha
+    ? { ...item, vencimientos: [{ fecha: fila.vencimientoFecha, cantidad: item.cantidad }] }
+    : item;
 }
 
 interface ExcelRow {
@@ -55,7 +131,9 @@ interface ColumnasMap {
   vencimiento: string[];
 }
 
-export default function ModalImportarCompra({ productos, onImportar, onClose }: ModalImportarCompraProps) {
+export default function ModalImportarCompra({
+  productos, onImportar, onClose, razonInicial = razonDeProducto, cargandoUnidades = false,
+}: ModalImportarCompraProps) {
   // Modal hecho a mano (no pasa por `ui/Dialog`): el «atrás» del teléfono lo cierra (decisión 4 del dueño, #1603).
   useAtrasCierraModal(onClose);
   const [archivo, setArchivo] = useState<File | null>(null);
@@ -86,7 +164,8 @@ export default function ModalImportarCompra({ productos, onImportar, onClose }: 
   const encontrarValor = (fila: ExcelRow, posiblesNombres: string[]): string | number | null | undefined => {
     const esCosto = posiblesNombres === COLUMNAS.costoUnitario;
     for (const nombre of posiblesNombres) {
-      const key = Object.keys(fila).find(k => k.toLowerCase().trim().includes(nombre) && (!esCosto || columnaDeCosto(k)));
+      // «Unidades por bulto» contiene «unidades», que también nombra la cantidad.
+      const key = Object.keys(fila).find(k => k.toLowerCase().trim().includes(nombre) && !columnaPorBulto(k) && (!esCosto || columnaDeCosto(k)));
       if (key && fila[key] !== undefined && fila[key] !== '') return fila[key];
     }
     return null;
@@ -160,11 +239,9 @@ export default function ModalImportarCompra({ productos, onImportar, onClose }: 
       // fuera de 0 a 100 (o negativa, que se llevaba a 0) entraba, y el costo
       // negativo también. Ahora la fila se rechaza y se dice por qué.
       const cantidadCruda = normalizarNumero(encontrarValor(fila, COLUMNAS.cantidad));
-      // FRG-1 (#1557): al centavo, como el escaneo del reducer y como lo guarda
-      // `compra_items.costo_unitario` (numeric(12,2)). Con el costo crudo de la
-      // celda (=10000/2400 → 4,1666…) el renglón no cerraba contra su subtotal y
-      // la 499 rechazaba la compra entera. La vista previa y el campo muestran
-      // el costo ya redondeado.
+      // FRG-1 (#1557): un renglón 1:1 entra al centavo, como el escaneo del reducer. Con el costo
+      // crudo de la celda (=10000/2400 → 4,1666…) el renglón no cerraba contra su subtotal y la
+      // 499 rechazaba la compra entera. Con razón, el precio del papel va a 4 decimales (#1775).
       // B20: una celda que no es un número («1,234,567») no se carga como 0: la fila se rechaza.
       const costoCelda = encontrarValor(fila, COLUMNAS.costoUnitario);
       const bonificacionCelda = encontrarValor(fila, COLUMNAS.bonificacion);
@@ -176,7 +253,7 @@ export default function ModalImportarCompra({ productos, onImportar, onClose }: 
         erroresTemp.push(`Fila ${index + 2} (${codigo}): la bonificación «${bonificacionCelda}» no es un número`);
         return;
       }
-      const costoUnitario = redondearSQL(normalizarNumero(costoCelda), 2);
+      const costoUnitario = normalizarNumero(costoCelda);
       const bonificacion = normalizarNumero(bonificacionCelda);
       const columnaGratis = Object.keys(fila).find(k => {
         const n = k.toLowerCase();
@@ -186,10 +263,20 @@ export default function ModalImportarCompra({ productos, onImportar, onClose }: 
         erroresTemp.push(`Fila ${index + 2} (${codigo}): la columna "gratis" no se importa. La bonificación va en porcentaje, en una columna "Bonificacion%"; las unidades sin cargo, en otra fila con 100 % de bonificación`);
         return;
       }
-      const motivo = motivoLineaFueraDeRango({ cantidad: cantidadCruda, costoUnitario, bonificacion });
+      const motivo = motivoLineaFueraDeRango({ cantidad: cantidadCruda, costoUnitario: redondearSQL(costoUnitario, 2), bonificacion });
       if (motivo) {
         erroresTemp.push(`Fila ${index + 2} (${codigo}): ${motivo}`);
         return;
+      }
+
+      const columnaBulto = Object.keys(fila).find(k => columnaPorBulto(k) && String(fila[k] ?? '').trim() !== '');
+      let unidadesPorBulto: number | null = null;
+      if (columnaBulto) {
+        unidadesPorBulto = leerEntero(fila[columnaBulto]);
+        if (unidadesPorBulto === null || unidadesPorBulto < 1 || unidadesPorBulto > MAX_RAZON) {
+          erroresTemp.push(`Fila ${index + 2} (${codigo}): las unidades por bulto «${fila[columnaBulto]}» tienen que ser un entero de 1 a ${MAX_RAZON.toLocaleString('es-AR')}`);
+          return;
+        }
       }
 
       const vencimientoCrudo = encontrarValor(fila, COLUMNAS.vencimiento);
@@ -204,6 +291,7 @@ export default function ModalImportarCompra({ productos, onImportar, onClose }: 
         cantidad,
         costoUnitario,
         bonificacion,
+        unidadesPorBulto,
         productoId: productoExistente?.id || null,
         productoNombre: productoExistente?.nombre || null,
         vencimientoFecha,
@@ -246,43 +334,27 @@ export default function ModalImportarCompra({ productos, onImportar, onClose }: 
     parsearExcel(file);
   }, [parsearExcel]);
 
+  // Se arma al mostrar y no al leer el archivo: las equivalencias del proveedor pueden llegar después.
+  const renglones = useMemo<RenglonImportable[]>(() => preview.map(fila => {
+    const producto = productos.find(p => p.id === fila.productoId);
+    if (!fila.productoId || !producto) return { fila, item: null, motivo: null };
+    const item = armarRenglon(fila, producto, razonInicial(producto));
+    return { fila, item, motivo: motivoConversion(item) };
+  }), [preview, productos, razonInicial]);
+
+  const importables = renglones.flatMap(r => (r.item && !r.motivo ? [r.item] : []));
+  const enRojo = renglones.filter(r => r.motivo);
+
   const handleImportar = (): void => {
-    const itemsValidos = preview.filter(p => p.estado === 'encontrado' && p.productoId);
-    if (itemsValidos.length === 0) return;
-
-    const items: CompraItemForm[] = itemsValidos.map(item => {
-      const producto = productos.find(p => p.id === item.productoId);
-      return {
-        productoId: item.productoId!,
-        productoNombre: item.productoNombre || producto?.nombre || '',
-        productoCodigo: item.codigo,
-        cantidad: item.cantidad,
-        bonificacion: item.bonificacion,
-        // CMP-5 (#1557): el costo es el del Excel. Un 0 se cambiaba en silencio
-        // por el costo de la ficha, o quedaba en 0 si el producto no tenía:
-        // ahora una fila a costo 0 sin bonificación del 100 % no pasa del
-        // parseo (`motivoLineaFueraDeRango`), y la que sí la tiene es un regalo.
-        costoUnitario: item.costoUnitario,
-        impuestosInternos: producto?.impuestos_internos || 0,
-        // Los atributos fiscales salen de la ficha, no de un 21% fijo: el Excel
-        // no los trae y hardcodearlos gravaba productos exentos.
-        porcentajeIva: alicuotaIvaCompra(producto?.condicion_iva, producto?.porcentaje_iva),
-        condicionIva: producto?.condicion_iva ?? 'gravado',
-        stockActual: producto?.stock || 0,
-        vencimientos: item.vencimientoFecha
-          ? [{ fecha: item.vencimientoFecha, cantidad: item.cantidad }]
-          : undefined
-      };
-    });
-
-    onImportar(items);
+    if (cargandoUnidades || importables.length === 0) return;
+    onImportar(importables);
   };
 
   const descargarPlantilla = async (): Promise<void> => {
     try {
       const plantilla = [
-        { Codigo: 'EJEMPLO001', Cantidad: 10, Costo: 500, 'Bonificacion%': 5.5, Vencimiento: '01/10/2026' },
-        { Codigo: 'EJEMPLO002', Cantidad: 5, Costo: 1200, 'Bonificacion%': 0, Vencimiento: '' }
+        { Codigo: 'EJEMPLO001', Cantidad: 10, Costo: 500, 'Bonificacion%': 5.5, Vencimiento: '01/10/2026', 'Unidades por bulto': '' },
+        { Codigo: 'EJEMPLO002', Cantidad: 5, Costo: 1200, 'Bonificacion%': 0, Vencimiento: '', 'Unidades por bulto': 12 }
       ];
       const { createTemplate } = await loadExcelUtils();
       await createTemplate(plantilla, 'plantilla_compra', 'Compra');
@@ -344,6 +416,9 @@ export default function ModalImportarCompra({ productos, onImportar, onClose }: 
               </label>
               <p className="text-xs text-gray-500 mt-4">
                 Formato esperado: Codigo | Cantidad | Costo | Bonificacion
+              </p>
+              <p className="text-xs text-gray-500 mt-1">
+                Cantidad y costo como en la factura del proveedor. «Unidades por bulto» es opcional.
               </p>
               <p className="text-xs text-gray-400 mt-1">
                 Maximo {FILE_LIMITS.maxSizeMB}MB por archivo
@@ -439,22 +514,25 @@ export default function ModalImportarCompra({ productos, onImportar, onClose }: 
                       </tr>
                     </thead>
                     <tbody className="divide-y dark:divide-gray-700">
-                      {preview.map((item, i) => (
-                        <tr key={i} className={item.estado === 'no_encontrado' ? 'bg-red-50 dark:bg-red-900/10' : ''}>
+                      {renglones.map(({ fila: item, item: renglon, motivo }, i) => (
+                        <tr key={i} className={item.estado === 'no_encontrado' || motivo ? 'bg-red-50 dark:bg-red-900/10' : ''}>
                           <td className="px-3 py-2 font-mono dark:text-gray-300">{item.codigo}</td>
                           <td className="px-3 py-2 dark:text-gray-300">
                             {item.productoNombre || <span className="text-red-500">No encontrado</span>}
+                            {renglon && <PieUnidadRenglon item={renglon} index={i} />}
                           </td>
-                          <td className="px-3 py-2 text-right dark:text-gray-300">{item.cantidad}</td>
+                          <td className="px-3 py-2 text-right dark:text-gray-300">
+                            {renglon && tieneRazon(renglon) ? cantidadConRotulo(item.cantidad, renglon.razon) : item.cantidad}
+                          </td>
                           <td className="px-3 py-2 text-right font-medium text-blue-600">
-                            ${item.costoUnitario.toLocaleString()}
+                            ${(renglon && tieneRazon(renglon) ? renglon.precioFactura : redondearSQL(item.costoUnitario, 2)).toLocaleString()}
                           </td>
                           <td className="px-3 py-2 text-right dark:text-gray-300">{item.bonificacion ? `${item.bonificacion}%` : '-'}</td>
                           <td className="px-3 py-2 text-right dark:text-gray-300">
                             {item.vencimientoFecha ? formatearFechaVencimiento(item.vencimientoFecha) : '-'}
                           </td>
                           <td className="px-3 py-2 text-center">
-                            {item.estado === 'encontrado' ? (
+                            {item.estado === 'encontrado' && !motivo ? (
                               <CheckCircle className="w-4 h-4 text-green-500 mx-auto" />
                             ) : (
                               <AlertCircle className="w-4 h-4 text-red-500 mx-auto" />
@@ -466,6 +544,21 @@ export default function ModalImportarCompra({ productos, onImportar, onClose }: 
                   </table>
                 </div>
               </div>
+
+              {/* Lo que no da unidades enteras de stock (#1775) */}
+              {enRojo.length > 0 && (
+                <div role="alert" className="bg-red-50 dark:bg-red-900/20 rounded-lg p-3 text-sm text-red-700 dark:text-red-400">
+                  <p className="font-medium">
+                    <AlertCircle className="w-4 h-4 inline mr-1" />
+                    Estas filas no se importan:
+                  </p>
+                  <ul className="mt-1 list-disc list-inside text-xs">
+                    {enRojo.map(r => (
+                      <li key={r.fila.fila}>Fila {r.fila.fila} ({r.fila.codigo}): {r.motivo}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
               {/* No encontrados */}
               {productosNoEncontrados.length > 0 && (
@@ -492,10 +585,10 @@ export default function ModalImportarCompra({ productos, onImportar, onClose }: 
           <Button type="button" onClick={onClose} variant="secondary" size="md" className="flex-1">
             Cancelar
           </Button>
-          {productosEncontrados.length > 0 && (
-            <Button onClick={handleImportar} variant="success" size="md" className="flex-1">
+          {importables.length > 0 && (
+            <Button onClick={handleImportar} disabled={cargandoUnidades} variant="success" size="md" className="flex-1">
               <Upload className="w-4 h-4" />
-              Importar {productosEncontrados.length} items
+              {cargandoUnidades ? 'Buscando unidades del proveedor…' : `Importar ${importables.length} items`}
             </Button>
           )}
         </div>
