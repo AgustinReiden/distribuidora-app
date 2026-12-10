@@ -76,6 +76,10 @@ export default function MobileBottomNav({
     };
   }, []);
 
+  // El ref del botón «Más» se saca del objeto antes del JSX: si no, react-hooks/refs (#1772)
+  // toma a todo `mas` por una ref y marca la lectura de `abierto` y de los demás campos.
+  const masRef = mas?.ref;
+
   return (
     // z-30, debajo del panel del menu (z-40). TopNavigation la monta ANTES del
     // overlay del panel (z-30 tambien), que por venir despues en el DOM la
@@ -111,7 +115,7 @@ export default function MobileBottomNav({
         })}
         {mas && (
           <button
-            ref={mas.ref}
+            ref={masRef}
             type="button"
             onClick={mas.onToggle}
             aria-expanded={mas.abierto}

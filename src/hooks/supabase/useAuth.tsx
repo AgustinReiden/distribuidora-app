@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components */
-import { useState, useEffect, createContext, useContext, useRef, useCallback, ReactNode } from 'react'
+import { useState, useEffect, useLayoutEffect, createContext, useContext, useRef, useCallback, ReactNode } from 'react'
 import { Session, User } from '@supabase/supabase-js'
 import { supabase } from './base'
 import { logger } from '../../utils/logger'
@@ -203,8 +203,12 @@ export function AuthProvider({ children }: AuthProviderProps) {
     setPerfilState(nextPerfil)
   }, [])
 
-  perfilRef.current = perfil
-  bootstrapLoadingRef.current = bootstrapLoading
+  // La ref se pone al día en el commit, no durante el render (react-hooks/refs, #1772): el layout
+  // effect corre antes que cualquier efecto y que cualquier handler, que es donde se lee.
+  useLayoutEffect(() => {
+    perfilRef.current = perfil
+    bootstrapLoadingRef.current = bootstrapLoading
+  })
 
   const clearLocalAuthState = useCallback(() => {
     setUser(null)
