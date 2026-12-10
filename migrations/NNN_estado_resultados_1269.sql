@@ -49,7 +49,7 @@
 --
 -- Revertir: dropear estado_resultados, _eerr_periodo, _eerr_venta_sucursales y
 -- actualizar_alicuota_iibb; las anclas de _guardar_gasto, guardar_empleado y _empleado_json al
--- revés; los cuatro triggers de reparto, _trg_reparto_coherente, los helpers _reparto_* y
+-- revés; los seis triggers de reparto, _trg_reparto_coherente, _trg_reparto_sembrar, los helpers _reparto_* y
 -- _gasto_reparto/_empleado_reparto/_empleado_guardar_reparto, y las tablas gasto_repartos y
 -- empleado_repartos; volver politica_comercial_reservada a su RETURNS de antes; el
 -- ancla de guardar_rubro_gasto al revés; la clave del rubro a NULL y el CHECK de la clave a
@@ -101,7 +101,8 @@ BEGIN
               WHERE n.nspname = 'public'
                 AND p.proname IN ('estado_resultados', '_eerr_periodo', '_eerr_venta_sucursales', 'actualizar_alicuota_iibb',
                                   '_reparto_iguales', '_reparto_partes', '_reparto_validar', '_gasto_reparto',
-                                  '_empleado_reparto', '_empleado_guardar_reparto', '_trg_reparto_coherente')) THEN
+                                  '_empleado_reparto', '_empleado_guardar_reparto', '_trg_reparto_coherente',
+                                  '_trg_reparto_sembrar')) THEN
     RAISE EXCEPTION 'mig NNN · alguna de las funciones nuevas ya existe: rehacer sobre lo vigente';
   END IF;
   IF to_regclass('public.gasto_repartos') IS NOT NULL OR to_regclass('public.empleado_repartos') IS NOT NULL THEN
@@ -415,10 +416,13 @@ AS $function$
                              WHERE x.empleado_id = p_empleado_id AND x.vigente_desde <= p_mes);
 $function$;
 
--- Guarda el reparto de un empleado de las dos (lo llama guardar_empleado, que ya validó que
--- quien guarda es admin de todas las sucursales y tomó la fila). Sin reparto en el JSON:
--- si nunca tuvo, iguales desde siempre; si tiene, queda. Con reparto: si nunca tuvo, rige
--- desde siempre; si no, desde el mes en curso (si es el mismo que ya rige, no hace nada).
+-- Guarda el reparto que eligió quien edita la ficha de un empleado de las dos (lo llama
+-- guardar_empleado, que ya validó que quien guarda es admin de todas las sucursales y tomó la
+-- fila). Sin reparto en el JSON no hace nada: queda el que tiene, y el alta o el paso a «de las
+-- dos» ya lo sembró en partes iguales (trg_empleados_reparto_sembrar). Con reparto: si todavía no
+-- cobró ningún sueldo como de las dos, no hay meses que proteger y el reparto se reemplaza entero,
+-- desde siempre; si ya cobró, el nuevo rige desde el mes en curso y los anteriores quedan (dos
+-- cambios en el mismo mes dejan el último).
 CREATE FUNCTION public._empleado_guardar_reparto(p_empleado_id bigint, p_de_las_dos boolean, p_reparto jsonb)
  RETURNS void
  LANGUAGE plpgsql
@@ -426,40 +430,63 @@ CREATE FUNCTION public._empleado_guardar_reparto(p_empleado_id bigint, p_de_las_
 AS $function$
 DECLARE
   v_mes date := date_trunc('month', public._tablero_hoy()::timestamp)::date;
-  v_tiene boolean := EXISTS (SELECT 1 FROM public.empleado_repartos WHERE empleado_id = p_empleado_id);
   v_nuevo jsonb;
-  v_desde date;
 BEGIN
-  IF NOT p_de_las_dos THEN
-    RETURN;  -- la historia queda: los sueldos de cuando era de las dos la siguen usando
-  END IF;
-  -- Uno que ya cobró como de las dos sin reparto guardado tuvo esos meses en partes iguales:
-  -- quedan así, y lo que se elija ahora rige desde el mes en curso.
-  IF NOT v_tiene AND EXISTS (SELECT 1 FROM public.empleado_liquidaciones l
-                              WHERE l.empleado_id = p_empleado_id AND l.de_las_dos) THEN
-    INSERT INTO public.empleado_repartos (empleado_id, vigente_desde, sucursal_id, porcentaje, creado_por)
-    SELECT p_empleado_id, DATE '2000-01-01', (x->>'sucursal_id')::bigint, (x->>'porcentaje')::numeric, auth.uid()
-      FROM jsonb_array_elements(public._reparto_iguales((SELECT array_agg(id ORDER BY id) FROM public.sucursales WHERE activa))) x;
-    v_tiene := true;
-  END IF;
-  IF p_reparto IS NULL OR jsonb_typeof(p_reparto) = 'null' THEN
-    IF v_tiene THEN
-      RETURN;
-    END IF;
-    v_nuevo := public._reparto_iguales((SELECT array_agg(id ORDER BY id) FROM public.sucursales WHERE activa));
-  ELSE
-    v_nuevo := public._reparto_validar(p_reparto);
-  END IF;
-  IF v_tiene AND public._empleado_reparto(p_empleado_id, v_mes) = v_nuevo THEN
+  IF NOT p_de_las_dos OR p_reparto IS NULL OR jsonb_typeof(p_reparto) = 'null' THEN
     RETURN;
   END IF;
-  v_desde := CASE WHEN v_tiene THEN v_mes ELSE DATE '2000-01-01' END;
-  DELETE FROM public.empleado_repartos WHERE empleado_id = p_empleado_id AND vigente_desde = v_desde;
+  v_nuevo := public._reparto_validar(p_reparto);
+  IF NOT EXISTS (SELECT 1 FROM public.empleado_liquidaciones l
+                  WHERE l.empleado_id = p_empleado_id AND l.de_las_dos) THEN
+    DELETE FROM public.empleado_repartos WHERE empleado_id = p_empleado_id;
+    INSERT INTO public.empleado_repartos (empleado_id, vigente_desde, sucursal_id, porcentaje, creado_por)
+    SELECT p_empleado_id, DATE '2000-01-01', (x->>'sucursal_id')::bigint, (x->>'porcentaje')::numeric, auth.uid()
+      FROM jsonb_array_elements(v_nuevo) x;
+    RETURN;
+  END IF;
+  IF public._empleado_reparto(p_empleado_id, v_mes) IS NOT DISTINCT FROM v_nuevo THEN
+    RETURN;
+  END IF;
+  DELETE FROM public.empleado_repartos WHERE empleado_id = p_empleado_id AND vigente_desde = v_mes;
   INSERT INTO public.empleado_repartos (empleado_id, vigente_desde, sucursal_id, porcentaje, creado_por)
-  SELECT p_empleado_id, v_desde, (x->>'sucursal_id')::bigint, (x->>'porcentaje')::numeric, auth.uid()
+  SELECT p_empleado_id, v_mes, (x->>'sucursal_id')::bigint, (x->>'porcentaje')::numeric, auth.uid()
     FROM jsonb_array_elements(v_nuevo) x;
 END
 $function$;
+
+-- El reparto por defecto lo pone la base, por cualquier camino (la RPC, el server, un ensayo):
+-- un gasto que nace o pasa a compartido, sin reparto, va en partes iguales entre las activas; uno
+-- que deja de serlo pierde el suyo. Un empleado que nace o pasa a «de las dos» sin reparto, en
+-- iguales desde siempre (y si ya tenía, conserva su historia). DEFINER: la tabla no tiene
+-- escritura para authenticated.
+CREATE FUNCTION public._trg_reparto_sembrar()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+BEGIN
+  IF TG_TABLE_NAME = 'gastos' THEN
+    IF NEW.compartido THEN
+      IF NOT EXISTS (SELECT 1 FROM public.gasto_repartos WHERE gasto_id = NEW.id) THEN
+        INSERT INTO public.gasto_repartos (gasto_id, sucursal_id, porcentaje)
+        SELECT NEW.id, (x->>'sucursal_id')::bigint, (x->>'porcentaje')::numeric
+          FROM jsonb_array_elements(public._reparto_iguales(
+                 (SELECT array_agg(id ORDER BY id) FROM public.sucursales WHERE activa))) x;
+      END IF;
+    ELSIF TG_OP = 'UPDATE' THEN
+      DELETE FROM public.gasto_repartos WHERE gasto_id = NEW.id;
+    END IF;
+  ELSIF NEW.de_las_dos AND NOT EXISTS (SELECT 1 FROM public.empleado_repartos WHERE empleado_id = NEW.id) THEN
+    INSERT INTO public.empleado_repartos (empleado_id, vigente_desde, sucursal_id, porcentaje, creado_por)
+    SELECT NEW.id, DATE '2000-01-01', (x->>'sucursal_id')::bigint, (x->>'porcentaje')::numeric, auth.uid()
+      FROM jsonb_array_elements(public._reparto_iguales(
+             (SELECT array_agg(id ORDER BY id) FROM public.sucursales WHERE activa))) x;
+  END IF;
+  RETURN NULL;
+END
+$function$;
+REVOKE ALL ON FUNCTION public._trg_reparto_sembrar() FROM PUBLIC, anon, authenticated;
 
 -- Las dos tablas cierran: un gasto compartido tiene reparto que suma 100 y uno que no lo es no
 -- tiene; cada mes de un empleado suma 100 y uno de las dos tiene reparto. Diferido: la RPC
@@ -525,6 +552,12 @@ END
 $function$;
 REVOKE ALL ON FUNCTION public._trg_reparto_coherente() FROM PUBLIC, anon, authenticated;
 
+CREATE TRIGGER trg_gastos_reparto_sembrar
+  AFTER INSERT OR UPDATE OF compartido ON public.gastos
+  FOR EACH ROW EXECUTE FUNCTION public._trg_reparto_sembrar();
+CREATE TRIGGER trg_empleados_reparto_sembrar
+  AFTER INSERT OR UPDATE OF de_las_dos ON public.empleados
+  FOR EACH ROW EXECUTE FUNCTION public._trg_reparto_sembrar();
 CREATE CONSTRAINT TRIGGER trg_gastos_reparto_coherente
   AFTER INSERT OR UPDATE OF compartido ON public.gastos
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public._trg_reparto_coherente();
@@ -1071,7 +1104,8 @@ BEGIN
     ('public._gasto_reparto(bigint)', '{postgres=X/postgres,service_role=X/postgres}', false),
     ('public._empleado_reparto(bigint,date)', '{postgres=X/postgres,service_role=X/postgres}', false),
     ('public._empleado_guardar_reparto(bigint,boolean,jsonb)', '{postgres=X/postgres,service_role=X/postgres}', false),
-    ('public._trg_reparto_coherente()', '{postgres=X/postgres,service_role=X/postgres}', true)
+    ('public._trg_reparto_coherente()', '{postgres=X/postgres,service_role=X/postgres}', true),
+    ('public._trg_reparto_sembrar()', '{postgres=X/postgres,service_role=X/postgres}', true)
   ) AS t(f, acl, def) LOOP
     SELECT proacl::text AS a, prosecdef AS def, proconfig::text AS cfg INTO x
       FROM pg_proc WHERE oid = r.f::regprocedure;
@@ -1086,7 +1120,7 @@ BEGIN
                            'actualizar_alicuota_iibb', 'politica_comercial_reservada', 'guardar_rubro_gasto',
                            '_guardar_gasto', 'guardar_empleado', '_empleado_json', '_reparto_iguales',
                            '_reparto_partes', '_reparto_validar', '_gasto_reparto', '_empleado_reparto',
-                           '_empleado_guardar_reparto', '_trg_reparto_coherente')) <> 16 THEN
+                           '_empleado_guardar_reparto', '_trg_reparto_coherente', '_trg_reparto_sembrar')) <> 17 THEN
     RAISE EXCEPTION 'mig NNN · quedó más de una sobrecarga';
   END IF;
   IF position('v_viejo.clave = ''faltantes_caja'' AND NOT v_activo'

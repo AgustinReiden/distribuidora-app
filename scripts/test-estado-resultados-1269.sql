@@ -172,11 +172,12 @@ BEGIN
             p_mes, p_meses, 'oficina',
             COALESCE(p_obs, 'ensayo 1269'), current_setting('eerr.ad')::uuid)
     RETURNING id INTO v_id;
-    IF p_comp THEN
+    -- El compartido nace en iguales (trg_gastos_reparto_sembrar); con p_reparto, se cambia como
+    -- lo deja _guardar_gasto al editarlo.
+    IF p_comp AND p_reparto IS NOT NULL THEN
+      DELETE FROM gasto_repartos WHERE gasto_id = v_id;
       INSERT INTO gasto_repartos (gasto_id, sucursal_id, porcentaje)
-      SELECT v_id, (x->>'sucursal_id')::bigint, (x->>'porcentaje')::numeric
-        FROM jsonb_array_elements(COALESCE(p_reparto,
-               public._reparto_iguales((SELECT array_agg(id ORDER BY id) FROM sucursales WHERE activa)))) x;
+      SELECT v_id, (x->>'sucursal_id')::bigint, (x->>'porcentaje')::numeric FROM jsonb_array_elements(p_reparto) x;
     END IF;
     RETURN v_id;
   END $f$;
@@ -187,21 +188,14 @@ BEGIN
                              jsonb_build_object('sucursal_id', 2, 'porcentaje', p_pct2));
   $f$;
 
-  -- Un empleado; el de las dos, con su reparto en partes iguales desde siempre (como el alta).
+  -- Un empleado; el de las dos nace con su reparto en partes iguales desde siempre
+  -- (trg_empleados_reparto_sembrar).
   CREATE FUNCTION pg_temp.empleado(p_suc bigint, p_dos boolean)
-  RETURNS bigint LANGUAGE plpgsql AS $f$
-  DECLARE v_id bigint;
-  BEGIN
+  RETURNS bigint LANGUAGE sql AS $f$
     INSERT INTO empleados (sucursal_id, de_las_dos, nombre, puesto, creado_por)
     VALUES (p_suc, p_dos, 'ZZ eerr ' || gen_random_uuid(), 'preventista', current_setting('eerr.ad')::uuid)
-    RETURNING id INTO v_id;
-    IF p_dos THEN
-      INSERT INTO empleado_repartos (empleado_id, vigente_desde, sucursal_id, porcentaje)
-      SELECT v_id, DATE '2000-01-01', (x->>'sucursal_id')::bigint, (x->>'porcentaje')::numeric
-        FROM jsonb_array_elements(public._reparto_iguales((SELECT array_agg(id ORDER BY id) FROM sucursales WHERE activa))) x;
-    END IF;
-    RETURN v_id;
-  END $f$;
+    RETURNING id;
+  $f$;
 
   -- Una liquidación de p_desde a p_hasta con su sueldo.
   CREATE FUNCTION pg_temp.liq(p_emp bigint, p_desde date, p_hasta date, p_sueldo numeric)
@@ -476,8 +470,22 @@ BEGIN
   v_fallas := v_fallas || pg_temp.chk(public._gasto_reparto(v_gid) IS NULL,
     'E3: el gasto dejó de ser compartido y conservó el reparto');
 
-  -- guardar_empleado: el % cambia desde el mes en curso; el mes anterior queda como estaba.
+  -- guardar_empleado: el empleado nace en 50/50 desde siempre. Sin sueldos cobrados, un cambio
+  -- reemplaza el reparto entero; con un sueldo cobrado el mes pasado, rige desde el mes en curso y
+  -- el mes anterior queda como estaba.
   v_e3 := pg_temp.empleado(1, true);
+  v_fallas := v_fallas || pg_temp.chk(public._empleado_reparto(v_e3, DATE '2000-01-01') = pg_temp.rep(50, 50),
+    'E3: un empleado de las dos no nació en partes iguales');
+  SELECT updated_at INTO v_upd FROM empleados WHERE id = v_e3;
+  PERFORM pg_temp.como(v_ad, 1, format('SELECT public.guardar_empleado(%L::jsonb)::text', jsonb_build_object(
+             'id', v_e3, 'nombre', 'ZZ eerr rpc', 'puesto', 'preventista', 'reparto', pg_temp.rep(55, 45), 'updated_at_esperado', v_upd)));
+  v_fallas := v_fallas || pg_temp.chk(
+    (SELECT array_agg(DISTINCT vigente_desde) FROM empleado_repartos WHERE empleado_id = v_e3) = ARRAY[DATE '2000-01-01']
+    AND public._empleado_reparto(v_e3, DATE '2000-01-01') = pg_temp.rep(55, 45),
+    format('E3: sin sueldos cobrados, el reparto no se reemplazó entero: %s',
+           (SELECT jsonb_agg(to_jsonb(r)) FROM empleado_repartos r WHERE r.empleado_id = v_e3)));
+  PERFORM pg_temp.liq(v_e3, (v_mes_hoy - interval '1 month')::date, v_mes_hoy - 1, 1000);
+  UPDATE empleado_repartos SET porcentaje = 50 WHERE empleado_id = v_e3;
   SELECT updated_at INTO v_upd FROM empleados WHERE id = v_e3;
   v_fallas := v_fallas || pg_temp.chk(pg_temp.estado(v_ad, 1, format('SELECT public.guardar_empleado(%L::jsonb)::text', jsonb_build_object(
                 'id', v_e3, 'nombre', 'ZZ eerr rpc', 'puesto', 'preventista', 'reparto', pg_temp.rep(60, 40), 'updated_at_esperado', v_upd - interval '1 second'))) <> 'OK',
@@ -489,6 +497,7 @@ BEGIN
   v_fallas := v_fallas || pg_temp.chk(
     public._empleado_reparto(v_e3, v_mes_hoy) = pg_temp.rep(60, 40)
     AND public._empleado_reparto(v_e3, (v_mes_hoy - interval '1 month')::date) = pg_temp.rep(50, 50)
+    -- (el 50/50 de siempre, que el ensayo volvió a poner antes del sueldo del mes pasado)
     AND (SELECT array_agg(DISTINCT vigente_desde ORDER BY vigente_desde) FROM empleado_repartos WHERE empleado_id = v_e3)
         = ARRAY[DATE '2000-01-01', v_mes_hoy],
     format('E3: el cambio de %% del empleado no rige desde el mes en curso o tocó los anteriores: %s',
@@ -521,9 +530,18 @@ BEGIN
            (SELECT jsonb_agg(to_jsonb(r)) FROM empleado_repartos r WHERE r.empleado_id = v_gid)));
 
   -- Las tablas no aceptan un compartido sin reparto ni un reparto que no suma 100.
+  -- Un compartido que entra por cualquier camino (acá, un INSERT directo) nace en iguales, y
+  -- pierde el reparto al dejar de serlo.
+  v_gid := pg_temp.gasto(1, false, v_r_hon, v_m, 1);
+  UPDATE gastos SET compartido = true WHERE id = v_gid;
+  v_fallas := v_fallas || pg_temp.chk(public._gasto_reparto(v_gid) = public._reparto_iguales(v_act),
+    'E3: un gasto que pasó a compartido sin reparto no quedó en partes iguales');
+  UPDATE gastos SET compartido = false WHERE id = v_gid;
+  v_fallas := v_fallas || pg_temp.chk(public._gasto_reparto(v_gid) IS NULL,
+    'E3: un gasto que dejó de ser compartido conservó el reparto');
+  UPDATE gastos SET compartido = true WHERE id = v_gid;
   BEGIN
-    v_gid := pg_temp.gasto(1, false, v_r_hon, v_m, 1);
-    UPDATE gastos SET compartido = true WHERE id = v_gid;
+    DELETE FROM gasto_repartos WHERE gasto_id = v_gid;
     SET CONSTRAINTS ALL IMMEDIATE;
     v_fallas := v_fallas || 'E3: un gasto compartido sin reparto pasó'::text;
   EXCEPTION WHEN raise_exception THEN NULL;

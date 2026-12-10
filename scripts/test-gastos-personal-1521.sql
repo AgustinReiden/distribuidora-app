@@ -558,7 +558,8 @@ BEGIN
   -- ================================ 9 · GTO-9 el rubro de los faltantes ===
   BEGIN
     v_fallas := v_fallas || pg_temp.chk((SELECT clave FROM gasto_rubros WHERE id = v_falt) = 'faltantes_caja'
-                  AND (SELECT count(*) FROM gasto_rubros WHERE clave IS NOT NULL) = 1, '9 la clave');
+                  -- #1269 suma la clave 'ingresos_brutos' (el pago real de IIBB del estado de resultados).
+                  AND (SELECT count(*) FROM gasto_rubros WHERE clave IS NOT NULL AND clave <> 'ingresos_brutos') = 1, '9 la clave');
     PERFORM pg_temp.como(v_todas, v_t, pg_temp.rub(jsonb_build_object('id', v_falt, 'nombre', 'ZZ Robos y pérdidas 1521')));
     v_fallas := v_fallas || pg_temp.falla('9 darlo de baja', v_todas, v_t, pg_temp.rub(jsonb_build_object('id', v_falt, 'activo', false)),
                   'es el de los faltantes de caja de las rendiciones: se le puede cambiar el nombre, pero no darlo de baja');

@@ -322,10 +322,14 @@ describe('scripts/sucursal-cruzada-permitidas.json', () => {
   const ruta = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../scripts/sucursal-cruzada-permitidas.json')
   const lista = JSON.parse(fs.readFileSync(ruta, 'utf8')) as { pares: Record<string, string> }
 
-  it('son sólo los tres pares de los empleados "de las dos": uno nuevo necesita una decisión del dueño', () => {
+  // Los tres de los empleados "de las dos" y los dos repartos de lo compartido (una fila por
+  // sucursal; decisión del dueño del 10/12, #1269).
+  it('son sólo los pares de lo compartido entre sucursales: uno nuevo necesita una decisión del dueño', () => {
     expect(Object.keys(lista.pares).sort()).toEqual([
+      'empleado_repartos.empleado_id -> empleados',
       'empleados.cliente_id -> clientes',
       'empleados.vehiculo_id -> vehiculos',
+      'gasto_repartos.gasto_id -> gastos',
       'gastos.empleado_id -> empleados',
     ])
   })

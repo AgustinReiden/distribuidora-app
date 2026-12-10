@@ -3,6 +3,8 @@
   "pares": {
     "empleados.cliente_id -> clientes": "un empleado de las dos sucursales se vincula a una ficha de cualquiera (diseño de gastos, §4.1). Para el resto, guardar_empleado exige la misma sucursal",
     "empleados.vehiculo_id -> vehiculos": "un empleado de las dos sucursales puede tener un vehículo habitual de cualquiera. Para el resto, guardar_empleado exige la misma sucursal",
-    "gastos.empleado_id -> empleados": "un gasto de una sucursal lo puede pagar un empleado de las dos, cargado en la otra. Para el resto, _guardar_gasto exige la misma sucursal al elegirlo"
+    "gastos.empleado_id -> empleados": "un gasto de una sucursal lo puede pagar un empleado de las dos, cargado en la otra. Para el resto, _guardar_gasto exige la misma sucursal al elegirlo",
+    "gasto_repartos.gasto_id -> gastos": "el reparto de un gasto compartido lleva una fila por cada sucursal, y sólo una es la del gasto (decisión del dueño del 10/12, #1269). La sucursal la valida _reparto_validar (activa, sin repetir) y la escribe sólo _guardar_gasto o el trigger que siembra partes iguales",
+    "empleado_repartos.empleado_id -> empleados": "el reparto del sueldo de un empleado de las dos lleva una fila por cada sucursal, y sólo una es la de su ficha (decisión del dueño del 10/12, #1269). La sucursal la valida _reparto_validar (activa, sin repetir) y la escribe sólo guardar_empleado o el trigger que siembra partes iguales"
   }
 }
