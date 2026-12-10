@@ -5,7 +5,7 @@ import {
   Menu, X, LogOut, Moon, Sun, ChevronDown,
   BarChart3, ShoppingCart, Users, Package, TrendingUp,
   UserCog,
-  Settings, Route, ShoppingBag, Building2, Banknote, AlertTriangle, Database, Percent, ArrowRightLeft, Gift, Send, MapPin, Clock, Target, ClipboardCheck, CalendarClock, Sunrise, Receipt, Truck, IdCard
+  Settings, Route, ShoppingBag, Building2, Banknote, AlertTriangle, Database, Percent, ArrowRightLeft, Gift, Send, MapPin, Clock, Target, ClipboardCheck, CalendarClock, Sunrise, Receipt, Truck, IdCard, Scale
 } from 'lucide-react';
 import { getRolLabel } from '../../utils/formatters';
 import { muestraRutaActiva, rolesRutaActivaDesdeRolPrimario } from '../../utils/rutaActiva';
@@ -102,6 +102,7 @@ const menuGroups: MenuGroup[] = [
       { id: 'recorrido-preventista', icon: Route, label: 'Recorrido Preventista', roles: ['admin'], hidden: true },
       { id: 'reportes', icon: TrendingUp, label: 'Reportes', roles: ['admin'] },
       { id: 'reportes-gerenciales', icon: BarChart3, label: 'Reportes Gerenciales', roles: ['admin'] },
+      { id: 'estado-resultados', icon: Scale, label: 'Estado de resultados', roles: ['admin'] },
       // La pantalla es un boton que baja el Excel para Power BI: el label dice eso.
       { id: 'analytics', icon: Database, label: 'Exportar a Power BI', roles: ['admin'] },
       { id: 'comisiones', icon: Percent, label: 'Comisiones', roles: ['admin'] },

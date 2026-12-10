@@ -70,6 +70,7 @@ const ENTRAN: Record<RutaGuardada, readonly Rol[]> = {
   '/comisiones': ['admin'],
   '/metas': ['admin'],
   '/reportes-gerenciales': ['admin'],
+  '/estado-resultados': ['admin'],
   '/geolocalizacion': ['admin'],
   '/bot-telegram': ['admin'],
   '/condiciones-mayoristas': ['admin'],

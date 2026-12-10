@@ -178,6 +178,11 @@ export const GUARDAS_RUTAS = {
     permite: f => f.isAdmin,
     sino: A_PEDIDOS,
   },
+  // #1269: el estado de resultados lee el gerencial y las comisiones, que son sólo del admin.
+  '/estado-resultados': {
+    permite: f => f.isAdmin,
+    sino: A_PEDIDOS,
+  },
   // Es la única guarda que rebota a /dashboard y no a /pedidos. Es así desde
   // antes de esta tabla y se conserva tal cual: acá no se decide si es a
   // propósito. Quien no tiene dashboard sigue de largo hasta /pedidos.

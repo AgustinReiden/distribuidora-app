@@ -735,4 +735,74 @@ describe('ModalEmpleado — salir sin guardar', () => {
     await user.click(botonX())
     expect(onClose).toHaveBeenCalledTimes(1)
   })
+
+  // #1269 (decisión del dueño, 10/12): el sueldo de un empleado «de las dos» se reparte con un % fijo.
+  describe('reparto de «las dos»', () => {
+    async function altaDeLasDos() {
+      const r = renderModal({ sucursalesUsuario: [TUCUMAN, TACO_POZO], tieneTodasLasSucursales: true })
+      await cargarAlta(r.user)
+      await r.user.type(screen.getByLabelText(/^Sueldo fijo/), '100000')
+      return r
+    }
+
+    it('sin «Las dos» no hay reparto ni viaja', async () => {
+      const { user, onSave } = renderModal({ sucursalesUsuario: [TUCUMAN, TACO_POZO], tieneTodasLasSucursales: true })
+      await cargarAlta(user)
+      await user.type(screen.getByLabelText(/^Sueldo fijo/), '100000')
+      expect(screen.queryByText('Reparto entre sucursales')).not.toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: 'Dar de alta' }))
+      expect(onSave.mock.calls[0][0]).not.toHaveProperty('reparto')
+    })
+
+    it('«Las dos» muestra 50/50 y lo manda; 60/40 también', async () => {
+      const { user, onSave } = await altaDeLasDos()
+      await user.click(screen.getByRole('button', { name: 'Las dos' }))
+      expect(screen.getByLabelText('Porcentaje de Tucumán')).toHaveValue('50')
+      expect(screen.getByLabelText('Porcentaje de Taco Pozo')).toHaveValue('50')
+      expect(screen.getByText(/Un cambio rige desde octubre 2026 y no cambia los meses anteriores/)).toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'Dar de alta' }))
+      expect(onSave.mock.calls[0][0]).toMatchObject({
+        de_las_dos: true,
+        reparto: [{ sucursal_id: 1, porcentaje: 50 }, { sucursal_id: 2, porcentaje: 50 }],
+      })
+
+      fireEvent.change(screen.getByLabelText('Porcentaje de Tucumán'), { target: { value: '60' } })
+      fireEvent.change(screen.getByLabelText('Porcentaje de Taco Pozo'), { target: { value: '40' } })
+      await user.click(screen.getByRole('button', { name: 'Dar de alta' }))
+      expect(onSave.mock.calls[1][0]).toMatchObject({
+        reparto: [{ sucursal_id: 1, porcentaje: 60 }, { sucursal_id: 2, porcentaje: 40 }],
+      })
+    })
+
+    it('una suma de 90 queda en rojo y no guarda', async () => {
+      const { user, onSave } = await altaDeLasDos()
+      await user.click(screen.getByRole('button', { name: 'Las dos' }))
+      fireEvent.change(screen.getByLabelText('Porcentaje de Taco Pozo'), { target: { value: '40' } })
+      expect(screen.getByText('Los porcentajes suman 90 y tienen que sumar 100')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Dar de alta' })).toBeDisabled()
+      expect(onSave).not.toHaveBeenCalled()
+    })
+
+    it('al editar precarga el vigente, dice desde cuándo y manda la versión', async () => {
+      const { user, onSave } = renderModal({
+        sucursalesUsuario: [TUCUMAN, TACO_POZO],
+        tieneTodasLasSucursales: true,
+        empleado: {
+          ...EMPLEADO, de_las_dos: true, updated_at: '2026-10-20T12:00:00Z',
+          reparto: [{ sucursal_id: 1, porcentaje: 70 }, { sucursal_id: 2, porcentaje: 30 }],
+          reparto_desde: '2026-09-01',
+        },
+      })
+      expect(screen.getByLabelText('Porcentaje de Tucumán')).toHaveValue('70')
+      expect(screen.getByLabelText('Porcentaje de Taco Pozo')).toHaveValue('30')
+      expect(screen.getByText(/Vigente desde septiembre 2026/)).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: 'Guardar cambios' }))
+      expect(onSave.mock.calls[0][0]).toMatchObject({
+        id: 42,
+        updated_at_esperado: '2026-10-20T12:00:00Z',
+        reparto: [{ sucursal_id: 1, porcentaje: 70 }, { sucursal_id: 2, porcentaje: 30 }],
+      })
+    })
+  })
 })

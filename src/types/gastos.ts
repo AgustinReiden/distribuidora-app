@@ -87,6 +87,11 @@ export interface Gasto {
    * lista no la trae (así anda también antes de la migración); el modal la deduce del IVA guardado.
    */
   renglones_factura?: number
+  /**
+   * El reparto fijado de un gasto compartido (#1269, decisión del dueño 10/12): % por sucursal que
+   * se guarda con el gasto y no cambia con las ventas. `null`/ausente si no es compartido.
+   */
+  reparto?: Array<{ sucursal_id: number; porcentaje: number }> | null
   /** `pide_litros_km` viaja en el embed: un rubro dado de baja no está en la lista de activos. */
   rubro?: Pick<RubroGasto, 'id' | 'nombre' | 'grupo'> & { pide_litros_km?: boolean }
   vehiculo?: Pick<Vehiculo, 'id' | 'patente' | 'descripcion'> | null
@@ -123,6 +128,11 @@ export interface GuardarGastoPayload {
    * más un centavo por renglón. En una edición, la clave ausente conserva lo guardado.
    */
   renglones_factura?: number
+  /**
+   * Sólo con `compartido`: el % de cada sucursal activa (suma 100, hasta 2 decimales). Sin la clave,
+   * un alta parte en iguales y una edición conserva el que tenía.
+   */
+  reparto?: Array<{ sucursal_id: number; porcentaje: number }>
   /**
    * 1599-b9 (#1599): el `updated_at` del gasto que vio quien edita. Si otro lo cambió en el medio,
    * el server rechaza («Este gasto cambió desde que lo abriste…»). Sin la clave no compara.

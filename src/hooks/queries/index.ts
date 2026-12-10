@@ -444,6 +444,9 @@ export {
   useInvalidateMetricas,
 } from './useMetricasQuery'
 
+// Estado de resultados mensual (#1269)
+export { estadoResultadosKeys, useEstadoResultadosQuery } from './useEstadoResultadosQuery'
+
 // Reportes Gerenciales (dashboard vivo + análisis mensual, mig 095)
 export {
   reporteGerencialKeys,

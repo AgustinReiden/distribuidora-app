@@ -16,6 +16,11 @@ import { Link2 } from 'lucide-react'
 import ModalBase from './ModalBase'
 import { Button } from '../ui/Button'
 import { InputMonto } from '../ui/InputMonto'
+import { RepartoSucursales } from '../ui/RepartoSucursales'
+import { AvisoCamposEnRojo } from '../ui/AvisoCamposEnRojo'
+import { RegistroIlegiblesContext, useRegistroIlegibles } from '../../hooks/useRegistroIlegibles'
+import { errorDeReparto, partesTipeadas, textosDeReparto } from '../../utils/repartoCompartido'
+import { etiquetaMes } from '../../utils/gastos'
 import { Combobox } from '../ui/Combobox'
 import { cn } from '../../lib/utils'
 import { getErrorMessage } from '../../utils/errorHandling'
@@ -76,6 +81,12 @@ export const modalEmpleadoSchema = z
       })
       .optional(),
     saldo_inicial: z.number().nullable().optional(),
+    // #1269: el % de cada sucursal de un empleado «de las dos» (el server valida que sume 100).
+    reparto: z
+      .array(z.object({ sucursal_id: z.coerce.number().int().positive(), porcentaje: z.number() }))
+      .optional(),
+    // La versión de la ficha que vio quien edita. Sin declararla, zod la sacaría del payload.
+    updated_at_esperado: z.string().optional(),
   })
   .superRefine((p, ctx) => {
     // El arreglo es obligatorio sólo en el alta (sin id).
@@ -199,6 +210,7 @@ export default function ModalEmpleado({
 }: ModalEmpleadoProps): React.ReactElement {
   const edicion = empleado !== null
   const id = useId()
+  const ilegibles = useRegistroIlegibles()
 
   // ---- Datos ---------------------------------------------------------------
   const [nombre, setNombre] = useState(empleado?.nombre ?? '')
@@ -282,6 +294,15 @@ export default function ModalEmpleado({
   // m4 (#1392, decisión del dueño del 25/11): lo pendiente no se arrastra de una sucursal a otra. Con
   // comisión sin liquidar no se lo cambia de sucursal (ni a «las dos», ni desde ahí): se avisa antes,
   // con el mismo mensaje que guardar_empleado, y no se manda.
+  // #1269 (decisión del dueño, 10/12): el % de cada sucursal se fija al cargar y rige desde el mes en
+  // curso. Sólo lo elige quien tiene todas las sucursales y dejó la ficha en «Las dos»: los demás no lo
+  // mandan y el server conserva el que tenía.
+  const idsReparto = sucursalesUsuario.map(s => s.id)
+  const [repartoTxt, setRepartoTxt] = useState<Record<number, string>>(() => textosDeReparto(idsReparto, empleado?.reparto))
+  const eligeReparto = tieneTodasLasSucursales && sucursalSel === 'dos'
+  const repartoError = eligeReparto ? errorDeReparto(partesTipeadas(idsReparto, repartoTxt)) : null
+  const mesEnCurso = etiquetaMes(`${hoy.slice(0, 7)}-01`)
+
   const sucursalOriginal: number | 'dos' | null = empleado ? (empleado.de_las_dos ? 'dos' : empleado.sucursal_id) : null
   const mueve = edicion && tieneTodasLasSucursales && sucursalSel !== sucursalOriginal
   // Decisión del dueño del 26/11: tampoco se le saca el usuario ni se le pasa otro (lo pendiente es de
@@ -306,7 +327,7 @@ export default function ModalEmpleado({
   // como abrió (decisión 4 del dueño, #1603): una edición sin tocar no pregunta.
   const hayCambios = useCambiosDesdeApertura({
     nombre, puesto, sucursalSel, cuil, ingreso, telefono, usuarioId, clienteId, vehiculoId,
-    sueldoTxt, frecuencia, comisiona, desdeManual, saldoTxt, saldoSigno,
+    sueldoTxt, frecuencia, comisiona, desdeManual, saldoTxt, saldoSigno, repartoTxt,
   })
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
@@ -314,6 +335,7 @@ export default function ModalEmpleado({
     setError('')
     // El aviso ya está en rojo junto a la sucursal o al usuario: no se manda.
     if (avisoPendiente || avisoUsuario) return
+    if (ilegibles.hay || repartoError) return // un número en rojo: el motivo ya está a la vista
 
     // Con todas las sucursales se elige; si no, la ficha queda donde está (o en la actual, en el alta).
     const sucursalId = tieneTodasLasSucursales
@@ -355,6 +377,15 @@ export default function ModalEmpleado({
       usuario_id: usuarioVisible || null,
       cliente_id: clienteVisible ? clienteVisible : null,
       vehiculo_id: vehiculoVisible ? vehiculoVisible : null,
+      ...(eligeReparto
+        ? {
+          reparto: partesTipeadas(idsReparto, repartoTxt).map(p => ({
+            sucursal_id: p.sucursal_id,
+            porcentaje: p.porcentaje as number,
+          })),
+        }
+        : {}),
+      ...(edicion && empleado.updated_at ? { updated_at_esperado: empleado.updated_at } : {}),
       ...(edicion
         ? {}
         : {
@@ -405,6 +436,7 @@ export default function ModalEmpleado({
       hayCambios={hayCambios}
       onEscapeKeyDown={handleEscapeKeyDown}
     >
+<RegistroIlegiblesContext.Provider value={ilegibles.registro}>
       <form onSubmit={handleSubmit} className="p-4 space-y-4">
         {/* Nombre */}
         <div>
@@ -456,6 +488,24 @@ export default function ModalEmpleado({
             </span>
             {empleado?.de_las_dos ? <span className="ml-2 text-xs text-gray-500">· de las dos sucursales</span> : null}
           </p>
+        )}
+
+        {eligeReparto && (
+          <RepartoSucursales
+            idBase={`${id}-reparto`}
+            sucursales={sucursalesUsuario}
+            textos={repartoTxt}
+            onChange={(sid, t) => setRepartoTxt(prev => ({ ...prev, [sid]: t }))}
+            error={repartoError}
+            pie={
+              <>
+                {`Un cambio rige desde ${mesEnCurso} y no cambia los meses anteriores.`}
+                {empleado?.reparto && empleado.reparto_desde
+                  ? ` Vigente desde ${etiquetaMes(`${empleado.reparto_desde.slice(0, 7)}-01`)}.`
+                  : ''}
+              </>
+            }
+          />
         )}
 
         {/* CUIL, ingreso y teléfono */}
@@ -650,15 +700,17 @@ export default function ModalEmpleado({
           </div>
         )}
 
+        <AvisoCamposEnRojo className="mb-2" />
         <div className="flex gap-3 pt-2">
           <Button type="button" variant="secondary" size="md" onClick={onClose} className="flex-1">
             Cancelar
           </Button>
-          <Button type="submit" variant="primary" size="md" loading={guardando} disabled={guardando} className="flex-1">
+          <Button type="submit" variant="primary" size="md" loading={guardando} disabled={guardando || ilegibles.hay || repartoError !== null} className="flex-1">
             {edicion ? 'Guardar cambios' : 'Dar de alta'}
           </Button>
         </div>
       </form>
+</RegistroIlegiblesContext.Provider>
     </ModalBase>
   )
 }
