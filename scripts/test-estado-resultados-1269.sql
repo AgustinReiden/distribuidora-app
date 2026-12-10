@@ -1,4 +1,4 @@
--- Ensayo de la migración NNN_estado_resultados_1269 (#1269): el estado de resultados mensual.
+-- Ensayo de la migración 594_estado_resultados_1269 (#1269): el estado de resultados mensual.
 --
 -- Corre sobre la base local de CI SIN dejar rastro: un único DO que termina SIEMPRE en RAISE
 -- EXCEPTION, así que todo lo que escribe se deshace.
@@ -70,7 +70,7 @@ DECLARE
   v_mes_hoy date := date_trunc('month', public._tablero_hoy()::timestamp)::date;
 BEGIN
   IF to_regprocedure('public.estado_resultados(bigint,date)') IS NULL THEN
-    RAISE EXCEPTION 'ENSAYO FALLÓ · no existe estado_resultados (falta la migración NNN_estado_resultados_1269)';
+    RAISE EXCEPTION 'ENSAYO FALLÓ · no existe estado_resultados (falta la migración 594_estado_resultados_1269)';
   END IF;
 
   -- -------------------------------------------------------------------------
