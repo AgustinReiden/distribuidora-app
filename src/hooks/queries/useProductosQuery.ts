@@ -117,6 +117,17 @@ async function verificarCodigoLibre(codigo: string | null | undefined, excluirId
   if (existente) throw errorCodigoDuplicado(codigoParaGuardar(codigo), existente.nombre, excluirId !== undefined)
 }
 
+/**
+ * Un entero de la ficha que llega como texto vacío es «vacío» (null), nunca `""`: PostgREST lo
+ * pasa tal cual y la base rechaza el alta entera con «invalid input syntax for type integer: ""»
+ * (Sentry TYPESCRIPT-REACT-12, alta de producto del 30/11). El `??` de abajo no lo frenaba: un
+ * `""` no es null. Sólo traduce el vacío; cualquier otro valor viaja como vino.
+ */
+function enteroOVacio<T>(valor: T | '' | null | undefined): T | null | undefined {
+  if (typeof valor === 'string' && valor.trim() === '') return null
+  return valor as T | null | undefined
+}
+
 async function createProducto(producto: ProductoFormInput, sucursalId: number | null): Promise<ProductoDB> {
   // La RLS multi-tenant requiere sucursal_id = current_sucursal_id() y la
   // columna es NOT NULL. Sin esto el INSERT falla.
@@ -133,15 +144,15 @@ async function createProducto(producto: ProductoFormInput, sucursalId: number | 
       codigo: codigoParaGuardar(producto.codigo),
       precio: producto.precio,
       // El alta sí fija el saldo inicial (en la edición `stock` es opcional).
-      stock: producto.stock ?? 0,
-      stock_minimo: producto.stock_minimo ?? 10,
+      stock: enteroOVacio(producto.stock) ?? 0,
+      stock_minimo: enteroOVacio(producto.stock_minimo) ?? 10,
       // Mínimo de venta (mig 147): distinto de stock_minimo. null = sin mínimo.
-      cantidad_minima_venta: producto.cantidad_minima_venta ?? null,
+      cantidad_minima_venta: enteroOVacio(producto.cantidad_minima_venta) ?? null,
       // Venta de a N (#1774). null = de a 1.
-      venta_de_a: producto.venta_de_a ?? null,
+      venta_de_a: enteroOVacio(producto.venta_de_a) ?? null,
       // «Se compra en…» (mig 591, #1775). null las tres = 1:1.
-      compra_unidades_factura: producto.compra_unidades_factura ?? null,
-      compra_unidades_stock: producto.compra_unidades_stock ?? null,
+      compra_unidades_factura: enteroOVacio(producto.compra_unidades_factura) ?? null,
+      compra_unidades_stock: enteroOVacio(producto.compra_unidades_stock) ?? null,
       compra_etiqueta: producto.compra_etiqueta ?? null,
       categoria: producto.categoria || null,
       // Subrubro (mig 270): un trigger valida que sea hijo del rubro.
@@ -168,7 +179,7 @@ async function createProducto(producto: ProductoFormInput, sucursalId: number | 
       unidades_de_venta_por_fardo: producto.unidades_de_venta_por_fardo == null ? null : producto.unidades_de_venta_por_fardo,
       etiqueta_bulto: producto.etiqueta_bulto || null,
       // Unidades sueltas por unidad de stock (mig XXX, #950). null = no cargado.
-      unidades_por_bulto: producto.unidades_por_bulto ?? null,
+      unidades_por_bulto: enteroOVacio(producto.unidades_por_bulto) ?? null,
       sucursal_id: sucursalId
     }])
     .select(PRODUCTO_COLUMNAS)
@@ -202,12 +213,12 @@ async function updateProducto({ id, data: producto }: { id: string; data: Partia
   if (producto.codigo !== undefined) updateData.codigo = codigoParaGuardar(producto.codigo)
   if (producto.precio !== undefined) updateData.precio = producto.precio
   if (producto.stock !== undefined) updateData.stock = producto.stock
-  if (producto.stock_minimo !== undefined) updateData.stock_minimo = producto.stock_minimo
-  if (producto.cantidad_minima_venta !== undefined) updateData.cantidad_minima_venta = producto.cantidad_minima_venta
-  if (producto.venta_de_a !== undefined) updateData.venta_de_a = producto.venta_de_a
+  if (producto.stock_minimo !== undefined) updateData.stock_minimo = enteroOVacio(producto.stock_minimo)
+  if (producto.cantidad_minima_venta !== undefined) updateData.cantidad_minima_venta = enteroOVacio(producto.cantidad_minima_venta)
+  if (producto.venta_de_a !== undefined) updateData.venta_de_a = enteroOVacio(producto.venta_de_a)
   // La razón de compra viaja entera (los CHECK piden los dos números y el rótulo juntos): null = 1:1.
-  if (producto.compra_unidades_factura !== undefined) updateData.compra_unidades_factura = producto.compra_unidades_factura
-  if (producto.compra_unidades_stock !== undefined) updateData.compra_unidades_stock = producto.compra_unidades_stock
+  if (producto.compra_unidades_factura !== undefined) updateData.compra_unidades_factura = enteroOVacio(producto.compra_unidades_factura)
+  if (producto.compra_unidades_stock !== undefined) updateData.compra_unidades_stock = enteroOVacio(producto.compra_unidades_stock)
   if (producto.compra_etiqueta !== undefined) updateData.compra_etiqueta = producto.compra_etiqueta
   if (producto.categoria !== undefined) updateData.categoria = producto.categoria || null
   if (producto.subcategoria_id !== undefined) updateData.subcategoria_id = producto.subcategoria_id || null
@@ -242,7 +253,7 @@ async function updateProducto({ id, data: producto }: { id: string; data: Partia
   // null = limpiar. Si una barra de regalo abierta quedaría con un bulto
   // completo sin descontar, la base rechaza el cambio con un mensaje que lo dice.
   if (producto.unidades_por_bulto !== undefined) {
-    updateData.unidades_por_bulto = producto.unidades_por_bulto
+    updateData.unidades_por_bulto = enteroOVacio(producto.unidades_por_bulto)
   }
   // Baja lógica: sólo admin (lo hace cumplir un trigger en la base).
   if (producto.activo !== undefined) updateData.activo = producto.activo
