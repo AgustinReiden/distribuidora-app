@@ -130,7 +130,7 @@ describe('ModalEditarPedido — el regalo cambiado no puede valer más que lo qu
     bajarVentaA(2)
 
     const aviso = await screen.findByRole('alert', { name: 'Regalo cambiado' })
-    expect(aviso).toHaveTextContent('el regalo «Sustituto X» × 1 vale más, a precio de lista, que lo que da la promo «Promo 2V1R» ahora («Regalo R» × 1)')
+    expect(aviso).toHaveTextContent('el regalo «Sustituto X» × 1 vale más, a precio de lista, que «Regalo R» × 1, lo que da la promo «Promo 2V1R» con el regalo que tenía cuando se armó el pedido')
     expect(within(aviso).getByRole('button', { name: 'Volver al regalo original' })).toBeEnabled()
     expect(within(aviso).getByRole('button', { name: 'Dejar el pedido como estaba' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Guardar Todo' })).toBeDisabled()
@@ -173,7 +173,7 @@ describe('ModalEditarPedido — el regalo cambiado no puede valer más que lo qu
     // Promo de fracción: la pantalla no hace la cuenta y lo decide el server.
     estado.mueveStock = false
     const user = userEvent.setup()
-    const mensaje = 'Con este cambio, el regalo «Sustituto X» × 1 vale más, a precio de lista, que lo que da la promo «Promo 2V1R» ahora («Regalo R» × 1). Volvé el regalo a su producto o dejá el pedido como estaba; para dejarlo así, el pedido lo tiene que editar un admin. El pedido no se modificó.'
+    const mensaje = 'Con este cambio, el regalo «Sustituto X» × 1 vale más, a precio de lista, que «Regalo R» × 1, lo que da la promo «Promo 2V1R» con el regalo que tenía cuando se armó el pedido. Volvé el regalo a su producto o dejá el pedido como estaba; para dejarlo así, el pedido lo tiene que editar un admin. El pedido no se modificó.'
     const onSaveItems = vi.fn()
       .mockRejectedValueOnce(new RechazoDeNegocioError(mensaje, 'regalo_sustituto_sobre_tope', { promociones: [13] }))
       .mockResolvedValue(undefined)
