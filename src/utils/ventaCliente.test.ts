@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { calcularVentaCliente, calcularRitmoCompra, pedidosDelVendedor, type PedidoVentaCliente } from './ventaCliente'
+import { calcularVentaCliente, calcularRitmoCompra, pedidosDelVendedor, pagosDeLasBoletasDelVendedor, vendedorDeLaFicha, type PedidoVentaCliente } from './ventaCliente'
 
 const pedido = (p: Partial<PedidoVentaCliente> & { id: string }): PedidoVentaCliente => ({
   cliente_id: '1',
@@ -274,5 +274,59 @@ describe('pedidosDelVendedor', () => {
   it('sin vendedor, todas (admin y encargado)', () => {
     expect(pedidosDelVendedor(filas, null).map(p => p.id)).toEqual(['a', 'b', 'c'])
     expect(pedidosDelVendedor(filas, undefined)).toHaveLength(3)
+  })
+})
+
+// #1773: «Pagado» del preventista sale de las mismas boletas que su «Total comprado».
+describe('pagosDeLasBoletasDelVendedor', () => {
+  const boletas = [
+    pedido({ id: 'a', usuario_id: 'pre-1' }),
+    pedido({ id: 'b', usuario_id: 'pre-2' }),
+  ]
+  const pagos = [
+    { monto: 600, pedido_id: 'a' },
+    { monto: 500, pedido_id: 'b' },
+    { monto: 200, pedido_id: null },
+  ]
+
+  it('con vendedor, sólo los pagos de sus boletas: ni las que reparte ni lo suelto a cuenta', () => {
+    expect(pagosDeLasBoletasDelVendedor(pagos, boletas, 'pre-1')).toEqual([pagos[0]])
+  })
+
+  it('el id del pago puede llegar como número', () => {
+    const numericas = [pedido({ id: 7 as unknown as string, usuario_id: 'pre-1' })]
+    expect(pagosDeLasBoletasDelVendedor([{ monto: 1, pedido_id: '7' }], numericas, 'pre-1')).toHaveLength(1)
+  })
+
+  it('sin vendedor, todos, también lo suelto (admin y encargado)', () => {
+    expect(pagosDeLasBoletasDelVendedor(pagos, boletas, null)).toEqual(pagos)
+  })
+})
+
+// #1773: quién ve la ficha cortada a lo suyo. Es la regla de la RPC
+// `notas_credito_venta_del_vendedor`: actúa como preventista y no es admin ni encargado.
+describe('vendedorDeLaFicha', () => {
+  it.each([
+    [['preventista']],
+    [['preventista', 'transportista']],
+    [['transportista', 'preventista']],
+  ] as const)('con los roles %j, es el propio usuario', (roles) => {
+    expect(vendedorDeLaFicha('u1', roles)).toBe('u1')
+  })
+
+  it.each([
+    [['admin']],
+    [['encargado']],
+    [['encargado', 'preventista']],
+    [['admin', 'preventista']],
+    [['transportista']],
+    [[]],
+  ] as const)('con los roles %j, sin corte', (roles) => {
+    expect(vendedorDeLaFicha('u1', roles)).toBeNull()
+  })
+
+  it('sin usuario o sin roles cargados, sin corte', () => {
+    expect(vendedorDeLaFicha(undefined, ['preventista'])).toBeNull()
+    expect(vendedorDeLaFicha('u1', undefined)).toBeNull()
   })
 })

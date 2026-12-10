@@ -13,6 +13,7 @@ import { formatPrecio as formatCurrency, formatFecha as formatDate } from '../..
 import { Badge } from '../ui/Badge'
 import { toneDeEstadoPedido, toneDeEstadoPago } from '../../lib/estadoTones'
 import { logger } from '../../utils/logger'
+import { vendedorDeLaFicha } from '../../utils/ventaCliente'
 import { esAdelantoSueldo, filtrarPagosPorForma, filtroEfectivo, totalAdelantosSueldo, type FiltroFormaPago } from '../../utils/adelantosSueldo'
 import { formaPagoLabel, esFormaPagoNoDineraria } from '../../constants/formasPago'
 import NotasCreditoVentaCliente from './NotasCreditoVentaCliente'
@@ -64,9 +65,9 @@ interface TabItem {
 export default function ModalFichaCliente({ cliente, onClose, onRegistrarPago, onVerPedido, onCambioEnRuta }: ModalFichaClienteProps) {
   // `error` y `pedidosTotales` pueden faltar (un mock viejo del hook): sin error y sin
   // total, la ficha se comporta como siempre.
-  const { perfil } = useAuthData()
-  // El preventista ve en «Total comprado» sólo lo que él le vendió (tanda 6 bis, H-4), como su Dashboard.
-  const vendedorFicha = perfil?.rol === 'preventista' ? perfil.id : null
+  const { perfil, rolesEfectivos } = useAuthData()
+  // El preventista ve en las cifras de compra sólo lo que él le vendió (H-4 y #1773), como su Dashboard.
+  const vendedorFicha = vendedorDeLaFicha(perfil?.id, rolesEfectivos)
   const { pedidosCliente, estadisticas, loading, error: errorFicha = false, pedidosTotales = 0, refetch: refetchFicha } = useFichaCliente(cliente?.id, vendedorFicha)
   // `errorPagos` puede faltar (un mock viejo del hook): sin él, la ficha se comporta como siempre.
   const { pagos, loading: loadingPagos, errorPagos = false, fetchPagosCliente, obtenerResumenCuenta, eliminarPago, desimputarPago } = usePagos()
