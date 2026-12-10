@@ -19,6 +19,7 @@
  *
  * Nunca inventa: todo `productoId` que devuelve es un id del catálogo recibido.
  */
+import { razonParaEquivalencia } from './renglonUnidadCompra'
 import type { RazonCompra } from './renglonUnidadCompra'
 
 // =============================================================================
@@ -86,8 +87,13 @@ export interface EquivalenciaProveedor {
   descripcionNormalizada: string;
   /** La descripción como la escribió el proveedor (para volver a guardarla con la misma llave). */
   descripcionOriginal?: string | null;
-  /** #1775: la unidad de la factura («F de la factura son S de stock»). null = 1:1. */
+  /**
+   * #1775: la unidad de la factura («F de la factura son S de stock»). null: 1:1 si `unoAUno`; si no,
+   * «sin dato» (lo que aprendió el escaneo sin que nadie confirmara la razón).
+   */
   razon: RazonCompra | null;
+  /** #1786: el proveedor lo factura 1:1 (1 y 1 en la base), y eso pisa la ficha. */
+  unoAUno?: boolean;
 }
 
 /** Un producto que ya se le compró a este proveedor, con el último costo unitario. */
@@ -545,10 +551,11 @@ export function matchEscaneo(entrada: EntradaMatchEscaneo): ResultadoMatchLinea[
         .filter(r => String(r.c.producto.id) !== excluir && r.puntaje >= 0.25)
         .slice(0, 3)
         .map(r => ({ productoId: String(r.c.producto.id), puntaje: redondear(Math.min(1, r.puntaje)) }))
-    // #1775 (H1 de la revisión): en la base, «1:1» y «nunca se dijo» son el mismo NULL (el CHECK
-    // prohíbe F = S), y toda equivalencia aprendida sin confirmar la razón queda así. Una sin razón
-    // no opina: la línea toma la de la ficha. Si no, pisaba 1 caja = 12 u y cargaba 12 veces el costo.
-    const conConversion = (e: EquivalenciaProveedor) => (e.razon ? { razon: e.razon } : {})
+    // #1775 (H1 de la revisión): toda equivalencia aprendida sin confirmar la razón queda «sin dato»
+    // (NULL), y ésa no opina: la línea toma la de la ficha. Si no, pisaba 1 caja = 12 u y cargaba 12
+    // veces el costo. Una que dice 1:1 (#1786, 1 y 1 en la base) sí opina.
+    const conConversion = (e: EquivalenciaProveedor) =>
+      (e.razon ? { razon: e.razon } : e.unoAUno ? { razon: null } : {})
 
     // 1 · equivalencia por código del proveedor
     const cod = normalizarCodigoProveedor(linea.codigo)
@@ -720,18 +727,18 @@ export interface EquivalenciaARegistrar {
   descripcion: string;
   /**
    * La razón (mig 590), sólo si se confirmó (ver OrigenEscaneo): las tres claves
-   * juntas. null las dos = 1:1. Sin las claves, la RPC conserva la que tenía.
+   * juntas. 1 y 1 = 1:1 (#1786; null las dos también lo es para la RPC, que lo
+   * guarda 1 y 1). Sin las claves, la RPC conserva la que tenía, y una
+   * equivalencia nueva nace «sin dato».
    */
   unidades_factura?: number | null;
   unidades_stock?: number | null;
   etiqueta?: string | null;
 }
 
-/** Las tres claves de la razón para `registrar_equivalencias_proveedor`. */
+/** Las tres claves de la razón para `registrar_equivalencias_proveedor` (1:1 va 1 y 1, #1786). */
 function clavesRazon(r: RazonCompra | null): Pick<EquivalenciaARegistrar, 'unidades_factura' | 'unidades_stock' | 'etiqueta'> {
-  return r
-    ? { unidades_factura: r.unidadesFactura, unidades_stock: r.unidadesStock, etiqueta: r.etiqueta }
-    : { unidades_factura: null, unidades_stock: null, etiqueta: null }
+  return razonParaEquivalencia(r)
 }
 
 /**

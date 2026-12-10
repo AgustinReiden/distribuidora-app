@@ -159,6 +159,7 @@ describe('matchEscaneo · equivalencias y código', () => {
     { productoId: '4', codigoProveedor: 'mc-3', descripcionNormalizada: 'cola 3000 manaos', razon: null },
     { productoId: '1', codigoProveedor: null, descripcionNormalizada: 'agua villam s g 600x12', razon: { unidadesFactura: 1, unidadesStock: 12, etiqueta: 'caja' } },
     { productoId: '18', codigoProveedor: 'XX', descripcionNormalizada: 'algo de baja', razon: null },
+    { productoId: '1', codigoProveedor: 'UNO', descripcionNormalizada: 'agua suelta', razon: null, unoAUno: true },
   ]
 
   it('la equivalencia por código vincula con confianza 1', () => {
@@ -174,6 +175,12 @@ describe('matchEscaneo · equivalencias y código', () => {
   it('una equivalencia sin razón no trae razón: la línea toma la de la ficha (H1 de #1775)', () => {
     const [r] = correr([linea('lo que sea', { codigo: ' MC-3 ' })], { equivalencias })
     expect(r.razon).toBeUndefined()
+  })
+
+  it('#1786: una equivalencia que dice 1:1 sí opina (razón null), sobre la ficha', () => {
+    const [r] = correr([linea('lo que sea', { codigo: 'UNO' })], { equivalencias })
+    expect(r).toMatchObject({ estado: 'vinculado', productoId: '1' })
+    expect('razon' in r && r.razon === null).toBe(true)
   })
 
   it('una equivalencia a un producto dado de baja no se usa', () => {
@@ -337,14 +344,14 @@ describe('buscarEnCatalogo: el buscador de la revisión usa el motor del matcher
 })
 
 describe('equivalenciasParaRegistrar: la conversión confirmada en la revisión', () => {
-  it('viaja sólo si la clave está (confirmada); null = 1:1', () => {
+  it('viaja sólo si la clave está (confirmada); 1:1 viaja 1 y 1 (#1786)', () => {
     const r = equivalenciasParaRegistrar([
       { productoId: '1', origenesEscaneo: [{ codigo: 'A1', descripcion: 'CAJA AGUA', razon: { unidadesFactura: 1, unidadesStock: 12, etiqueta: 'caja' } }] },
       { productoId: '2', origenesEscaneo: [{ codigo: 'B1', descripcion: 'AGUA SUELTA', razon: null }] },
       { productoId: '3', origenesEscaneo: [{ codigo: 'C1', descripcion: 'SIN TOCAR' }] },
     ])
     expect(r[0]).toMatchObject({ producto_id: '1', unidades_factura: 1, unidades_stock: 12, etiqueta: 'caja' })
-    expect(r[1]).toMatchObject({ producto_id: '2', unidades_factura: null, unidades_stock: null, etiqueta: null })
+    expect(r[1]).toMatchObject({ producto_id: '2', unidades_factura: 1, unidades_stock: 1, etiqueta: null })
     expect('unidades_factura' in r[2]).toBe(false)
   })
 })

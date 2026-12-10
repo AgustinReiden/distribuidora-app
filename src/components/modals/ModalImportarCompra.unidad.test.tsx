@@ -4,7 +4,7 @@
  * «Unidades por bulto». Lo que no da unidades enteras de stock va en rojo y no se importa.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ComponentProps } from 'react'
 import type { ProductoDB } from '../../types'
@@ -119,6 +119,23 @@ describe('ModalImportarCompra · la unidad de la factura (#1775)', () => {
 
     const [item] = await importar(user, onImportar)
     expect(item).toMatchObject({ razon: delProveedor, cantidad: 12, costoUnitario: 100 })
+  })
+
+  it('#1786: un proveedor que dice 1:1 pisa la ficha de 1 caja = 12; uno sin dato, no', async () => {
+    filas.actual = [{ Codigo: 'CAJA', Cantidad: 5, Costo: 100 }]
+    const { onImportar, user } = await subir({
+      razonInicial: p => razonPorDefecto([{ productoId: '1', razon: null, unoAUno: true }], p).razon,
+    })
+    const [item] = await importar(user, onImportar)
+    expect(item).toMatchObject({ cantidad: 5, costoUnitario: 100 })
+    expect(item.razon ?? null).toBeNull()
+
+    cleanup()
+    const otra = await subir({
+      razonInicial: p => razonPorDefecto([{ productoId: '1', razon: null }], p).razon,
+    })
+    const [conFicha] = await importar(otra.user, otra.onImportar)
+    expect(conFicha).toMatchObject({ cantidad: 60, cantidadFactura: 5, razon: { unidadesFactura: 1, unidadesStock: 12 } })
   })
 
   it('la columna «Unidades por bulto» pisa a las dos, también para decir 1:1, y no se toma como cantidad', async () => {

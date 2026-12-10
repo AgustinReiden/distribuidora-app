@@ -372,8 +372,9 @@ BEGIN
       v_j := public.guardar_equivalencia_proveedor(v_id, v_prov, v_p, 'ABC12', 'Coca unidad', 4, 4, 'unidad');
       IF NOT COALESCE((v_j->>'success')::boolean, false)
          OR (SELECT (unidades_factura, unidades_stock, etiqueta) FROM public.producto_equivalencias_proveedor WHERE id = v_id)
-            IS DISTINCT FROM (NULL::int, NULL::int, NULL::text) THEN
-        v_fallas := v_fallas || format('EQ · 4:4 tenía que guardarse como 1:1 (sin razón ni rótulo): %s', v_j);
+            IS DISTINCT FROM (1, 1, NULL::text) THEN
+        -- #1786: el 1:1 explícito es 1 y 1 (NULL es «sin dato»)
+        v_fallas := v_fallas || format('EQ · 4:4 tenía que guardarse como 1 y 1, sin rótulo: %s', v_j);
       END IF;
 
       PERFORM pg_temp.como(v_prev, 1);
