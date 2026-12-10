@@ -1,4 +1,4 @@
--- Ensayo de la migración NNN_restos_nucleo_1773 (#1773: los restos bajos del núcleo que quedaron
+-- Ensayo de la migración 593_restos_nucleo_1773 (#1773: los restos bajos del núcleo que quedaron
 -- de la ola 3). Copia los ayudantes del ensayo de la 547 (scripts/test-edicion-lotes-tanda6bis-1603.sql).
 --
 -- No deja rastro (salvo valores de secuencia): un único DO que termina SIEMPRE en una excepción.
