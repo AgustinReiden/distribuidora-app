@@ -42,8 +42,24 @@ export interface PedidoVentaCliente {
 }
 
 /**
- * Las boletas de un vendedor (tanda 6 bis, H-4 de la lente de H). El «Total comprado» de la ficha
- * de un preventista cuenta sólo lo que ÉL le vendió al cliente: es lo que le resta la RPC
+ * El vendedor al que se corta la ficha, o null si se ve entera. Es la regla de la RPC
+ * `notas_credito_venta_del_vendedor`, que es la que le da las notas a quien queda cortado: actúa
+ * como preventista (por su rol o por un rol extra, #1773) y no es admin ni encargado, que leen las
+ * notas por REST.
+ */
+export function vendedorDeLaFicha(
+  usuarioId: string | null | undefined,
+  rolesEfectivos: readonly string[] | undefined,
+): string | null {
+  if (!usuarioId || !rolesEfectivos?.includes('preventista')) return null
+  if (rolesEfectivos.includes('admin') || rolesEfectivos.includes('encargado')) return null
+  return usuarioId
+}
+
+/**
+ * Las boletas de un vendedor (tanda 6 bis, H-4 de la lente de H). La ficha de un preventista
+ * cuenta sólo lo que ÉL le vendió al cliente, en todas sus cifras de compra (total, ticket,
+ * cantidad, días sin comprar, frecuencia y «Pagado»): es lo que le resta la RPC
  * `notas_credito_venta_del_vendedor`. La RLS de `pedidos` le muestra además las boletas que
  * reparte con el extra de chofer, que no vendió: sin este corte, ese pedazo quedaba bruto (sus
  * notas no le llegan). Sin vendedor (admin y encargado), todas.
@@ -54,6 +70,20 @@ export function pedidosDelVendedor<T extends { usuario_id?: string | null }>(
 ): T[] {
   if (!vendedorId) return [...pedidos]
   return pedidos.filter(p => p.usuario_id === vendedorId)
+}
+
+/**
+ * Los pagos de las boletas que vendió `vendedorId` (#1773). Un pago suelto a cuenta (sin boleta)
+ * no es de ninguna venta suya: queda afuera. Sin vendedor, todos.
+ */
+export function pagosDeLasBoletasDelVendedor<T extends { pedido_id?: number | string | null }>(
+  pagos: readonly T[],
+  pedidos: readonly { id: string | number; usuario_id?: string | null }[],
+  vendedorId: string | null | undefined,
+): T[] {
+  if (!vendedorId) return [...pagos]
+  const suyas = new Set(pedidosDelVendedor(pedidos, vendedorId).map(p => String(p.id)))
+  return pagos.filter(p => p.pedido_id != null && suyas.has(String(p.pedido_id)))
 }
 
 export interface VentaCliente {

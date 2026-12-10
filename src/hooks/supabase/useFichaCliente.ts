@@ -11,7 +11,7 @@ import type {
 } from '../../types'
 import { traerTodo } from '../../utils/paginacion'
 import { fechaLocalISO } from '../../utils/formatters'
-import { calcularVentaCliente, calcularRitmoCompra, pedidosDelVendedor, separarPagosFicha, type PagoFichaCliente } from '../../utils/ventaCliente'
+import { calcularVentaCliente, calcularRitmoCompra, pedidosDelVendedor, pagosDeLasBoletasDelVendedor, separarPagosFicha, type PagoFichaCliente } from '../../utils/ventaCliente'
 import {
   NOTAS_VENTA_METRICA_SELECT,
   RPC_NOTAS_DEL_VENDEDOR,
@@ -43,8 +43,9 @@ interface ProductosFrecuenciaMap {
 const SIN_PEDIDOS: PedidoClienteWithItems[] = []
 
 /**
- * `vendedorId`: el del preventista que mira la ficha (como el filtro del Dashboard). Su «Total
- * comprado» cuenta sólo las boletas que él vendió (tanda 6 bis, H-4); admin y encargado, sin él.
+ * `vendedorId`: el del preventista que mira la ficha (`vendedorDeLaFicha`). Sus cifras de compra
+ * y «Pagado» cuentan sólo las boletas que él vendió (tanda 6 bis, H-4, y #1773); admin y
+ * encargado, sin él.
  */
 export function useFichaCliente(clienteId: string | null | undefined, vendedorId?: string | null): UseFichaClienteReturn {
   const [pedidosCliente, setPedidosCliente] = useState<PedidoClienteWithItems[]>([])
@@ -136,7 +137,8 @@ export function useFichaCliente(clienteId: string | null | undefined, vendedorId
       // entrega", igual que el "en curso" del Dashboard. La deuda se ve en "Saldo".
       // El preventista: sólo las boletas que él vendió (la RLS le muestra también las que reparte
       // con el extra de chofer, y sus notas no le llegan: ese pedazo quedaba bruto; H-4, tanda 6 bis).
-      const venta = calcularVentaCliente(pedidosDelVendedor(pedidosLivianos, vendedorId), notasCliente)
+      const pedidosDeLaFicha = pedidosDelVendedor(pedidosLivianos, vendedorId)
+      const venta = calcularVentaCliente(pedidosDeLaFicha, notasCliente)
       const totalCompras = venta.totalComprado
 
       // Fetch pagos from the pagos table (source of truth for payments)
@@ -151,7 +153,7 @@ export function useFichaCliente(clienteId: string | null | undefined, vendedorId
       if (!vigente()) return
       // «Pagado» es sólo la plata cobrada (frv-B3, tanda 6): la nota de crédito y el adelanto de
       // sueldo no son plata y van aparte; lo cobrado que después se aplicó desde saldo a favor cuenta.
-      const pagosFicha = separarPagosFicha(pagosCliente)
+      const pagosFicha = separarPagosFicha(pagosDeLasBoletasDelVendedor(pagosCliente, pedidosLivianos, vendedorId))
       const totalPagosRegistrados = pagosFicha.cobrado
 
       // Productos favoritos se calculan sobre los últimos 50 pedidos (limitación aceptada)
@@ -171,7 +173,7 @@ export function useFichaCliente(clienteId: string | null | undefined, vendedorId
       const ticketPromedio = venta.cantidadCompras > 0 ? totalCompras / venta.cantidadCompras : 0
 
       // Días sin comprar y frecuencia: sólo ventas, por `pedidos.fecha` (día argentino).
-      const { diasDesdeUltimaCompra, frecuenciaCompra } = calcularRitmoCompra(pedidosLivianos, fechaLocalISO())
+      const { diasDesdeUltimaCompra, frecuenciaCompra } = calcularRitmoCompra(pedidosDeLaFicha, fechaLocalISO())
 
       setEstadisticas({
         totalPedidos: venta.cantidadCompras,
