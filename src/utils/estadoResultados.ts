@@ -1,0 +1,346 @@
+/**
+ * Estado de resultados mensual (#1269, opción A del dueño del 28/10).
+ *
+ * La RPC `estado_resultados(sucursal, mes)` devuelve el mes y el anterior con sus piezas; acá se
+ * arman los renglones de la tabla, con su signo, su % de los ingresos y la variación contra el mes
+ * anterior. No se recalcula nada del server: los subtotales (margen bruto, contribución, resultado,
+ * ganancia) son los que vienen, y `renglonesEstadoResultados` sólo los ordena.
+ *
+ * Los ingresos son la venta de productos neta de notas de crédito (la «venta» del gerencial): es
+ * la base del %. Los envíos cobrados van DESPUÉS de la contribución porque el gerencial los deja
+ * afuera de ella, y la contribución de acá tiene que ser la misma que la de Reportes Gerenciales.
+ */
+
+export interface EerrGasto {
+  gasto_id: number
+  sucursal_id: number
+  fecha: string
+  mes_imputado: string
+  observacion: string | null
+  comprobante: string
+  comprobante_numero: string | null
+  vehiculo: string | null
+  cuota: number
+  cuotas: number
+  monto: number
+}
+
+export interface EerrRubro {
+  rubro_id: number
+  rubro: string
+  total: number
+  gastos: EerrGasto[]
+}
+
+export interface EerrGrupo {
+  grupo: string
+  total: number
+  rubros: EerrRubro[]
+}
+
+export interface EerrEmpleado {
+  empleado_id: number
+  empleado: string
+  puesto: string | null
+  sucursal_id: number
+  monto: number
+}
+
+export interface EerrIibbSucursal {
+  sucursal_id: number
+  sucursal: string
+  alicuota: number
+  base: number
+  pago_real_cargado: boolean
+  monto: number
+}
+
+export interface EerrCompartidoItem {
+  tipo: 'gasto' | 'sueldo'
+  ref_id: number
+  grupo: string
+  rubro_id: number | null
+  concepto: string
+  detalle: string | null
+  fecha: string | null
+  cuota: number | null
+  cuotas: number | null
+  monto: number
+  /** La parte de este alcance (la sucursal, o las de la Red). */
+  parte: number
+  /** La parte de cada sucursal activa, por id. */
+  partes: Record<string, number>
+}
+
+export interface EerrPeso {
+  sucursal_id: number
+  sucursal: string
+  /** null: es de otra sucursal y quien mira no está en todas (no ve lo que vendió la otra). */
+  venta: number | null
+  proporcion: number
+  en_el_alcance: boolean
+}
+
+export interface EerrPeriodo {
+  mes: string
+  desde: string
+  hasta: string
+  ingresos: {
+    venta_bruta: number
+    notas_credito: number
+    notas_credito_n: number
+    venta: number
+    pedidos: number
+  }
+  margen_bruto: {
+    sin_costo: number
+    cmv: number
+    bonificaciones: number
+    descuentos_proveedores: number
+    total: number
+    categorias: Array<{ categoria: string; venta: number; margen_comercial: number; bonif: number; venta_sin_costo?: number }>
+    bonif_promos: Array<{ promocion: string; producto: string; unidades: number; costo: number }>
+  }
+  contribucion: {
+    mermas: number
+    comisiones: number
+    total: number
+    mermas_motivo: Array<{ motivo: string; unidades: number; costo: number; clasificacion: string }>
+    comisiones_por_vendedor: Array<{ id: string | null; nombre: string; base: number; comision: number }>
+  }
+  envios: number
+  ingresos_brutos: { total: number; sucursales: EerrIibbSucursal[] }
+  gastos: { total: number; grupos: EerrGrupo[] }
+  personal: { total: number; empleados: EerrEmpleado[] }
+  resultado_sucursal: number
+  compartidos: { total: number; parte: number; pesos: EerrPeso[]; items: EerrCompartidoItem[] }
+  ganancia: number
+}
+
+export interface EerrAvisoGasto {
+  rubro_id: number
+  rubro: string
+  grupo: string
+  compartido: boolean
+  sucursal_id: number | null
+  sucursal: string | null
+  monto_anterior: number
+  gastos_anteriores: number[]
+}
+
+export interface EerrAvisoPersonal {
+  empleado_id: number
+  empleado: string
+  compartido: boolean
+  sucursal_id: number | null
+  sucursal: string | null
+  monto_anterior: number
+}
+
+export interface EstadoResultados {
+  meta: {
+    sucursal_id: number | null
+    sucursal_nombre: string
+    sucursales: number[]
+    mes: string
+    mes_anterior: string
+    parcial: boolean
+    generado_at: string
+  }
+  actual: EerrPeriodo
+  anterior: EerrPeriodo
+  aviso: { gastos: EerrAvisoGasto[]; personal: EerrAvisoPersonal[] }
+}
+
+/** Qué apertura muestra un renglón al abrirse. */
+export type AperturaEerr =
+  | { tipo: 'ingresos' }
+  | { tipo: 'margen' }
+  | { tipo: 'bonificaciones' }
+  | { tipo: 'mermas' }
+  | { tipo: 'comisiones' }
+  | { tipo: 'ingresos_brutos' }
+  | { tipo: 'grupo'; grupo: string }
+  | { tipo: 'personal' }
+  | { tipo: 'compartidos' }
+
+export interface RenglonEerr {
+  id: string
+  label: string
+  /** `subtotal` y `total` van resaltados; `linea` suma o resta. */
+  nivel: 'linea' | 'subtotal' | 'total'
+  /** Con su signo: lo que resta va negativo. */
+  actual: number
+  anterior: number
+  /** Sobre los ingresos del mismo mes; null si no hubo ingresos (un % sin base no dice nada). */
+  pctActual: number | null
+  pctAnterior: number | null
+  /** actual − anterior. */
+  variacion: number
+  apertura?: AperturaEerr
+  nota?: string
+}
+
+/** El rótulo de cada grupo de gastos (`gasto_rubros.grupo`). */
+export const GRUPOS_GASTO: Record<string, string> = {
+  vehiculos: 'Vehículos',
+  inmueble: 'Inmueble',
+  impuestos: 'Impuestos',
+  administracion: 'Administración',
+  bienes_de_uso: 'Bienes de uso',
+  otros: 'Otros',
+  personal: 'Personal',
+}
+
+/** El orden del issue: Personal, Vehículos, Inmueble, Impuestos, Administración y otros. */
+const ORDEN_GRUPOS = ['vehiculos', 'inmueble', 'impuestos', 'administracion', 'bienes_de_uso', 'otros']
+
+export function rotuloGrupo(grupo: string): string {
+  return GRUPOS_GASTO[grupo] ?? grupo
+}
+
+const num = (x: unknown): number => {
+  const n = Number(x)
+  return Number.isFinite(n) ? n : 0
+}
+
+/** % de `parte` sobre los ingresos del mes, o null si no hubo ingresos. */
+export function pctDeIngresos(parte: number, ingresos: number): number | null {
+  return Number.isFinite(ingresos) && ingresos > 0 ? parte / ingresos : null
+}
+
+function totalGrupo(p: EerrPeriodo, grupo: string): number {
+  return num(p.gastos.grupos.find(g => g.grupo === grupo)?.total)
+}
+
+/**
+ * Los renglones del estado de resultados, en el orden del issue. Un renglón que da 0 en los dos
+ * meses y no es un subtotal (la venta sin costo, los envíos, un grupo sin gastos) no se muestra.
+ */
+export function renglonesEstadoResultados(actual: EerrPeriodo, anterior: EerrPeriodo): RenglonEerr[] {
+  const ingA = num(actual.ingresos.venta)
+  const ingB = num(anterior.ingresos.venta)
+  const filas: RenglonEerr[] = []
+
+  const agregar = (
+    id: string, label: string, nivel: RenglonEerr['nivel'],
+    de: (p: EerrPeriodo) => number,
+    extra: { apertura?: AperturaEerr; nota?: string; siempre?: boolean } = {},
+  ): void => {
+    const a = de(actual) + 0 // sin -0
+    const b = de(anterior) + 0
+    if (nivel === 'linea' && !extra.siempre && a === 0 && b === 0) return
+    filas.push({
+      id, label, nivel, actual: a, anterior: b,
+      pctActual: pctDeIngresos(a, ingA), pctAnterior: pctDeIngresos(b, ingB),
+      variacion: a - b, apertura: extra.apertura, nota: extra.nota,
+    })
+  }
+
+  // Ingresos
+  agregar('venta_bruta', 'Venta de productos', 'linea', p => num(p.ingresos.venta_bruta), { apertura: { tipo: 'ingresos' }, siempre: true })
+  agregar('notas_credito', 'Notas de crédito de venta', 'linea', p => -num(p.ingresos.notas_credito), { apertura: { tipo: 'ingresos' } })
+  agregar('ingresos', 'Ingresos', 'subtotal', p => num(p.ingresos.venta))
+
+  // Margen bruto
+  agregar('sin_costo', 'Venta sin costo cargado', 'linea', p => -num(p.margen_bruto.sin_costo),
+    { apertura: { tipo: 'margen' }, nota: 'Queda fuera del margen hasta que el producto tenga costo, como en Reportes Gerenciales.' })
+  agregar('cmv', 'Costo de la mercadería vendida', 'linea', p => -num(p.margen_bruto.cmv), { apertura: { tipo: 'margen' }, siempre: true })
+  agregar('bonificaciones', 'Bonificaciones (a costo)', 'linea', p => -num(p.margen_bruto.bonificaciones), { apertura: { tipo: 'bonificaciones' } })
+  agregar('descuentos_proveedores', 'Descuentos de proveedores', 'linea', p => num(p.margen_bruto.descuentos_proveedores))
+  agregar('margen_bruto', 'Margen bruto', 'subtotal', p => num(p.margen_bruto.total))
+
+  // Contribución
+  agregar('mermas', 'Mermas', 'linea', p => -num(p.contribucion.mermas), { apertura: { tipo: 'mermas' } })
+  agregar('comisiones', 'Comisiones', 'linea', p => -num(p.contribucion.comisiones),
+    { apertura: { tipo: 'comisiones' }, nota: 'Según las reglas vigentes, como /comisiones y Reportes Gerenciales.' })
+  agregar('contribucion', 'Contribución', 'subtotal', p => num(p.contribucion.total),
+    { nota: 'La misma de Reportes Gerenciales.' })
+
+  // Después de la contribución
+  agregar('envios', 'Envíos cobrados', 'linea', p => num(p.envios),
+    { nota: 'El cargo de envío no es venta: el gerencial lo deja fuera de la contribución.' })
+  agregar('ingresos_brutos', 'Ingresos brutos (estimado)', 'linea',
+    p => -num(p.ingresos_brutos.total),
+    { apertura: { tipo: 'ingresos_brutos' }, nota: 'Alícuota × ingresos, hasta que se carga el pago real del mes (que va en Impuestos).' })
+
+  agregar('personal', 'Personal (sueldos)', 'linea', p => -num(p.personal.total),
+    { apertura: { tipo: 'personal' }, nota: 'Sólo el sueldo devengado: la comisión ya está restada arriba.' })
+  const grupos = new Set<string>([
+    ...actual.gastos.grupos.map(g => g.grupo),
+    ...anterior.gastos.grupos.map(g => g.grupo),
+  ])
+  const ordenados = [
+    ...ORDEN_GRUPOS.filter(g => grupos.has(g)),
+    ...[...grupos].filter(g => !ORDEN_GRUPOS.includes(g)).sort(),
+  ]
+  for (const g of ordenados) {
+    agregar(`grupo:${g}`, rotuloGrupo(g), 'linea', p => -totalGrupo(p, g), { apertura: { tipo: 'grupo', grupo: g } })
+  }
+  agregar('resultado_sucursal', 'Resultado de la sucursal', 'subtotal', p => num(p.resultado_sucursal))
+
+  agregar('compartidos', 'Gastos compartidos (su parte)', 'linea', p => -num(p.compartidos.parte),
+    { apertura: { tipo: 'compartidos' }, nota: 'Repartidos entre las sucursales activas según lo que vendió cada una en el mes.' })
+  agregar('ganancia', 'Ganancia', 'total', p => num(p.ganancia))
+
+  return filas
+}
+
+/**
+ * Lo que la tabla tiene que cerrar: cada subtotal es la suma de las líneas desde el anterior. Si
+ * no cierra (un server distinto de este front), se avisa en vez de mostrar números que no suman.
+ */
+export function renglonesQueNoCierran(filas: RenglonEerr[], mes: 'actual' | 'anterior'): string[] {
+  const malos: string[] = []
+  let acumulado = 0
+  for (const f of filas) {
+    if (f.nivel === 'linea') {
+      acumulado += f[mes]
+    } else {
+      // El primer subtotal (Ingresos) es la suma de sus líneas; los siguientes arrastran el anterior.
+      if (Math.abs(acumulado - f[mes]) > 0.005) malos.push(f.label)
+      acumulado = f[mes]
+    }
+  }
+  return malos
+}
+
+/** Cuántas cosas pide revisar el aviso «Antes de confiar en el número». */
+export function cantidadAviso(aviso: EstadoResultados['aviso'] | undefined | null): number {
+  return (aviso?.gastos.length ?? 0) + (aviso?.personal.length ?? 0)
+}
+
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
+
+/** «diciembre 2026» para un 'YYYY-MM-DD'. */
+export function rotuloMes(ymd: string): string {
+  const [y, m] = ymd.split('-').map(Number)
+  if (!y || !m || m < 1 || m > 12) return ymd
+  return `${MESES[m - 1]} ${y}`
+}
+
+/** El primer día del mes de `ymd` ('YYYY-MM-01'). */
+export function primerDiaDelMes(ymd: string): string {
+  return `${ymd.slice(0, 7)}-01`
+}
+
+/** Los `n` meses para elegir, del de `hoy` (el día argentino, 'YYYY-MM-DD') hacia atrás. */
+export function mesesParaElegir(hoy: string, n = 13): string[] {
+  const [y0, m0] = hoy.split('-').map(Number)
+  const out: string[] = []
+  for (let i = 0; i < n; i++) {
+    const total = y0 * 12 + (m0 - 1) - i
+    const y = Math.floor(total / 12)
+    const m = (total % 12) + 1
+    out.push(`${y}-${String(m).padStart(2, '0')}-01`)
+  }
+  return out
+}
+
+/** La alícuota de ingresos brutos que se tipea en /configuracion: de 0 a 100, o el motivo del rojo. */
+export function errorDeAlicuotaIibb(alicuota: number | null): string | null {
+  if (alicuota === null || !Number.isFinite(alicuota)) return 'Escribí la alícuota (0 si no se estima)'
+  if (alicuota < 0) return 'No puede ser negativa'
+  if (alicuota > 100) return 'No puede pasar de 100 %'
+  return null
+}

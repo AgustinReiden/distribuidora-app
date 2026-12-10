@@ -18,6 +18,7 @@ import {
   useActualizarMultiploRedondeoPrecioMutation,
   useActualizarComisionPctSimulacionMutation,
   useActualizarDiasAvisoTransferenciaMutation,
+  useActualizarAlicuotaIibbMutation,
   useActualizarMargenRedondeoCobroMutation,
   useActualizarVentaEmpleadosCuentaMetasMutation,
   useImpactoMinimoQuery,
@@ -54,6 +55,7 @@ export default function ConfiguracionContainer() {
   const actualizarAlertasCombos = useActualizarAlertasCombosMutation()
   const actualizarDiasAtrasFechaPedido = useActualizarDiasAtrasFechaPedidoMutation()
   const actualizarDiasAvisoTransferencia = useActualizarDiasAvisoTransferenciaMutation()
+  const actualizarAlicuotaIibb = useActualizarAlicuotaIibbMutation()
   const actualizarMargenRedondeoCobro = useActualizarMargenRedondeoCobroMutation()
   const actualizarVentaEmpleadosMetas = useActualizarVentaEmpleadosCuentaMetasMutation()
   const actualizarMultiploRedondeo = useActualizarMultiploRedondeoPrecioMutation()
@@ -178,6 +180,15 @@ export default function ConfiguracionContainer() {
     }
   }, [actualizarDiasAvisoTransferencia, notify])
 
+  const handleGuardarAlicuotaIibb = useCallback(async (pct: number) => {
+    try {
+      const guardada = await actualizarAlicuotaIibb.mutateAsync(pct)
+      notify.success(`La alícuota de ingresos brutos quedó en ${String(guardada).replace('.', ',')} %`)
+    } catch (err) {
+      notify.error(err instanceof Error ? err.message : 'No se pudo guardar la configuración')
+    }
+  }, [actualizarAlicuotaIibb, notify])
+
   const handleGuardarMargenRedondeoCobro = useCallback(async (margen: number) => {
     try {
       await actualizarMargenRedondeoCobro.mutateAsync(margen)
@@ -263,6 +274,10 @@ export default function ConfiguracionContainer() {
         puedeEditarDiasAvisoTransferencia={isAdmin}
         guardandoDiasAvisoTransferencia={actualizarDiasAvisoTransferencia.isPending}
         onGuardarDiasAvisoTransferencia={handleGuardarDiasAvisoTransferencia}
+        alicuotaIibbPct={politicas.alicuotaIibbPct}
+        puedeEditarAlicuotaIibb={isAdmin}
+        guardandoAlicuotaIibb={actualizarAlicuotaIibb.isPending}
+        onGuardarAlicuotaIibb={handleGuardarAlicuotaIibb}
         margenRedondeoCobro={politicas.margenRedondeoCobro}
         puedeEditarMargenRedondeoCobro={isAdmin}
         guardandoMargenRedondeoCobro={actualizarMargenRedondeoCobro.isPending}

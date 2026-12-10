@@ -470,7 +470,12 @@ BEGIN
            'total', COALESCE((SELECT SUM(monto) FROM items), 0),
            'parte', COALESCE((SELECT SUM(parte) FROM por_item), 0),
            'pesos', (SELECT COALESCE(jsonb_agg(jsonb_build_object(
-                              'sucursal_id', p.id, 'sucursal', su.nombre::text, 'venta', p.venta,
+                              -- La venta de una sucursal fuera del alcance sólo la ve quien está en todas
+                              -- (el gerencial de esa sucursal no se lo muestra a un admin de otra): el
+                              -- resto ve su proporción y su parte, no lo que vendió la otra.
+                              'sucursal_id', p.id, 'sucursal', su.nombre::text,
+                              'venta', CASE WHEN p.id = ANY(p_sucursales) OR public._tiene_todas_las_sucursales()
+                                            THEN p.venta END,
                               'proporcion', p.proporcion,
                               'en_el_alcance', p.id = ANY(p_sucursales)) ORDER BY p.id), '[]'::jsonb)
                        FROM prop p JOIN public.sucursales su ON su.id = p.id),

@@ -102,7 +102,7 @@ const RUTAS_PERMITIDAS_POR_ROL: Record<RolUsuario, readonly string[]> = {
     '/reportes', '/usuarios', '/configuracion', '/recorridos', '/recorrido-preventista',
     '/compras', '/proveedores', '/vencimientos', '/horarios-clientes', '/promociones',
     '/transferencias', '/rendiciones', '/salvedades', '/analytics', '/comisiones',
-    '/metas', '/reportes-gerenciales', '/bot-telegram', '/geolocalizacion', '/gastos', '/vehiculos', '/personal',
+    '/metas', '/reportes-gerenciales', '/estado-resultados', '/bot-telegram', '/geolocalizacion', '/gastos', '/vehiculos', '/personal',
   ],
   encargado: [
     '/mis-entregas', '/pedidos', '/clientes', '/productos', '/configuracion',
@@ -157,7 +157,7 @@ const ITEMS_OCULTOS = ['Recorrido Preventista', 'Centro de Analisis'] as const
 const LABELS_POR_ROL = {
   admin: [
     'Dashboard', 'Pedidos',
-    'Clientes', 'Reportes', 'Reportes Gerenciales', 'Exportar a Power BI', 'Comisiones', 'Objetivos',
+    'Clientes', 'Reportes', 'Reportes Gerenciales', 'Estado de resultados', 'Exportar a Power BI', 'Comisiones', 'Objetivos',
     'Productos', 'Compras', 'Vencimientos', 'Proveedores', 'Promociones', 'Mov. Sucursales',
     'Recorridos', 'Rendiciones', 'Salvedades', 'Geolocalización', 'Horarios a revisar', 'Mis entregas',
     'Gastos', 'Vehículos', 'Personal',
@@ -199,6 +199,7 @@ const RUTA_DE_LA_ETIQUETA: Record<string, string> = {
   'Clientes': '/clientes',
   'Reportes': '/reportes',
   'Reportes Gerenciales': '/reportes-gerenciales',
+  'Estado de resultados': '/estado-resultados',
   'Exportar a Power BI': '/analytics',
   'Comisiones': '/comisiones',
   'Objetivos': '/metas',

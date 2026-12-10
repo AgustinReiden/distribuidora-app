@@ -103,6 +103,12 @@ export interface PoliticasComerciales {
    * Reservado: lo da `politica_comercial_reservada()`. Sólo lo edita el admin.
    */
   ventaEmpleadosCuentaMetas: boolean
+  /**
+   * #1269: la alícuota de ingresos brutos (en %, de 0 a 100, default 0 = no se estima) con que el
+   * estado de resultados estima el impuesto. Reservado: lo da `politica_comercial_reservada()`.
+   * Sólo lo edita el admin.
+   */
+  alicuotaIibbPct: number
 }
 
 const CACHE_KEY = 'politicas_comerciales'
@@ -132,6 +138,7 @@ export const POLITICAS_POR_DEFECTO: PoliticasComerciales = {
   diasAvisoTransferencia: DIAS_AVISO_TRANSFERENCIA_POR_DEFECTO,
   margenRedondeoCobro: 70,
   ventaEmpleadosCuentaMetas: false,
+  alicuotaIibbPct: 0,
 }
 
 function modoValido(modo: unknown): ModoMinimoPedido {
@@ -149,7 +156,7 @@ export const POLITICA_COLUMNAS_PARA_VENDER =
 
 /** Lo que sólo ven admin y encargado: lo da la RPC `politica_comercial_reservada()`. */
 export const POLITICA_COLUMNAS_RESERVADAS =
-  'comision_pct_preventista, comision_pct_otros, ventana_precio_anterior_horas, combo_margen_minimo_pct, combo_descuento_maximo_pct, comision_pct_simulacion, dias_aviso_transferencia, venta_empleados_cuenta_metas'
+  'comision_pct_preventista, comision_pct_otros, ventana_precio_anterior_horas, combo_margen_minimo_pct, combo_descuento_maximo_pct, comision_pct_simulacion, dias_aviso_transferencia, venta_empleados_cuenta_metas, alicuota_iibb_pct'
 
 const SIN_CONEXION_POLITICA = 'Sin conexión: no se pudo cargar la política comercial. Revisá la señal e intentá de nuevo.'
 
@@ -225,6 +232,8 @@ async function fetchPoliticas(sucursalId: number | null): Promise<PoliticasComer
     margenRedondeoCobro: Number(data?.margen_redondeo_cobro ?? 70),
     // Un server de antes de la migración (o quien no es de la oficina) no lo trae: no cuenta.
     ventaEmpleadosCuentaMetas: data?.venta_empleados_cuenta_metas === true,
+    // `??`: 0 es un valor (no se estima). Un server de antes de la migración no lo trae: 0.
+    alicuotaIibbPct: Number(data?.alicuota_iibb_pct ?? 0) || 0,
   }
 
   // Sin expiración a propósito: un valor viejo es infinitamente mejor que
@@ -810,6 +819,27 @@ export function useActualizarAlertasCombosMutation() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: politicasComercialesKeys.all(currentSucursalId) })
+    },
+  })
+}
+
+/**
+ * #1269: la alícuota de ingresos brutos de la sucursal activa. Sólo admin (lo hace cumplir la RPC);
+ * es reservada, así que se lee por `politica_comercial_reservada`. Devuelve la que quedó guardada.
+ */
+export function useActualizarAlicuotaIibbMutation() {
+  const queryClient = useQueryClient()
+  const { currentSucursalId } = useSucursal()
+
+  return useMutation({
+    mutationFn: async (alicuota: number) => {
+      const { data, error } = await supabase.rpc('actualizar_alicuota_iibb', { p_alicuota: alicuota })
+      if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar que la alícuota se haya guardado. Revisá antes de reintentar.')
+      return data === null || data === undefined ? alicuota : Number(data)
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: politicasComercialesKeys.all(currentSucursalId) })
+      queryClient.invalidateQueries({ queryKey: ['estado-resultados'] })
     },
   })
 }

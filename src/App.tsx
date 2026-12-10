@@ -56,6 +56,7 @@ const ReportesContainer = lazyWithReload(() => import('./components/containers/R
 const ComisionesContainer = lazyWithReload(() => import('./components/containers/ComisionesContainer'))
 const MetasContainer = lazyWithReload(() => import('./components/containers/MetasContainer'))
 const ReportesGerencialesContainer = lazyWithReload(() => import('./components/containers/ReportesGerencialesContainer'))
+const EstadoResultadosContainer = lazyWithReload(() => import('./components/containers/EstadoResultadosContainer'))
 const RecorridosContainer = lazyWithReload(() => import('./components/containers/RecorridosContainer'))
 const RecorridoPreventistaContainer = lazyWithReload(() => import('./components/containers/RecorridoPreventistaContainer'))
 const MovimientosContainer = lazyWithReload(() => import('./components/containers/MovimientosContainer'))
@@ -459,6 +460,11 @@ function MainAppInner({ user, perfil, logout, authReady }: {
                 <Route
                   path="/reportes-gerenciales"
                   element={guardar('/reportes-gerenciales', <ReportesGerencialesContainer />)}
+                />
+
+                <Route
+                  path="/estado-resultados"
+                  element={guardar('/estado-resultados', <EstadoResultadosContainer />)}
                 />
 
                 <Route

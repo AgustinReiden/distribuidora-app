@@ -51,6 +51,7 @@ DECLARE
   v_per    text;
   v_g      jsonb;
   v_com    jsonb;
+  v_j      jsonb;
   v_n      numeric;
   v_act    bigint[];
 BEGIN
@@ -400,6 +401,11 @@ BEGIN
     'E8: un preventista ve el estado de resultados');
   v_fallas := v_fallas || pg_temp.chk(pg_temp.estado(v_a1, 1, format('SELECT public.estado_resultados(2, %L::date)::text', v_m)) = '42501',
     'E8: el admin de Tucumán ve Taco Pozo');
+  v_j := pg_temp.er(v_a1, 1, v_m);
+  v_fallas := v_fallas || pg_temp.chk(
+    (SELECT bool_and(CASE WHEN (w->>'sucursal_id')::bigint = 1 THEN w->>'venta' IS NOT NULL ELSE w->>'venta' IS NULL END)
+       FROM jsonb_array_elements(v_j->'actual'->'compartidos'->'pesos') w),
+    'E8: el admin de Tucumán ve en el reparto lo que vendió Taco Pozo');
   v_fallas := v_fallas || pg_temp.chk(pg_temp.estado(v_ad, 1, format('SELECT public.estado_resultados(1, %L::date)::text',
                                                                      (public._tablero_hoy() + interval '1 month')::date)) = '22023',
     'E8: un mes que no empezó no se rechaza');

@@ -17,6 +17,7 @@ import { useTrabajoEnCurso } from '../../hooks/useTrabajoEnCurso';
 import { DIAS_ATRAS_FECHA_PEDIDO_MAXIMO, DIAS_ATRAS_FECHA_PEDIDO_POR_DEFECTO } from '../../utils/fechaPedido';
 import { errorDeMultiploRedondeo, MULTIPLO_REDONDEO_PRECIO } from '../../utils/precios';
 import { DIAS_AVISO_TRANSFERENCIA_POR_DEFECTO, errorDeDiasAvisoTransferencia } from '../../utils/transferenciasAVerificar';
+import { errorDeAlicuotaIibb } from '../../utils/estadoResultados';
 import { MONTO_MINIMO_TECHO, type ModoMinimoPedido, type ReglaMinimoPedido } from '../../utils/montoMinimo';
 
 export interface VistaConfiguracionProps {
@@ -94,6 +95,14 @@ export interface VistaConfiguracionProps {
   puedeEditarDiasAvisoTransferencia?: boolean;
   guardandoDiasAvisoTransferencia?: boolean;
   onGuardarDiasAvisoTransferencia?: (dias: number) => void;
+  /**
+   * #1269: la alícuota de ingresos brutos con que el estado de resultados estima el impuesto, en %.
+   * Sin `onGuardarAlicuotaIibb` no se muestra. Reservado: lo ven admin y encargado; la cambia el admin.
+   */
+  alicuotaIibbPct?: number;
+  puedeEditarAlicuotaIibb?: boolean;
+  guardandoAlicuotaIibb?: boolean;
+  onGuardarAlicuotaIibb?: (pct: number) => void;
   /**
    * #1699: la diferencia en efectivo entre lo que paga el cliente y lo que debe que no deja saldo (de
    * $ 0 a $ 10.000, semilla $ 70). Sin `onGuardarMargenRedondeoCobro` no se muestra.
@@ -445,6 +454,98 @@ function FormVentanaPrecioAnterior({
         {!cambio && !invalido && (
           <span className="text-xs text-stone-500 dark:text-stone-400">
             Vigente: {horas} h
+          </span>
+        )}
+      </div>
+    </form>
+  );
+}
+
+/**
+ * #1269: la alícuota de ingresos brutos de la sucursal, en %. El estado de resultados estima el
+ * impuesto del mes con ella hasta que se carga el pago real (un gasto del rubro «Ingresos brutos»).
+ * Solo la cambia el admin (`actualizar_alicuota_iibb`); de 0 a 100, como el CHECK.
+ */
+function FormAlicuotaIibb({
+  pct,
+  puedeEditar,
+  guardando,
+  onGuardar,
+}: {
+  pct: number;
+  puedeEditar: boolean;
+  guardando: boolean;
+  onGuardar: (pct: number) => void;
+}) {
+  const [valor, setValor] = useState(numeroEditable(pct));
+  useEffect(() => { setValor(numeroEditable(pct)); }, [pct]);
+  useTrabajoEnCurso(leerDecimalSinMiles(valor) !== pct, 'configuración: alícuota de ingresos brutos sin guardar');
+
+  // Sin miles (D17): el mismo lector que decide el rojo.
+  const n = valor.trim() === '' ? null : leerDecimalSinMiles(valor);
+  const motivo = errorDeAlicuotaIibb(n ?? null);
+  const cambio = motivo === null && n !== pct;
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (motivo !== null || n === null || !puedeEditar) return;
+    onGuardar(n);
+  }
+
+  return (
+    <form
+      onSubmit={handleSubmit}
+      className="bg-white dark:bg-gray-800 border border-stone-200/80 dark:border-gray-700 rounded-xl p-5 space-y-4 shadow-warm"
+    >
+      <div>
+        <h2 className="text-sm font-semibold text-stone-900 dark:text-white flex items-center gap-2">
+          <Percent className="w-4 h-4 text-stone-500" aria-hidden="true" />
+          Alícuota de ingresos brutos
+        </h2>
+        <p className="text-xs text-stone-500 dark:text-stone-400 mt-1">
+          El estado de resultados estima ingresos brutos con este porcentaje sobre los ingresos del mes,
+          hasta que se carga el pago real como gasto del rubro «Ingresos brutos». 0 = no se estima.
+        </p>
+        {!puedeEditar && (
+          <p className="text-xs text-stone-500 dark:text-stone-400 mt-2">
+            Solo un admin puede cambiarla.
+          </p>
+        )}
+      </div>
+
+      <div>
+        <label htmlFor="alicuota-iibb" className="block text-sm font-medium text-stone-900 dark:text-white">
+          Alícuota
+        </label>
+        <div className="mt-2 flex items-center gap-2">
+          <CampoNumero
+            id="alicuota-iibb"
+            sinMiles
+            decimales={2}
+            motivo={motivo}
+            value={valor}
+            onChange={setValor}
+            disabled={!puedeEditar}
+            aria-invalid={motivo !== null}
+            className="w-28 px-3 py-2 rounded-lg border border-stone-300 dark:border-gray-600 dark:bg-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+          />
+          <span className="text-stone-500 dark:text-stone-400">%</span>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-3">
+        <Button
+          type="submit"
+          variant="primary"
+          size="md"
+          disabled={guardando || !cambio || !puedeEditar}
+          loading={guardando}
+        >
+          Guardar
+        </Button>
+        {!cambio && motivo === null && (
+          <span className="text-xs text-stone-500 dark:text-stone-400">
+            Vigente: {String(pct).replace('.', ',')} %
           </span>
         )}
       </div>
@@ -1397,6 +1498,10 @@ export default function VistaConfiguracion({
   puedeEditarDiasAvisoTransferencia = false,
   guardandoDiasAvisoTransferencia = false,
   onGuardarDiasAvisoTransferencia,
+  alicuotaIibbPct = 0,
+  puedeEditarAlicuotaIibb = false,
+  guardandoAlicuotaIibb = false,
+  onGuardarAlicuotaIibb,
   margenRedondeoCobro = 70,
   puedeEditarMargenRedondeoCobro = false,
   guardandoMargenRedondeoCobro = false,
@@ -1722,6 +1827,15 @@ export default function VistaConfiguracion({
           puedeEditar={puedeEditarDiasAvisoTransferencia}
           guardando={guardandoDiasAvisoTransferencia}
           onGuardar={onGuardarDiasAvisoTransferencia}
+        />
+      )}
+
+      {onGuardarAlicuotaIibb && (
+        <FormAlicuotaIibb
+          pct={alicuotaIibbPct}
+          puedeEditar={puedeEditarAlicuotaIibb}
+          guardando={guardandoAlicuotaIibb}
+          onGuardar={onGuardarAlicuotaIibb}
         />
       )}
 
