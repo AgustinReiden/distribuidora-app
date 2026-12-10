@@ -781,7 +781,7 @@ describe('ModalGasto — revisión del front', () => {
     })
 
     expect(screen.queryByLabelText(/^Sucursal/)).not.toBeInTheDocument()
-    expect(screen.getByText('Tucumán')).toBeInTheDocument()
+    expect(screen.getAllByText('Tucumán').length).toBeGreaterThan(0)
     await user.click(screen.getByRole('button', { name: 'Guardar gasto' }))
 
     expect(onSave.mock.calls[0][0]).toMatchObject({ id: 41, sucursal_id: 1, compartido: true })
@@ -1643,5 +1643,105 @@ describe('ModalGasto — salir sin guardar', () => {
     await asentar()
     await user.click(botonX())
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+})
+
+// #1269 (decisión del dueño, 10/12): el % de cada sucursal de un gasto compartido se fija al cargar.
+describe('ModalGasto — reparto de un gasto compartido', () => {
+  async function cargarCompartido(user: ReturnType<typeof userEvent.setup>) {
+    poner(/^Fecha/, '2026-10-28')
+    await elegirRubro(user, 'Librería')
+    poner(/Monto total/, '1000')
+    await user.click(screen.getByRole('checkbox', { name: 'Es compartido con Taco Pozo' }))
+  }
+
+  it('el admin de una sola sucursal ve el reparto y no lo cambia: no viaja (el server lo deja en iguales)', async () => {
+    const { user, onSave } = renderModal()
+    await cargarCompartido(user)
+    expect(screen.getByText('Reparto entre sucursales')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Porcentaje de Tucumán')).not.toBeInTheDocument()
+    expect(screen.getByText(/Lo cambia sólo un admin de todas las sucursales/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Guardar gasto' }))
+    expect(onSave.mock.calls[0][0]).toMatchObject({ compartido: true })
+    expect(onSave.mock.calls[0][0]).not.toHaveProperty('reparto')
+  })
+
+  it('sin compartir no hay reparto y no viaja', async () => {
+    const { user, onSave } = renderModal({ tieneTodasLasSucursales: true })
+    expect(screen.queryByText('Reparto entre sucursales')).not.toBeInTheDocument()
+    poner(/^Fecha/, '2026-10-28')
+    await elegirRubro(user, 'Librería')
+    poner(/Monto total/, '1000')
+    await user.click(screen.getByRole('button', { name: 'Guardar gasto' }))
+    expect(onSave.mock.calls[0][0]).not.toHaveProperty('reparto')
+  })
+
+  it('compartido: aparece 50/50 con lo que le toca a cada una, y viaja', async () => {
+    const { user, onSave } = renderModal({ tieneTodasLasSucursales: true })
+    await cargarCompartido(user)
+
+    expect(screen.getByText('Reparto entre sucursales')).toBeInTheDocument()
+    expect(screen.getByLabelText('Porcentaje de Tucumán')).toHaveValue('50')
+    expect(screen.getByLabelText('Porcentaje de Taco Pozo')).toHaveValue('50')
+    expect(screen.getAllByText(/500,00/).length).toBeGreaterThanOrEqual(2)
+    expect(screen.getByText('Se guarda con el gasto y no cambia con las ventas.')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Guardar gasto' }))
+    expect(onSave.mock.calls[0][0]).toMatchObject({
+      compartido: true,
+      reparto: [{ sucursal_id: 1, porcentaje: 50 }, { sucursal_id: 2, porcentaje: 50 }],
+    })
+  })
+
+  it('cambiar a 60/40 viaja en el JSON', async () => {
+    const { user, onSave } = renderModal({ tieneTodasLasSucursales: true })
+    await cargarCompartido(user)
+    poner('Porcentaje de Tucumán', '60')
+    poner('Porcentaje de Taco Pozo', '40')
+    await user.click(screen.getByRole('button', { name: 'Guardar gasto' }))
+    expect(onSave.mock.calls[0][0]).toMatchObject({
+      reparto: [{ sucursal_id: 1, porcentaje: 60 }, { sucursal_id: 2, porcentaje: 40 }],
+    })
+  })
+
+  it('una suma de 90 queda en rojo, dice cuánto suma y no guarda', async () => {
+    const { user, onSave } = renderModal({ tieneTodasLasSucursales: true })
+    await cargarCompartido(user)
+    poner('Porcentaje de Tucumán', '50')
+    poner('Porcentaje de Taco Pozo', '40')
+
+    expect(screen.getByText('Los porcentajes suman 90 y tienen que sumar 100')).toBeInTheDocument()
+    const guardar = screen.getByRole('button', { name: 'Guardar gasto' })
+    expect(guardar).toBeDisabled()
+    fireEvent.submit(guardar.closest('form') as HTMLFormElement)
+    expect(onSave).not.toHaveBeenCalled()
+  })
+
+  it('un porcentaje que no se entiende queda en rojo y no guarda', async () => {
+    const { user, onSave } = renderModal({ tieneTodasLasSucursales: true })
+    await cargarCompartido(user)
+    poner('Porcentaje de Tucumán', '5a')
+    expect(screen.getByRole('button', { name: 'Guardar gasto' })).toBeDisabled()
+    expect(onSave).not.toHaveBeenCalled()
+  })
+
+  it('al editar precarga el reparto guardado y manda la versión', async () => {
+    const gasto = {
+      id: 41, sucursal_id: 1, compartido: true, fecha: '2026-10-15', rubro_id: 3, monto_total: 1000,
+      comprobante: 'ticket' as const, comprobante_numero: null, alicuota_iva: null, iva: 0, percepcion_iva: 0,
+      percepcion_iibb: 0, otros_impuestos: 0, neto: 1000, costo: 1000, vehiculo_id: null, litros: null,
+      mes_imputado: '2026-10-01', repartir_meses: 1, mes_fin: '2026-10-01', origen_pago: 'oficina' as const,
+      observacion: null, creado_por: 'u-1', rendicion_transportista_id: null, rendicion_fecha: null, empleado_id: null,
+      anulado_at: null, created_at: '2026-10-15T10:00:00Z', updated_at: '2026-10-15T10:00:00Z',
+      reparto: [{ sucursal_id: 1, porcentaje: 70 }, { sucursal_id: 2, porcentaje: 30 }],
+    }
+    const { user, onSave } = renderModal({ gasto, tieneTodasLasSucursales: true })
+    expect(screen.getByLabelText('Porcentaje de Tucumán')).toHaveValue('70')
+    expect(screen.getByLabelText('Porcentaje de Taco Pozo')).toHaveValue('30')
+    await user.click(screen.getByRole('button', { name: 'Guardar gasto' }))
+    expect(onSave.mock.calls[0][0]).toMatchObject({
+      updated_at_esperado: '2026-10-15T10:00:00Z',
+      reparto: [{ sucursal_id: 1, porcentaje: 70 }, { sucursal_id: 2, porcentaje: 30 }],
+    })
   })
 })

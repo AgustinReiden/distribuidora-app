@@ -59,6 +59,8 @@ import type {
 import type { EmpleadoParaElegir } from '../../types/personal'
 import { RegistroIlegiblesContext, useRegistroIlegibles } from '../../hooks/useRegistroIlegibles'
 import { AvisoCamposEnRojo } from '../ui/AvisoCamposEnRojo'
+import { RepartoSucursales } from '../ui/RepartoSucursales'
+import { errorDeReparto, partesDeMonto, partesTipeadas, textosDeReparto, type ParteReparto } from '../../utils/repartoCompartido'
 
 const MENSAJE_SIN_EMPLEADO = 'Elegí qué empleado pagó el gasto'
 const MENSAJE_SIN_RENDICION = 'Elegí de qué rendición salió la plata: el transportista y el día'
@@ -119,6 +121,10 @@ export const modalGastoSchema = z
     renglones_factura: z.number({ error: 'Los renglones de la factura van de 1 a 99' }).optional(),
     // 1599-b9: la versión que vio quien edita. Sin declararla, zod la sacaría del payload.
     updated_at_esperado: z.string().optional(),
+    // #1269: el % de cada sucursal de un gasto compartido (el server valida que sume 100).
+    reparto: z
+      .array(z.object({ sucursal_id: z.coerce.number().int().positive(), porcentaje: z.number() }))
+      .optional(),
   })
   .superRefine((g, ctx) => {
     if (g.origen_pago === 'empleado' && !g.empleado_id) {
@@ -192,6 +198,8 @@ interface ValoresIniciales {
   empleado_id: number | null
   /** `undefined`: no se sabe (la lista y el cierre no los traen). */
   renglones_factura: number | undefined
+  /** El reparto fijado de un gasto compartido, si se sabe. */
+  reparto: ParteReparto[] | null
 }
 
 function valoresIniciales(gasto: Gasto | null | undefined, borrador: GuardarGastoPayload | null | undefined): ValoresIniciales | null {
@@ -219,6 +227,7 @@ function valoresIniciales(gasto: Gasto | null | undefined, borrador: GuardarGast
       rendicion_fecha: borrador.rendicion_fecha ?? null,
       empleado_id: borrador.empleado_id ?? null,
       renglones_factura: borrador.renglones_factura,
+      reparto: borrador.reparto ?? null,
     }
   }
   if (gasto) {
@@ -245,6 +254,7 @@ function valoresIniciales(gasto: Gasto | null | undefined, borrador: GuardarGast
       rendicion_fecha: gasto.rendicion_fecha,
       empleado_id: gasto.empleado_id,
       renglones_factura: gasto.renglones_factura,
+      reparto: gasto.reparto ?? null,
     }
   }
   return null
@@ -449,6 +459,15 @@ export default function ModalGasto({
   const [sucursalSel, setSucursalSel] = useState<number>(ini?.sucursal_id ?? sucursalActual.id)
   const [compartido, setCompartido] = useState(ini?.compartido ?? false)
   const puedeCompartir = esAdmin
+  // #1269 (decisión del dueño, 10/12): el % de cada sucursal se fija al cargar y se guarda; nunca se
+  // recalcula con las ventas. Por defecto, partes iguales; el guardado, si cubre a las mismas sucursales.
+  const idsActivas = sucursalesActivas.map(s => s.id)
+  const [repartoTxt, setRepartoTxt] = useState<Record<number, string>>(() => textosDeReparto(idsActivas, ini?.reparto))
+  const partesDelReparto = partesTipeadas(idsActivas, repartoTxt)
+  // El reparto lo elige sólo un admin de todas las sucursales (el server lo frena igual): el de una
+  // sola lo ve y no lo manda (en el alta va en partes iguales; en la edición queda el guardado).
+  const puedeElegirReparto = puedeCompartir && tieneTodasLasSucursales
+  const repartoError = puedeElegirReparto && compartido ? errorDeReparto(partesDelReparto) : null
   const variasSucursales = sucursalesUsuario.length > 1
   const nombresActivas = unirConY(sucursalesActivas.map(s => s.nombre))
   // Una edición NUNCA cambia la sucursal: el server no lo deja (`guardar_gasto`), así que
@@ -566,7 +585,7 @@ export default function ModalGasto({
   const hayCambios = useCambiosDesdeApertura({
     rubroId, montoTxt, fecha, comprobante, alicuota, desgloseManual, percIvaTxt, percIibbTxt, otrosTxt, numero,
     renglonesTxt, vehiculoId, litrosTxt, kmEditado, sucursalSel, compartido, mesManual, repartirManual, mesesTxt,
-    origen, transportistaId, diaManual, empleadoId, observacion,
+    origen, transportistaId, diaManual, empleadoId, observacion, repartoTxt,
   })
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
@@ -574,6 +593,7 @@ export default function ModalGasto({
     setError('')
     if (ilegibles.hay) return // un número en rojo: el motivo ya está a la vista
     if (errorKm) return // el mensaje ya está a la vista y el botón deshabilitado
+    if (repartoError) return // el reparto en rojo: el motivo ya está a la vista
 
     if (importeIlegible) {
       setError(MENSAJE_MONTO_ILEGIBLE)
@@ -632,6 +652,10 @@ export default function ModalGasto({
       empleado_id: origen === 'empleado' && empleadoId ? (empleadoId as unknown as number) : null,
       observacion: observacion.trim() ? observacion.trim() : null,
       ...(conCredito ? { renglones_factura: renglones } : {}),
+      // #1269: sólo un gasto compartido lleva reparto; un no compartido no.
+      ...(puedeElegirReparto && compartido
+        ? { reparto: partesDelReparto.map(p => ({ sucursal_id: p.sucursal_id, porcentaje: p.porcentaje as number })) }
+        : {}),
       // 1599-b9 (#1599): la versión que se abrió. Si otro guardó en el medio, el server rechaza y
       // este guardado no pisa al otro. Desde el cierre no va: ese modal compara sus propios vistos.
       ...(gasto?.updated_at && !desdeCierre ? { updated_at_esperado: gasto.updated_at } : {}),
@@ -1031,6 +1055,27 @@ export default function ModalGasto({
           </div>
         )}
 
+        {puedeCompartir && compartido && (
+          <RepartoSucursales
+            idBase={`${id}-reparto`}
+            sucursales={sucursalesActivas}
+            textos={repartoTxt}
+            onChange={(sid, t) => setRepartoTxt(prev => ({ ...prev, [sid]: t }))}
+            montos={
+              repartoError === null && Number.isFinite(montoTotal) && montoTotal > 0
+                ? Object.fromEntries(
+                  partesDeMonto(montoTotal, partesDelReparto as ParteReparto[]).map(p => [p.sucursal_id, p.monto]),
+                )
+                : null
+            }
+            error={repartoError}
+            soloLectura={!puedeElegirReparto}
+            pie={puedeElegirReparto
+              ? 'Se guarda con el gasto y no cambia con las ventas.'
+              : 'Se guarda con el gasto y no cambia con las ventas. Lo cambia sólo un admin de todas las sucursales.'}
+          />
+        )}
+
         {/* Con qué plata */}
         {desdeCierre && (
           <p className="text-sm text-gray-700 dark:text-gray-300">
@@ -1206,7 +1251,7 @@ export default function ModalGasto({
           <Button type="button" variant="secondary" size="md" onClick={onClose} className="flex-1">
             Cancelar
           </Button>
-          <Button type="submit" variant="primary" size="md" loading={guardando} disabled={guardando || cargandoKm || errorKm || rubrosCargando || ilegibles.hay} className="flex-1">
+          <Button type="submit" variant="primary" size="md" loading={guardando} disabled={guardando || cargandoKm || errorKm || rubrosCargando || ilegibles.hay || repartoError !== null} className="flex-1">
             {desdeCierre ? (edicion ? 'Aplicar cambios' : 'Agregar a la rendición') : 'Guardar gasto'}
           </Button>
         </div>

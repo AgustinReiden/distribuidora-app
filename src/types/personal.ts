@@ -86,6 +86,12 @@ export interface Empleado {
   puesto: PuestoEmpleado
   sucursal_id: number
   de_las_dos: boolean
+  /** La versión de la ficha: la edición la manda como `updated_at_esperado`. */
+  updated_at?: string
+  /** El % por sucursal vigente en el mes en curso; `null` si no es de las dos (#1269). */
+  reparto?: Array<{ sucursal_id: number; porcentaje: number }> | null
+  /** Desde qué mes (fecha) rige ese reparto. */
+  reparto_desde?: string | null
   cuil: string | null
   fecha_ingreso: string | null
   telefono: string | null
@@ -267,6 +273,13 @@ export interface GuardarEmpleadoPayload {
   puesto: PuestoEmpleado
   sucursal_id: number
   de_las_dos: boolean
+  /**
+   * Sólo con `de_las_dos`: el % de cada sucursal activa (suma 100, hasta 2 decimales). Rige desde el
+   * mes en curso. Sin la clave, un alta parte en iguales y una edición conserva.
+   */
+  reparto?: Array<{ sucursal_id: number; porcentaje: number }>
+  /** En la edición: la versión de la ficha que vio quien edita; si otro la cambió, el server rechaza. */
+  updated_at_esperado?: string
   cuil: string | null
   fecha_ingreso: string | null
   telefono: string | null

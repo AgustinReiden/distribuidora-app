@@ -14,4 +14,5 @@ export const GASTO_COLUMNAS =
   'repartir_meses,mes_fin,origen_pago,observacion,creado_por,anulado_at,' +
   'created_at,updated_at,rendicion_transportista_id,rendicion_fecha,empleado_id,' +
   'rubro:gasto_rubros(id,nombre,grupo,pide_litros_km),' +
+  'reparto:gasto_repartos(sucursal_id,porcentaje),' +
   'vehiculo:vehiculos(id,patente,descripcion)'

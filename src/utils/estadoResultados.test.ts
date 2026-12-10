@@ -40,7 +40,7 @@ function periodo(over: Partial<{
     gastos: { total: gastos, grupos: o.gastos.map(g => ({ ...g, rubros: [] })) },
     personal: { total: o.personal, empleados: [] },
     resultado_sucursal: resultado,
-    compartidos: { total: o.parte * 2, parte: o.parte, pesos: [], items: [] },
+    compartidos: { total: o.parte * 2, parte: o.parte, items: [] },
     ganancia: resultado - o.parte,
   }
 }

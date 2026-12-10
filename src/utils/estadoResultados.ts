@@ -55,9 +55,18 @@ export interface EerrIibbSucursal {
   monto: number
 }
 
+/** Lo que le toca a una sucursal de un renglón compartido, con el % guardado (decisión del dueño del 10/12). */
+export interface EerrRepartoParte {
+  sucursal_id: number
+  sucursal: string | null
+  porcentaje: number
+  parte: number
+}
+
 export interface EerrCompartidoItem {
   tipo: 'gasto' | 'sueldo'
-  ref_id: number
+  /** null: el sueldo de un empleado de las dos, para quien no ve su ficha (no está en todas las sucursales). */
+  ref_id: number | null
   grupo: string
   rubro_id: number | null
   concepto: string
@@ -68,17 +77,8 @@ export interface EerrCompartidoItem {
   monto: number
   /** La parte de este alcance (la sucursal, o las de la Red). */
   parte: number
-  /** La parte de cada sucursal activa, por id. */
-  partes: Record<string, number>
-}
-
-export interface EerrPeso {
-  sucursal_id: number
-  sucursal: string
-  /** null: es de otra sucursal y quien mira no está en todas (no ve lo que vendió la otra). */
-  venta: number | null
-  proporcion: number
-  en_el_alcance: boolean
+  /** El % guardado de cada sucursal y lo que le toca, al centavo: las partes suman el monto. */
+  reparto: EerrRepartoParte[]
 }
 
 export interface EerrPeriodo {
@@ -113,7 +113,7 @@ export interface EerrPeriodo {
   gastos: { total: number; grupos: EerrGrupo[] }
   personal: { total: number; empleados: EerrEmpleado[] }
   resultado_sucursal: number
-  compartidos: { total: number; parte: number; pesos: EerrPeso[]; items: EerrCompartidoItem[] }
+  compartidos: { total: number; parte: number; items: EerrCompartidoItem[] }
   ganancia: number
 }
 

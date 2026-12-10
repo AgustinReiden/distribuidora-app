@@ -30,6 +30,8 @@ export interface VistaEstadoResultadosProps {
 const SELECT = 'px-3 py-2 rounded-lg border border-stone-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-sm text-stone-900 dark:text-white'
 
 const pctOGuion = (x: number | null): string => (x === null ? '—' : pct(x))
+// El % guardado de una sucursal (50, 33,33): como se tipeó, sin redondear a un decimal.
+const porcentajeConComa = (x: number): string => x.toLocaleString('es-AR', { maximumFractionDigits: 2 })
 
 /** El último día del mes de `ymd` ('YYYY-MM-01'). */
 function ultimoDia(ymd: string): string {
@@ -259,7 +261,7 @@ function Apertura({ apertura, p, datos, sucursalId }: {
 }): React.ReactElement {
   const desde = datos.meta.mes
   const hasta = ultimoDia(datos.meta.mes)
-  const nombreSuc = (id: number): string => p.compartidos.pesos.find(x => x.sucursal_id === id)?.sucursal ?? `#${id}`
+  const nombreSuc = (id: number): string => p.ingresos_brutos.sucursales.find(x => x.sucursal_id === id)?.sucursal ?? `#${id}`
 
   switch (apertura.tipo) {
     case 'ingresos':
@@ -384,29 +386,22 @@ function Apertura({ apertura, p, datos, sucursalId }: {
       return (
         <div className="space-y-3">
           <p className="text-xs text-stone-700 dark:text-stone-300 mt-2">
-            Total compartido del mes: {money(p.compartidos.total)}. Se reparte entre las sucursales activas según lo que vendió cada una
-            (si ninguna vendió, en partes iguales).
+            Total compartido del mes: {money(p.compartidos.total)}. Cada gasto se reparte con el % que se fijó al cargarlo, y cada
+            sueldo con el % de la ficha del empleado vigente ese mes. La diferencia del redondeo la absorbe la sucursal de menor número.
           </p>
-          <table className={TABLA}>
-            <thead><tr><th className={TH}>Sucursal</th><th className={`${TH} text-right`}>Venta</th><th className={`${TH} text-right`}>Parte</th></tr></thead>
-            <tbody>
-              {p.compartidos.pesos.map(w => (
-                <tr key={w.sucursal_id} className={w.en_el_alcance ? 'font-semibold' : ''}>
-                  <td className={TD}>{w.sucursal}</td><td className={TDN}>{w.venta === null ? '—' : money(w.venta)}</td><td className={TDN}>{pct(w.proporcion)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
           {p.compartidos.items.length === 0 ? <Vacio>Sin gastos ni sueldos compartidos este mes.</Vacio> : (
             <table className={TABLA}>
-              <thead><tr><th className={TH}>Concepto</th><th className={TH}>Grupo</th><th className={`${TH} text-right`}>Total</th><th className={`${TH} text-right`}>Le toca</th></tr></thead>
+              <thead><tr><th className={TH}>Concepto</th><th className={TH}>Grupo</th><th className={TH}>Reparto</th><th className={`${TH} text-right`}>Total</th><th className={`${TH} text-right`}>Le toca</th></tr></thead>
               <tbody>
-                {p.compartidos.items.map(it => (
-                  <tr key={`${it.tipo}-${it.ref_id}-${it.cuota ?? 0}`}>
+                {p.compartidos.items.map((it, i) => (
+                  <tr key={`${it.tipo}-${it.ref_id ?? `x${i}`}-${it.cuota ?? 0}`}>
                     <td className={TD}>
                       {it.concepto}{it.detalle ? ` · ${it.detalle}` : ''}{it.cuotas && it.cuotas > 1 ? ` (cuota ${it.cuota} de ${it.cuotas})` : ''}
                     </td>
                     <td className={TD}>{rotuloGrupo(it.grupo)}</td>
+                    <td className={TD}>
+                      {it.reparto.map(r => `${r.sucursal ?? `#${r.sucursal_id}`} ${porcentajeConComa(r.porcentaje)} %`).join(' · ')}
+                    </td>
                     <td className={TDN}>{money(it.monto)}</td>
                     <td className={TDN}>{money(it.parte)}</td>
                   </tr>

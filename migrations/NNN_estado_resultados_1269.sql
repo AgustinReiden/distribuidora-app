@@ -20,9 +20,9 @@
 --   − personal: SÓLO el sueldo devengado (personal_por_mes, concepto 'sueldo'). La comisión ya
 --     se restó arriba: sumarla acá la contaría dos veces.
 --   = Resultado de la sucursal
---   − su parte de lo compartido (gastos compartidos y sueldos de «las dos»), repartido entre
---     las sucursales activas según la venta del mes, al centavo y por restos mayores: las
---     partes de un renglón suman el renglón, y la Red (todas las activas) suma el total.
+--   − su parte de lo compartido (gastos compartidos y sueldos de «las dos»), con el % que se
+--     guardó al cargar el gasto o en la ficha del empleado (sección R; decisión del dueño del
+--     10/12): las partes de un renglón suman el renglón al centavo, y la Red suma el total.
 --   = Ganancia
 --
 -- La contribución NO se recalcula: sale de reporte_gerencial(…, false, false) y de
@@ -39,13 +39,19 @@
 --     imputado al mes (de la sucursal, o compartido) es el pago real, y la estimación de esa
 --     sucursal en ese mes deja de restar. guardar_rubro_gasto frenaba la baja de todo rubro
 --     con clave con el texto de los faltantes: ahora frena sólo la de los faltantes.
+-- R · El reparto de lo compartido, guardado: gasto_repartos y empleado_repartos, sus helpers,
+--     lo existente en partes iguales, y _guardar_gasto, guardar_empleado y _empleado_json
+--     parchadas por ancla para leerlo, guardarlo y mostrarlo.
 -- 3 · _eerr_venta_sucursales, _eerr_periodo y estado_resultados.
 --
 -- Reemplaza entera politica_comercial_reservada (cambia su RETURNS) y parcha por ancla, con
 -- premisa y poscondición de md5, guardar_rubro_gasto.
 --
 -- Revertir: dropear estado_resultados, _eerr_periodo, _eerr_venta_sucursales y
--- actualizar_alicuota_iibb; volver politica_comercial_reservada a su RETURNS de antes; el
+-- actualizar_alicuota_iibb; las anclas de _guardar_gasto, guardar_empleado y _empleado_json al
+-- revés; los cuatro triggers de reparto, _trg_reparto_coherente, los helpers _reparto_* y
+-- _gasto_reparto/_empleado_reparto/_empleado_guardar_reparto, y las tablas gasto_repartos y
+-- empleado_repartos; volver politica_comercial_reservada a su RETURNS de antes; el
 -- ancla de guardar_rubro_gasto al revés; la clave del rubro a NULL y el CHECK de la clave a
 -- sólo 'faltantes_caja'; dropear la columna.
 -- =========================================================================
@@ -77,7 +83,11 @@ BEGIN
     ('public.reporte_gerencial(bigint,date,date,boolean,boolean)', '94f032621adf97696f22b978cec5e8bf'),
     ('public.calcular_comisiones(date,date,bigint[])', 'f38d4a50d825aed08e982c20069af5b2'),
     ('public.gastos_por_mes(date,date,bigint[])', '7e8b36250546240a55529fe7b7619645'),
-    ('public.personal_por_mes(date,date,bigint[])', '9c1d28f24c818fef1de8d9da462c563c')
+    ('public.personal_por_mes(date,date,bigint[])', '9c1d28f24c818fef1de8d9da462c563c'),
+    -- Las que parcha la sección R (el reparto guardado).
+    ('public._guardar_gasto(jsonb,boolean)', '15219f79a1d96d4277700bd4797e3521'),
+    ('public.guardar_empleado(jsonb)', '09718d8accf2965619cf25d644292a76'),
+    ('public._empleado_json(empleados)', '05d767c3dab2a4b218d92802c37615ee')
   ) AS t(f, h) LOOP
     IF to_regprocedure(r.f) IS NULL THEN
       RAISE EXCEPTION 'mig NNN · % no existe: rehacer sobre lo vigente', r.f;
@@ -89,8 +99,13 @@ BEGIN
   END LOOP;
   IF EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
               WHERE n.nspname = 'public'
-                AND p.proname IN ('estado_resultados', '_eerr_periodo', '_eerr_venta_sucursales', 'actualizar_alicuota_iibb')) THEN
+                AND p.proname IN ('estado_resultados', '_eerr_periodo', '_eerr_venta_sucursales', 'actualizar_alicuota_iibb',
+                                  '_reparto_iguales', '_reparto_partes', '_reparto_validar', '_gasto_reparto',
+                                  '_empleado_reparto', '_empleado_guardar_reparto', '_trg_reparto_coherente')) THEN
     RAISE EXCEPTION 'mig NNN · alguna de las funciones nuevas ya existe: rehacer sobre lo vigente';
+  END IF;
+  IF to_regclass('public.gasto_repartos') IS NOT NULL OR to_regclass('public.empleado_repartos') IS NOT NULL THEN
+    RAISE EXCEPTION 'mig NNN · gasto_repartos o empleado_repartos ya existe';
   END IF;
   IF EXISTS (SELECT 1 FROM information_schema.columns
               WHERE table_schema = 'public' AND table_name = 'politicas_comerciales'
@@ -231,8 +246,421 @@ END
 $rubro$;
 
 -- =========================================================================
--- 3 · La venta del mes de cada sucursal activa, para repartir lo compartido y estimar
---     ingresos brutos en la Red. Es la «venta» del gerencial (kpis.venta): la definición de
+-- R · El reparto de lo compartido se GUARDA (decisión del dueño del 10/12: «que la sucursal
+--     eficiente no cargue con los gastos de la que no lo es»). Ya no sale de la venta.
+--
+--   Un gasto compartido lleva su % por sucursal en gasto_repartos: se fija al cargarlo (en
+--   partes iguales por defecto, 50 y 50 con dos sucursales; quien carga lo cambia) y cambia
+--   sólo si alguien edita el gasto. Nunca se recalcula solo.
+--   Un empleado «de las dos» lleva su % por sucursal en empleado_repartos, con historia por
+--   mes (vigente_desde, siempre un día 1): el primero rige desde siempre (2000-01-01) y un
+--   cambio rige desde el mes en curso, sin tocar los anteriores. El mes M usa el de mayor
+--   vigente_desde <= M. Cambiar dos veces en el mismo mes deja el último.
+--   La plata: cada parte es round(monto × % / 100, 2) y lo que sobre o falte para el total va
+--   a la sucursal de MENOR id entre las de % > 0 (_reparto_partes): las partes suman el monto
+--   exacto. La misma regla parte el % por defecto (_reparto_iguales: 33,34/33,33/33,33).
+--   Lo existente (los gastos compartidos y los empleados de las dos de hoy) queda en iguales.
+--
+--   Sin FK a sucursales a propósito: con FKs a gastos y a sucursales la tabla sería una
+--   tabla puente para PostgREST, y un embed gastos ↔ sucursales pasaría a ser ambiguo
+--   (PGRST201, trampa 5). La sucursal la valida _reparto_validar al escribir.
+-- =========================================================================
+CREATE TABLE public.gasto_repartos (
+  gasto_id    bigint  NOT NULL REFERENCES public.gastos(id) ON DELETE CASCADE,
+  sucursal_id bigint  NOT NULL,
+  porcentaje  numeric NOT NULL,
+  PRIMARY KEY (gasto_id, sucursal_id),
+  CONSTRAINT gasto_repartos_porcentaje_rango
+    CHECK (porcentaje <> 'NaN' AND porcentaje >= 0 AND porcentaje <= 100 AND porcentaje = round(porcentaje, 2))
+);
+COMMENT ON TABLE public.gasto_repartos IS
+  '#1269 (decisión del dueño 10/12): el % de cada sucursal en un gasto compartido. Se fija al cargarlo y sólo lo cambia una edición del gasto (_guardar_gasto). Suma 100 (trg_gasto_repartos_coherente).';
+ALTER TABLE public.gasto_repartos ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.gasto_repartos FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.gasto_repartos TO authenticated;
+-- Lo ve quien ve el gasto (la policy de gastos corre adentro del EXISTS).
+CREATE POLICY gasto_repartos_select ON public.gasto_repartos FOR SELECT TO authenticated
+  USING (EXISTS (SELECT 1 FROM public.gastos g WHERE g.id = gasto_repartos.gasto_id));
+
+CREATE TABLE public.empleado_repartos (
+  empleado_id    bigint  NOT NULL REFERENCES public.empleados(id) ON DELETE CASCADE,
+  vigente_desde  date    NOT NULL,
+  sucursal_id    bigint  NOT NULL,
+  porcentaje     numeric NOT NULL,
+  creado_por     uuid,
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (empleado_id, vigente_desde, sucursal_id),
+  CONSTRAINT empleado_repartos_mes CHECK (vigente_desde = date_trunc('month', vigente_desde::timestamp)::date),
+  CONSTRAINT empleado_repartos_porcentaje_rango
+    CHECK (porcentaje <> 'NaN' AND porcentaje >= 0 AND porcentaje <= 100 AND porcentaje = round(porcentaje, 2))
+);
+COMMENT ON TABLE public.empleado_repartos IS
+  '#1269 (decisión del dueño 10/12): el % de cada sucursal en el sueldo de un empleado de las dos, por mes. El primero rige desde siempre; un cambio, desde el mes en curso. Sólo de server: se lee por _empleado_json.';
+ALTER TABLE public.empleado_repartos ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.empleado_repartos FROM PUBLIC, anon, authenticated;
+
+-- El % en partes iguales entre unas sucursales, a 2 decimales; el resto, a la de menor id.
+CREATE FUNCTION public._reparto_iguales(p_sucursales bigint[])
+ RETURNS jsonb
+ LANGUAGE sql
+ IMMUTABLE
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+  WITH s AS (SELECT DISTINCT x AS id FROM unnest(p_sucursales) x WHERE x IS NOT NULL),
+  n AS (SELECT count(*) AS n, min(id) AS primera FROM s)
+  SELECT COALESCE(jsonb_agg(jsonb_build_object(
+           'sucursal_id', s.id,
+           'porcentaje', trunc(100.0 / n.n, 2) + CASE WHEN s.id = n.primera THEN 100 - trunc(100.0 / n.n, 2) * n.n ELSE 0 END)
+           ORDER BY s.id), '[]'::jsonb)
+    FROM s CROSS JOIN n;
+$function$;
+
+-- Lo que le toca a cada sucursal de un monto: round(monto × % / 100, 2), y la diferencia con
+-- el total a la de menor id entre las de % > 0. Las partes suman el monto exacto.
+CREATE FUNCTION public._reparto_partes(p_monto numeric, p_reparto jsonb)
+ RETURNS TABLE(sucursal_id bigint, porcentaje numeric, parte numeric)
+ LANGUAGE sql
+ IMMUTABLE
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+  WITH p AS (
+    SELECT (e->>'sucursal_id')::bigint AS s, (e->>'porcentaje')::numeric AS pct
+      FROM jsonb_array_elements(COALESCE(p_reparto, '[]'::jsonb)) e
+  ),
+  r AS (SELECT min(s) AS s FROM p WHERE pct > 0),
+  b AS (SELECT p.s, p.pct, round(p_monto * p.pct / 100, 2) AS parte FROM p)
+  SELECT b.s, b.pct,
+         CASE WHEN b.s = r.s THEN p_monto - COALESCE((SELECT sum(o.parte) FROM b o WHERE o.s <> r.s), 0)
+              ELSE b.parte END
+    FROM b CROSS JOIN r
+   ORDER BY b.s;
+$function$;
+
+-- Valida un reparto que manda el front y lo devuelve ordenado por sucursal.
+CREATE FUNCTION public._reparto_validar(p_reparto jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE
+  v jsonb;
+  e jsonb;
+  v_s bigint;
+  v_p numeric;
+  v_suma numeric := 0;
+  v_vistas bigint[] := '{}';
+BEGIN
+  IF jsonb_typeof(p_reparto) IS DISTINCT FROM 'array' OR jsonb_array_length(p_reparto) = 0 THEN
+    RAISE EXCEPTION 'El reparto entre sucursales tiene un formato inválido';
+  END IF;
+  FOR e IN SELECT x FROM jsonb_array_elements(p_reparto) x LOOP
+    BEGIN
+      v_s := (e->>'sucursal_id')::bigint;
+      v_p := (e->>'porcentaje')::numeric;
+    EXCEPTION WHEN others THEN
+      RAISE EXCEPTION 'El reparto entre sucursales tiene un formato inválido';
+    END;
+    IF v_s IS NULL OR v_p IS NULL OR v_p = 'NaN' OR v_p IN ('Infinity', '-Infinity') THEN
+      RAISE EXCEPTION 'El reparto entre sucursales tiene un formato inválido';
+    END IF;
+    IF v_s = ANY(v_vistas) THEN
+      RAISE EXCEPTION 'El reparto nombra dos veces la misma sucursal';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM sucursales WHERE id = v_s AND activa) THEN
+      RAISE EXCEPTION 'El reparto va entre sucursales activas';
+    END IF;
+    IF v_p < 0 OR v_p > 100 THEN
+      RAISE EXCEPTION 'El %% de cada sucursal va de 0 a 100';
+    END IF;
+    IF v_p <> round(v_p, 2) THEN
+      RAISE EXCEPTION 'El %% de cada sucursal lleva hasta 2 decimales';
+    END IF;
+    v_vistas := v_vistas || v_s;
+    v_suma := v_suma + v_p;
+  END LOOP;
+  IF v_suma <> 100 THEN
+    RAISE EXCEPTION 'El reparto entre sucursales tiene que sumar 100 %% (suma %)', v_suma;
+  END IF;
+  SELECT jsonb_agg(jsonb_build_object('sucursal_id', (x->>'sucursal_id')::bigint,
+                                      'porcentaje', (x->>'porcentaje')::numeric)
+                   ORDER BY (x->>'sucursal_id')::bigint)
+    INTO v FROM jsonb_array_elements(p_reparto) x;
+  RETURN v;
+END
+$function$;
+
+-- El reparto guardado de un gasto (NULL si no tiene).
+CREATE FUNCTION public._gasto_reparto(p_gasto_id bigint)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+  SELECT jsonb_agg(jsonb_build_object('sucursal_id', r.sucursal_id, 'porcentaje', r.porcentaje) ORDER BY r.sucursal_id)
+    FROM public.gasto_repartos r WHERE r.gasto_id = p_gasto_id;
+$function$;
+
+-- El reparto de un empleado vigente en un mes: el de mayor vigente_desde <= ese mes (NULL si no tiene).
+CREATE FUNCTION public._empleado_reparto(p_empleado_id bigint, p_mes date)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+  SELECT jsonb_agg(jsonb_build_object('sucursal_id', r.sucursal_id, 'porcentaje', r.porcentaje) ORDER BY r.sucursal_id)
+    FROM public.empleado_repartos r
+   WHERE r.empleado_id = p_empleado_id
+     AND r.vigente_desde = (SELECT max(x.vigente_desde) FROM public.empleado_repartos x
+                             WHERE x.empleado_id = p_empleado_id AND x.vigente_desde <= p_mes);
+$function$;
+
+-- Guarda el reparto de un empleado de las dos (lo llama guardar_empleado, que ya validó que
+-- quien guarda es admin de todas las sucursales y tomó la fila). Sin reparto en el JSON:
+-- si nunca tuvo, iguales desde siempre; si tiene, queda. Con reparto: si nunca tuvo, rige
+-- desde siempre; si no, desde el mes en curso (si es el mismo que ya rige, no hace nada).
+CREATE FUNCTION public._empleado_guardar_reparto(p_empleado_id bigint, p_de_las_dos boolean, p_reparto jsonb)
+ RETURNS void
+ LANGUAGE plpgsql
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE
+  v_mes date := date_trunc('month', public._tablero_hoy()::timestamp)::date;
+  v_tiene boolean := EXISTS (SELECT 1 FROM public.empleado_repartos WHERE empleado_id = p_empleado_id);
+  v_nuevo jsonb;
+  v_desde date;
+BEGIN
+  IF NOT p_de_las_dos THEN
+    RETURN;  -- la historia queda: los sueldos de cuando era de las dos la siguen usando
+  END IF;
+  -- Uno que ya cobró como de las dos sin reparto guardado tuvo esos meses en partes iguales:
+  -- quedan así, y lo que se elija ahora rige desde el mes en curso.
+  IF NOT v_tiene AND EXISTS (SELECT 1 FROM public.empleado_liquidaciones l
+                              WHERE l.empleado_id = p_empleado_id AND l.de_las_dos) THEN
+    INSERT INTO public.empleado_repartos (empleado_id, vigente_desde, sucursal_id, porcentaje, creado_por)
+    SELECT p_empleado_id, DATE '2000-01-01', (x->>'sucursal_id')::bigint, (x->>'porcentaje')::numeric, auth.uid()
+      FROM jsonb_array_elements(public._reparto_iguales((SELECT array_agg(id ORDER BY id) FROM public.sucursales WHERE activa))) x;
+    v_tiene := true;
+  END IF;
+  IF p_reparto IS NULL OR jsonb_typeof(p_reparto) = 'null' THEN
+    IF v_tiene THEN
+      RETURN;
+    END IF;
+    v_nuevo := public._reparto_iguales((SELECT array_agg(id ORDER BY id) FROM public.sucursales WHERE activa));
+  ELSE
+    v_nuevo := public._reparto_validar(p_reparto);
+  END IF;
+  IF v_tiene AND public._empleado_reparto(p_empleado_id, v_mes) = v_nuevo THEN
+    RETURN;
+  END IF;
+  v_desde := CASE WHEN v_tiene THEN v_mes ELSE DATE '2000-01-01' END;
+  DELETE FROM public.empleado_repartos WHERE empleado_id = p_empleado_id AND vigente_desde = v_desde;
+  INSERT INTO public.empleado_repartos (empleado_id, vigente_desde, sucursal_id, porcentaje, creado_por)
+  SELECT p_empleado_id, v_desde, (x->>'sucursal_id')::bigint, (x->>'porcentaje')::numeric, auth.uid()
+    FROM jsonb_array_elements(v_nuevo) x;
+END
+$function$;
+
+-- Las dos tablas cierran: un gasto compartido tiene reparto que suma 100 y uno que no lo es no
+-- tiene; cada mes de un empleado suma 100 y uno de las dos tiene reparto. Diferido: la RPC
+-- escribe la fila y después el reparto. DEFINER, como los otros triggers diferidos de la base
+-- (validar_limite_usos_promo, _transferencia_cargo_al_confirmar): al COMMIT corre con el rol de
+-- la sesión, y authenticated no lee empleados ni empleado_repartos (ni ve todo gasto).
+CREATE FUNCTION public._trg_reparto_coherente()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE
+  v_gasto bigint;
+  v_emp bigint;
+  v_comp boolean;
+  v_dos boolean;
+  v_n int;
+  v_suma numeric;
+BEGIN
+  IF TG_TABLE_NAME IN ('gastos', 'gasto_repartos') THEN
+    -- Cada rama nombra sólo los campos de su tabla (plpgsql resuelve el campo al evaluar).
+    IF TG_TABLE_NAME = 'gastos' THEN
+      v_gasto := NEW.id;
+    ELSIF TG_OP = 'DELETE' THEN
+      v_gasto := OLD.gasto_id;
+    ELSE
+      v_gasto := NEW.gasto_id;
+    END IF;
+    SELECT compartido INTO v_comp FROM public.gastos WHERE id = v_gasto;
+    IF NOT FOUND THEN
+      RETURN NULL;  -- el gasto se borró: el reparto se fue con él
+    END IF;
+    SELECT count(*), COALESCE(sum(porcentaje), 0) INTO v_n, v_suma FROM public.gasto_repartos WHERE gasto_id = v_gasto;
+    IF v_comp AND (v_n = 0 OR v_suma <> 100) THEN
+      RAISE EXCEPTION 'El gasto compartido % tiene que llevar su reparto entre sucursales, que sume 100 %% (suma %)', v_gasto, v_suma;
+    END IF;
+    IF NOT v_comp AND v_n > 0 THEN
+      RAISE EXCEPTION 'El gasto % no es compartido: no lleva reparto', v_gasto;
+    END IF;
+  ELSE
+    IF TG_TABLE_NAME = 'empleados' THEN
+      v_emp := NEW.id;
+    ELSIF TG_OP = 'DELETE' THEN
+      v_emp := OLD.empleado_id;
+    ELSE
+      v_emp := NEW.empleado_id;
+    END IF;
+    SELECT de_las_dos INTO v_dos FROM public.empleados WHERE id = v_emp;
+    IF NOT FOUND THEN
+      RETURN NULL;
+    END IF;
+    IF EXISTS (SELECT 1 FROM public.empleado_repartos WHERE empleado_id = v_emp
+                GROUP BY vigente_desde HAVING sum(porcentaje) <> 100) THEN
+      RAISE EXCEPTION 'El reparto del empleado % tiene un mes que no suma 100 %%', v_emp;
+    END IF;
+    IF v_dos AND NOT EXISTS (SELECT 1 FROM public.empleado_repartos WHERE empleado_id = v_emp) THEN
+      RAISE EXCEPTION 'El empleado % es de las dos sucursales: tiene que llevar su reparto', v_emp;
+    END IF;
+  END IF;
+  RETURN NULL;
+END
+$function$;
+REVOKE ALL ON FUNCTION public._trg_reparto_coherente() FROM PUBLIC, anon, authenticated;
+
+CREATE CONSTRAINT TRIGGER trg_gastos_reparto_coherente
+  AFTER INSERT OR UPDATE OF compartido ON public.gastos
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public._trg_reparto_coherente();
+CREATE CONSTRAINT TRIGGER trg_gasto_repartos_coherente
+  AFTER INSERT OR UPDATE OR DELETE ON public.gasto_repartos
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public._trg_reparto_coherente();
+CREATE CONSTRAINT TRIGGER trg_empleados_reparto_coherente
+  AFTER INSERT OR UPDATE OF de_las_dos ON public.empleados
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public._trg_reparto_coherente();
+CREATE CONSTRAINT TRIGGER trg_empleado_repartos_coherente
+  AFTER INSERT OR UPDATE OR DELETE ON public.empleado_repartos
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public._trg_reparto_coherente();
+
+-- Lo que ya está cargado queda en partes iguales entre las sucursales activas de hoy.
+INSERT INTO public.gasto_repartos (gasto_id, sucursal_id, porcentaje)
+SELECT g.id, (x->>'sucursal_id')::bigint, (x->>'porcentaje')::numeric
+  FROM public.gastos g
+ CROSS JOIN LATERAL jsonb_array_elements(
+         public._reparto_iguales((SELECT array_agg(id ORDER BY id) FROM public.sucursales WHERE activa))) x
+ WHERE g.compartido;
+INSERT INTO public.empleado_repartos (empleado_id, vigente_desde, sucursal_id, porcentaje)
+SELECT e.id, DATE '2000-01-01', (x->>'sucursal_id')::bigint, (x->>'porcentaje')::numeric
+  FROM public.empleados e
+ CROSS JOIN LATERAL jsonb_array_elements(
+         public._reparto_iguales((SELECT array_agg(id ORDER BY id) FROM public.sucursales WHERE activa))) x
+ WHERE e.de_las_dos
+    -- y quien ya cobró como de las dos (la liquidación guarda la marca): esos meses, en iguales.
+    OR EXISTS (SELECT 1 FROM public.empleado_liquidaciones l WHERE l.empleado_id = e.id AND l.de_las_dos);
+
+REVOKE ALL ON FUNCTION public._reparto_iguales(bigint[]) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public._reparto_partes(numeric, jsonb) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public._reparto_validar(jsonb) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public._gasto_reparto(bigint) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public._empleado_reparto(bigint, date) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public._empleado_guardar_reparto(bigint, boolean, jsonb) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public._reparto_iguales(bigint[]) TO service_role;
+GRANT EXECUTE ON FUNCTION public._reparto_partes(numeric, jsonb) TO service_role;
+GRANT EXECUTE ON FUNCTION public._reparto_validar(jsonb) TO service_role;
+GRANT EXECUTE ON FUNCTION public._gasto_reparto(bigint) TO service_role;
+GRANT EXECUTE ON FUNCTION public._empleado_reparto(bigint, date) TO service_role;
+GRANT EXECUTE ON FUNCTION public._empleado_guardar_reparto(bigint, boolean, jsonb) TO service_role;
+
+-- _guardar_gasto: lee `reparto` y lo guarda con el gasto. Sin la clave (un PWA de antes): un
+-- alta compartida va en iguales y una edición conserva el que tenía.
+DO $gasto$
+DECLARE
+  v_def text := pg_get_functiondef('public._guardar_gasto(jsonb,boolean)'::regprocedure);
+BEGIN
+  v_def := pg_temp.parche(v_def, E'  v_esperado  timestamptz;\n',
+    E'  v_esperado  timestamptz;\n  v_reparto   jsonb;\n', 1, '_guardar_gasto: declaración');
+  v_def := pg_temp.parche(v_def, E'    v_esperado := NULLIF(p_gasto->>''updated_at_esperado'', '''')::timestamptz;\n',
+    E'    v_esperado := NULLIF(p_gasto->>''updated_at_esperado'', '''')::timestamptz;\n    v_reparto  := p_gasto->''reparto'';\n',
+    1, '_guardar_gasto: lectura');
+  v_def := pg_temp.parche(v_def, E'  RETURN v_id;\nEND\n',
+    E'  -- NNN (#1269, decisión del dueño 10/12): el reparto de un compartido se guarda con el gasto.\n' ||
+    E'  IF v_comp THEN\n' ||
+    E'    IF v_reparto IS NOT NULL AND jsonb_typeof(v_reparto) <> ''null'' THEN\n' ||
+    E'      v_reparto := public._reparto_validar(v_reparto);\n' ||
+    E'      -- Un reparto que no es el de siempre lo fija sólo un admin de todas las sucursales: el de\n' ||
+    E'      -- una sola no le pasa sus gastos a la otra. Sin cambiarlo (el que ya tenía, o iguales en un\n' ||
+    E'      -- alta) puede guardar.\n' ||
+    E'      IF NOT public._tiene_todas_las_sucursales()\n' ||
+    E'         AND v_reparto IS DISTINCT FROM COALESCE(public._gasto_reparto(v_id),\n' ||
+    E'               public._reparto_iguales((SELECT array_agg(id ORDER BY id) FROM sucursales WHERE activa))) THEN\n' ||
+    E'        RAISE EXCEPTION ''El reparto entre sucursales de un gasto compartido lo cambia sólo un admin de todas las sucursales'' USING ERRCODE = ''42501'';\n' ||
+    E'      END IF;\n' ||
+    E'      DELETE FROM gasto_repartos WHERE gasto_id = v_id;\n' ||
+    E'      INSERT INTO gasto_repartos (gasto_id, sucursal_id, porcentaje)\n' ||
+    E'      SELECT v_id, (x->>''sucursal_id'')::bigint, (x->>''porcentaje'')::numeric FROM jsonb_array_elements(v_reparto) x;\n' ||
+    E'    ELSIF NOT EXISTS (SELECT 1 FROM gasto_repartos WHERE gasto_id = v_id) THEN\n' ||
+    E'      INSERT INTO gasto_repartos (gasto_id, sucursal_id, porcentaje)\n' ||
+    E'      SELECT v_id, (x->>''sucursal_id'')::bigint, (x->>''porcentaje'')::numeric\n' ||
+    E'        FROM jsonb_array_elements(public._reparto_iguales((SELECT array_agg(id ORDER BY id) FROM sucursales WHERE activa))) x;\n' ||
+    E'    END IF;\n' ||
+    E'  ELSE\n' ||
+    E'    DELETE FROM gasto_repartos WHERE gasto_id = v_id;\n' ||
+    E'  END IF;\n\n' ||
+    E'  RETURN v_id;\nEND\n', 1, '_guardar_gasto: guardado del reparto');
+  PERFORM pg_temp.ejecutar(v_def, '_guardar_gasto');
+END
+$gasto$;
+
+-- guardar_empleado: lee `reparto` y `updated_at_esperado` (si otro guardó la ficha en el
+-- medio, no la pisa), y guarda el reparto en el alta y en la edición.
+DO $emp$
+DECLARE
+  v_def text := pg_get_functiondef('public.guardar_empleado(jsonb)'::regprocedure);
+BEGIN
+  v_def := pg_temp.parche(v_def, E'  v_aviso     text;\nBEGIN\n',
+    E'  v_aviso     text;\n  -- NNN (#1269): el reparto de las dos y la versión que vio quien edita.\n  v_reparto   jsonb;\n  v_esperado  timestamptz;\nBEGIN\n',
+    1, 'guardar_empleado: declaración');
+  v_def := pg_temp.parche(v_def, E'    v_veh     := NULLIF(p_empleado->>''vehiculo_id'', '''')::bigint;\n',
+    E'    v_veh     := NULLIF(p_empleado->>''vehiculo_id'', '''')::bigint;\n' ||
+    E'    v_reparto := p_empleado->''reparto'';\n' ||
+    E'    v_esperado := NULLIF(p_empleado->>''updated_at_esperado'', '''')::timestamptz;\n',
+    1, 'guardar_empleado: lectura');
+  v_def := pg_temp.parche(v_def,
+    E'      RAISE EXCEPTION ''Ese empleado no existe o no lo podés ver'';\n    END IF;\n  END IF;\n',
+    E'      RAISE EXCEPTION ''Ese empleado no existe o no lo podés ver'';\n    END IF;\n' ||
+    E'    IF v_esperado IS NOT NULL AND v_viejo.updated_at IS DISTINCT FROM v_esperado THEN\n' ||
+    E'      RAISE EXCEPTION ''Esta ficha cambió desde que la abriste (otro la guardó en el medio): cerrala y volvé a abrirla para ver cómo quedó'';\n' ||
+    E'    END IF;\n  END IF;\n',
+    1, 'guardar_empleado: versión');
+  v_def := pg_temp.parche(v_def,
+    E'           vehiculo_id = v_veh, updated_at = now()\n     WHERE id = v_id;\n    RETURN v_id;\n',
+    E'           vehiculo_id = v_veh, updated_at = now()\n     WHERE id = v_id;\n' ||
+    E'    PERFORM public._empleado_guardar_reparto(v_id, v_dos, v_reparto);\n    RETURN v_id;\n',
+    1, 'guardar_empleado: reparto en la edición');
+  v_def := pg_temp.parche(v_def,
+    E'  IF v_clave IS NOT NULL THEN\n    UPDATE altas_por_clave SET entidad_id = v_id WHERE clave = v_clave;\n',
+    E'  PERFORM public._empleado_guardar_reparto(v_id, v_dos, v_reparto);\n' ||
+    E'  IF v_clave IS NOT NULL THEN\n    UPDATE altas_por_clave SET entidad_id = v_id WHERE clave = v_clave;\n',
+    1, 'guardar_empleado: reparto en el alta');
+  PERFORM pg_temp.ejecutar(v_def, 'guardar_empleado');
+END
+$emp$;
+
+-- _empleado_json: la ficha suma su versión y el reparto vigente en el mes en curso.
+DO $json$
+DECLARE
+  v_def text := pg_get_functiondef('public._empleado_json(empleados)'::regprocedure);
+BEGIN
+  v_def := pg_temp.parche(v_def, E'    ''activo'', p_e.activo, ''fecha_baja'', p_e.fecha_baja,\n',
+    E'    ''activo'', p_e.activo, ''fecha_baja'', p_e.fecha_baja, ''updated_at'', p_e.updated_at,\n' ||
+    E'    -- NNN (#1269): el reparto de las dos vigente en el mes en curso y desde cuándo rige.\n' ||
+    E'    ''reparto'', CASE WHEN p_e.de_las_dos THEN public._empleado_reparto(p_e.id, public._tablero_hoy()) END,\n' ||
+    E'    ''reparto_desde'', CASE WHEN p_e.de_las_dos THEN (SELECT max(r.vigente_desde) FROM public.empleado_repartos r\n' ||
+    E'                                                       WHERE r.empleado_id = p_e.id AND r.vigente_desde <= public._tablero_hoy()) END,\n',
+    1, '_empleado_json');
+  PERFORM pg_temp.ejecutar(v_def, '_empleado_json');
+END
+$json$;
+
+-- =========================================================================
+-- 3 · La venta del mes de cada sucursal activa, para estimar ingresos brutos en la Red
+--     (lo compartido ya no se reparte por venta: va con el reparto guardado, sección R). Es la «venta» del gerencial (kpis.venta): la definición de
 --     venta por vendedor (entregado, sin canje, sin vale blanco, por pedidos.fecha, sin el
 --     envío) menos las notas de crédito de venta por la fecha de la nota (_ventas_nc, REP-D).
 --     El ensayo prueba que da lo mismo que reporte_gerencial para cada sucursal.
@@ -281,6 +709,7 @@ DECLARE
   v_desde date := date_trunc('month', p_mes::timestamp)::date;
   v_hasta date := (date_trunc('month', p_mes::timestamp) + interval '1 month')::date - 1;
   v_activas bigint[];
+  v_todas boolean := public._tiene_todas_las_sucursales();
   v_g jsonb;
   v_k jsonb;
   v_com jsonb;
@@ -411,80 +840,62 @@ BEGIN
 
   v_resultado := v_contrib + v_envios - v_iibb_total - v_gastos_total - v_personal_total;
 
-  -- Lo compartido: los gastos compartidos y los sueldos de «las dos», repartidos entre TODAS
-  -- las sucursales activas según su venta del mes (sin negativos; si nadie vendió, en partes
-  -- iguales). Cada renglón se reparte al centavo por restos mayores (el desempate, la
-  -- sucursal de id menor): sus partes suman exactamente el renglón, y las de todas las
-  -- activas, el total. La parte de este alcance es la suma de las de sus sucursales.
+  -- Lo compartido: los gastos compartidos y los sueldos de «las dos», con el reparto GUARDADO
+  -- (el del gasto; el del empleado, vigente en el mes; decisión del dueño del 10/12). Cada
+  -- renglón se parte al centavo con _reparto_partes: sus partes suman el renglón. La parte de
+  -- este alcance es la suma de las de sus sucursales. El sueldo de un empleado de las dos va
+  -- con su nombre sólo para quien ve su ficha (un admin de todas las sucursales).
   WITH items AS (
-    SELECT row_number() OVER (ORDER BY tipo, ref_id, rubro_id) AS k, *
+    SELECT row_number() OVER (ORDER BY tipo, ref_id, cuota) AS k, *
       FROM (
         SELECT 'gasto'::text AS tipo, gm.gasto_id AS ref_id, gm.grupo, gm.rubro_id, r.nombre::text AS concepto,
-               x.observacion AS detalle, x.fecha, gm.cuota, gm.cuotas, gm.costo AS monto
+               x.observacion AS detalle, x.fecha, gm.cuota, gm.cuotas, gm.costo AS monto,
+               COALESCE(public._gasto_reparto(gm.gasto_id), public._reparto_iguales(v_activas)) AS reparto
           FROM public.gastos_por_mes(v_desde, v_hasta, v_activas) gm
           JOIN public.gastos x ON x.id = gm.gasto_id
           JOIN public.gasto_rubros r ON r.id = gm.rubro_id
          WHERE gm.compartido
         UNION ALL
         SELECT 'sueldo', p.empleado_id, 'personal', NULL::bigint, e.nombre::text, e.puesto, NULL::date,
-               NULL::int, NULL::int, SUM(p.monto)
+               NULL::int, NULL::int, SUM(p.monto),
+               COALESCE(public._empleado_reparto(p.empleado_id, v_desde), public._reparto_iguales(v_activas))
           FROM public.personal_por_mes(v_desde, v_hasta, v_activas) p
           JOIN public.empleados e ON e.id = p.empleado_id
          WHERE p.concepto = 'sueldo' AND p.compartido
          GROUP BY p.empleado_id, e.nombre, e.puesto
       ) u
   ),
-  vt AS (
-    SELECT s.id, GREATEST(COALESCE(e.venta, 0), 0) AS venta
-      FROM unnest(v_activas) AS s(id)
-      LEFT JOIN public._eerr_venta_sucursales(v_desde, v_hasta) e ON e.sucursal_id = s.id
-  ),
-  pesos AS (
-    SELECT vt.id, vt.venta,
-           CASE WHEN SUM(vt.venta) OVER () > 0 THEN vt.venta ELSE 1 END AS w
-      FROM vt
-  ),
-  prop AS (SELECT pesos.*, round(w / NULLIF(SUM(w) OVER (), 0), 6) AS proporcion FROM pesos),
-  crudo AS (
-    SELECT i.k, p.id, round(i.monto * 100) AS cents,
-           round(i.monto * 100) * p.w / SUM(p.w) OVER (PARTITION BY i.k) AS exacto
-      FROM items i CROSS JOIN pesos p
-  ),
-  base AS (
-    SELECT k, id, cents, exacto, trunc(exacto) AS b,
-           cents - SUM(trunc(exacto)) OVER (PARTITION BY k) AS resto
-      FROM crudo
-  ),
   partes AS (
-    SELECT k, id,
-           round((b + CASE WHEN row_number() OVER (PARTITION BY k ORDER BY abs(exacto - b) DESC, id) <= abs(resto)
-                           THEN sign(resto) ELSE 0 END) / 100.0, 2) AS parte
-      FROM base
+    SELECT i.k, rp.sucursal_id, rp.porcentaje, rp.parte
+      FROM items i CROSS JOIN LATERAL public._reparto_partes(i.monto, i.reparto) rp
   ),
   por_item AS (
-    SELECT i.*, COALESCE(SUM(pa.parte) FILTER (WHERE pa.id = ANY(p_sucursales)), 0) AS parte
-      FROM items i LEFT JOIN partes pa ON pa.k = i.k
-     GROUP BY i.k, i.tipo, i.ref_id, i.grupo, i.rubro_id, i.concepto, i.detalle, i.fecha, i.cuota, i.cuotas, i.monto
+    SELECT i.*, COALESCE((SELECT SUM(pa.parte) FROM partes pa
+                           WHERE pa.k = i.k
+                             AND (pa.sucursal_id = ANY(p_sucursales)
+                                  -- la parte de una sucursal que se desactivó después de repartir la
+                                  -- lleva el consolidado: la Red sigue sumando el total.
+                                  OR (p_sucursal_id IS NULL AND pa.sucursal_id <> ALL(v_activas)))), 0) AS parte
+      FROM items i
   )
   SELECT jsonb_build_object(
            'total', COALESCE((SELECT SUM(monto) FROM items), 0),
            'parte', COALESCE((SELECT SUM(parte) FROM por_item), 0),
-           'pesos', (SELECT COALESCE(jsonb_agg(jsonb_build_object(
-                              -- La venta de una sucursal fuera del alcance sólo la ve quien está en todas
-                              -- (el gerencial de esa sucursal no se lo muestra a un admin de otra): el
-                              -- resto ve su proporción y su parte, no lo que vendió la otra.
-                              'sucursal_id', p.id, 'sucursal', su.nombre::text,
-                              'venta', CASE WHEN p.id = ANY(p_sucursales) OR public._tiene_todas_las_sucursales()
-                                            THEN p.venta END,
-                              'proporcion', p.proporcion,
-                              'en_el_alcance', p.id = ANY(p_sucursales)) ORDER BY p.id), '[]'::jsonb)
-                       FROM prop p JOIN public.sucursales su ON su.id = p.id),
-           -- Cada renglón con la parte de cada sucursal activa: la apertura y la prueba de que suman.
+           -- Cada renglón con lo que le toca a cada sucursal: la apertura y la prueba de que suman.
            'items', (SELECT COALESCE(jsonb_agg(jsonb_build_object(
-                              'tipo', pi.tipo, 'ref_id', pi.ref_id, 'grupo', pi.grupo, 'rubro_id', pi.rubro_id,
-                              'concepto', pi.concepto, 'detalle', pi.detalle, 'fecha', pi.fecha,
-                              'cuota', pi.cuota, 'cuotas', pi.cuotas, 'monto', pi.monto, 'parte', pi.parte,
-                              'partes', (SELECT jsonb_object_agg(pa.id::text, pa.parte) FROM partes pa WHERE pa.k = pi.k))
+                              'tipo', pi.tipo,
+                              'ref_id', CASE WHEN pi.tipo = 'sueldo' AND NOT v_todas THEN NULL ELSE pi.ref_id END,
+                              'grupo', pi.grupo, 'rubro_id', pi.rubro_id,
+                              'concepto', CASE WHEN pi.tipo = 'sueldo' AND NOT v_todas
+                                               THEN 'Sueldo de un empleado de las dos sucursales' ELSE pi.concepto END,
+                              'detalle', CASE WHEN pi.tipo = 'sueldo' AND NOT v_todas THEN NULL ELSE pi.detalle END,
+                              'fecha', pi.fecha, 'cuota', pi.cuota, 'cuotas', pi.cuotas, 'monto', pi.monto,
+                              'parte', pi.parte,
+                              'reparto', (SELECT jsonb_agg(jsonb_build_object(
+                                                   'sucursal_id', pa.sucursal_id, 'sucursal', su.nombre::text,
+                                                   'porcentaje', pa.porcentaje, 'parte', pa.parte) ORDER BY pa.sucursal_id)
+                                            FROM partes pa LEFT JOIN public.sucursales su ON su.id = pa.sucursal_id
+                                           WHERE pa.k = pi.k))
                             ORDER BY pi.grupo, pi.monto DESC, pi.k), '[]'::jsonb)
                        FROM por_item pi))
     INTO v_comp;
@@ -611,7 +1022,11 @@ BEGIN
                 FROM faltan f JOIN public.gasto_rubros r ON r.id = f.rubro_id
                 LEFT JOIN public.sucursales s ON s.id = f.suc), '[]'::jsonb),
     'personal', COALESCE((SELECT jsonb_agg(jsonb_build_object(
-                  'empleado_id', f.empleado_id, 'empleado', e.nombre, 'compartido', f.compartido,
+                  -- El de las dos, con nombre sólo para quien ve su ficha (un admin de todas).
+                  'empleado_id', CASE WHEN f.compartido AND NOT public._tiene_todas_las_sucursales() THEN NULL ELSE f.empleado_id END,
+                  'empleado', CASE WHEN f.compartido AND NOT public._tiene_todas_las_sucursales()
+                                   THEN 'Un empleado de las dos sucursales' ELSE e.nombre END,
+                  'compartido', f.compartido,
                   'sucursal_id', f.suc, 'sucursal', s.nombre::text, 'monto_anterior', f.monto_anterior)
                   ORDER BY e.nombre, f.empleado_id)
                 FROM faltan_p f JOIN public.empleados e ON e.id = f.empleado_id
@@ -646,7 +1061,17 @@ BEGIN
     ('public.actualizar_alicuota_iibb(numeric)', '{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}', true),
     ('public._eerr_venta_sucursales(date,date)', '{postgres=X/postgres,service_role=X/postgres}', false),
     ('public._eerr_periodo(bigint,bigint[],date)', '{postgres=X/postgres,service_role=X/postgres}', false),
-    ('public.estado_resultados(bigint,date)', '{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}', true)
+    ('public.estado_resultados(bigint,date)', '{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}', true),
+    ('public._guardar_gasto(jsonb,boolean)', '{postgres=X/postgres,service_role=X/postgres}', true),
+    ('public.guardar_empleado(jsonb)', '{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}', true),
+    ('public._empleado_json(empleados)', '{postgres=X/postgres,service_role=X/postgres}', false),
+    ('public._reparto_iguales(bigint[])', '{postgres=X/postgres,service_role=X/postgres}', false),
+    ('public._reparto_partes(numeric,jsonb)', '{postgres=X/postgres,service_role=X/postgres}', false),
+    ('public._reparto_validar(jsonb)', '{postgres=X/postgres,service_role=X/postgres}', false),
+    ('public._gasto_reparto(bigint)', '{postgres=X/postgres,service_role=X/postgres}', false),
+    ('public._empleado_reparto(bigint,date)', '{postgres=X/postgres,service_role=X/postgres}', false),
+    ('public._empleado_guardar_reparto(bigint,boolean,jsonb)', '{postgres=X/postgres,service_role=X/postgres}', false),
+    ('public._trg_reparto_coherente()', '{postgres=X/postgres,service_role=X/postgres}', true)
   ) AS t(f, acl, def) LOOP
     SELECT proacl::text AS a, prosecdef AS def, proconfig::text AS cfg INTO x
       FROM pg_proc WHERE oid = r.f::regprocedure;
@@ -658,7 +1083,10 @@ BEGIN
   IF (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
        WHERE n.nspname = 'public'
          AND p.proname IN ('estado_resultados', '_eerr_periodo', '_eerr_venta_sucursales',
-                           'actualizar_alicuota_iibb', 'politica_comercial_reservada', 'guardar_rubro_gasto')) <> 6 THEN
+                           'actualizar_alicuota_iibb', 'politica_comercial_reservada', 'guardar_rubro_gasto',
+                           '_guardar_gasto', 'guardar_empleado', '_empleado_json', '_reparto_iguales',
+                           '_reparto_partes', '_reparto_validar', '_gasto_reparto', '_empleado_reparto',
+                           '_empleado_guardar_reparto', '_trg_reparto_coherente')) <> 16 THEN
     RAISE EXCEPTION 'mig NNN · quedó más de una sobrecarga';
   END IF;
   IF position('v_viejo.clave = ''faltantes_caja'' AND NOT v_activo'
@@ -674,6 +1102,26 @@ BEGIN
      OR has_function_privilege('authenticated', 'public._eerr_periodo(bigint,bigint[],date)', 'EXECUTE')
      OR has_function_privilege('authenticated', 'public._eerr_venta_sucursales(date,date)', 'EXECUTE') THEN
     RAISE EXCEPTION 'mig NNN · una función quedó alcanzable de más';
+  END IF;
+  IF position('public._reparto_validar(v_reparto)' IN (SELECT prosrc FROM pg_proc WHERE oid = 'public._guardar_gasto(jsonb,boolean)'::regprocedure)) = 0
+     OR position('public._empleado_guardar_reparto(v_id, v_dos, v_reparto)' IN (SELECT prosrc FROM pg_proc WHERE oid = 'public.guardar_empleado(jsonb)'::regprocedure)) = 0
+     OR position('''reparto_desde''' IN (SELECT prosrc FROM pg_proc WHERE oid = 'public._empleado_json(empleados)'::regprocedure)) = 0 THEN
+    RAISE EXCEPTION 'mig NNN · _guardar_gasto, guardar_empleado o _empleado_json no quedó parchada';
+  END IF;
+  IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.gasto_repartos'::regclass)
+     OR NOT (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.empleado_repartos'::regclass)
+     OR has_table_privilege('anon', 'public.gasto_repartos', 'SELECT')
+     OR has_table_privilege('authenticated', 'public.gasto_repartos', 'INSERT')
+     OR has_table_privilege('authenticated', 'public.empleado_repartos', 'SELECT') THEN
+    RAISE EXCEPTION 'mig NNN · los permisos de gasto_repartos o empleado_repartos no quedaron como en el repo';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.gastos g WHERE g.compartido
+                AND NOT EXISTS (SELECT 1 FROM public.gasto_repartos gr WHERE gr.gasto_id = g.id))
+     OR EXISTS (SELECT 1 FROM public.empleados e
+                WHERE (e.de_las_dos OR EXISTS (SELECT 1 FROM public.empleado_liquidaciones l
+                                                WHERE l.empleado_id = e.id AND l.de_las_dos))
+                AND NOT EXISTS (SELECT 1 FROM public.empleado_repartos er WHERE er.empleado_id = e.id)) THEN
+    RAISE EXCEPTION 'mig NNN · quedó un gasto compartido o un empleado de las dos sin reparto';
   END IF;
   IF EXISTS (SELECT 1 FROM public.gasto_rubros
               WHERE clave IS NULL AND grupo = 'impuestos' AND lower(btrim(nombre)) = 'ingresos brutos') THEN
