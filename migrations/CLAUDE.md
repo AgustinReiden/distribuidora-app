@@ -111,7 +111,9 @@ Si vas a escribir o aplicar SQL de estos temas sin abrir esta carpeta, leé este
     rehacer de la huella deja la bolsa del contenedor negativa (le devolvió al lote lo que el bloque
     se comió), ese bloque hereda el lote y el lote no sube (`_bloques_heredan_lotes_devueltos`, LOTE-A
     de la tanda 6 bis): C con un lote de 5, A×10 + S×2 + C×1 editado a A×20 + S×4 deja C en 3 con el
-    lote en 3, no en 4 con la bolsa en −1. Una bolsa que no queda negativa no cambia. Un camino nuevo que
+    lote en 3, no en 4 con la bolsa en −1. Una bolsa que no queda negativa no cambia, y una que ya
+    era negativa antes de la edición sólo vuelve a donde estaba, no a 0 (#1773: la foto de las bolsas
+    de antes va al helper). Un camino nuevo que
     en la misma operación baje una barra y suba otra pasa por ese helper; los que sólo suben (el
     alta, el bot) o sólo bajan (la cancelación, la eliminación, la salvedad) llaman al motor directo.
   - El gate es el check **STK-F** de `auditoria_integridad()`: falla si una función de `public`

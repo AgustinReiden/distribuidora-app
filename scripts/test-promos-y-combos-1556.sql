@@ -65,6 +65,9 @@ BEGIN
   IF v_prev IN ('pendiente', 'en_preparacion') THEN
     PERFORM pg_temp.ola2_estado_pedido(p_pedido_id, 'asignado');
   END IF;
+  -- #1773: el armado lleva la hora en que se guarda (clock_timestamp) y la salvedad la del BEGIN; en
+  -- un ensayo van en la misma transacción, así que el armado se corre antes de la salvedad.
+  UPDATE public.pedido_combos SET armado_at = now() - interval '1 second' WHERE pedido_id = p_pedido_id AND armado_at >= now();
   v_res := public.registrar_salvedad(p_pedido_id, p_pedido_item_id, p_cantidad_afectada, p_motivo,
                                      p_descripcion, p_foto_url, p_devolver_stock, p_client_request_id);
   IF v_prev IN ('pendiente', 'en_preparacion') THEN

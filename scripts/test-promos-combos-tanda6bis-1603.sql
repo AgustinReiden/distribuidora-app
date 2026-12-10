@@ -426,6 +426,9 @@ BEGIN
   PERFORM pg_temp.t6i_estado(p1, 'asignado');
   PERFORM pg_temp.t6i_claims(v_enc, v_suc);
   it := (SELECT id FROM public.pedido_items WHERE pedido_id = p1 AND producto_id = B);
+  -- #1773: el armado lleva la hora en que se guarda (clock_timestamp) y la salvedad la del BEGIN; en
+  -- un ensayo van en la misma transacción, así que el armado se corre antes de la salvedad.
+  UPDATE public.pedido_combos SET armado_at = now() - interval '1 second' WHERE pedido_id = p1 AND armado_at >= now();
   j := public.registrar_salvedad(p1, it, 1, 'cliente_rechaza', 'ensayo tanda 6 bis', NULL, true, NULL);
   PERFORM pg_temp.t6i_reset();
   IF NOT COALESCE((j->>'success')::boolean, false) THEN
