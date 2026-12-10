@@ -577,6 +577,9 @@ suelta en `sucursales`.
   ÉL vendió, en la sucursal activa, y a admin y encargado nada: el front suma las dos fuentes sin repetir.
   Su «Total comprado» cuenta sólo las boletas que él vendió (`pedidos.usuario_id`, `pedidosDelVendedor`) y resta
   sólo esas notas: la RLS de `pedidos` le muestra además las que reparte con el extra de chofer (H-4, tanda 6 bis).
+  El mismo corte vale para el ticket, la cantidad, «días sin comprar», la frecuencia y «Pagado» (de sus
+  boletas; un pago suelto a cuenta no es de ninguna), y lo recibe quien actúa como preventista por su rol
+  o por un extra, sin ser admin ni encargado (`vendedorDeLaFicha`, #1773).
   El «Pagado» de la ficha cuenta sólo plata cobrada: lo único que va aparte, con su rótulo, es lo que no
   es plata (la nota de crédito y el adelanto de sueldo); un pago a cuenta que después una boleta absorbe
   desde saldo a favor sigue en «Pagado» (`separarPagosFicha`, frv-B3).

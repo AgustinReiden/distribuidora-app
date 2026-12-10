@@ -9,6 +9,7 @@ import { render } from '@testing-library/react'
 
 const m = vi.hoisted(() => ({
   perfil: { id: 'u1', rol: 'admin' } as Record<string, unknown>,
+  rolesEfectivos: ['admin'] as string[],
   useFichaCliente: vi.fn(),
 }))
 
@@ -27,7 +28,7 @@ vi.mock('../../lib/supabase', () => ({
   getSucursalHeader: vi.fn(() => null),
 }))
 vi.mock('../../contexts/AuthDataContext', () => ({
-  useAuthData: () => ({ perfil: m.perfil }),
+  useAuthData: () => ({ perfil: m.perfil, rolesEfectivos: m.rolesEfectivos }),
 }))
 vi.mock('../../contexts/NotificationContext', () => ({
   useNotification: () => ({ error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn() }),
@@ -50,12 +51,22 @@ beforeEach(() => {
 describe('ModalFichaCliente — el vendedor de la ficha (H-4)', () => {
   it('un preventista carga la ficha con su id', () => {
     m.perfil = { id: 'pre-1', rol: 'preventista' }
+    m.rolesEfectivos = ['preventista']
     render(<ModalFichaCliente cliente={CLIENTE} onClose={vi.fn()} />)
     expect(m.useFichaCliente).toHaveBeenCalledWith('303', 'pre-1')
   })
 
+  // #1773: el que actúa como preventista por un rol extra ve lo mismo que un preventista.
+  it('un transportista con el extra de preventista carga la ficha con su id', () => {
+    m.perfil = { id: 'cho-1', rol: 'transportista' }
+    m.rolesEfectivos = ['transportista', 'preventista']
+    render(<ModalFichaCliente cliente={CLIENTE} onClose={vi.fn()} />)
+    expect(m.useFichaCliente).toHaveBeenCalledWith('303', 'cho-1')
+  })
+
   it.each(['admin', 'encargado'])('%s la carga sin vendedor', (rol) => {
     m.perfil = { id: 'u1', rol }
+    m.rolesEfectivos = [rol]
     render(<ModalFichaCliente cliente={CLIENTE} onClose={vi.fn()} />)
     expect(m.useFichaCliente).toHaveBeenCalledWith('303', null)
   })
