@@ -78,6 +78,7 @@ export interface GuardarEquivalenciaInput {
   productoId: string
   codigo: string | null
   descripcion: string
+  /** Las dos en null = «sin dato» (manda la ficha); 1 y 1 = el proveedor factura 1:1 (#1786). */
   unidadesFactura: number | null
   unidadesStock: number | null
   etiqueta: string | null
@@ -104,6 +105,8 @@ export async function guardarEquivalenciaProveedor(i: GuardarEquivalenciaInput):
     p_unidades_factura: i.unidadesFactura,
     p_unidades_stock: i.unidadesStock,
     p_etiqueta: i.etiqueta,
+    // #1786: sin la marca, el server toma null las dos como un PWA viejo (conserva un 1 y 1 guardado).
+    p_sin_razon: i.unidadesFactura === null,
   })
   resultadoORechazo(data, error, 'No se pudo guardar la equivalencia')
 }

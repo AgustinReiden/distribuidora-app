@@ -5,7 +5,8 @@
  * S de stock». Acá vive lo que el formulario necesita alrededor de esa cuenta:
  *
  * - de dónde sale la razón de un renglón nuevo: la equivalencia del proveedor para ese producto
- *   (si es una sola), si no la del producto, si no 1:1 (D2 del diseño);
+ *   (si es una sola), si no la del producto, si no 1:1 (D2 del diseño). Una equivalencia «sin dato»
+ *   no opina; una que dice 1:1 (#1786) sí, y pisa la ficha;
  * - cómo se lee un renglón del formulario: con razón, lo tipeado es el PAPEL (`cantidadFactura` y
  *   `precioFactura`), y `cantidad` y `costoUnitario` son los de stock, derivados con el espejo. Así
  *   el motor, los cargos, los vencimientos y el promedio siguen leyendo lo mismo de siempre;
@@ -63,21 +64,59 @@ export function razonDeProducto(p: {
 /** Lo mínimo de una equivalencia del proveedor que mira la razón por defecto. */
 export interface EquivalenciaConRazon {
   productoId: string;
+  /** La razón, o null: 1:1 si `unoAUno`, si no «sin dato». */
   razon: RazonCompra | null;
+  /**
+   * #1786: el proveedor lo factura 1:1 (en la base, 1 y 1). Sin la marca, una razón null es «sin
+   * dato» (NULL en la base: lo que aprende el escaneo sin que nadie confirme la razón), que no opina.
+   */
+  unoAUno?: boolean;
 }
 
 /**
- * Las razones distintas con que el proveedor factura ese producto. Una equivalencia sin razón no
- * cuenta: en la base no se distingue del «nunca se dijo» (H1 de la revisión de #1775).
+ * Una equivalencia guardada (`unidades_factura`, `unidades_stock`, `etiqueta`) leída: 1 y 1 (o k y k)
+ * es 1:1 dicho; null las dos, o lo que no son dos enteros válidos, «sin dato» (#1786).
+ */
+export function razonDeEquivalencia(
+  f: number | string | null | undefined,
+  s: number | string | null | undefined,
+  etiqueta?: string | null,
+): Pick<EquivalenciaConRazon, 'razon' | 'unoAUno'> {
+  const nf = f === null || f === undefined || f === '' ? NaN : Number(f)
+  const ns = s === null || s === undefined || s === '' ? NaN : Number(s)
+  if (esEnteroRazon(nf) && esEnteroRazon(ns) && nf === ns) return { razon: null, unoAUno: true }
+  return { razon: crearRazon(f, s, etiqueta) }
+}
+
+/**
+ * Lo que se le manda al server para guardar la razón de una equivalencia que alguien dijo: la razón,
+ * o 1 y 1 para 1:1 (null las dos es «sin dato» en la base, #1786).
+ */
+export function razonParaEquivalencia(r: RazonCompra | null): {
+  unidades_factura: number;
+  unidades_stock: number;
+  etiqueta: string | null;
+} {
+  return r
+    ? { unidades_factura: r.unidadesFactura, unidades_stock: r.unidadesStock, etiqueta: r.etiqueta }
+    : { unidades_factura: 1, unidades_stock: 1, etiqueta: null }
+}
+
+/**
+ * Las razones distintas con que el proveedor factura ese producto; null es 1:1 dicho (#1786). Una
+ * equivalencia «sin dato» no cuenta (H1 de la revisión de #1775): si opinara 1:1, la segunda
+ * factura entraba 1:1 sobre una ficha de 1 caja = 12 u.
  */
 export function razonesDelProveedor(
   equivalencias: readonly EquivalenciaConRazon[] | null | undefined,
   productoId: string | number,
-): RazonCompra[] {
-  const salida: RazonCompra[] = []
+): Array<RazonCompra | null> {
+  const salida: Array<RazonCompra | null> = []
   for (const e of equivalencias ?? []) {
-    if (String(e.productoId) !== String(productoId) || !e.razon) continue
-    if (!salida.some(r => mismaRazon(r, e.razon))) salida.push(e.razon)
+    if (String(e.productoId) !== String(productoId)) continue
+    const opina = e.razon ?? (e.unoAUno ? null : undefined)
+    if (opina === undefined) continue
+    if (!salida.some(r => mismaRazon(r, opina))) salida.push(opina)
   }
   return salida
 }
@@ -86,8 +125,9 @@ export type OrigenRazon = 'proveedor' | 'producto' | 'ninguna'
 
 /**
  * La razón con que nace un renglón cargado a mano (D2): la equivalencia del proveedor para ese
- * producto, si es una sola; si el proveedor tiene más de una, la del producto (el renglón ofrece
- * las otras para elegir); si no hay ninguna, 1:1.
+ * producto, si es una sola (1:1 dicho también, #1786: un proveedor que factura por unidad pisa la
+ * ficha de 1 caja = 12 u); si el proveedor tiene más de una, la del producto (el renglón ofrece
+ * las otras para elegir); si no hay ninguna, 1:1. Las «sin dato» no cuentan.
  */
 export function razonPorDefecto(
   equivalencias: readonly EquivalenciaConRazon[] | null | undefined,

@@ -859,7 +859,7 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
     // persona, con la sugerencia a un Enter.
     const porId = new Map(productos.map(p => [String(p.id), p]))
     const lineas = construirLineasRevision(scan.items, resultados, scan.advertencias ?? [], id => porId.get(id)?.nombre,
-      id => razonDeProducto(porId.get(id)))
+      id => { const p = porId.get(id); return p ? razonPorDefecto(candidatos.equivalencias, p).razon : null })
     const productosResueltos: Record<string, ProductoDB> = {}
     for (const l of lineas) {
       if (l.resolucion.tipo !== 'producto') continue
@@ -888,6 +888,7 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
           rutaArchivo: scan.rutaArchivo ?? null,
           advertenciasGenerales: (scan.advertencias ?? []).filter(a => !a.linea).map(a => a.mensaje),
           bonificacionPie: bonificacionDelPie(scan.pie?.descuentosPie),
+          equivalencias: candidatos.equivalencias,
         },
         productos: productosResueltos,
         tipoFactura: scan.tipoFactura ?? null,

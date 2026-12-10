@@ -14,7 +14,7 @@ import { normalizarDescripcion } from './matchEscaneo'
 import { redondearSQL } from './calculations'
 import { mismoCostoYBonificacion } from './renglonCompra'
 import { cantidadConRotulo, crearRazon, mismaRazon } from './renglonUnidadCompra'
-import type { RazonCompra } from './renglonUnidadCompra'
+import type { EquivalenciaConRazon, RazonCompra } from './renglonUnidadCompra'
 
 // =============================================================================
 // Tipos
@@ -84,6 +84,12 @@ export interface RevisionEscaneo {
   advertenciasGenerales: string[];
   /** El renglón de bonificación del pie, si la factura lo trae (#908). */
   bonificacionPie: { descripcion: string; monto: number } | null;
+  /**
+   * #1786: las equivalencias del proveedor de la factura. Una línea que cae en una fila «sin
+   * dato», o que se resuelve a mano, toma la razón por defecto con todas ellas (un 1:1 dicho en
+   * otra fila del mismo producto pisa la ficha), igual que un renglón cargado a mano.
+   */
+  equivalencias?: readonly EquivalenciaConRazon[];
 }
 
 /** El umbral del botón "Aceptar todas las sugeridas ≥ 85%". */
@@ -108,8 +114,9 @@ export interface MatchParaRevision {
  * (equivalencia aprendida o nuestro código, único) nace resuelta; lo sugerido
  * y lo que no se encontró esperan a la persona. `nombreDe` da el nombre del
  * producto vinculado (si no está en el catálogo, la línea queda pendiente).
- * `razonDelProducto` da la unidad de compra de la ficha (#1775), que vale si la
- * equivalencia no trae la suya.
+ * `razonDelProducto` da la unidad por defecto del producto (#1775: la de la
+ * ficha; #1786: con las equivalencias del proveedor, `razonPorDefecto`), que vale si la
+ * equivalencia encontrada no trae la suya.
  */
 export function construirLineasRevision(
   impresas: LineaImpresa[],

@@ -37,7 +37,13 @@ vi.mock('./ModalImportarCompra', () => ({ default: () => null }))
 // Las equivalencias del proveedor: la Gaseosa la factura por pack de 6 (manda sobre la ficha).
 vi.mock('../../hooks/queries/useEscaneoQuery', async (importOriginal) => {
   const candidatos = {
-    equivalencias: [{ productoId: 'p3', codigoProveedor: null, descripcionNormalizada: 'gaseosa pack', razon: { unidadesFactura: 1, unidadesStock: 6, etiqueta: 'pack' } }],
+    equivalencias: [
+      { productoId: 'p3', codigoProveedor: null, descripcionNormalizada: 'gaseosa pack', razon: { unidadesFactura: 1, unidadesStock: 6, etiqueta: 'pack' } },
+      // #1786: el Jugo lo factura por unidad (1 y 1 en la base) aunque la ficha diga caja de 12; el Vino
+      // tiene una equivalencia «sin dato» (aprendida por el escaneo), que no opina.
+      { productoId: 'p5', codigoProveedor: null, descripcionNormalizada: 'jugo unidad', razon: null, unoAUno: true },
+      { productoId: 'p6', codigoProveedor: null, descripcionNormalizada: 'vino', razon: null },
+    ],
     comprados: [],
   }
   return {
@@ -61,6 +67,10 @@ const PRODUCTOS = [
   { id: 'p3', nombre: 'Gaseosa', codigo: 'G1', stock: 0, costo_sin_iva: 50, impuestos_internos: 0, porcentaje_iva: 21, condicion_iva: 'gravado',
     compra_unidades_factura: 1, compra_unidades_stock: 12, compra_etiqueta: 'caja' },
   { id: 'p4', nombre: 'Soda', codigo: 'S1', stock: 0, costo_sin_iva: 10, impuestos_internos: 0, porcentaje_iva: 21, condicion_iva: 'gravado' },
+  { id: 'p5', nombre: 'Jugo', codigo: 'J1', stock: 0, costo_sin_iva: 20, impuestos_internos: 0, porcentaje_iva: 21, condicion_iva: 'gravado',
+    compra_unidades_factura: 1, compra_unidades_stock: 12, compra_etiqueta: 'caja' },
+  { id: 'p6', nombre: 'Vino', codigo: 'V1', stock: 0, costo_sin_iva: 30, impuestos_internos: 0, porcentaje_iva: 21, condicion_iva: 'gravado',
+    compra_unidades_factura: 1, compra_unidades_stock: 12, compra_etiqueta: 'caja' },
 ] as unknown as ProductoDB[]
 const PROVEEDORES = [{ id: 'prov-1', nombre: 'Proveedor de prueba', cuit: null }] as unknown as ProveedorDBExtended[]
 
@@ -155,6 +165,30 @@ describe('ModalCompra — el renglón en la unidad de la factura (#1775)', () =>
     expect(payload.items[0]).toMatchObject({ cantidad: 6, cantidadFactura: 1 })
     expect(payload.equivalenciasEscaneo).toEqual([
       expect.objectContaining({ producto_id: 'p3', descripcion: 'gaseosa pack', unidades_factura: 1, unidades_stock: 6, etiqueta: 'pack' }),
+    ])
+  })
+
+  it('#1786: el proveedor que factura 1:1 pisa la ficha; uno sin dato no, y «Recordar» guarda el 1:1 como 1 y 1', async () => {
+    const { onSave, user } = renderModal()
+    await elegirProveedor(user)
+    await agregar(user, 'Jugo')
+    await agregar(user, 'Vino')
+
+    expect(screen.getByLabelText('Unidad de la factura de Jugo')).toHaveDisplayValue(/1:1 \(igual que el stock\) · como factura este proveedor/)
+    expect(screen.getByLabelText('Unidad de la factura de Vino')).toHaveDisplayValue(/1 caja = 12 u de stock · de la ficha/)
+
+    // El Vino también viene por unidad en esta factura: se elige 1:1 y se manda a recordar.
+    const selVino = screen.getByLabelText('Unidad de la factura de Vino') as HTMLSelectElement
+    const unoAUno = Array.from(selVino.options).find(o => /^1:1/.test(o.text)) as HTMLOptionElement
+    await user.selectOptions(selVino, unoAUno)
+    await user.click(screen.getByLabelText('Recordar la unidad de Vino para este proveedor'))
+    await user.click(registrar())
+
+    expect(onSave).toHaveBeenCalledTimes(1)
+    const payload = onSave.mock.calls[0][0]
+    expect(payload.items.map(i => [i.productoId, i.cantidad, i.cantidadFactura ?? null])).toEqual([['p5', 1, null], ['p6', 1, null]])
+    expect(payload.equivalenciasEscaneo).toEqual([
+      expect.objectContaining({ producto_id: 'p6', descripcion: 'vino', unidades_factura: 1, unidades_stock: 1, etiqueta: null }),
     ])
   })
 

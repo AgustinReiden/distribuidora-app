@@ -7,8 +7,8 @@ import { createContext, useContext } from 'react'
 import type { RazonCompra } from '../../utils/renglonUnidadCompra'
 
 export interface UnidadCompraContexto {
-  /** Las razones con que este proveedor factura el producto (sus equivalencias; null = 1:1). */
-  delProveedor: (productoId: string) => RazonCompra[];
+  /** Las razones con que este proveedor factura el producto (sus equivalencias; null = 1:1 dicho). */
+  delProveedor: (productoId: string) => Array<RazonCompra | null>;
   /** La razón por defecto de la ficha del producto, o null. */
   delProducto: (productoId: string) => RazonCompra | null;
   onRazon: (index: number, razon: RazonCompra | null) => void;
