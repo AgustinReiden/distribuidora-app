@@ -171,29 +171,6 @@ export default function ModalImportarCompra({
     return null;
   };
 
-  const parsearExcel = useCallback(async (file: File): Promise<void> => {
-    try {
-      const { readExcelFile } = await loadExcelUtils();
-      const jsonData = await readExcelFile(file) as ExcelRow[];
-
-      const validation = validateAndSanitizeExcelData(jsonData);
-      if (!validation.valid) {
-        setErroresParseo([validation.error || 'Error de validacion']);
-        return;
-      }
-
-      if (validation.warnings) {
-        setErroresParseo(validation.warnings);
-      }
-
-      procesarDatos((validation.data || jsonData) as ExcelRow[]);
-    } catch (err) {
-      const error = err as Error;
-      setErroresParseo(['Error al leer el archivo: ' + error.message]);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [productos]);
-
   const procesarDatos = (datos: ExcelRow[]): void => {
     const resultados: CompraImportPreviewItem[] = [];
     const erroresTemp: string[] = [];
@@ -302,6 +279,29 @@ export default function ModalImportarCompra({
     setPreview(resultados);
     setErroresParseo(prev => [...prev, ...erroresTemp]);
   };
+
+  const parsearExcel = useCallback(async (file: File): Promise<void> => {
+    try {
+      const { readExcelFile } = await loadExcelUtils();
+      const jsonData = await readExcelFile(file) as ExcelRow[];
+
+      const validation = validateAndSanitizeExcelData(jsonData);
+      if (!validation.valid) {
+        setErroresParseo([validation.error || 'Error de validacion']);
+        return;
+      }
+
+      if (validation.warnings) {
+        setErroresParseo(validation.warnings);
+      }
+
+      procesarDatos((validation.data || jsonData) as ExcelRow[]);
+    } catch (err) {
+      const error = err as Error;
+      setErroresParseo(['Error al leer el archivo: ' + error.message]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [productos]);
 
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>): void => {
     const file = e.target.files?.[0];

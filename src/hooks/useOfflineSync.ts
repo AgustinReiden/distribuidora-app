@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react'
 import {
   queueOperation,
   getPendingOperations,
@@ -471,9 +471,7 @@ export function useOfflineSync(): UseOfflineSyncReturn {
   // los pedidos de A (y el guard de la mig 219 se los rechazaba con 42501).
   const { currentSucursalId, userId } = useSucursal()
   const currentSucursalIdRef = useRef<number | null>(currentSucursalId)
-  currentSucursalIdRef.current = currentSucursalId
   const userIdRef = useRef<string | null>(userId ?? null)
-  userIdRef.current = userId ?? null
 
   // Ref para evitar race conditions en sincronización
   const sincronizandoRef = useRef<boolean>(false)
@@ -485,11 +483,19 @@ export function useOfflineSync(): UseOfflineSyncReturn {
   // Id de esta instancia del hook. Sirve para ignorar el propio evento: la
   // instancia que encola ya actualizo su estado optimista, y releer IndexedDB
   // ahi mismo se lo pisa con lo que haya alcanzado a commitear.
-  const instanciaIdRef = useRef<string>(`ofs_${Math.random().toString(36).slice(2)}`)
+  // Se sortea una vez por montaje (inicializador de useState), no en cada render (react-hooks/purity, #1772).
+  const [instanciaId] = useState<string>(() => `ofs_${Math.random().toString(36).slice(2)}`)
+  const instanciaIdRef = useRef<string>(instanciaId)
   const isMountedRef = useRef<boolean>(true)
 
-  // Mantener ref sincronizado con el estado
-  pedidosPendientesRef.current = pedidosPendientes
+  // Mantener las refs sincronizadas con el estado.
+  // La ref se pone al día en el commit, no durante el render (react-hooks/refs, #1772): el layout
+  // effect corre antes que cualquier efecto y que cualquier handler, que es donde se lee.
+  useLayoutEffect(() => {
+    currentSucursalIdRef.current = currentSucursalId
+    userIdRef.current = userId ?? null
+    pedidosPendientesRef.current = pedidosPendientes
+  })
 
   /**
    * Carga las operaciones pendientes de IndexedDB

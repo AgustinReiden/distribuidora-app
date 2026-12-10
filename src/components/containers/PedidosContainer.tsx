@@ -5,7 +5,7 @@
  * Maneja estado de paginación, filtros, búsqueda y modales.
  * Reemplaza el flujo legacy de App.tsx → VistaPedidos con prop drilling.
  */
-import React, { Suspense, useState, useCallback, useEffect, useMemo, useRef } from 'react'
+import React, { Suspense, useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { filtrarProductosOperativos } from '../../utils/productosOperativos'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { calcularNetoVenta } from '../../utils/calculations'
@@ -682,9 +682,13 @@ export default function PedidosContainer(): React.ReactElement {
   // un minuto, para que un stock cacheado en 0 no deje un producto sin poder elegirse (ni uno
   // que ya no tiene stock se ofrezca). Se lee de refs: lo que dispara es la apertura, no el dato.
   const productosActualizadosAtRef = useRef(productosActualizadosAt)
-  productosActualizadosAtRef.current = productosActualizadosAt
   const refetchProductosRef = useRef(refetchProductos)
-  refetchProductosRef.current = refetchProductos
+  // La ref se pone al día en el commit, no durante el render (react-hooks/refs, #1772): el layout
+  // effect corre antes que cualquier efecto y que cualquier handler, que es donde se lee.
+  useLayoutEffect(() => {
+    productosActualizadosAtRef.current = productosActualizadosAt
+    refetchProductosRef.current = refetchProductos
+  })
   useEffect(() => {
     if (!modalPedidoOpen && !modalEditarOpen) return
     if (catalogoDebeRelerse(productosActualizadosAtRef.current, Date.now())) {
@@ -1905,6 +1909,10 @@ export default function PedidosContainer(): React.ReactElement {
   // escriba el motivo. Usamos ref para no re-renderizar cuando cambia.
   const gpsPendingRef = useRef<GpsResult | null>(null)
 
+  // El rol en una constante: con `perfil?.rol` adentro de un useCallback, el React Compiler infiere
+  // `perfil` entero como dependencia y no puede conservar la memoización (#1772). Es el mismo valor.
+  const rolPerfil = perfil?.rol
+
   // Helper: ejecuta la creación efectiva del pedido + check-in GPS.
   // Recibe el GPS ya capturado (admin: gps=null, preventista: GpsResult).
   const ejecutarCreacionPedido = useCallback(async (
@@ -2245,7 +2253,7 @@ export default function PedidosContainer(): React.ReactElement {
       const saldoMostrado = saldoMostradoAlta({
         saldoCuenta: clientesOperativos.find(c => String(c.id) === String(nuevoPedido.clienteId))?.saldo_cuenta,
         totalConEnvio: totalConDescuento + cargoEnvioConExcepcion(totalConDescuento, reglaMinimoDe(politicas), excepciones),
-        puedeVerDeuda: puedeVerDeudaCliente(perfil?.rol),
+        puedeVerDeuda: puedeVerDeudaCliente(rolPerfil),
         esVB: esTipoVB(nuevoPedido.tipoFactura || 'ZZ'),
         isOffline: !isOnline,
       })
@@ -2373,7 +2381,7 @@ export default function PedidosContainer(): React.ReactElement {
       if (esRechazoDeCombo(e)) void queryClient.invalidateQueries({ queryKey: ['combos'] })
     }
     setGuardando(false)
-  }, [nuevoPedido, motivoDatosAlta, itemsFinales, preciosResueltos, lineasConCombos, totalConCombos, descuentoClientePct, descuentoPorCategoria, mandarAlta, user, resetNuevoPedido, acuniarIdDeAlta, notify, productos, registrarGpsPedido, registrarPago, requestIdAlta, isOnline, guardarPedidoOffline, clienteNuevoPedido, regaloMueveStockPorPromo, queryClient, politicas, clientesOperativos, perfil?.rol, isAdmin])
+  }, [nuevoPedido, motivoDatosAlta, itemsFinales, preciosResueltos, lineasConCombos, totalConCombos, descuentoClientePct, descuentoPorCategoria, mandarAlta, user, resetNuevoPedido, acuniarIdDeAlta, notify, productos, registrarGpsPedido, registrarPago, requestIdAlta, isOnline, guardarPedidoOffline, clienteNuevoPedido, regaloMueveStockPorPromo, queryClient, politicas, clientesOperativos, rolPerfil, isAdmin])
 
   // D56: la oferta vale mientras el formulario sea el del intento que falló.
   // Sin el cobro (H4): la cola lo descarta, así que tocarlo no hace otro pedido.
@@ -2501,9 +2509,9 @@ export default function PedidosContainer(): React.ReactElement {
       const { generarComandasMultiples } = await importConRecarga(() => import('../../lib/pdfExport'))
       // El rol decide si un vale blanco sale con precios por línea (= costo) o sólo con el total.
       // #1191: el nombre del combo al lado de cada línea de combo.
-      generarComandasMultiples(pedidosExport, { rol: perfil?.rol, nombresCombos })
+      generarComandasMultiples(pedidosExport, { rol: rolPerfil, nombresCombos })
     } catch (e) { notify.error((e as Error).message) }
-  }, [notify, perfil?.rol, nombresCombos])
+  }, [notify, rolPerfil, nombresCombos])
 
   // ModalGestionRutas handlers
   // Aplica el orden optimizado y persiste el recorrido del día

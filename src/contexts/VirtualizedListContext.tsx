@@ -117,5 +117,4 @@ export function useVirtualizedListSafe(): VirtualizedListData | null {
 // EXPORTS
 // =============================================================================
 
-export { VirtualizedListContext }
 export default VirtualizedListProvider

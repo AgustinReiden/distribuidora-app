@@ -17,7 +17,7 @@
  * casilla); sólo se ofrecen las boletas entregadas y las que se llevan hoy (PA); y si la boleta de esta
  * entrega queda debiendo, se pide confirmar que queda en cuenta corriente (P6).
  */
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { Loader2, Plus, Trash2, AlertCircle, RefreshCw } from 'lucide-react'
 import ModalBase from './ModalBase'
 import { Button } from '../ui/Button'
@@ -96,13 +96,12 @@ export default function ModalCobroReparto({
   const boletasElegidas = boletas.filter(b => elegidas.has(b.id))
   const boletasOtras = boletas.filter(b => !elegidas.has(b.id))
   const debeElegidas = boletasElegidas.reduce((s, b) => s + b.falta, 0)
-  const plan = useMemo(
-    () => planCobroReparto(
-      boletasElegidas.map(b => ({ id: b.id, falta: b.falta })),
-      boletasOtras.map(b => ({ id: b.id, falta: b.falta })),
-      lineas, margen),
-    [boletasElegidas, boletasOtras, lineas, margen],
-  )
+  // Sin useMemo (#1772): sus dependencias (`boletasElegidas`, `boletasOtras`) son arrays nuevos en
+  // cada render, así que ya se recalculaba siempre, y el React Compiler no puede conservarlo.
+  const plan = planCobroReparto(
+    boletasElegidas.map(b => ({ id: b.id, falta: b.falta })),
+    boletasOtras.map(b => ({ id: b.id, falta: b.falta })),
+    lineas, margen)
   // P6 (con B5): lo que le queda a la boleta de esta entrega después del cobro, también si lo de más la pagó.
   const boletaDeHoy = boletas.find(b => b.id === String(pedidoId))
   const quedaDeHoy = boletaDeHoy ? (plan.quedaPorBoleta[boletaDeHoy.id] ?? boletaDeHoy.falta) : 0
