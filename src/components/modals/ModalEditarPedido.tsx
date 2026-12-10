@@ -2322,7 +2322,8 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
           ) : (
             <p>
               <strong>No se puede guardar así:</strong>{' '}
-              {regalosCaros.map(b => `el regalo «${b.nombre}» × ${b.cantidad} vale más, a precio de lista, que lo que da la promo${b.promoNombre ? ` «${b.promoNombre}»` : ''} ahora («${b.nombreRegaloPromo ?? 'su regalo'}» × ${b.cantidadEnvio})`).join('; ')}.
+              {/* #1773: el mismo texto que el rechazo del server (regalo_sustituto_sobre_tope). */}
+              {regalosCaros.map(b => `el regalo «${b.nombre}» × ${b.cantidad} vale más, a precio de lista, que «${b.nombreRegaloPromo ?? 'su regalo'}» × ${b.cantidadEnvio}, lo que da la promo${b.promoNombre ? ` «${b.promoNombre}»` : ''} con el regalo que tenía cuando se armó el pedido`).join('; ')}.
               {' '}Volvé el regalo a su producto o dejá el pedido como estaba.
             </p>
           )}

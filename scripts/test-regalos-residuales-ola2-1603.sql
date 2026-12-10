@@ -402,7 +402,8 @@ BEGIN
       ELSIF NOT v_caso.entra AND (v_res = 'ok'
             OR position('"codigo": "regalo_sustituto_sobre_tope"' IN v_res) = 0
             OR position(format('el regalo «%s» × 1 vale más', (SELECT nombre FROM productos WHERE id = xs)) IN v_res) = 0
-            OR position(format('(«%s» × %s)', (SELECT nombre FROM productos WHERE id = r),
+            -- #1773: el texto nombra el regalo con el que mide sin decir «ahora» (es el del alta).
+            OR position(format('que «%s» × %s, lo que da la promo', (SELECT nombre FROM productos WHERE id = r),
                                CASE WHEN v_caso.manda = 'R' THEN v_caso.cant ELSE 2 END) IN v_res) = 0
             OR position(format('"promociones": [%s]', v_promo) IN v_res) = 0
             OR v_res ~ 'ID [0-9]') THEN

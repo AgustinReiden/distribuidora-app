@@ -40,7 +40,8 @@
 -- J4 · N3: el rechazo del tope de la cadena nombra el regalo con el que mide. Promo «5 V dan 2 R»
 --   que mueve stock; el encargado carga W (del rubro de R) como regalo; el admin lo cambia por Z
 --   (perfume de $ 5.000); el encargado baja la venta a V×5: se rechaza y el mensaje dice
---   «…ahora («R» × 2)», no «W».
+--   «…que «R» × 2, lo que da la promo … con el regalo que tenía cuando se armó el pedido», no «W»
+--   (#1773: el texto ya no dice «ahora», porque R es el regalo del alta, no el de hoy).
 --
 -- Veredicto: 'ENSAYO OK' o 'ENSAYO FALLÓ …' con la lista de fallas, siempre como excepción.
 --
@@ -396,7 +397,7 @@ BEGIN
            pg_temp.reg(v_w, 2, v_promo) || jsonb_build_object('_cadena',
              (SELECT regalo_cadena_id FROM pedido_items WHERE pedido_id = v_ped AND es_bonificacion))));
   v_fallas := v_fallas || pg_temp.chk(NOT pg_temp.ok(v_j) AND v_j->>'codigo' = 'regalo_sustituto_sobre_tope'
-                                      AND v_j->'errores'->>0 LIKE '%ahora («' || (SELECT nombre FROM productos WHERE id = v_r) || '» × 2)%',
+                                      AND v_j->'errores'->>0 LIKE '%que «' || (SELECT nombre FROM productos WHERE id = v_r) || '» × 2, lo que da la promo %cuando se armó el pedido%',
     'J4 · el rechazo tenía que nombrar el regalo con el que mide (R), no el del renglón (W): ' || v_j::text);
 
   -- ------------------------------------------------------------- veredicto ---

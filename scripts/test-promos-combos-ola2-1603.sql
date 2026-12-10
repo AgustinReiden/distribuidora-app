@@ -204,6 +204,9 @@ RETURNS bigint LANGUAGE plpgsql AS $fn$
 DECLARE
   v_res jsonb;
 BEGIN
+  -- #1773: el armado lleva la hora en que se guarda (clock_timestamp) y la salvedad la del BEGIN; en
+  -- un ensayo van en la misma transacción, así que el armado se corre antes de la salvedad.
+  UPDATE public.pedido_combos SET armado_at = now() - interval '1 second' WHERE pedido_id = p_ped AND armado_at >= now();
   v_res := public.registrar_salvedad(p_ped, p_item, p_cant, p_motivo,
                                      'ensayo B1c: descripcion del caso', NULL, true, NULL);
   PERFORM pg_temp.t_reset();
