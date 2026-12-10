@@ -4,7 +4,7 @@
  * Container que carga productos bajo demanda usando TanStack Query.
  * Maneja estado de modales y operaciones CRUD.
  */
-import React, { Suspense, useState, useCallback, useMemo, useRef } from 'react'
+import React, { Suspense, useState, useCallback, useLayoutEffect, useMemo, useRef } from 'react'
 import { useSearchParams, useNavigate } from 'react-router-dom'
 import { Loader2 } from 'lucide-react'
 import {
@@ -103,7 +103,11 @@ export default function ProductosContainer(): React.ReactElement {
   const { currentSucursalId, currentSucursalNombre } = useSucursal()
   // La sucursal de AHORA, para el handler async de la lista de precios.
   const sucursalActualRef = useRef(currentSucursalId)
-  sucursalActualRef.current = currentSucursalId
+  // La ref se pone al día en el commit, no durante el render (react-hooks/refs, #1772): el layout
+  // effect corre antes que cualquier efecto y que cualquier handler, que es donde se lee.
+  useLayoutEffect(() => {
+    sucursalActualRef.current = currentSucursalId
+  })
 
   // La pestaña activa vive en la URL: así /condiciones-mayoristas (la ruta
   // vieja, que ahora redirige) puede apuntar directo a las condiciones sin
