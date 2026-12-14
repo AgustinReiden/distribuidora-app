@@ -357,7 +357,7 @@ export default function VistaPromociones({
                             <div key={String(acc.id)} className={`px-3 py-2 ${colorClasses.bg} border ${colorClasses.border} rounded-lg`}>
                               <div className={`flex items-center justify-between gap-2 text-sm ${colorClasses.text} mb-1.5`}>
                                 <span className="font-medium flex items-center gap-1.5">
-                                  {!esDefault && <span className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded bg-emerald-200/60 dark:bg-emerald-700/40 text-emerald-800 dark:text-emerald-200 font-bold">Otro sabor</span>}
+                                  {!esDefault && <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-200/60 dark:bg-emerald-700/40 text-emerald-800 dark:text-emerald-200 font-bold">Otro sabor</span>}
                                   {nombreRegalo}
                                 </span>
                                 <span className="font-bold tabular-nums">

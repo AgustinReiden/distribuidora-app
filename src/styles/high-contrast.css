@@ -475,19 +475,6 @@
   box-shadow: none !important;
 }
 
-/* El riel de color de `Card` con `accent` (`border-l-4 border-l-<tono>`, el
-   mapa ACENTO de Card.tsx): la regla de arriba pone `border: 2px solid` con
-   !important, que le gana al `border-l-4` sin importar la especificidad y lo
-   deja en un borde parejo de 2px, igual en los cuatro lados. Acá el riel se
-   conserva: 6px a la izquierda, más grueso que el marco de 2px (eso es lo que lo
-   hace leerse como riel), y siempre en --color-border, sin tono por estado: en
-   alto contraste el estado se lee por el texto (el badge), no por el color.
-   Misma especificidad que la de arriba, (0,2,0), así que gana por ORDEN: tiene
-   que quedar DESPUÉS de ella. */
-.high-contrast .border-l-4 {
-  border-left: 6px solid var(--color-border) !important;
-}
-
 /* =============================================================================
    MODALS AND OVERLAYS
    ============================================================================= */

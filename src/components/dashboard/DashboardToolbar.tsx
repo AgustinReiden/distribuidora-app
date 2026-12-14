@@ -23,13 +23,12 @@ export interface DashboardToolbarProps {
 }
 
 const BUTTON_BASE = cn(
-  'inline-flex items-center gap-2.5 h-11 px-5 rounded-lg text-[14px] font-medium',
+  'inline-flex items-center gap-2 h-9 px-4 rounded-full text-[14px] font-semibold',
   'bg-white dark:bg-gray-800 text-stone-700 dark:text-gray-200',
-  'border border-stone-200/80 dark:border-gray-700',
-  'shadow-warm',
-  'hover:bg-stone-50 dark:hover:bg-gray-700/50 hover:border-stone-300 dark:hover:border-gray-600 hover:-translate-y-px hover:shadow-warm-md',
-  'active:translate-y-0 active:shadow-warm',
-  'transition-[transform,box-shadow,background-color,border-color] duration-150',
+  'border border-stone-200 dark:border-gray-700',
+  'shadow-xs',
+  'hover:bg-brand-50 dark:hover:bg-gray-700/50',
+  'transition-[box-shadow,background-color,border-color] duration-150',
   'disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:translate-y-0',
 );
 
@@ -65,13 +64,9 @@ export default function DashboardToolbar({
           size="lg"
           onClick={() => onDescargarBackup('completo')}
           disabled={exportando}
-          className="group relative gap-2.5 active:translate-y-0"
+          className="group relative gap-2.5"
           aria-label="Descargar backup"
         >
-          <span
-            className="absolute inset-0 rounded-lg bg-gradient-to-br from-white/10 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none"
-            aria-hidden="true"
-          />
           <Download className={cn('relative', TOOLBAR_ICON_SIZE)} aria-hidden="true" />
           <span className="relative">
             <span className="hidden sm:inline">{exportando ? 'Generando…' : 'Backup'}</span>

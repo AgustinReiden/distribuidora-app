@@ -93,26 +93,22 @@ const FORMA_PAGO_TEXT_COLOR: Record<string, string> = {
 
 const FORMA_PAGO_TEXT_COLOR_NEUTRAL = 'text-gray-700 dark:text-gray-400'
 
-const ESTADO_STYLES: Record<EstadoRendicion, { label: string; badge: string; border: string }> = {
+const ESTADO_STYLES: Record<EstadoRendicion, { label: string; badge: string }> = {
   pendiente: {
     label: 'Pendiente',
-    badge: 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300',
-    border: 'border-gray-300 dark:border-gray-600'
+    badge: 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300'
   },
   confirmada: {
     label: 'Confirmada',
-    badge: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300',
-    border: 'border-emerald-500'
+    badge: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
   },
   disconformidad: {
     label: 'Disconformidad',
-    badge: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300',
-    border: 'border-red-500'
+    badge: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300'
   },
   resuelta: {
     label: 'Resuelta',
-    badge: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300',
-    border: 'border-blue-500'
+    badge: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
   }
 }
 
@@ -370,7 +366,7 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
   const gastosDeLaResolucion = gastosDeResolucion(resumen.faltantes)
 
   return (
-    <div className={`bg-white dark:bg-gray-800 rounded-xl shadow-sm border-l-4 ${estadoStyle.border} overflow-hidden`}>
+    <div data-tarjeta-rendicion className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-xs overflow-hidden">
       <div className="p-4">
         <div className="flex items-start justify-between flex-wrap gap-3">
           <div className="flex-1 min-w-[200px]">

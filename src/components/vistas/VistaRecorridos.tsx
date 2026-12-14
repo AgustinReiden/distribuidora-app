@@ -286,7 +286,7 @@ function RecorridoCard({ recorrido, defaultExpanded = false, onRecalcular }: Rec
   return (
     <div className="bg-white dark:bg-gray-800 rounded-xl border dark:border-gray-700 shadow-sm overflow-hidden">
       {/* Header */}
-      <div className="p-4 bg-gradient-to-r from-blue-50 to-blue-100 dark:from-blue-900/30 dark:to-blue-800/30 border-b dark:border-gray-700">
+      <div className="p-4 bg-blue-50 dark:bg-blue-900/30 border-b dark:border-gray-700">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-12 h-12 bg-blue-600 rounded-full flex items-center justify-center">
@@ -689,7 +689,7 @@ export default function VistaRecorridos({
 
       {/* Resumen del dia */}
       {resumenDia && !vistaEstadisticas && (
-        <div className="bg-gradient-to-r from-blue-600 to-blue-700 rounded-xl p-6 text-white shadow-lg">
+        <div className="bg-blue-700 rounded-xl p-6 text-white shadow-sm">
           <h2 className="text-xl font-bold mb-4">Resumen del Dia</h2>
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
             <div className="bg-white/10 rounded-lg p-3 text-center">

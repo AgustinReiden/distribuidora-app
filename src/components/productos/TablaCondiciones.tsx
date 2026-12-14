@@ -33,16 +33,16 @@ export default function TablaCondiciones({
         <table className="w-full" role="table">
           <thead className="bg-stone-50/70 dark:bg-gray-700/50 border-b border-stone-200 dark:border-gray-700">
             <tr>
-              <th scope="col" className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-gray-400">
+              <th scope="col" className="px-4 py-3 text-left text-[11px] font-semibold text-stone-500 dark:text-gray-400">
                 Condición
               </th>
-              <th scope="col" className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-gray-400">
+              <th scope="col" className="px-4 py-3 text-left text-[11px] font-semibold text-stone-500 dark:text-gray-400">
                 Productos que suman entre sí
               </th>
-              <th scope="col" className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-gray-400">
+              <th scope="col" className="px-4 py-3 text-left text-[11px] font-semibold text-stone-500 dark:text-gray-400">
                 Precio por cantidad
               </th>
-              <th scope="col" className="px-4 py-3 text-right text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-gray-400">
+              <th scope="col" className="px-4 py-3 text-right text-[11px] font-semibold text-stone-500 dark:text-gray-400">
                 Acciones
               </th>
             </tr>

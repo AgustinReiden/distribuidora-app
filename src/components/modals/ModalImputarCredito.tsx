@@ -164,7 +164,7 @@ export default function ModalImputarCredito({ clienteId, credito, onClose, onImp
   const contenido = (
     <div className={inline ? 'space-y-4' : 'space-y-4 p-5'}>
       <div className="rounded-lg border border-teal-200 bg-teal-50 p-3 text-sm text-teal-800 dark:border-teal-800 dark:bg-teal-900/20 dark:text-teal-300">
-        <p className="text-xs uppercase tracking-wide opacity-80">Crédito a favor</p>
+        <p className="text-xs opacity-80">Crédito a favor</p>
         <p className="text-lg font-bold">{formatPrecio(credito.monto)}</p>
         <p>{origenTexto}</p>
       </div>

@@ -207,8 +207,11 @@ describe('ModalConfirmacion', () => {
       // El overlay es el de Radix (`DialogOverlay`), que se portalea a
       // document.body: no queda dentro de `container`.
       const { baseElement } = render(<ModalConfirmacion {...defaultProps} />)
-      const overlay = baseElement.querySelector('.bg-black\\/50')
+      const overlay = baseElement.querySelector('.dialog-overlay')
       expect(overlay).toBeInTheDocument()
+      // Tinta al 25 % (estética de cash-flow); alto contraste lo oscurece por
+      // el gancho [class*="overlay"].
+      expect(overlay).toHaveClass('bg-stone-900/25')
     })
 
     it('los botones son interactivos', () => {

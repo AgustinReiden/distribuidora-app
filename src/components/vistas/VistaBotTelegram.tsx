@@ -381,7 +381,7 @@ export default function VistaBotTelegram(props: VistaBotTelegramProps): ReactEle
         ) : (
           <div className="p-4 sm:p-5 space-y-8">
             <div>
-              <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+              <h3 className="mb-3 text-sm font-semibold text-gray-500 dark:text-gray-400">
                 Tu resumen
               </h3>
               {configPropia ? (
@@ -398,7 +398,7 @@ export default function VistaBotTelegram(props: VistaBotTelegramProps): ReactEle
               )}
             </div>
             <div>
-              <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+              <h3 className="mb-3 text-sm font-semibold text-gray-500 dark:text-gray-400">
                 Tus preventistas
               </h3>
               {configPreventistas.length === 0 ? (
@@ -865,7 +865,7 @@ function Th({ children }: { children: ReactNode }): ReactElement {
   return (
     <th
       scope="col"
-      className="px-4 py-3 text-left text-xs font-medium text-gray-700 dark:text-gray-300 uppercase tracking-wider"
+      className="px-4 py-3 text-left text-xs font-medium text-gray-700 dark:text-gray-300"
     >
       {children}
     </th>
@@ -898,7 +898,7 @@ function StatsCard({ label, value, loading, icon: Icon, tone, tooltip }: StatsCa
         <Icon className="w-5 h-5" aria-hidden />
       </div>
       <div>
-        <p className="text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+        <p className="text-xs text-gray-500 dark:text-gray-400">
           {label}
         </p>
         <p className="text-2xl font-bold text-gray-800 dark:text-white">

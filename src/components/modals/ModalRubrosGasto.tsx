@@ -83,7 +83,7 @@ export default function ModalRubrosGasto({ rubros, onGuardar, onClose }: ModalRu
           if (delGrupo.length === 0) return null
           return (
             <section key={grupo.valor} aria-label={grupo.etiqueta}>
-              <h3 className="text-xs font-mono font-semibold tracking-[0.12em] uppercase text-gray-500 mb-2">
+              <h3 className="text-[12.5px] font-semibold text-gray-600 dark:text-gray-300 mb-2">
                 {grupo.etiqueta}
               </h3>
               <ul className="divide-y divide-gray-100 dark:divide-gray-700 rounded-lg border border-gray-200 dark:border-gray-700">

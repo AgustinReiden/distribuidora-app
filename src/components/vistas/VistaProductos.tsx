@@ -639,17 +639,17 @@ export default function VistaProductos({
               <table className="w-full" role="table">
                 <thead className="bg-stone-50/70 dark:bg-gray-700/50 border-b border-stone-200 dark:border-gray-700">
                   <tr>
-                    <th scope="col" className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-gray-400">Código</th>
-                    <th scope="col" className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-gray-400">Producto</th>
-                    <th scope="col" className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-gray-400">Categoría</th>
-                    <th scope="col" className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-gray-400">Proveedor</th>
-                    {puedeVerPrecio && <th scope="col" className="px-4 py-3 text-right text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-gray-400">Precio</th>}
+                    <th scope="col" className="px-4 py-3 text-left text-[11px] font-semibold text-stone-500 dark:text-gray-400">Código</th>
+                    <th scope="col" className="px-4 py-3 text-left text-[11px] font-semibold text-stone-500 dark:text-gray-400">Producto</th>
+                    <th scope="col" className="px-4 py-3 text-left text-[11px] font-semibold text-stone-500 dark:text-gray-400">Categoría</th>
+                    <th scope="col" className="px-4 py-3 text-left text-[11px] font-semibold text-stone-500 dark:text-gray-400">Proveedor</th>
+                    {puedeVerPrecio && <th scope="col" className="px-4 py-3 text-right text-[11px] font-semibold text-stone-500 dark:text-gray-400">Precio</th>}
                     {/* Una sola columna, costo arriba y margen abajo: con los tres botones de
                         Acciones la tabla del admin ya va justa en un max-w-7xl, y dos
                         columnas más la mandaban al scroll horizontal. */}
-                    {puedeVerCosto && <th scope="col" className="px-4 py-3 text-right text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-gray-400">Costo / margen</th>}
-                    <th scope="col" className="px-4 py-3 text-right text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-gray-400">Stock</th>
-                    {isAdmin && <th scope="col" className="px-4 py-3 text-right text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-gray-400">Acciones</th>}
+                    {puedeVerCosto && <th scope="col" className="px-4 py-3 text-right text-[11px] font-semibold text-stone-500 dark:text-gray-400">Costo / margen</th>}
+                    <th scope="col" className="px-4 py-3 text-right text-[11px] font-semibold text-stone-500 dark:text-gray-400">Stock</th>
+                    {isAdmin && <th scope="col" className="px-4 py-3 text-right text-[11px] font-semibold text-stone-500 dark:text-gray-400">Acciones</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-stone-200 dark:divide-gray-700">
@@ -702,7 +702,7 @@ export default function VistaProductos({
                             {onBajaStock && producto.stock > 0 && (
                               <button
                                 onClick={() => onBajaStock(producto)}
-                                className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md text-xs font-medium bg-orange-50 dark:bg-orange-900/15 text-orange-700 dark:text-orange-300 border border-orange-200/70 dark:border-orange-800/40 hover:bg-orange-100 dark:hover:bg-orange-900/25 hover:border-orange-300 hover:-translate-y-px active:translate-y-0 transition-[transform,background-color,border-color]"
+                                className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md text-xs font-medium bg-orange-50 dark:bg-orange-900/15 text-orange-700 dark:text-orange-300 border border-orange-200/70 dark:border-orange-800/40 hover:bg-orange-100 dark:hover:bg-orange-900/25 hover:border-orange-300 transition-[transform,background-color,border-color]"
                                 title="Registrar baja de stock"
                                 aria-label={`Baja de stock ${producto.nombre}`}
                               >
@@ -712,7 +712,7 @@ export default function VistaProductos({
                             )}
                             <button
                               onClick={() => onEditarProducto(producto)}
-                              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md text-xs font-medium bg-blue-50 dark:bg-blue-900/15 text-blue-700 dark:text-blue-300 border border-blue-200/70 dark:border-blue-800/40 hover:bg-blue-100 dark:hover:bg-blue-900/25 hover:border-blue-300 hover:-translate-y-px active:translate-y-0 transition-[transform,background-color,border-color]"
+                              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md text-xs font-medium bg-blue-50 dark:bg-blue-900/15 text-blue-700 dark:text-blue-300 border border-blue-200/70 dark:border-blue-800/40 hover:bg-blue-100 dark:hover:bg-blue-900/25 hover:border-blue-300 transition-[transform,background-color,border-color]"
                               title="Editar"
                               aria-label={`Editar ${producto.nombre}`}
                             >
@@ -724,7 +724,7 @@ export default function VistaProductos({
                             )}
                             <button
                               onClick={() => onEliminarProducto(producto.id)}
-                              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md text-xs font-medium bg-rose-50 dark:bg-rose-900/15 text-rose-700 dark:text-rose-300 border border-rose-200/70 dark:border-rose-800/40 hover:bg-rose-100 dark:hover:bg-rose-900/25 hover:border-rose-300 hover:-translate-y-px active:translate-y-0 transition-[transform,background-color,border-color]"
+                              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md text-xs font-medium bg-rose-50 dark:bg-rose-900/15 text-rose-700 dark:text-rose-300 border border-rose-200/70 dark:border-rose-800/40 hover:bg-rose-100 dark:hover:bg-rose-900/25 hover:border-rose-300 transition-[transform,background-color,border-color]"
                               title="Eliminar"
                               aria-label={`Eliminar ${producto.nombre}`}
                             >

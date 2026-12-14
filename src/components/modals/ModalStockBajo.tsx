@@ -56,28 +56,24 @@ const URGENCIA_ORDER: Record<ProductoConUrgencia['urgencia'], number> = {
 };
 
 const URGENCIA_STYLES: Record<ProductoConUrgencia['urgencia'], {
-  borderLeft: string;
   badgeBg: string;
   badgeText: string;
   barBg: string;
   label: string;
 }> = {
   'sin-stock': {
-    borderLeft: 'border-l-rose-500',
     badgeBg: 'bg-rose-100 dark:bg-rose-900/30',
     badgeText: 'text-rose-700 dark:text-rose-300',
     barBg: 'bg-rose-500',
     label: 'Sin stock',
   },
   'bajo': {
-    borderLeft: 'border-l-amber-500',
     badgeBg: 'bg-amber-100 dark:bg-amber-900/30',
     badgeText: 'text-amber-700 dark:text-amber-300',
     barBg: 'bg-amber-500',
     label: 'Stock bajo',
   },
   'critico': {
-    borderLeft: 'border-l-orange-500',
     badgeBg: 'bg-orange-100 dark:bg-orange-900/30',
     badgeText: 'text-orange-700 dark:text-orange-300',
     barBg: 'bg-orange-500',
@@ -181,10 +177,9 @@ const ModalStockBajo = memo(function ModalStockBajo({
             return (
               <div
                 key={p.id}
-                className={cn(
-                  'flex items-center gap-3 bg-white dark:bg-gray-800 border border-stone-200 dark:border-gray-700 border-l-4 rounded-lg px-3 py-2.5 shadow-warm hover:shadow-warm-md transition-shadow',
-                  styles.borderLeft,
-                )}
+                // Sin franja lateral (estetica de cash-flow): la urgencia la dicen
+                // el badge con su palabra y la barra de cobertura.
+                className="flex items-center gap-3 bg-white dark:bg-gray-800 border border-stone-200 dark:border-gray-700 rounded-xl px-3 py-2.5 shadow-xs"
               >
                 <div className="min-w-0 flex-1">
                   <div className="flex items-baseline gap-2 flex-wrap">
@@ -203,7 +198,7 @@ const ModalStockBajo = memo(function ModalStockBajo({
                         {p.categoria}
                       </span>
                     )}
-                    <span className={cn('text-[11px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded', styles.badgeBg, styles.badgeText)}>
+                    <span className={cn('text-[11px] font-semibold px-1.5 py-0.5 rounded', styles.badgeBg, styles.badgeText)}>
                       {styles.label}
                     </span>
                   </div>
@@ -224,7 +219,7 @@ const ModalStockBajo = memo(function ModalStockBajo({
                   <button
                     type="button"
                     onClick={() => { onEditarProducto(p); onClose(); }}
-                    className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md text-xs font-medium bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300 border border-blue-200/70 dark:border-blue-800/40 hover:bg-blue-100 dark:hover:bg-blue-900/30 hover:border-blue-300 hover:-translate-y-px active:translate-y-0 transition-[transform,background-color,border-color] flex-shrink-0"
+                    className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md text-xs font-medium bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300 border border-blue-200/70 dark:border-blue-800/40 hover:bg-blue-100 dark:hover:bg-blue-900/30 hover:border-blue-300 transition-[transform,background-color,border-color] flex-shrink-0"
                     title={`Editar ${p.nombre}`}
                   >
                     <Edit2 className="w-3.5 h-3.5" aria-hidden="true" />

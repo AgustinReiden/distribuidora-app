@@ -184,7 +184,7 @@ function DetalleSoloLectura({ parada, numero, onVolver }: {
       )}
       {(parada.items?.length || 0) > 0 && (
         <div>
-          <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+          <p className="mb-2 text-xs font-semibold text-gray-500 dark:text-gray-400">
             Productos
           </p>
           <div className="space-y-1.5">
@@ -462,7 +462,7 @@ export default function SheetParada({
 
               {(paradaActiva.items?.length || 0) > 0 && (
                 <div>
-                  <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                  <p className="mb-2 text-xs font-semibold text-gray-500 dark:text-gray-400">
                     Productos de esta entrega
                   </p>
                   <div className="space-y-1.5">
@@ -500,7 +500,7 @@ export default function SheetParada({
           )}
 
           <div className={buscando ? '' : 'mt-5'}>
-            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+            <p className="mb-2 text-xs font-semibold text-gray-500 dark:text-gray-400">
               Todas las paradas
             </p>
             <div className="sticky -top-3 z-10 -mx-4 bg-white px-4 pb-2 pt-1 dark:bg-gray-900">
@@ -555,7 +555,7 @@ export default function SheetParada({
 
           {linksRutaMaps.length > 0 && !buscando && (
             <div className="mt-5">
-              <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+              <p className="mb-2 text-xs font-semibold text-gray-500 dark:text-gray-400">
                 Ruta completa en Google Maps
               </p>
               <div className="flex flex-wrap gap-2">

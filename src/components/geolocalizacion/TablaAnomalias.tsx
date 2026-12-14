@@ -115,7 +115,7 @@ export default function TablaAnomalias({
       </div>
       <div className="overflow-x-auto">
         <table className="min-w-full text-sm">
-          <thead className="bg-gray-50 dark:bg-gray-900/40 text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">
+          <thead className="bg-gray-50 dark:bg-gray-900/40 text-xs text-gray-500 dark:text-gray-400">
             <tr>
               <th className="px-4 py-2 text-left font-medium">Tipo</th>
               <th className="px-4 py-2 text-left font-medium">Preventista</th>

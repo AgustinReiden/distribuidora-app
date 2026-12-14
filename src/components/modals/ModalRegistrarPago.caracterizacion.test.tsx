@@ -78,7 +78,7 @@ function montar(props: Partial<ModalRegistrarPagoProps> = {}) {
 
 /** El overlay oscuro: el div hecho a mano o el `DialogOverlay`, según la versión. */
 function fondoDelModal(): HTMLElement {
-  const fondo = document.querySelector<HTMLElement>('.fixed.inset-0.bg-black\\/50')
+  const fondo = document.querySelector<HTMLElement>('.fixed.inset-0.dialog-overlay')
   if (!fondo) throw new Error('No se encontró el fondo del modal')
   return fondo
 }

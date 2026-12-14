@@ -30,7 +30,9 @@ export interface CardProps extends React.HTMLAttributes<HTMLElement> {
   variant?: CardVariant;
   /** Pisa el padding por defecto de la variante. */
   padding?: CardPadding;
-  /** Borde izquierdo de 4px con el color del tono. */
+  /** Tono de la tarjeta. Ya no pinta una franja a la izquierda (estetica de
+   *  cash-flow, dic-2026): queda en `data-tono` y el estado lo dice el
+   *  contenido (punto, cifra en su tono, palabra). */
   accent?: Tone;
   /** La tarjeta responde al hover (fila clickeable). */
   interactive?: boolean;
@@ -42,7 +44,7 @@ export interface CardProps extends React.HTMLAttributes<HTMLElement> {
 
 /** La superficie: es la misma para las tres variantes, cambia el padding. */
 const SUPERFICIE =
-  'bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-warm';
+  'bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-xs';
 
 const PADDING_POR_VARIANTE: Record<CardVariant, string> = {
   section: 'p-4',
@@ -58,18 +60,7 @@ const PADDING: Record<CardPadding, string> = {
   md: 'p-4',
 };
 
-/* `border-l-*` gana sobre el `border` de la superficie sin pelearse con él:
-   Tailwind emite las utilidades por lado DESPUÉS de las de los cuatro lados,
-   así que el ancho y el color de la izquierda quedan arriba. */
-const ACENTO: Record<Tone, string> = {
-  neutral: 'border-l-4 border-l-gray-300 dark:border-l-gray-600',
-  brand: 'border-l-4 border-l-blue-600 dark:border-l-blue-400',
-  success: 'border-l-4 border-l-green-600 dark:border-l-green-400',
-  warning: 'border-l-4 border-l-amber-500 dark:border-l-amber-400',
-  danger: 'border-l-4 border-l-red-600 dark:border-l-red-400',
-};
-
-const INTERACTIVA = 'transition-shadow hover:shadow-warm-md';
+const INTERACTIVA = 'transition-shadow duration-150 hover:shadow-md';
 
 export default function Card({
   variant = 'section',
@@ -90,10 +81,10 @@ export default function Card({
       className={cn(
         SUPERFICIE,
         padding ? PADDING[padding] : PADDING_POR_VARIANTE[variant],
-        accent && ACENTO[accent],
         interactive && INTERACTIVA,
         className,
       )}
+      data-tono={accent}
       {...resto}
     >
       {children}

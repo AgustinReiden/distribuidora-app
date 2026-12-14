@@ -71,7 +71,7 @@ export interface PanelFiltrosPedidosProps {
 // HELPERS LOCALES
 // =============================================================================
 
-const SECTION_LABEL = 'text-[11px] font-semibold uppercase tracking-[0.08em] text-stone-500 dark:text-stone-400 mb-2';
+const SECTION_LABEL = 'text-[11px] font-semibold tracking-[0.08em] text-stone-500 dark:text-stone-400 mb-2';
 
 const SELECT_NATIVE = cn(
   'w-full h-11 sm:h-10 pl-3 pr-9 rounded-lg border text-sm appearance-none',

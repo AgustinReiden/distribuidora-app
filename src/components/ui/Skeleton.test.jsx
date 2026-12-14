@@ -146,11 +146,11 @@ describe('Skeleton Components', () => {
       expect(card).toHaveClass('rounded-xl')
     })
 
-    it('tiene la estructura de la PedidoCard cerrada: riel, dos lineas y acciones a la derecha', () => {
+    it('tiene la estructura de la PedidoCard cerrada: sin franja, dos lineas y acciones a la derecha', () => {
       const { container } = render(<SkeletonPedidoCard />)
       const card = container.firstChild
-      // Mismo riel de 4 px que la PedidoCard (Card con accent) y sin padding propio
-      expect(card).toHaveClass('border-l-4')
+      // Como la PedidoCard (Card con accent): sin franja lateral y sin padding propio
+      expect(card.className).not.toMatch(/border-l-/)
       expect(card).not.toHaveClass('p-4')
       const fila = card.firstChild
       expect(fila).toHaveClass('flex', 'flex-wrap', 'px-4', 'py-3')

@@ -84,7 +84,7 @@ function VincularTelegramModal({
       <div className="p-4 space-y-4">
         {/* Código grande */}
         <div className="text-center">
-          <p className="text-xs uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-2">
+          <p className="text-xs text-gray-500 dark:text-gray-400 mb-2">
             Tu código de vinculación
           </p>
           <div

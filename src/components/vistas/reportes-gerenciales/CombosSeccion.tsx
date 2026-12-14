@@ -16,7 +16,7 @@ import { moneyC, pct, N } from './formato'
 import { ratio, serieDeCombos } from '../../../utils/combosReporte'
 import type { ReporteCombos } from '../../../hooks/queries/useReporteGerencialQuery'
 
-const th = 'px-3 py-2.5 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400'
+const th = 'px-3 py-2.5 text-xs font-semibold text-gray-500 dark:text-gray-400'
 const td = 'px-3 py-2.5 text-sm text-gray-700 dark:text-gray-200'
 const neg = (x: number): string => (x < 0 ? 'text-red-600 dark:text-red-400' : '')
 

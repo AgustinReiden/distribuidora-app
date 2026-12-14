@@ -96,7 +96,7 @@ export default function BannerManiobra({
       </div>
       {IconoSiguiente && instruccionSiguiente && (
         <div className="mt-2.5 flex items-center gap-2 border-t border-white/10 pt-2 text-sm text-gray-300">
-          <span className="flex-shrink-0 text-[11px] font-semibold uppercase tracking-wide text-gray-400">Luego</span>
+          <span className="flex-shrink-0 text-[11px] font-semibold text-gray-400">Luego</span>
           <IconoSiguiente className="h-4 w-4 flex-shrink-0 text-gray-300" />
           <span className="truncate">{instruccionSiguiente}</span>
         </div>

@@ -102,10 +102,10 @@ describe('Button', () => {
     const clases = screen.getByRole('button', { name: 'Accion' }).className.split(/\s+/)
     expect(clases).toContain('bg-brand-600')
     expect(clases).toContain('btn-primary')
-    expect(clases).toContain('h-10')
+    expect(clases).toContain('h-9')
   })
 
-  it('el className del consumidor se mergea sin comerse el degrade de hero', () => {
+  it('el className del consumidor se mergea sin comerse el relieve de hero', () => {
     render(
       <Button variant="hero" className="bg-white">
         Nuevo pedido
@@ -113,11 +113,12 @@ describe('Button', () => {
     )
 
     const clases = screen.getByRole('button', { name: 'Nuevo pedido' }).className.split(/\s+/)
-    // El bug que esto cuida: con tailwind-merge 3.x (hecha para Tailwind 4),
-    // `bg-gradient-to-br` caia en el grupo de color de fondo y cualquier `bg-*`
-    // del consumidor lo borraba en silencio. Ver src/lib/utils.ts.
-    expect(clases).toContain('bg-gradient-to-br')
+    // Un `bg-*` del consumidor pisa el relleno pero no el relieve (la sombra
+    // interior es de otro grupo): con tailwind-merge 3.x (hecha para Tailwind 4)
+    // un grupo mal resuelto lo borraba en silencio. Ver src/lib/utils.ts.
+    expect(clases).toContain('shadow-[inset_0_1px_0_rgba(255,255,255,.22),var(--sombra-xs)]')
     expect(clases).toContain('bg-white')
+    expect(clases).not.toContain('bg-brand-600')
   })
 
   it('el className del consumidor gana en un conflicto real', () => {
@@ -125,7 +126,7 @@ describe('Button', () => {
 
     const clases = screen.getByRole('button', { name: 'Accion' }).className.split(/\s+/)
     expect(clases).toContain('h-14')
-    expect(clases).not.toContain('h-10')
+    expect(clases).not.toContain('h-9')
   })
 
   it('el ref llega al <button>', () => {
@@ -150,6 +151,6 @@ describe('buttonClasses', () => {
     const clases = buttonClasses().split(/\s+/)
 
     expect(clases).toContain('bg-brand-600')
-    expect(clases).toContain('h-10')
+    expect(clases).toContain('h-9')
   })
 })

@@ -250,12 +250,12 @@ export default function ProductoLotes({ productoId, stock }: ProductoLotesProps)
                     <span className="text-stone-400 dark:text-gray-500"> / {lote.cantidad} u.</span>
                   </span>
                   {lote.origen === 'manual' && (
-                    <span className="text-[10px] uppercase tracking-wide text-stone-400 dark:text-gray-500">
+                    <span className="text-[10px] text-stone-400 dark:text-gray-500">
                       a mano
                     </span>
                   )}
                   {lote.origen === 'movimiento' && (
-                    <span className="text-[10px] uppercase tracking-wide text-stone-400 dark:text-gray-500">
+                    <span className="text-[10px] text-stone-400 dark:text-gray-500">
                       recibido de otra sucursal
                     </span>
                   )}

@@ -251,7 +251,7 @@ describe('Table · región scrolleable', () => {
     const tabla = screen.getByRole('table')
     expect(region).toHaveClass('max-w-md', 'overflow-x-auto')
     expect(region).not.toHaveClass('min-w-[48rem]')
-    expect(tabla).toHaveClass('min-w-[48rem]', 'w-full', 'text-sm')
+    expect(tabla).toHaveClass('min-w-[48rem]', 'w-full', 'text-[13px]', 'font-celda')
     expect(tabla).not.toHaveClass('max-w-md')
   })
 
@@ -294,9 +294,9 @@ describe('Table · className, resto de props y ref', () => {
     // Pisa, no reemplaza: lo propio sigue estando al lado.
     expect(screen.getByRole('table')).toHaveClass('t-propia', 'w-full')
     expect(screen.getByText('Título')).toHaveClass('cap-propia')
-    expect(screen.getByRole('columnheader')).toHaveClass('th-propia', 'uppercase')
+    expect(screen.getByRole('columnheader')).toHaveClass('th-propia', 'font-semibold')
     expect(screen.getByText('Dato').closest('tr')).toHaveClass('rb-propia')
-    expect(screen.getByText('Dato')).toHaveClass('td-propia', 'px-4')
+    expect(screen.getByText('Dato')).toHaveClass('td-propia', 'px-3')
     expect(screen.getByText('Pie').closest('tfoot')).toHaveClass('f-propia')
     expect(screen.getByText('Pie').closest('tr')).toHaveClass('rf-propia')
     expect(screen.getAllByRole('rowgroup')[0]).toHaveClass('h-propia')
@@ -316,7 +316,7 @@ describe('Table · className, resto de props y ref', () => {
 
     const celda = screen.getByText('Detalle')
     expect(celda).toHaveClass('py-1')
-    expect(celda).not.toHaveClass('py-3')
+    expect(celda).not.toHaveClass('py-[7px]')
   })
 
   it('deja pasar el resto de las props al elemento', async () => {

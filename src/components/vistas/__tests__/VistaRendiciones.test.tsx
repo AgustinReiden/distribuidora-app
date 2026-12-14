@@ -267,7 +267,7 @@ function tarjeta(nombre: string, fecha: string): HTMLElement {
   const fechaCorta = `${d}/${m}/${y}`
   const candidatas = screen
     .getAllByText(nombre, { selector: 'span' })
-    .map(el => el.closest('.border-l-4') as HTMLElement | null)
+    .map(el => el.closest('[data-tarjeta-rendicion]') as HTMLElement | null)
     .filter((el): el is HTMLElement => el !== null)
   const t = candidatas.find(el => within(el).queryByText(fechaCorta))
   if (!t) throw new Error(`No hay tarjeta de ${nombre} del ${fechaCorta}`)

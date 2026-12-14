@@ -13,7 +13,7 @@ export default function Alertas({ items, onSelect }: { items: Alerta[]; onSelect
   if (!items?.length) return null
   return (
     <div className="bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-xl shadow-sm p-4">
-      <div className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-2">
+      <div className="text-[11px] font-semibold text-gray-500 dark:text-gray-400 mb-2">
         Qué requiere tu atención
       </div>
       <div className="grid sm:grid-cols-2 gap-2">

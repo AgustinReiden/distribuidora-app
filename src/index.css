@@ -2,61 +2,57 @@
 @tailwind components;
 @tailwind utilities;
 
-/* === Tipografias auto-alojadas (WP-22, #701) ===============================
-   Bricolage Grotesque para los titulares, IBM Plex Sans para la interfaz.
+/* === Tipografia auto-alojada (WP-22, #701; estetica de cash-flow, dic-2026) ====
+   Una sola familia: Archivo, con su eje de ancho (wdth 62-125 %) y de peso. La
+   personalidad sale del ANCHO, no de una segunda familia: `font-titulo` la abre
+   al 112 % para titulos y cifras grandes, `font-celda` la cierra al 90 % para
+   las tablas. Reemplaza a IBM Plex Sans + Bricolage Grotesque.
 
-   Auto-alojadas y NO Google Fonts: el CSP de produccion (nginx.conf, el panel
-   de Coolify y el <meta> de index.html) es `style-src 'self' 'unsafe-inline'`
-   sin fonts.googleapis.com, asi que la hoja de Google nunca llega a cargar.
-   `font-src 'self'` en cambio alcanza de sobra para los woff2 que Vite emite
-   hasheados en dist/assets.
+   Auto-alojada y NO Google Fonts: el CSP de produccion (nginx.conf, el panel de
+   Coolify y el <meta> de index.html) es `style-src 'self' 'unsafe-inline'` sin
+   fonts.googleapis.com. El @font-face va escrito A MANO y solo con el subset
+   latino: el `wdth.css` del paquete declara todos los subsets y Vite emitiria un
+   woff2 por cada url(), que el `globPatterns` de vite.config.js precachearia en
+   cada deploy. El castellano entero vive dentro de U+0000-00FF.
 
-   Los @font-face van escritos A MANO en vez de `@import`ar el `wght.css` del
-   paquete, y ese es el punto: ese CSS declara TODOS los subsets -cyrillic,
-   cyrillic-ext, greek, latin-ext, vietnamese-, y Vite emite un woff2 por cada
-   url() aunque el unicode-range no matchee jamas. Peor: el
-   `globPatterns` de vite.config.js precachea todo woff2 que quede en dist,
-   asi que cada deploy se los hace re-descargar ENTEROS a cada
-   usuaria. Solo latin son 134 KiB; los ocho archivos que trae el `wght.css`
-   de los dos paquetes suman 359. Un caracter fuera del subset cae al sans del
-   sistema por unicode-range, y el castellano entero (vocales con tilde, la
-   enie, la dieresis, los signos de apertura) vive dentro de U+0000-00FF.
-
-   Los ejes opsz/wdth quedan afuera a proposito (`standard.css` los trae y
-   pesa el triple): solo se usa el eje wght. Los unicode-range y los rangos de
-   peso estan copiados tal cual de los `wght.css` de @fontsource-variable
-   5.3.0 -- al actualizar el paquete hay que volver a mirarlos. */
+   Sin archivo de cursiva a proposito: son 90 KiB mas para las pocas cursivas
+   chicas de la app, que el navegador inclina bien a ese tamano. El unicode-range
+   y los rangos de peso y ancho estan copiados de `wdth.css` de
+   @fontsource-variable/archivo 5.3: al actualizar el paquete hay que mirarlos. */
 @font-face {
-  font-family: 'IBM Plex Sans Variable';
+  font-family: 'Archivo Variable';
   font-style: normal;
   font-display: swap;
-  font-weight: 100 700;
-  src: url('@fontsource-variable/ibm-plex-sans/files/ibm-plex-sans-latin-wght-normal.woff2') format('woff2-variations');
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  src: url('@fontsource-variable/archivo/files/archivo-latin-wdth-normal.woff2') format('woff2-variations');
   unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
 }
 
-/* La cursiva es un archivo aparte, no una inclinacion sintetica: el <em> del
-   periodo en los headers de vista es texto de 36px en peso 300, y ahi el
-   oblicuo que dibuja el navegador se nota (trazos disparejos, curvas
-   deformadas). Son 49 KiB para las ~38 cursivas de la app. */
-@font-face {
-  font-family: 'IBM Plex Sans Variable';
-  font-style: italic;
-  font-display: swap;
-  font-weight: 100 700;
-  src: url('@fontsource-variable/ibm-plex-sans/files/ibm-plex-sans-latin-wght-italic.woff2') format('woff2-variations');
-  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+/* === Forma (estetica de cash-flow-app, dic-2026) ============================
+   Tokens de FORMA, sin un solo color propio: los colores siguen siendo los de
+   la distribuidora (stone como neutro, brand como unico acento). Lo unico que
+   toca color es el tinte de las sombras (el RGB de stone-900, la tinta del
+   texto) y la luz del fondo (el RGB de brand-600). */
+:root {
+  --sombra-tinte: 28, 25, 23;
+  --sombra-xs: 0 1px 2px 0 rgba(var(--sombra-tinte), 0.06);
+  --sombra-sm: 0 1px 3px 0 rgba(var(--sombra-tinte), 0.08), 0 1px 2px -1px rgba(var(--sombra-tinte), 0.06);
+  --sombra-md: 0 4px 12px -2px rgba(var(--sombra-tinte), 0.1), 0 2px 6px -2px rgba(var(--sombra-tinte), 0.05);
+  --sombra-lg: 0 12px 28px -6px rgba(var(--sombra-tinte), 0.14), 0 4px 10px -4px rgba(var(--sombra-tinte), 0.08);
+  --sombra-dialogo: 0 24px 60px -12px rgba(var(--sombra-tinte), 0.28);
 }
 
-/* Solo la redonda: Bricolage entra unicamente por `font-display`, que hoy son
-   los <h1> de los cuatro headers de vista. No hay titulo en cursiva. */
-@font-face {
-  font-family: 'Bricolage Grotesque Variable';
-  font-style: normal;
-  font-display: swap;
-  font-weight: 200 800;
-  src: url('@fontsource-variable/bricolage-grotesque/files/bricolage-grotesque-latin-wght-normal.woff2') format('woff2-variations');
-  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+@layer utilities {
+  /* Archivo ancho y semi-negro: titulos de pagina y cifras grandes, nada mas. */
+  .font-titulo {
+    font-stretch: 112%;
+    font-weight: 650;
+  }
+  /* Archivo angosto: entran mas columnas sin bajar el cuerpo de 13 px. */
+  .font-celda {
+    font-stretch: 90%;
+  }
 }
 
 /* Estilos base.
@@ -66,7 +62,13 @@
    del panel de Pedidos sin tocar el resto de la app. */
 body {
   @apply font-sans bg-stone-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100;
-  letter-spacing: -0.005em;
+  /* Papel liso con dos luces muy suaves del acento (brand-600) en esquinas
+     opuestas: sin trama ni cuadricula. `fixed` para que no se estiren con el
+     alto de la pagina. En oscuro no van. */
+  background-image:
+    radial-gradient(90% 75% at 100% 0%, rgba(14, 90, 117, 0.07), rgba(14, 90, 117, 0) 70%),
+    radial-gradient(75% 65% at 0% 100%, rgba(14, 90, 117, 0.05), rgba(14, 90, 117, 0) 70%);
+  background-attachment: fixed;
   /* Numerales de ancho fijo: los montos de las tablas y de la cuenta
      corriente se alinean en columna en vez de bailar digito a digito. */
   font-variant-numeric: tabular-nums;
@@ -77,11 +79,15 @@ body {
   overscroll-behavior: none;
 }
 
+.dark body {
+  background-image: none;
+}
+
 /* Personalidad para titulares: kerning levemente apretado +
    anti-aliasing mejorado en webkit para que `font-weight: 800` se vea
    crisp en lugar de borrosa. */
 h1, h2, h3 {
-  letter-spacing: -0.02em;
+  letter-spacing: -0.01em;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }

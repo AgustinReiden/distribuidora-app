@@ -941,7 +941,7 @@ const ModalCliente = memo(function ModalCliente({ cliente, onSave, onVerificarDu
               {gpsAccuracy != null && (
                 <>
                   <span
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 text-[10px] font-semibold tracking-wide uppercase"
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 text-[10px] font-semibold "
                     title="Coordenadas capturadas con GPS del dispositivo"
                   >
                     GPS

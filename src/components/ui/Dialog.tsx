@@ -89,7 +89,12 @@ const DialogOverlay = React.forwardRef<
   <DialogPrimitive.Overlay
     ref={ref}
     className={cn(
-      'fixed inset-0 z-50 bg-black/50 data-[state=open]:animate-fade-in data-[state=closed]:animate-fade-out',
+      // Tinta al 25 % con un desenfoque leve (estetica de cash-flow). El blur
+      // sólo desde `sm`: en un teléfono modesto un backdrop-filter a pantalla
+      // completa cuesta cuadros al abrir, y ahí el diálogo es casi toda la pantalla.
+      // `dialog-overlay` no genera CSS: es el gancho que high-contrast.css toma
+      // con [class*="overlay"] para oscurecerlo (antes lo tomaba por bg-black/50).
+      'dialog-overlay fixed inset-0 z-50 bg-stone-900/25 dark:bg-black/50 sm:backdrop-blur-[3px] data-[state=open]:animate-fade-in data-[state=closed]:animate-fade-out',
       className
     )}
     {...props}
@@ -191,7 +196,7 @@ const DialogContent = React.forwardRef<
         className={cn(
           // `w-[calc(100%-2rem)]` y no `w-full`: por debajo de su `max-w-*` (en
           // el celular) deja 16 px a cada lado en vez de ir de borde a borde.
-          'fixed left-[50%] top-[50%] z-50 flex flex-col w-[calc(100%-2rem)] max-w-md translate-x-[-50%] translate-y-[-50%] bg-white dark:bg-gray-800 shadow-xl rounded-xl max-h-[90vh] overflow-hidden',
+          'fixed left-[50%] top-[50%] z-50 flex flex-col w-[calc(100%-2rem)] max-w-md translate-x-[-50%] translate-y-[-50%] bg-white dark:bg-gray-800 border border-stone-200 dark:border-gray-700 shadow-dialogo rounded-2xl max-h-[90vh] overflow-hidden',
           // `dialog-in` y no `scale-in`: ver el keyframe en tailwind.config.js.
           'data-[state=open]:animate-dialog-in data-[state=closed]:animate-fade-out',
           'focus:outline-none',

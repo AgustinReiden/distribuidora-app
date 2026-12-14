@@ -673,7 +673,7 @@ export default function ModalGrupoPrecio({
                       </div>
 
                     {escala.combinada && escala.expandido && (
-                      <div className="pl-1 pb-2 space-y-2 border-l-2 border-purple-300 dark:border-purple-700 ml-2 pl-3">
+                      <div className="pl-1 pb-2 space-y-2 border-l-2 border-stone-200 dark:border-gray-600 ml-2 pl-3">
                         <div className="flex items-center gap-2">
                           <label className="text-xs text-gray-600 dark:text-gray-400 whitespace-nowrap">
                             Mínimo de productos distintos:
@@ -696,7 +696,7 @@ export default function ModalGrupoPrecio({
                             <p className="text-xs text-gray-400 italic">Primero agregá productos a la condición.</p>
                           ) : (
                             <div className="space-y-1 max-h-56 overflow-y-auto border dark:border-gray-600 rounded p-1">
-                              <div className="grid grid-cols-[1fr_auto_auto] gap-2 text-[10px] uppercase tracking-wide text-gray-400 dark:text-gray-500 px-1 pb-1 border-b dark:border-gray-700">
+                              <div className="grid grid-cols-[1fr_auto_auto] gap-2 text-[10px] text-gray-400 dark:text-gray-500 px-1 pb-1 border-b dark:border-gray-700">
                                 <span>Producto</span>
                                 <span className="text-center w-16">Mín.</span>
                                 <span className="text-center w-24">Precio</span>

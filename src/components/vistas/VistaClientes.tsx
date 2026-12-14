@@ -209,14 +209,14 @@ export default function VistaClientes({
             {onVerDeudores && (
               <Button
                 variant="secondary"
-                size="lg"
+                size="md"
                 onClick={onVerDeudores}
                 className={cn(
-                  'gap-2.5 px-5 font-medium',
+                  'gap-2 px-4',
                   'shadow-warm',
-                  'hover:border-stone-300 dark:hover:border-gray-600 hover:-translate-y-px hover:shadow-warm-md',
-                  'active:translate-y-0 active:shadow-warm',
-                  'transition-[transform,box-shadow,background-color,border-color] duration-150',
+                  'hover:border-stone-300 dark:hover:border-gray-600 hover:shadow-warm-md',
+                  'active:shadow-warm',
+                  'transition-[box-shadow,background-color,border-color] duration-150',
                 )}
               >
                 <AlertTriangle className="w-[18px] h-[18px] text-amber-600" aria-hidden="true" />
@@ -226,10 +226,10 @@ export default function VistaClientes({
             {puedeExportar && (
               <Button
                 variant="secondary"
-                size="lg"
+                size="md"
                 onClick={handleExportar}
                 disabled={exportando || loading}
-                className="gap-2.5 px-5 font-medium shadow-warm"
+                className="gap-2 px-4"
               >
                 <Download className="w-[18px] h-[18px]" aria-hidden="true" />
                 <span>{exportando ? 'Exportando…' : 'Exportar Excel'}</span>
@@ -238,14 +238,14 @@ export default function VistaClientes({
             {isAdmin && onGestionarZonas && (
               <Button
                 variant="secondary"
-                size="lg"
+                size="md"
                 onClick={onGestionarZonas}
                 className={cn(
-                  'gap-2.5 px-5 font-medium',
+                  'gap-2 px-4',
                   'shadow-warm',
-                  'hover:border-stone-300 dark:hover:border-gray-600 hover:-translate-y-px hover:shadow-warm-md',
-                  'active:translate-y-0 active:shadow-warm',
-                  'transition-[transform,box-shadow,background-color,border-color] duration-150',
+                  'hover:border-stone-300 dark:hover:border-gray-600 hover:shadow-warm-md',
+                  'active:shadow-warm',
+                  'transition-[box-shadow,background-color,border-color] duration-150',
                 )}
               >
                 <MapPin className="w-[18px] h-[18px] text-purple-600" aria-hidden="true" />
@@ -255,14 +255,10 @@ export default function VistaClientes({
             {canCreate && (
               <Button
                 variant="hero"
-                size="lg"
+                size="md"
                 onClick={onNuevoCliente}
-                className="group relative gap-2.5 active:translate-y-0"
+                className="group relative gap-2.5"
               >
-                <span
-                  className="absolute inset-0 rounded-lg bg-gradient-to-br from-white/10 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none"
-                  aria-hidden="true"
-                />
                 <Plus className="relative w-[18px] h-[18px]" aria-hidden="true" />
                 <span className="relative">Nuevo cliente</span>
               </Button>
@@ -354,7 +350,7 @@ export default function VistaClientes({
 
       {/* Contador de resultados (solo si hay filtros activos) */}
       {filtrosActivos && (
-        <div className="text-xs font-medium uppercase tracking-[0.1em] text-stone-500 dark:text-stone-400">
+        <div className="text-xs font-medium tracking-[0.1em] text-stone-500 dark:text-stone-400">
           Mostrando {clientesFiltrados.length.toLocaleString('es-AR')} de {clientes.length.toLocaleString('es-AR')} clientes
         </div>
       )}
@@ -367,11 +363,10 @@ export default function VistaClientes({
         </div>
       ) : (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {clientesPaginados.map((cliente, idx) => (
+          {clientesPaginados.map((cliente) => (
             <ClienteCard
               key={cliente.id}
               cliente={cliente}
-              idx={idx}
               isAdmin={isAdmin}
               canEditar={isAdmin || isEncargado || isPreventista}
               puedeDesactivar={puedeDesactivar}
@@ -402,7 +397,6 @@ export default function VistaClientes({
 
 interface ClienteCardProps {
   cliente: ClienteDB;
-  idx: number;
   isAdmin: boolean;
   canEditar: boolean;
   puedeDesactivar: boolean;
@@ -413,7 +407,7 @@ interface ClienteCardProps {
   onVerFicha?: () => void;
 }
 
-function ClienteCard({ cliente, idx, isAdmin, canEditar, puedeDesactivar, onEditar, onEliminar, onDesactivar, onReactivar, onVerFicha }: ClienteCardProps) {
+function ClienteCard({ cliente, isAdmin, canEditar, puedeDesactivar, onEditar, onEliminar, onDesactivar, onReactivar, onVerFicha }: ClienteCardProps) {
   const inactivo = cliente.activo === false;
   const saldo = cliente.saldo_cuenta ?? 0;
   const saldoColor =
@@ -423,19 +417,15 @@ function ClienteCard({ cliente, idx, isAdmin, canEditar, puedeDesactivar, onEdit
 
   return (
     <div
-      className={`group bg-white dark:bg-gray-800 border rounded-xl shadow-warm hover:shadow-warm-md hover:-translate-y-px dark:hover:border-gray-600 transition-[transform,box-shadow,border-color] duration-200 overflow-hidden flex flex-col ${
+      className={`group bg-white dark:bg-gray-800 border rounded-xl shadow-warm hover:shadow-warm-md dark:hover:border-gray-600 transition-[box-shadow,border-color] duration-200 overflow-hidden flex flex-col ${
         inactivo
           ? 'border-stone-300 dark:border-gray-600 opacity-60 grayscale'
           : 'border-stone-200/80 dark:border-gray-700 hover:border-stone-300'
       }`}
-      style={{
-        animation: 'card-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) both',
-        animationDelay: `${Math.min(idx, 12) * 40}ms`,
-      }}
     >
       {/* Crumb + acciones admin */}
       <div className="px-4 pt-3 flex items-center justify-between gap-2">
-        <div className="text-[10.5px] font-semibold uppercase tracking-[0.18em] text-stone-500 dark:text-stone-400 flex items-center gap-0 min-w-0 flex-wrap">
+        <div className="text-[10.5px] font-semibold tracking-[0.18em] text-stone-500 dark:text-stone-400 flex items-center gap-0 min-w-0 flex-wrap">
           {inactivo && (
             <span className="mr-2 px-1.5 py-0.5 rounded bg-stone-200 dark:bg-gray-700 text-stone-700 dark:text-stone-300 tracking-normal">
               Inactivo
@@ -564,9 +554,9 @@ function ClienteCard({ cliente, idx, isAdmin, canEditar, puedeDesactivar, onEdit
       <div className="flex-1 min-h-[12px]" />
 
       {/* Footer con gradient + saldo + botón Ver Ficha */}
-      <div className="mt-3 px-4 py-3 bg-gradient-to-br from-stone-50/70 via-stone-50/40 to-blue-50/30 dark:from-gray-900/50 dark:via-gray-900/30 dark:to-blue-900/10 border-t border-stone-200/70 dark:border-gray-700/60 flex items-end justify-between gap-2">
+      <div className="mt-3 px-4 py-3 bg-stone-50/70 dark:bg-gray-900/40 border-t border-stone-200/70 dark:border-gray-700/60 flex items-end justify-between gap-2">
         <div className="min-w-0">
-          <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-stone-500 dark:text-stone-400 leading-none">
+          <p className="text-[10px] font-semibold tracking-[0.14em] text-stone-500 dark:text-stone-400 leading-none">
             Saldo
           </p>
           <p
@@ -582,7 +572,7 @@ function ClienteCard({ cliente, idx, isAdmin, canEditar, puedeDesactivar, onEdit
             variant="secondary"
             size="sm"
             onClick={onVerFicha}
-            className="gap-1.5 text-xs font-semibold shadow-warm hover:shadow-warm-md hover:-translate-y-px hover:border-stone-300 dark:hover:border-gray-600 transition-[transform,box-shadow,border-color] duration-150 flex-shrink-0"
+            className="gap-1.5 text-xs font-semibold shadow-warm hover:shadow-warm-md hover:border-stone-300 dark:hover:border-gray-600 transition-[box-shadow,border-color] duration-150 flex-shrink-0"
           >
             <FileText className="w-3.5 h-3.5" aria-hidden="true" />
             Ver ficha

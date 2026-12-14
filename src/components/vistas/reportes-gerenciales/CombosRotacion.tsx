@@ -7,7 +7,7 @@ import { moneyC, pct, N } from './formato'
 import { conversionCombo, variacionRotacion } from '../../../utils/combosReporte'
 import type { ReporteCombosRotacion } from '../../../hooks/queries/useReporteGerencialQuery'
 
-const th = 'px-3 py-2.5 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400'
+const th = 'px-3 py-2.5 text-xs font-semibold text-gray-500 dark:text-gray-400'
 const td = 'px-3 py-2.5 text-sm text-gray-700 dark:text-gray-200'
 const U = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 })
 

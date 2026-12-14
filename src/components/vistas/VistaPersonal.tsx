@@ -65,7 +65,6 @@ function Pastilla({ activa, onClick, children }: { activa: boolean; onClick: () 
 
 interface TarjetaProps {
   empleado: Empleado
-  idx: number
   hoy: string
   nombreSucursal: string
   onEditar: () => void
@@ -74,7 +73,7 @@ interface TarjetaProps {
   onVerFicha: () => void
 }
 
-function TarjetaEmpleado({ empleado: e, idx, hoy, nombreSucursal, onEditar, onDarDeBaja, onReactivar, onVerFicha }: TarjetaProps) {
+function TarjetaEmpleado({ empleado: e, hoy, nombreSucursal, onEditar, onDarDeBaja, onReactivar, onVerFicha }: TarjetaProps) {
   const inactivo = !e.activo
   const estado = estadoSaldo(e.saldo)
   const saldoColor =
@@ -91,19 +90,15 @@ function TarjetaEmpleado({ empleado: e, idx, hoy, nombreSucursal, onEditar, onDa
   return (
     <li
       className={cn(
-        'group bg-white dark:bg-gray-800 border rounded-xl shadow-warm hover:shadow-warm-md hover:-translate-y-px dark:hover:border-gray-600 transition-[transform,box-shadow,border-color] duration-200 overflow-hidden flex flex-col',
+        'group bg-white dark:bg-gray-800 border rounded-xl shadow-warm hover:shadow-warm-md dark:hover:border-gray-600 transition-[box-shadow,border-color] duration-200 overflow-hidden flex flex-col',
         inactivo
           ? 'border-stone-300 dark:border-gray-600 opacity-60 grayscale'
           : 'border-stone-200/80 dark:border-gray-700 hover:border-stone-300',
       )}
-      style={{
-        animation: 'card-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) both',
-        animationDelay: `${Math.min(idx, 12) * 40}ms`,
-      }}
     >
       {/* Puesto · sucursal + acciones */}
       <div className="px-4 pt-3 flex items-center justify-between gap-2">
-        <div className="text-[10.5px] font-semibold uppercase tracking-[0.18em] text-stone-500 dark:text-stone-400 flex items-center min-w-0 flex-wrap">
+        <div className="text-[10.5px] font-semibold tracking-[0.18em] text-stone-500 dark:text-stone-400 flex items-center min-w-0 flex-wrap">
           {inactivo && (
             <span className="mr-2 px-1.5 py-0.5 rounded bg-stone-200 dark:bg-gray-700 text-stone-700 dark:text-stone-300 tracking-normal">
               Inactivo
@@ -189,7 +184,7 @@ function TarjetaEmpleado({ empleado: e, idx, hoy, nombreSucursal, onEditar, onDa
       {/* Pie: saldo + ficha */}
       <div className="mt-auto pt-3 px-4 pb-3 flex items-end justify-between gap-2 border-t border-stone-100 dark:border-gray-700/60">
         <div>
-          <p className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-stone-500 dark:text-stone-400">{saldoEtiqueta}</p>
+          <p className="text-[10.5px] font-semibold tracking-[0.14em] text-stone-500 dark:text-stone-400">{saldoEtiqueta}</p>
           <p className={cn('text-lg font-bold tabular-nums', saldoColor)}>{formatPrecio(Math.abs(e.saldo))}</p>
         </div>
         <Button type="button" variant="secondary" size="sm" onClick={onVerFicha}>
@@ -268,11 +263,10 @@ export default function VistaPersonal({
         </Card>
       ) : (
         <ul className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {visibles.map((e, idx) => (
+          {visibles.map((e) => (
             <TarjetaEmpleado
               key={e.id}
               empleado={e}
-              idx={idx}
               hoy={hoy}
               nombreSucursal={nombreSucursal(e.sucursal_id)}
               onEditar={() => onEditar(e)}

@@ -401,7 +401,10 @@ export default function TopNavigation({
   return (
     <>
       {/* Barra de navegacion fija */}
-      <header className="fixed top-0 left-0 right-0 h-[var(--header-h)] bg-white dark:bg-gray-800 border-b dark:border-gray-700 shadow-sm z-50">
+      {/* Desde lg, la barra deja ver el papel desenfocado (estetica de cash-flow).
+          Debajo de lg queda opaca: en un telefono modesto el blur de una barra fija
+          se recalcula en cada cuadro del scroll. */}
+      <header className="fixed top-0 left-0 right-0 h-[var(--header-h)] bg-white lg:bg-white/85 lg:backdrop-blur-md dark:bg-gray-800 lg:dark:bg-gray-800/90 border-b border-stone-200 dark:border-gray-700 z-50">
         {/* La barra completa aparece desde xl (1280 px, #799). Con `lg` la del
             admin desbordaba el header (#713); desde que "Mis entregas" del
             admin vive en Operaciones, entra en xl con la compactacion de abajo,
@@ -461,7 +464,7 @@ export default function TopNavigation({
                       <button
                         key={item.id}
                         onClick={() => handleVistaChange(item.id)}
-                        className={`flex items-center space-x-2 px-2 2xl:px-3 py-2 rounded-lg transition-colors ${
+                        className={`flex items-center space-x-2 px-2.5 2xl:px-3.5 py-2 rounded-full transition-colors ${
                           vista === item.id
                             ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-200 font-semibold'
                             : 'text-gray-600 dark:text-gray-300 font-medium hover:bg-gray-100 dark:hover:bg-gray-700/60'
@@ -489,7 +492,7 @@ export default function TopNavigation({
                       onClick={() => toggleDropdown(group.id)}
                       aria-expanded={isOpen}
                       aria-haspopup="true"
-                      className={`flex items-center space-x-2 px-2 2xl:px-3 py-2 rounded-lg transition-colors ${
+                      className={`flex items-center space-x-2 px-2.5 2xl:px-3.5 py-2 rounded-full transition-colors ${
                         isActive
                           ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-200 font-semibold'
                           : 'text-gray-600 dark:text-gray-300 font-medium hover:bg-gray-100 dark:hover:bg-gray-700/60'
@@ -510,10 +513,10 @@ export default function TopNavigation({
                               key={item.id}
                               role="menuitem"
                               onClick={() => handleVistaChange(item.id)}
-                              className={`w-full flex items-center space-x-3 px-4 py-2.5 transition-colors border-l-2 ${
+                              className={`w-[calc(100%-0.75rem)] mx-1.5 flex items-center space-x-3 px-3 py-2 rounded-lg transition-colors ${
                                 vista === item.id
-                                  ? 'bg-blue-50/70 dark:bg-blue-900/20 text-blue-700 dark:text-blue-200 border-blue-500'
-                                  : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 border-transparent'
+                                  ? 'bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-200'
+                                  : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700'
                               }`}
                             >
                               <ItemIcon className={`w-4 h-4 ${vista === item.id ? 'text-blue-600 dark:text-blue-300' : ''}`} />
@@ -629,7 +632,7 @@ export default function TopNavigation({
                     >
                       <p
                         id={idTituloAdministracion}
-                        className="px-4 pt-2 pb-1 text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider"
+                        className="px-4 pt-2 pb-1 text-xs font-semibold text-gray-500 dark:text-gray-400"
                       >
                         Administración
                       </p>
@@ -698,7 +701,7 @@ export default function TopNavigation({
                 {group.label && GroupIcon && (
                   <div className="flex items-center gap-2 px-2 mb-2">
                     <GroupIcon className="w-4 h-4 text-gray-400" />
-                    <span className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
+                    <span className="text-xs font-semibold text-gray-400">
                       {group.label}
                     </span>
                   </div>

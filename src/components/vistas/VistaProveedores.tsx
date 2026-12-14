@@ -249,7 +249,7 @@ export default function VistaProveedores({
                 }`}
               >
                 {/* Header del card */}
-                <div className={`p-4 ${esActivo ? 'bg-gradient-to-r from-blue-500 to-blue-600' : 'bg-gray-400'}`}>
+                <div className={`p-4 ${esActivo ? 'bg-blue-600' : 'bg-gray-400'}`}>
                   <div className="flex items-start justify-between">
                     <div className="flex items-center gap-3">
                       <div className="p-2 bg-white/20 rounded-lg">
