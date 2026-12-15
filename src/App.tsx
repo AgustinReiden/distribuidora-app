@@ -7,8 +7,10 @@ import {
   useAuth,
   useProductos
 } from './hooks/supabase'
-import { useInvalidateMetricas } from './hooks/queries'
-import { useCrearPedidoMutation, useInvalidatePedidos } from './hooks/queries/usePedidosQuery'
+// Directo, no por el índice `./hooks/queries`: importar el índice desde el chunk
+// de entrada metía todas las queries (Compras con su reducer, etc.) en la carga inicial.
+import { useInvalidateMetricas } from './hooks/queries/useMetricasQuery'
+import { useCrearPedidoMutation } from './hooks/queries/usePedidosQuery'
 import { lazyWithReload } from './utils/lazyWithReload'
 import { destinoDeRuta, type FlagsRutas, type RutaGuardada } from './lib/guardasRutas'
 import { ThemeProvider } from './contexts/ThemeContext'
@@ -29,19 +31,57 @@ import AvisoColaOtraSucursal from './components/layout/AvisoColaOtraSucursal'
 import SyncStatusBanner from './components/SyncStatusBanner'
 import BannerActualizacion from './components/BannerActualizacion'
 import SkipLinks from './components/a11y/SkipLinks'
-import ClientesContainer from './components/containers/ClientesContainer'
-import ComprasContainer from './components/containers/ComprasContainer'
-import VencimientosContainer from './components/containers/VencimientosContainer'
-import DashboardContainer from './components/containers/DashboardContainer'
-import PedidosContainer from './components/containers/PedidosContainer'
-import ProductosContainer from './components/containers/ProductosContainer'
-import ProveedoresContainer from './components/containers/ProveedoresContainer'
-import RevisionHorariosContainer from './components/containers/RevisionHorariosContainer'
-import UsuariosContainer from './components/containers/UsuariosContainer'
-import ConfiguracionContainer from './components/containers/ConfiguracionContainer'
 
 // lazyWithReload: si un chunk quedó obsoleto tras un deploy (PWA con SW que
 // tomó control a mitad de sesión), recarga una vez en vez de colgar el Suspense.
+// Las pantallas de todos los días también van lazy: importadas de entrada, el
+// chunk inicial cargaba y compilaba ~350 KB de containers (Pedidos, Compras y
+// su reducer, Configuración…) antes de pintar nada. Para que sigan andando sin
+// señal, apenas hay sesión se precargan cuando el navegador está libre
+// (ver `precargarPantallasDiarias` más abajo): el chunk queda en memoria y en el
+// precache del SW antes de que el preventista salga a la calle.
+const cargarPantallasDiarias = {
+  Clientes: () => import('./components/containers/ClientesContainer'),
+  Compras: () => import('./components/containers/ComprasContainer'),
+  Vencimientos: () => import('./components/containers/VencimientosContainer'),
+  Dashboard: () => import('./components/containers/DashboardContainer'),
+  Pedidos: () => import('./components/containers/PedidosContainer'),
+  Productos: () => import('./components/containers/ProductosContainer'),
+  Proveedores: () => import('./components/containers/ProveedoresContainer'),
+  RevisionHorarios: () => import('./components/containers/RevisionHorariosContainer'),
+  Usuarios: () => import('./components/containers/UsuariosContainer'),
+  Configuracion: () => import('./components/containers/ConfiguracionContainer'),
+}
+const ClientesContainer = lazyWithReload(cargarPantallasDiarias.Clientes)
+const ComprasContainer = lazyWithReload(cargarPantallasDiarias.Compras)
+const VencimientosContainer = lazyWithReload(cargarPantallasDiarias.Vencimientos)
+const DashboardContainer = lazyWithReload(cargarPantallasDiarias.Dashboard)
+const PedidosContainer = lazyWithReload(cargarPantallasDiarias.Pedidos)
+const ProductosContainer = lazyWithReload(cargarPantallasDiarias.Productos)
+const ProveedoresContainer = lazyWithReload(cargarPantallasDiarias.Proveedores)
+const RevisionHorariosContainer = lazyWithReload(cargarPantallasDiarias.RevisionHorarios)
+const UsuariosContainer = lazyWithReload(cargarPantallasDiarias.Usuarios)
+const ConfiguracionContainer = lazyWithReload(cargarPantallasDiarias.Configuracion)
+
+/**
+ * Baja en segundo plano los chunks de las pantallas de todos los días, cuando el
+ * navegador está libre. Un fallo no importa: al entrar a la pantalla,
+ * `lazyWithReload` lo vuelve a intentar con su recarga de chunk obsoleto.
+ */
+function precargarPantallasDiarias(): () => void {
+  const precargar = () => {
+    for (const cargar of Object.values(cargarPantallasDiarias)) {
+      cargar().catch(() => {})
+    }
+  }
+  if (typeof window.requestIdleCallback === 'function') {
+    const id = window.requestIdleCallback(precargar, { timeout: 4000 })
+    return () => window.cancelIdleCallback(id)
+  }
+  const id = window.setTimeout(precargar, 1500)
+  return () => window.clearTimeout(id)
+}
+
 const GastosContainer = lazyWithReload(() => import('./components/containers/GastosContainer'))
 const VehiculosContainer = lazyWithReload(() => import('./components/containers/VehiculosContainer'))
 const PersonalContainer = lazyWithReload(() => import('./components/containers/PersonalContainer'))
@@ -84,7 +124,7 @@ export function PendingSyncRuntime({
   sincronizarPedidos
 }: PendingSyncRuntimeProps): ReactElement {
   const notify = useNotification()
-  const { productos, refetch: refetchProductos } = useProductos()
+  const { productos } = useProductos()
   const invalidateMetricas = useInvalidateMetricas()
   // Antes esto era `usePedidos()`, cuyo `useEffect` de montaje traia TODOS los
   // pedidos (4.800+) con sus items y el producto entero embebido en cada linea,
@@ -93,15 +133,10 @@ export function PendingSyncRuntime({
   // ruta son varios MB antes de poder hacer nada, justo en el escenario donde la
   // red es peor. Ahora se usa la mutation de TanStack Query, que solo invalida.
   const crearPedidoMut = useCrearPedidoMutation()
-  const invalidarPedidos = useInvalidatePedidos()
 
   const refetchMetricas = useCallback(async () => {
     invalidateMetricas()
   }, [invalidateMetricas])
-
-  const refetchPedidos = useCallback(async () => {
-    invalidarPedidos()
-  }, [invalidarPedidos])
 
   // El replay le pasa el objeto que define `CrearPedidoFunction`; la mutation
   // toma exactamente esa forma, asi que el adaptador es solo el `mutateAsync`.
@@ -118,8 +153,6 @@ export function PendingSyncRuntime({
     productos,
     sincronizarPedidos,
     crearPedido: crearPedido as SyncDependencies['crearPedido'],
-    refetchPedidos,
-    refetchProductos,
     refetchMetricas,
     notify: notify as SyncDependencies['notify']
   })
@@ -210,6 +243,11 @@ function MainAppInner({ user, perfil, logout, authReady }: {
       trackFirstAuthenticatedRender(location.pathname || '/')
     }
   }, [location, perfil, user])
+
+  const haySesion = Boolean(user && perfil)
+  useEffect(() => {
+    if (haySesion) return precargarPantallasDiarias()
+  }, [haySesion])
 
   useRealtimeInvalidation({ enabled: isOnline })
 

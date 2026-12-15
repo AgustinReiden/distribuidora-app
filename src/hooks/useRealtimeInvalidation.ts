@@ -24,6 +24,10 @@
  * más de un minuto (`catalogoDebeRelerse`).
  *
  * Usa debounce de 300ms para agrupar cambios rápidos (ej: batch de stock).
+ *
+ * Lo que ya se leyó después del commit de los eventos no se vuelve a pedir: el
+ * eco de la mutación propia, que ya recargó la lista, no la recarga otra vez
+ * (ver `ecoRealtimePedidos.ts`).
  */
 import { useRef, useCallback, useEffect } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -33,36 +37,13 @@ import { pedidosKeys } from './queries/usePedidosQuery'
 import { productosKeys } from './queries/useProductosQuery'
 import { clientesKeys } from './queries/useClientesQuery'
 import { recorridoActivoKeys } from './queries/useRecorridoActivoQuery'
+import { anotarLlegada, commitDe, yaVeElCommit } from '../lib/ecoRealtimePedidos'
 
 interface UseRealtimeInvalidationOptions {
   /** Si está habilitado (desactivar cuando offline) */
   enabled?: boolean
   /** Delay de debounce en ms (default: 300) */
   debounceMs?: number
-}
-
-/**
- * Extrae un id string de un payload de Supabase realtime.
- * Soporta new/old con id numérico o string.
- */
-function extractId(row: unknown): string | null {
-  if (!row || typeof row !== 'object') return null
-  const id = (row as { id?: unknown }).id
-  if (id == null) return null
-  return String(id)
-}
-
-function extractPedidoIdFromItem(row: unknown): string | null {
-  if (!row || typeof row !== 'object') return null
-  const pedidoId = (row as { pedido_id?: unknown }).pedido_id
-  if (pedidoId == null) return null
-  return String(pedidoId)
-}
-
-type RealtimePayload = {
-  eventType?: 'INSERT' | 'UPDATE' | 'DELETE'
-  new?: unknown
-  old?: unknown
 }
 
 export function useRealtimeInvalidation({
@@ -80,32 +61,62 @@ export function useRealtimeInvalidation({
   // ninguna query lee (la pantalla usa `paginated` y `stats`, ambas hijas de
   // `.all()`), así que invalidarlas no refrescaba nada — el realtime de
   // pedidos no actualizaba la pantalla ante cambios de otro usuario (#524).
-  const invalidatePedidosList = useCallback(() => {
+  //
+  // Un timer para todo a propósito: como todo termina invalidando `.all()`, un
+  // timer por pedido no agrupaba nada. Armar un reparto cambia decenas de
+  // pedidos en un segundo, y eran decenas de recargas de todos los pedidos en
+  // cada pantalla abierta (~180 consultas en 5 s, la lista a 5 s). El lote junta
+  // el commit de cada evento (null: una reconexión o un evento sin commit, que
+  // invalidan todo).
+  const lotePedidosRef = useRef<(number | null)[]>([])
+
+  const programarPedidos = useCallback((commit: number | null) => {
     if (!enabled) return
+    lotePedidosRef.current.push(commit)
     if (pedidosListTimerRef.current) {
       clearTimeout(pedidosListTimerRef.current)
     }
     pedidosListTimerRef.current = setTimeout(() => {
+      const lote = lotePedidosRef.current
+      lotePedidosRef.current = []
+      pedidosListTimerRef.current = null
+      // La consulta que ya leyó después del commit más reciente del lote lo ve:
+      // no se vuelve a pedir (el eco de la mutación propia). Con un evento sin
+      // commit, todo.
+      const commits = lote.filter((c): c is number => c !== null)
+      const predicate = lote.length > 0 && commits.length === lote.length
+        ? (q: Parameters<typeof yaVeElCommit>[0]) => !yaVeElCommit(q, Math.max(...commits))
+        : undefined
       queryClient.invalidateQueries({
-        queryKey: pedidosKeys.all(currentSucursalId)
+        queryKey: pedidosKeys.all(currentSucursalId),
+        ...(predicate ? { predicate } : {}),
       })
       // La pantalla del chofer no lee de `pedidos` sino de su ruta (#1549). Sólo
       // se refetchea si está montada (es una query activa); si no, queda marcada
       // vieja. Mismo timer que la lista: una ráfaga sigue siendo una sola recarga.
       queryClient.invalidateQueries({
-        queryKey: recorridoActivoKeys.sucursal(currentSucursalId)
+        queryKey: recorridoActivoKeys.sucursal(currentSucursalId),
+        ...(predicate ? { predicate } : {}),
       })
-      pedidosListTimerRef.current = null
     }, debounceMs)
   }, [queryClient, debounceMs, enabled, currentSucursalId])
 
-  // Comparte el timer de la lista a propósito: como todo termina invalidando
-  // `.all()`, un timer por pedido no agrupaba nada. Armar un reparto cambia
-  // decenas de pedidos en un segundo, y eran decenas de recargas de todos los
-  // pedidos en cada pantalla abierta (~180 consultas en 5 s, la lista a 5 s).
+  const invalidatePedidosList = useCallback(() => {
+    programarPedidos(null)
+  }, [programarPedidos])
+
+  // Desde afuera no hay commit: invalida todo.
   const invalidatePedido = useCallback((_pedidoId: string) => {
-    invalidatePedidosList()
-  }, [invalidatePedidosList])
+    programarPedidos(null)
+  }, [programarPedidos])
+
+  // Un evento de realtime: su commit da una cota del desfase de los relojes y
+  // entra al lote.
+  const programarEvento = useCallback((payload: unknown) => {
+    const commit = commitDe(payload)
+    if (commit !== null) anotarLlegada(commit)
+    programarPedidos(commit)
+  }, [programarPedidos])
 
   const invalidateProductos = useCallback(() => {
     if (!enabled) return
@@ -151,47 +162,13 @@ export function useRealtimeInvalidation({
     invalidateTrasReconexion()
   }, [invalidateProductos, invalidateTrasReconexion])
 
-  // Handler para eventos de la tabla pedidos — enrutamiento granular
+  // Handler para eventos de pedidos y de pedido_items: cualquier evento cambia
+  // la lista o un total. Un evento desconocido o sin commit invalida todo.
   const handlePedidosEvent = useCallback((payload: unknown) => {
-    const p = (payload || {}) as RealtimePayload
-    const eventType = p.eventType
-    if (eventType === 'INSERT') {
-      // Fila nueva: la lista cambia
-      invalidatePedidosList()
-      return
-    }
-    if (eventType === 'UPDATE') {
-      const id = extractId(p.new)
-      if (id) {
-        invalidatePedido(id)
-      } else {
-        // Fallback si no hay id (no debería pasar)
-        invalidatePedidosList()
-      }
-      return
-    }
-    if (eventType === 'DELETE') {
-      const id = extractId(p.old)
-      if (id) invalidatePedido(id)
-      invalidatePedidosList()
-      return
-    }
-    // Evento desconocido: ser conservador e invalidar la lista
-    invalidatePedidosList()
-  }, [invalidatePedido, invalidatePedidosList])
+    programarEvento(payload)
+  }, [programarEvento])
 
-  // Handler para cambios en pedido_items — invalida detail del pedido padre
-  const handlePedidoItemsEvent = useCallback((payload: unknown) => {
-    const p = (payload || {}) as RealtimePayload
-    const pedidoId =
-      extractPedidoIdFromItem(p.new) || extractPedidoIdFromItem(p.old)
-    if (pedidoId) {
-      invalidatePedido(pedidoId)
-    } else {
-      // Fallback
-      invalidatePedidosList()
-    }
-  }, [invalidatePedido, invalidatePedidosList])
+  const handlePedidoItemsEvent = handlePedidosEvent
 
   // Handler para productos — granularidad coarse es suficiente
   const handleProductosEvent = useCallback(() => {

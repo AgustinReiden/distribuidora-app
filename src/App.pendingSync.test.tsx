@@ -21,7 +21,7 @@ vi.mock('./hooks/supabase', () => ({
   useAuth: vi.fn(),
   useProductos: () => ({ productos: [], refetch: vi.fn() }),
 }))
-vi.mock('./hooks/queries', () => ({ useInvalidateMetricas: () => vi.fn() }))
+vi.mock('./hooks/queries/useMetricasQuery', () => ({ useInvalidateMetricas: () => vi.fn() }))
 vi.mock('./hooks/queries/usePedidosQuery', () => ({
   useCrearPedidoMutation: () => ({ mutateAsync: vi.fn() }),
   useInvalidatePedidos: () => vi.fn(),

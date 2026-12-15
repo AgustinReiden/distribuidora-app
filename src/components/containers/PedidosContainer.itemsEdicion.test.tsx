@@ -158,6 +158,7 @@ vi.mock('../vistas/VistaPedidos', () => ({
 vi.mock('../modals/ModalEditarPedido', () => ({
   default: (props: {
     onSaveItems?: (items: unknown[], origenes: unknown[], decision?: string) => Promise<void>
+    onSave?: (data: { notas: string }) => Promise<void>
   }) => {
     propsModal.valor = props as Record<string, unknown>
     const items = [{ productoId: '1', nombre: 'Producto 1', cantidad: 5, precioUnitario: 200, cantidadOriginal: 12 }]
@@ -170,6 +171,19 @@ vi.mock('../modals/ModalEditarPedido', () => ({
       <>
         <button type="button" onClick={() => disparar()}>Guardar items</button>
         <button type="button" onClick={() => disparar('cobrar')}>Guardar items cobrando</button>
+        {/* Como el modal: los renglones y después, siempre, fechas y notas. */}
+        <button
+          type="button"
+          onClick={() => {
+            guardado.promesa = (async () => {
+              await props.onSaveItems?.(items, origenes)
+              await props.onSave?.({ notas: '' })
+            })()
+            guardado.promesa.catch(() => undefined)
+          }}
+        >
+          Guardar todo
+        </button>
       </>
     )
   },
@@ -186,8 +200,10 @@ beforeEach(() => {
 })
 
 describe('PedidosContainer — guardar items de la edición', () => {
-  it('invalida productos y clientes además de pedidos y recorridos', async () => {
-    const user = userEvent.setup()
+  const claves = () => invalidateQueries.mock.calls.map(([arg]) => (arg as { queryKey: string[] }).queryKey[0])
+  const veces = (clave: string) => claves().filter(k => k === clave).length
+
+  function montarContainer() {
     // Provider real para los `useQuery` sueltos que quedan sin mockear;
     // `useQueryClient` sigue devolviendo el spy (ver el mock de arriba).
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -196,20 +212,58 @@ describe('PedidosContainer — guardar items de la edición', () => {
         <MemoryRouter><PedidosContainer /></MemoryRouter>
       </QueryClientProvider>,
     )
+  }
+
+  it('el paso de los renglones invalida productos y clientes, no la lista', async () => {
+    const user = userEvent.setup()
+    montarContainer()
 
     await user.click(await screen.findByRole('button', { name: 'Editar pedido' }))
     await user.click(await screen.findByRole('button', { name: 'Guardar items' }))
 
     await waitFor(() => expect(rpc).toHaveBeenCalledWith('actualizar_pedido_items', expect.anything()))
 
-    const invalidados = invalidateQueries.mock.calls.map(([arg]) => (arg as { queryKey: string[] }).queryKey[0])
-    // Lo que ya estaba, para que el fix no se coma nada.
-    expect(invalidados).toContain('pedidos')
-    expect(invalidados).toContain('recorridos-hoja-ruta')
-    // Lo que faltaba: sin esto el catálogo sirve stock de hasta 10 minutos
-    // atrás y la cuenta corriente, el saldo anterior al cambio de total.
-    expect(invalidados).toContain('productos')
-    expect(invalidados).toContain('clientes')
+    // Sin esto el catálogo sirve stock de hasta 10 minutos atrás y la cuenta
+    // corriente, el saldo anterior al cambio de total.
+    expect(claves()).toContain('productos')
+    expect(claves()).toContain('clientes')
+    // La lista y la ruta las recarga el paso de fechas y notas, que el modal
+    // llama siempre después: recargarlas acá era leerlas dos veces.
+    expect(claves()).not.toContain('pedidos')
+    expect(claves()).not.toContain('recorridos-hoja-ruta')
+  })
+
+  it('guardar la edición entera recarga la lista y la ruta una sola vez', async () => {
+    const user = userEvent.setup()
+    montarContainer()
+
+    await user.click(await screen.findByRole('button', { name: 'Editar pedido' }))
+    await user.click(await screen.findByRole('button', { name: 'Guardar todo' }))
+    await waitFor(() => expect(guardado.promesa).not.toBeNull())
+    await guardado.promesa
+    await waitFor(() => expect(rpc).toHaveBeenCalledWith('actualizar_fechas_y_notas_pedido', expect.anything()))
+
+    expect(veces('pedidos')).toBe(1)
+    expect(veces('recorridos-hoja-ruta')).toBe(1)
+    expect(veces('recorrido-activo')).toBe(1)
+    expect(veces('recorrido-existente')).toBe(1)
+  })
+
+  it('si falla el paso de fechas y notas, la lista igual se recarga con los renglones guardados', async () => {
+    rpc.mockImplementation(async (fn: string) => fn === 'actualizar_fechas_y_notas_pedido'
+      ? { data: { success: false, errores: ['La fecha no vale'] }, error: null }
+      : { data: { success: true }, error: null })
+    const user = userEvent.setup()
+    montarContainer()
+
+    await user.click(await screen.findByRole('button', { name: 'Editar pedido' }))
+    await user.click(await screen.findByRole('button', { name: 'Guardar todo' }))
+    await waitFor(() => expect(guardado.promesa).not.toBeNull())
+    await guardado.promesa
+    await waitFor(() => expect(rpc).toHaveBeenCalledWith('actualizar_fechas_y_notas_pedido', expect.anything()))
+
+    await waitFor(() => expect(veces('pedidos')).toBe(1))
+    expect(veces('recorrido-activo')).toBe(1)
   })
 
   // 1543-b4: editar las líneas mueve el cupo de las promos; sólo crear lo invalidaba.

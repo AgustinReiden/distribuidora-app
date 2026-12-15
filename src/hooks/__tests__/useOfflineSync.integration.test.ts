@@ -1237,8 +1237,6 @@ describe('useOfflineSync Integration Tests', () => {
         sincronizando: false,
         sincronizarPedidos,
         crearPedido: vi.fn(),
-        refetchPedidos: vi.fn().mockResolvedValue(undefined),
-        refetchProductos: vi.fn().mockResolvedValue(undefined),
         refetchMetricas: vi.fn().mockResolvedValue(undefined),
         notify,
       } as unknown as Parameters<typeof useSyncManager>[0]))
@@ -1268,8 +1266,6 @@ describe('useOfflineSync Integration Tests', () => {
         sincronizando: false,
         sincronizarPedidos,
         crearPedido: vi.fn(),
-        refetchPedidos: vi.fn().mockResolvedValue(undefined),
-        refetchProductos: vi.fn().mockResolvedValue(undefined),
         refetchMetricas: vi.fn().mockResolvedValue(undefined),
         notify,
       } as unknown as Parameters<typeof useSyncManager>[0]))
@@ -1312,8 +1308,6 @@ describe('useOfflineSync Integration Tests', () => {
         sincronizando: false,
         sincronizarPedidos,
         crearPedido: vi.fn(),
-        refetchPedidos: vi.fn().mockResolvedValue(undefined),
-        refetchProductos: vi.fn().mockResolvedValue(undefined),
         refetchMetricas: vi.fn().mockResolvedValue(undefined),
       }
       // Un `notify` nuevo en cada render, que es exactamente lo que hacía el
