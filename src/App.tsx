@@ -10,7 +10,7 @@ import {
 // Directo, no por el índice `./hooks/queries`: importar el índice desde el chunk
 // de entrada metía todas las queries (Compras con su reducer, etc.) en la carga inicial.
 import { useInvalidateMetricas } from './hooks/queries/useMetricasQuery'
-import { useCrearPedidoMutation, useInvalidatePedidos } from './hooks/queries/usePedidosQuery'
+import { useCrearPedidoMutation } from './hooks/queries/usePedidosQuery'
 import { lazyWithReload } from './utils/lazyWithReload'
 import { destinoDeRuta, type FlagsRutas, type RutaGuardada } from './lib/guardasRutas'
 import { ThemeProvider } from './contexts/ThemeContext'
@@ -124,7 +124,7 @@ export function PendingSyncRuntime({
   sincronizarPedidos
 }: PendingSyncRuntimeProps): ReactElement {
   const notify = useNotification()
-  const { productos, refetch: refetchProductos } = useProductos()
+  const { productos } = useProductos()
   const invalidateMetricas = useInvalidateMetricas()
   // Antes esto era `usePedidos()`, cuyo `useEffect` de montaje traia TODOS los
   // pedidos (4.800+) con sus items y el producto entero embebido en cada linea,
@@ -133,15 +133,10 @@ export function PendingSyncRuntime({
   // ruta son varios MB antes de poder hacer nada, justo en el escenario donde la
   // red es peor. Ahora se usa la mutation de TanStack Query, que solo invalida.
   const crearPedidoMut = useCrearPedidoMutation()
-  const invalidarPedidos = useInvalidatePedidos()
 
   const refetchMetricas = useCallback(async () => {
     invalidateMetricas()
   }, [invalidateMetricas])
-
-  const refetchPedidos = useCallback(async () => {
-    invalidarPedidos()
-  }, [invalidarPedidos])
 
   // El replay le pasa el objeto que define `CrearPedidoFunction`; la mutation
   // toma exactamente esa forma, asi que el adaptador es solo el `mutateAsync`.
@@ -158,8 +153,6 @@ export function PendingSyncRuntime({
     productos,
     sincronizarPedidos,
     crearPedido: crearPedido as SyncDependencies['crearPedido'],
-    refetchPedidos,
-    refetchProductos,
     refetchMetricas,
     notify: notify as SyncDependencies['notify']
   })

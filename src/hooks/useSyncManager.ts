@@ -49,9 +49,11 @@ export interface SyncDependencies {
   // Funciones de API
   crearPedido: (...args: unknown[]) => Promise<unknown>
 
-  // Funciones de refresh
-  refetchPedidos: () => Promise<void>
-  refetchProductos: () => Promise<void>
+  // Funciones de refresh. La lista de pedidos, el catálogo y los clientes no van
+  // acá: cada alta del replay pasa por `useCrearPedidoMutation`, cuyo onSuccess ya
+  // los invalida en TanStack. La foto de `productos` de arriba (`useProductos`, que
+  // lee una vez al montar) ya no se relee al final: sólo describe los conflictos de
+  // stock del replay, y releerla pedía el catálogo entero en cada sincronización.
   refetchMetricas: () => Promise<void>
 
   // Notificaciones
@@ -71,8 +73,6 @@ export function useSyncManager({
   productos,
   sincronizarPedidos,
   crearPedido,
-  refetchPedidos,
-  refetchProductos,
   refetchMetricas,
   notify
 }: SyncDependencies): UseSyncManagerReturn {
@@ -105,8 +105,6 @@ export function useSyncManager({
 
         if (resultadoPedidos.sincronizados > 0) {
           notifyRef.current.success(`${resultadoPedidos.sincronizados} pedido(s) sincronizado(s)`)
-          await refetchPedidos()
-          await refetchProductos()
           refetchMetricas()
         }
 
@@ -149,8 +147,6 @@ export function useSyncManager({
     productos,
     sincronizarPedidos,
     crearPedido,
-    refetchPedidos,
-    refetchProductos,
     refetchMetricas,
     notifyRef
   ])

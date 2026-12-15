@@ -1215,7 +1215,7 @@ export function useCancelarPedidoMutation() {
       // (useRecorridoActivoQuery), y las familias de recorridos son
       // independientes. Sin esto, cancelar un pedido ya ruteado le dejaba la
       // parada en el mapa: manejaba hasta la puerta de un cliente sin pedido.
-      // Mismo conjunto que invalidan handleGuardarItemsEdicion y aplicarOrden.
+      // Mismo conjunto que invalidan la edición (invalidarTrasEdicion) y aplicarOrden.
       queryClient.invalidateQueries({ queryKey: ['recorridos-hoja-ruta'] })
       queryClient.invalidateQueries({ queryKey: ['recorrido-activo'] })
       queryClient.invalidateQueries({ queryKey: ['recorrido-existente'] })

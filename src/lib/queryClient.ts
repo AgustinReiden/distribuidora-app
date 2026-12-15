@@ -11,6 +11,7 @@ import { notifyQueryError } from './queryErrorNotifier'
 import { esErrorReintentable } from '../utils/errorDeSupabase'
 import { crearFiltroDeAvisosDeConsulta } from './avisoConsultaFallida'
 import { mensajeDeConsultaFallida } from '../utils/mensajeDeConsultaFallida'
+import { seguirLecturas } from './ecoRealtimePedidos'
 
 const debeAvisarConsultaFallida = crearFiltroDeAvisosDeConsulta()
 
@@ -74,3 +75,7 @@ export const queryClient = new QueryClient({
     },
   },
 })
+
+// Cuándo arrancó la última lectura buena de cada consulta: con eso el realtime
+// de pedidos no recarga lo que ya se leyó después del cambio (ecoRealtimePedidos.ts).
+seguirLecturas(queryClient.getQueryCache())

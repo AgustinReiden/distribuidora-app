@@ -600,6 +600,11 @@ export default function PedidosContainer(): React.ReactElement {
   // server. Es un ref porque el modal puede guardar dos veces sin cerrarse (un
   // guardado a medias): la segunda va contra lo que dejó la primera.
   const versionEdicion = useRef<string | null>(null)
+  // La edición con renglones guarda en dos pasos: `onSaveItems` y después, siempre,
+  // `onSave` (fechas y notas). Las dos invalidaban la lista y la familia recorridos*,
+  // y la primera lectura salía antes de que el segundo paso guardara. Ahora el
+  // primer paso sólo deja esta marca y el segundo invalida una vez, también si falla.
+  const renglonesSinRefrescar = useRef(false)
   const [pedidoParaSalvedad, setPedidoParaSalvedad] = useState<PedidoDB | null>(null)
   // #1700: lo que contestó el server en el último guardado de salvedades del modal de entrega,
   // para que el aviso diga si quedaron resueltas (las de la oficina nacen resueltas).
@@ -1192,6 +1197,7 @@ export default function PedidosContainer(): React.ReactElement {
     }
     versionEdicion.current = pedido.updated_at ?? null
     setPedidoEditando(pedido)
+    renglonesSinRefrescar.current = false
     setModalEditarOpen(true)
   }, [notify])
 
@@ -1488,6 +1494,17 @@ export default function PedidosContainer(): React.ReactElement {
   // Modal-specific handlers
   // =========================================================================
 
+  // Invalidar cache para que los cambios de una edición se reflejen en la UI.
+  // Incluye la familia recorridos* para que la hoja de ruta y las comandas
+  // re-descargadas desde Exportaciones reflejen el precio, la fecha o las notas
+  // editadas (sino sirven paradas cacheadas con el valor viejo).
+  const invalidarTrasEdicion = useCallback(() => {
+    queryClient.invalidateQueries({ queryKey: ['pedidos'] })
+    queryClient.invalidateQueries({ queryKey: ['recorridos-hoja-ruta'] })
+    queryClient.invalidateQueries({ queryKey: ['recorrido-activo'] })
+    queryClient.invalidateQueries({ queryKey: ['recorrido-existente'] })
+  }, [queryClient])
+
   // ModalEditarPedido: onSave({ notas, fecha?, fechaEntrega?, fechaEntregaProgramada? })
   // Pago se gestiona desde ModalRegistrarPago (separate flow).
   const handleGuardarEdicion = useCallback(async (data: { notas: string; fecha?: string; fechaEntrega?: string; fechaEntregaProgramada?: string }) => {
@@ -1529,13 +1546,8 @@ export default function PedidosContainer(): React.ReactElement {
       // el de antes; si la RPC falló, no se movió nada y la versión sigue sirviendo.
       versionEdicion.current = versionTrasCambioPropio(versionEdicion.current, cambioDeVersionDe(respuesta))
 
-      // Invalidar cache para que los cambios se reflejen en la UI. Incluye la
-      // familia recorridos* para que la hoja de ruta/comanda re-descargada desde
-      // Exportaciones refleje cambios de fecha/notas (sino sirve datos cacheados).
-      queryClient.invalidateQueries({ queryKey: ['pedidos'] })
-      queryClient.invalidateQueries({ queryKey: ['recorridos-hoja-ruta'] })
-      queryClient.invalidateQueries({ queryKey: ['recorrido-activo'] })
-      queryClient.invalidateQueries({ queryKey: ['recorrido-existente'] })
+      renglonesSinRefrescar.current = false
+      invalidarTrasEdicion()
       setModalEditarOpen(false)
       setPedidoEditando(null)
       if (revertido) {
@@ -1543,9 +1555,17 @@ export default function PedidosContainer(): React.ReactElement {
       } else {
         notify.success('Pedido actualizado')
       }
-    } catch (e) { notify.error((e as Error).message) }
+    } catch (e) {
+      // Los renglones ya se guardaron y su paso no recargó nada: la lista no
+      // puede quedar con el total de antes porque falló el segundo paso.
+      if (renglonesSinRefrescar.current) {
+        renglonesSinRefrescar.current = false
+        invalidarTrasEdicion()
+      }
+      notify.error((e as Error).message)
+    }
     setGuardando(false)
-  }, [pedidoEditando, notify, queryClient])
+  }, [pedidoEditando, notify, queryClient, invalidarTrasEdicion])
 
   // ModalEditarPedido: onSaveItems - guardar cambios de items via RPC.
   // Reenvía el desglose fiscal para que el RPC actualice correctamente
@@ -1615,16 +1635,11 @@ export default function PedidosContainer(): React.ReactElement {
         setOrigenPendiente({ pedidoId: String(pedidoEditando.id), origenes: origenes as OrigenPrecioItem[] })
       }
     }
-    // Invalidar cache de pedidos para refrescar datos. Tambien la familia
-    // recorridos* para que la hoja de ruta y las comandas (que se descargan
-    // desde la ruta armada via useRecorridosHojaRutaQuery) reflejen el precio
-    // editado y no sirvan paradas cacheadas con el valor viejo.
-    queryClient.invalidateQueries({ queryKey: ['pedidos'] })
+    // La lista y la familia recorridos* las recarga `handleGuardarEdicion`, que
+    // el modal llama siempre después de este paso (ver `renglonesSinRefrescar`).
+    renglonesSinRefrescar.current = true
     // Editar las líneas libera o consume cupo de promo (1543-b4).
     void invalidarCuposPromo(queryClient)
-    queryClient.invalidateQueries({ queryKey: ['recorridos-hoja-ruta'] })
-    queryClient.invalidateQueries({ queryKey: ['recorrido-activo'] })
-    queryClient.invalidateQueries({ queryKey: ['recorrido-existente'] })
     // Editar items mueve stock y saldo, y los dos se leen cacheados: productos
     // tiene staleTime de 10 min, asi que `violacionesStock` del proximo alta
     // bloqueaba de mas o dejaba pasar de mas con el stock de hace un rato, y la
