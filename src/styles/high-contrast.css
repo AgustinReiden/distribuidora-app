@@ -475,19 +475,6 @@
   box-shadow: none !important;
 }
 
-/* El riel de color de `Card` con `accent` (`border-l-4 border-l-<tono>`, el
-   mapa ACENTO de Card.tsx): la regla de arriba pone `border: 2px solid` con
-   !important, que le gana al `border-l-4` sin importar la especificidad y lo
-   deja en un borde parejo de 2px, igual en los cuatro lados. Acá el riel se
-   conserva: 6px a la izquierda, más grueso que el marco de 2px (eso es lo que lo
-   hace leerse como riel), y siempre en --color-border, sin tono por estado: en
-   alto contraste el estado se lee por el texto (el badge), no por el color.
-   Misma especificidad que la de arriba, (0,2,0), así que gana por ORDEN: tiene
-   que quedar DESPUÉS de ella. */
-.high-contrast .border-l-4 {
-  border-left: 6px solid var(--color-border) !important;
-}
-
 /* =============================================================================
    MODALS AND OVERLAYS
    ============================================================================= */
@@ -632,4 +619,36 @@
   overflow: visible;
   clip: auto;
   white-space: normal;
+}
+
+/* La pestaña activa (`ui/Tabs.tsx`). Con el vidrio, la activa es un resaltado
+   blanco sobre un riel, que en alto contraste no se pinta: el gancho pasa a ser
+   el rol y el estado, no la clase `btn-primary` de antes. */
+.high-contrast [role="tab"][aria-selected="true"] {
+  background-color: var(--color-text-primary) !important;
+  color: var(--color-bg-primary) !important;
+}
+
+.high-contrast [role="tab"][aria-selected="true"] :is(span, svg) {
+  color: var(--color-bg-primary) !important;
+}
+
+/* La barra superior en petróleo (propuesta C de color). En alto contraste vuelve
+   al papel con la tinta: el petróleo no está en ninguna regla de arriba, y las
+   de `p/div/span` y `svg[class*="text-"]` les pondrían a sus hijos la tinta
+   sobre el petróleo. Lo que pinta su propio fondo (el contador rojo de la
+   campana, los desplegables) queda afuera. La pestaña activa, que en la barra
+   es un velo blanco, lleva un contorno para que no se pierda. */
+.high-contrast header.bg-brand-700 {
+  background-color: var(--color-bg-primary) !important;
+  border-color: var(--color-text-primary) !important;
+}
+
+.high-contrast header.bg-brand-700 :is(button, span, p, div, svg):not([class*="bg-red"], [role="menu"], [role="menu"] *, .absolute, .absolute *) {
+  color: var(--color-text-primary) !important;
+}
+
+.high-contrast header.bg-brand-700 .bg-white\/15 {
+  outline: 2px solid var(--color-text-primary);
+  outline-offset: -2px;
 }

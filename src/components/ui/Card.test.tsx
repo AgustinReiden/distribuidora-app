@@ -73,49 +73,44 @@ describe('Card', () => {
     expect(screen.getByText('x').className).not.toMatch(/(^|\s)p[xy]?-/)
   })
 
-  it('`accent` pinta el borde izquierdo de 4px del tono, con su variante dark', () => {
+  it('`accent` ya no pinta una franja lateral: queda como data-tono (estética de cash-flow)', () => {
     render(<Card variant="stat" accent="danger">kpi</Card>)
 
-    expect(screen.getByText('kpi')).toHaveClass(
-      'border-l-4',
-      'border-l-red-600',
-      'dark:border-l-red-400',
-    )
+    const tarjeta = screen.getByText('kpi')
+    expect(tarjeta).toHaveAttribute('data-tono', 'danger')
+    expect(tarjeta.className).not.toMatch(/border-l-/)
   })
 
-  it('los cinco tonos dan cinco colores distintos y ninguno se repite', () => {
+  it('ningún tono pinta un borde izquierdo propio', () => {
     const tonos = ['neutral', 'brand', 'success', 'warning', 'danger'] as const
-    const vistos = new Set<string>()
 
     for (const tono of tonos) {
       const { unmount } = render(<Card accent={tono}>x</Card>)
-      const clases = screen.getByText('x').className
-      expect(clases).toContain('border-l-4')
-      vistos.add(clases)
+      const tarjeta = screen.getByText('x')
+      expect(tarjeta.className).not.toMatch(/border-l-/)
+      expect(tarjeta).toHaveAttribute('data-tono', tono)
       unmount()
     }
-
-    expect(vistos.size).toBe(tonos.length)
   })
 
-  it('sin `accent` no hay borde de acento', () => {
+  it('sin `accent` no hay data-tono', () => {
     render(<Card variant="stat">kpi</Card>)
 
-    expect(screen.getByText('kpi')).not.toHaveClass('border-l-4')
+    expect(screen.getByText('kpi')).not.toHaveAttribute('data-tono')
   })
 
   it('`interactive` suma la sombra de hover y sin él no está', () => {
     const { rerender } = render(<Card variant="row" interactive>fila</Card>)
-    expect(screen.getByText('fila')).toHaveClass('hover:shadow-warm-md')
+    expect(screen.getByText('fila')).toHaveClass('hover:shadow-md')
 
     rerender(<Card variant="row">fila</Card>)
-    expect(screen.getByText('fila')).not.toHaveClass('hover:shadow-warm-md')
+    expect(screen.getByText('fila')).not.toHaveClass('hover:shadow-md')
   })
 
   it('la sombra base convive con la de hover en vez de pisarse', () => {
     render(<Card interactive>x</Card>)
 
-    expect(screen.getByText('x')).toHaveClass('shadow-warm', 'hover:shadow-warm-md')
+    expect(screen.getByText('x')).toHaveClass('shadow-xs', 'hover:shadow-md')
   })
 
   it('el className del consumidor gana sobre el padding de la variante', () => {

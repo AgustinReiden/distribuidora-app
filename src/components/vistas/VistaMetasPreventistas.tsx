@@ -20,6 +20,7 @@ import { hoyArgentinaLocal } from '../../utils/fechaLocal';
 import BarraProgresoMeta from '../metas/BarraProgresoMeta';
 import { Button } from '../ui/Button';
 import type { AvanceMeta, RendimientoPreventista, RendimientoResultado } from '../../hooks/queries';
+import { SinVidrio } from '../ui/vidrio';
 
 export interface VistaMetasPreventistasProps {
   resultado?: RendimientoResultado;
@@ -291,18 +292,20 @@ const VistaMetasPreventistas = memo(function VistaMetasPreventistas({
                 <th className="px-3 py-2 text-right font-medium">Objetivos</th>
               </tr>
             </thead>
-            <tbody>
-              {preventistas.map(p => (
-                <FilaPreventista
-                  key={p.preventista_id ?? 'sin-vendedor'}
-                  p={p}
-                  onEditarMeta={onEditarMeta}
-                  onEliminarMeta={onEliminarMeta}
-                  eliminando={eliminando}
-                  empleadosCuentaMetas={resultado?.venta_empleados_cuenta_metas}
-                />
-              ))}
-            </tbody>
+            <SinVidrio.Provider value>
+              <tbody>
+                {preventistas.map(p => (
+                  <FilaPreventista
+                    key={p.preventista_id ?? 'sin-vendedor'}
+                    p={p}
+                    onEditarMeta={onEditarMeta}
+                    onEliminarMeta={onEliminarMeta}
+                    eliminando={eliminando}
+                    empleadosCuentaMetas={resultado?.venta_empleados_cuenta_metas}
+                  />
+                ))}
+              </tbody>
+            </SinVidrio.Provider>
           </table>
         )}
       </div>

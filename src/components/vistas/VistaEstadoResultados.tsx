@@ -133,7 +133,7 @@ export default function VistaEstadoResultados({
           <div className="overflow-x-auto bg-white dark:bg-gray-800 border border-stone-200/80 dark:border-gray-700 rounded-xl shadow-warm">
             <table className="w-full text-sm">
               <thead>
-                <tr className="text-left text-xs uppercase tracking-wide text-stone-500 dark:text-stone-400 border-b border-stone-200 dark:border-gray-700">
+                <tr className="text-left text-xs text-stone-500 dark:text-stone-400 border-b border-stone-200 dark:border-gray-700">
                   <th className="px-4 py-2 font-medium">{datos.meta.sucursal_nombre}</th>
                   <th className="px-3 py-2 font-medium text-right">{rotuloMes(datos.meta.mes)}</th>
                   <th className="px-3 py-2 font-medium text-right">%</th>

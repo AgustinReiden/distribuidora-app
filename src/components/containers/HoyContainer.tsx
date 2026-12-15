@@ -15,13 +15,14 @@
  *    cambia la forma del state acá, se cambia allá (y en
  *    PedidosContainer.abrirDesdeHoy.test.tsx, que monta las dos pantallas).
  */
-import React, { Suspense, useState } from 'react'
+import React, { Suspense, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Loader2 } from 'lucide-react'
 import { useAvanceMetasQuery, useClientesOperativosQuery, useVisitasHoyQuery, periodoMensual } from '../../hooks/queries'
 import { useAuthData } from '../../contexts/AuthDataContext'
 import { useResetOnSucursalChange } from '../../hooks/useResetOnSucursalChange'
 import { lazyWithReload } from '../../utils/lazyWithReload'
+import { precargarEnReposo } from '../../utils/precargaEnReposo'
 
 const VistaHoy = lazyWithReload(() => import('../vistas/VistaHoy'))
 const ModalMarcarVisita = lazyWithReload(() => import('../modals/ModalMarcarVisita'))
@@ -39,6 +40,12 @@ export default function HoyContainer(): React.ReactElement {
   const navigate = useNavigate()
   const userId = user?.id ?? null
   const [marcarVisitaAbierto, setMarcarVisitaAbierto] = useState(false)
+  // «Nuevo pedido» desde Hoy lleva a Pedidos y abre el formulario: se bajan los
+  // dos en reposo, así el toque no espera la red (precargaEnReposo.ts).
+  useEffect(() => precargarEnReposo([
+    () => import('../vistas/VistaPedidos'),
+    () => import('../modals/ModalPedido'),
+  ]), [])
 
   const { data: visitas = [], isLoading: cargandoVisitas, error: errorVisitas } =
     useVisitasHoyQuery(userId, { enabled: !!userId })

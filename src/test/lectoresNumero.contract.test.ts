@@ -53,7 +53,9 @@ interface Permitido { archivo: string; patron: string; cantidad: number; motivo:
 function archivosDeProduccion(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => {
     const ruta = path.join(dir, e.name)
-    if (e.isDirectory()) return e.name === '__tests__' ? [] : archivosDeProduccion(ruta)
+    // liquid-glass: la librería de vidrio (código de terceros, se copia tal cual);
+    // su parseFloat lee estilos calculados, no un número tipeado.
+    if (e.isDirectory()) return e.name === '__tests__' || e.name === 'liquid-glass' ? [] : archivosDeProduccion(ruta)
     return /\.(ts|tsx)$/.test(e.name) && !/\.(test|spec|fixture)\./.test(e.name) ? [ruta] : []
   })
 }

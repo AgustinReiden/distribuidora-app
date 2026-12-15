@@ -17,6 +17,7 @@ import ProductosTabs, { PANEL_PRODUCTOS_ID } from '../productos/ProductosTabs';
 import type { TabProductos } from '../productos/ProductosTabs';
 import type { ResumenCondicion } from '../../utils/resumenCondicionesProducto';
 import { cn } from '../../lib/utils';
+import MenuAcciones, { type AccionDeMenu } from '../ui/MenuAcciones';
 import { esProductoOperativo } from '../../utils/productosOperativos';
 import type { ProductoDB, ProveedorDBExtended } from '../../types';
 import { stockBajo, stockMinimoEfectivo } from '../../utils/stockMinimo';
@@ -231,28 +232,53 @@ function BadgeInactivo() {
   );
 }
 
-/** Desactivar / Reactivar. El container sólo lo pasa si el rol puede (admin). */
-function BotonToggleActivo({
-  producto,
-  onClick,
-}: {
-  producto: ProductoDB;
-  onClick: (producto: ProductoDB) => void;
-}) {
-  const operativo = esProductoOperativo(producto);
-  const Icono = operativo ? PowerOff : Power;
-  return (
-    <button
-      type="button"
-      onClick={() => onClick(producto)}
-      className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md text-xs font-medium bg-stone-50 dark:bg-gray-700/40 text-stone-700 dark:text-gray-200 border border-stone-200 dark:border-gray-600 hover:bg-stone-100 dark:hover:bg-gray-700 transition-colors"
-      title={operativo ? 'Desactivar: deja de ofrecerse, conserva el historial' : 'Reactivar: vuelve a ofrecerse'}
-      aria-label={`${operativo ? 'Desactivar' : 'Reactivar'} ${producto.nombre}`}
-    >
-      <Icono className="w-3.5 h-3.5" aria-hidden="true" />
-      <span>{operativo ? 'Desactivar' : 'Reactivar'}</span>
-    </button>
-  );
+/**
+ * Lo que va en el menú ⋮ de un producto: todo menos Editar, que queda a la vista.
+ * Baja de stock (si hay stock), Desactivar o Reactivar (sólo si el rol puede: el
+ * container lo pasa a admin) y, al final y en rojo, Borrar.
+ */
+function accionesDelMenu(
+  producto: ProductoDB,
+  {
+    onBajaStock,
+    onToggleActivo,
+    onEliminar,
+  }: {
+    onBajaStock?: (producto: ProductoDB) => void;
+    onToggleActivo?: (producto: ProductoDB) => void;
+    onEliminar: (id: string) => void;
+  },
+): AccionDeMenu[] {
+  const acciones: AccionDeMenu[] = [];
+  if (onBajaStock && producto.stock > 0) {
+    acciones.push({
+      id: 'baja',
+      label: 'Baja de stock',
+      icon: Minus,
+      onSelect: () => onBajaStock(producto),
+      ariaLabel: `Baja de stock ${producto.nombre}`,
+    });
+  }
+  if (onToggleActivo) {
+    const operativo = esProductoOperativo(producto);
+    acciones.push({
+      id: 'activo',
+      label: operativo ? 'Desactivar' : 'Reactivar',
+      icon: operativo ? PowerOff : Power,
+      onSelect: () => onToggleActivo(producto),
+      ariaLabel: `${operativo ? 'Desactivar' : 'Reactivar'} ${producto.nombre}`,
+      ayuda: operativo ? 'Deja de ofrecerse, conserva el historial' : 'Vuelve a ofrecerse',
+    });
+  }
+  acciones.push({
+    id: 'borrar',
+    label: 'Borrar',
+    icon: Trash2,
+    onSelect: () => onEliminar(producto.id),
+    ariaLabel: `Eliminar ${producto.nombre}`,
+    peligro: true,
+  });
+  return acciones;
 }
 
 export default function VistaProductos({
@@ -639,17 +665,17 @@ export default function VistaProductos({
               <table className="w-full" role="table">
                 <thead className="bg-stone-50/70 dark:bg-gray-700/50 border-b border-stone-200 dark:border-gray-700">
                   <tr>
-                    <th scope="col" className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-gray-400">Código</th>
-                    <th scope="col" className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-gray-400">Producto</th>
-                    <th scope="col" className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-gray-400">Categoría</th>
-                    <th scope="col" className="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-gray-400">Proveedor</th>
-                    {puedeVerPrecio && <th scope="col" className="px-4 py-3 text-right text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-gray-400">Precio</th>}
+                    <th scope="col" className="px-4 py-3 text-left text-[11px] font-semibold text-stone-500 dark:text-gray-400">Código</th>
+                    <th scope="col" className="px-4 py-3 text-left text-[11px] font-semibold text-stone-500 dark:text-gray-400">Producto</th>
+                    <th scope="col" className="px-4 py-3 text-left text-[11px] font-semibold text-stone-500 dark:text-gray-400">Categoría</th>
+                    <th scope="col" className="px-4 py-3 text-left text-[11px] font-semibold text-stone-500 dark:text-gray-400">Proveedor</th>
+                    {puedeVerPrecio && <th scope="col" className="px-4 py-3 text-right text-[11px] font-semibold text-stone-500 dark:text-gray-400">Precio</th>}
                     {/* Una sola columna, costo arriba y margen abajo: con los tres botones de
                         Acciones la tabla del admin ya va justa en un max-w-7xl, y dos
                         columnas más la mandaban al scroll horizontal. */}
-                    {puedeVerCosto && <th scope="col" className="px-4 py-3 text-right text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-gray-400">Costo / margen</th>}
-                    <th scope="col" className="px-4 py-3 text-right text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-gray-400">Stock</th>
-                    {isAdmin && <th scope="col" className="px-4 py-3 text-right text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-gray-400">Acciones</th>}
+                    {puedeVerCosto && <th scope="col" className="px-4 py-3 text-right text-[11px] font-semibold text-stone-500 dark:text-gray-400">Costo / margen</th>}
+                    <th scope="col" className="px-4 py-3 text-right text-[11px] font-semibold text-stone-500 dark:text-gray-400">Stock</th>
+                    {isAdmin && <th scope="col" className="px-4 py-3 text-right text-[11px] font-semibold text-stone-500 dark:text-gray-400">Acciones</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-stone-200 dark:divide-gray-700">
@@ -698,39 +724,24 @@ export default function VistaProductos({
                       </td>
                       {isAdmin && (
                         <td className="px-4 py-3 text-right">
-                          <div className="flex justify-end gap-1.5">
-                            {onBajaStock && producto.stock > 0 && (
-                              <button
-                                onClick={() => onBajaStock(producto)}
-                                className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md text-xs font-medium bg-orange-50 dark:bg-orange-900/15 text-orange-700 dark:text-orange-300 border border-orange-200/70 dark:border-orange-800/40 hover:bg-orange-100 dark:hover:bg-orange-900/25 hover:border-orange-300 hover:-translate-y-px active:translate-y-0 transition-[transform,background-color,border-color]"
-                                title="Registrar baja de stock"
-                                aria-label={`Baja de stock ${producto.nombre}`}
-                              >
-                                <Minus className="w-3.5 h-3.5" aria-hidden="true" />
-                                <span>Baja</span>
-                              </button>
-                            )}
+                          <div className="flex justify-end items-center gap-1">
                             <button
                               onClick={() => onEditarProducto(producto)}
-                              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md text-xs font-medium bg-blue-50 dark:bg-blue-900/15 text-blue-700 dark:text-blue-300 border border-blue-200/70 dark:border-blue-800/40 hover:bg-blue-100 dark:hover:bg-blue-900/25 hover:border-blue-300 hover:-translate-y-px active:translate-y-0 transition-[transform,background-color,border-color]"
+                              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md text-xs font-medium bg-blue-50 dark:bg-blue-900/15 text-blue-700 dark:text-blue-300 border border-blue-200/70 dark:border-blue-800/40 hover:bg-blue-100 dark:hover:bg-blue-900/25 hover:border-blue-300 transition-[transform,background-color,border-color]"
                               title="Editar"
                               aria-label={`Editar ${producto.nombre}`}
                             >
                               <Edit2 className="w-3.5 h-3.5" aria-hidden="true" />
                               <span>Editar</span>
                             </button>
-                            {puedeDesactivar && onToggleActivoProducto && (
-                              <BotonToggleActivo producto={producto} onClick={onToggleActivoProducto} />
-                            )}
-                            <button
-                              onClick={() => onEliminarProducto(producto.id)}
-                              className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md text-xs font-medium bg-rose-50 dark:bg-rose-900/15 text-rose-700 dark:text-rose-300 border border-rose-200/70 dark:border-rose-800/40 hover:bg-rose-100 dark:hover:bg-rose-900/25 hover:border-rose-300 hover:-translate-y-px active:translate-y-0 transition-[transform,background-color,border-color]"
-                              title="Eliminar"
-                              aria-label={`Eliminar ${producto.nombre}`}
-                            >
-                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                              <span>Borrar</span>
-                            </button>
+                            <MenuAcciones
+                              etiqueta={`Más acciones para ${producto.nombre}`}
+                              acciones={accionesDelMenu(producto, {
+                                onBajaStock,
+                                onToggleActivo: puedeDesactivar ? onToggleActivoProducto : undefined,
+                                onEliminar: onEliminarProducto,
+                              })}
+                            />
                           </div>
                         </td>
                       )}
@@ -808,39 +819,24 @@ export default function VistaProductos({
                     </div>
                   </div>
                   {isAdmin && (
-                    <div className="flex items-center gap-1.5 mt-3 pt-3 border-t border-stone-200 dark:border-gray-700">
-                      {onBajaStock && producto.stock > 0 && (
-                        <button
-                          onClick={() => onBajaStock(producto)}
-                          className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md text-xs font-medium bg-orange-50 text-orange-700 border border-orange-200/70 hover:bg-orange-100 transition-colors"
-                          title="Baja de stock"
-                          aria-label={`Baja de stock ${producto.nombre}`}
-                        >
-                          <Minus className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Baja</span>
-                        </button>
-                      )}
+                    <div className="flex items-center justify-between gap-1.5 mt-3 pt-3 border-t border-stone-200 dark:border-gray-700">
                       <button
                         onClick={() => onEditarProducto(producto)}
-                        className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200/70 hover:bg-blue-100 transition-colors"
+                        className="inline-flex items-center gap-1.5 h-9 px-3 rounded-md text-sm font-medium bg-blue-50 text-blue-700 border border-blue-200/70 hover:bg-blue-100 transition-colors dark:bg-blue-900/15 dark:text-blue-300 dark:border-blue-800/40"
                         title="Editar"
                         aria-label={`Editar ${producto.nombre}`}
                       >
                         <Edit2 className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Editar</span>
                       </button>
-                      {puedeDesactivar && onToggleActivoProducto && (
-                        <BotonToggleActivo producto={producto} onClick={onToggleActivoProducto} />
-                      )}
-                      <button
-                        onClick={() => onEliminarProducto(producto.id)}
-                        className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md text-xs font-medium bg-rose-50 text-rose-700 border border-rose-200/70 hover:bg-rose-100 transition-colors"
-                        title="Eliminar"
-                        aria-label={`Eliminar ${producto.nombre}`}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Borrar</span>
-                      </button>
+                      <MenuAcciones
+                        etiqueta={`Más acciones para ${producto.nombre}`}
+                        acciones={accionesDelMenu(producto, {
+                          onBajaStock,
+                          onToggleActivo: puedeDesactivar ? onToggleActivoProducto : undefined,
+                          onEliminar: onEliminarProducto,
+                        })}
+                      />
                     </div>
                   )}
                 </div>

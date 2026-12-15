@@ -112,9 +112,10 @@ describe('PageHeader', () => {
     expect(container.querySelector('header')).toHaveClass('mb-6')
   })
 
-  it('el acento decorativo no entra en el árbol accesible', () => {
+  it('el título no lleva texto degradado ni subrayado decorativo (estética de cash-flow)', () => {
     const { container } = render(<PageHeader titulo="Pedidos" crumbs={CRUMBS} />)
 
-    expect(container.querySelector('header > div > div[aria-hidden="true"]')).toBeInTheDocument()
+    expect(container.querySelector('[class*="bg-gradient"]')).toBeNull()
+    expect(container.querySelector('[class*="bg-clip-text"]')).toBeNull()
   })
 })

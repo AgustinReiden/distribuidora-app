@@ -54,14 +54,13 @@ export interface ProductoToolbarProps {
 }
 
 const BUTTON_BASE = cn(
-  'inline-flex items-center gap-2.5 h-11 px-5 rounded-lg text-[14px] font-medium',
+  'inline-flex items-center gap-2 h-9 px-4 rounded-full text-[14px] font-semibold',
   'bg-white dark:bg-gray-800 text-stone-700 dark:text-gray-200',
-  'border border-stone-200/80 dark:border-gray-700',
-  'shadow-warm',
-  'hover:bg-stone-50 dark:hover:bg-gray-700/50 hover:border-stone-300 dark:hover:border-gray-600 hover:-translate-y-px hover:shadow-warm-md',
-  'active:translate-y-0 active:shadow-warm',
+  'border border-stone-200 dark:border-gray-700',
+  'shadow-xs',
+  'hover:bg-brand-50 dark:hover:bg-gray-700/50',
   'data-[state=open]:bg-stone-50 data-[state=open]:border-stone-300 data-[state=open]:shadow-warm-md dark:data-[state=open]:bg-gray-700/50',
-  'transition-[transform,box-shadow,background-color,border-color] duration-150',
+  'transition-[box-shadow,background-color,border-color] duration-150',
   'disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:translate-y-0',
 );
 
@@ -109,12 +108,12 @@ function StockBajoButton({ count, onClick }: { count: number; onClick?: () => vo
       onClick={hasItems ? onClick : undefined}
       disabled={!hasItems}
       className={cn(
-        'inline-flex items-center gap-2 h-11 px-4 rounded-lg text-[14px] font-medium shadow-warm',
-        'transition-[transform,box-shadow,background-color,border-color] duration-150',
-        'hover:-translate-y-px hover:shadow-warm-md active:translate-y-0 active:shadow-warm',
+        'inline-flex items-center gap-2 h-9 px-4 rounded-full text-[14px] font-semibold shadow-xs',
+        'transition-[box-shadow,background-color,border-color] duration-150',
+        'hover:shadow-warm-md active:shadow-warm',
         hasItems
           ? 'bg-amber-50 dark:bg-amber-900/15 text-amber-800 dark:text-amber-200 border border-amber-200/80 dark:border-amber-700/40 hover:bg-amber-100/80 dark:hover:bg-amber-900/25 hover:border-amber-300'
-          : 'bg-white dark:bg-gray-800 text-stone-400 dark:text-stone-500 border border-stone-200/80 dark:border-gray-700 cursor-not-allowed hover:translate-y-0 hover:shadow-warm',
+          : 'bg-white dark:bg-gray-800 text-stone-400 dark:text-stone-500 border border-stone-200/80 dark:border-gray-700 cursor-not-allowed hover:shadow-warm',
       )}
     >
       <AlertTriangle
@@ -169,14 +168,10 @@ function PrimaryNewButton({ onClick, fullWidth = false }: { onClick: () => void;
     <Button
       type="button"
       variant="hero"
-      size="lg"
+      size="md"
       onClick={onClick}
-      className={cn('group relative gap-2.5 active:translate-y-0', fullWidth && 'w-full justify-center')}
+      className={cn('group relative gap-2.5', fullWidth && 'w-full justify-center')}
     >
-      <span
-        className="absolute inset-0 rounded-lg bg-gradient-to-br from-white/10 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none"
-        aria-hidden="true"
-      />
       <Plus className={cn('relative', TOOLBAR_ICON_SIZE)} aria-hidden="true" />
       <span className="relative">Nuevo producto</span>
     </Button>

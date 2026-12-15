@@ -47,6 +47,7 @@ import {
   type ReactElement,
 } from 'react';
 import { cn } from '../../lib/utils';
+import { SinVidrio } from './vidrio';
 
 /*
  * Dónde está una fila. El hover sólo tiene sentido en el cuerpo: una fila de
@@ -61,7 +62,7 @@ const SeccionContext = createContext<SeccionDeTabla>('cuerpo');
 
 /** El mismo marco que `Card` (variante `section`), sin su padding. */
 const MARCO =
-  'bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-warm';
+  'bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-xs';
 
 // -----------------------------------------------------------------------------
 // Table
@@ -93,8 +94,13 @@ export const Table = forwardRef<HTMLTableElement, TableProps>(function Table(
     : undefined;
 
   return (
-    <div className={cn('overflow-x-auto', marco && MARCO, contenedorClassName)} {...region}>
-      <table ref={ref} className={cn('w-full text-sm', className)} {...resto} />
+    // Dentro de una tabla no hay vidrio (ui/vidrio.tsx): los botones de fila van
+    // planos, y `data-glass-skip` hace que el vidrio de alrededor no fotografíe
+    // las filas.
+    <div data-glass-skip="" className={cn('overflow-x-auto', marco && MARCO, contenedorClassName)} {...region}>
+      <SinVidrio.Provider value>
+        <table ref={ref} className={cn('w-full text-[13px] font-celda', className)} {...resto} />
+      </SinVidrio.Provider>
     </div>
   );
 });
@@ -112,7 +118,7 @@ export const TableHeader = forwardRef<HTMLTableSectionElement, TableHeaderProps>
         <thead
           ref={ref}
           className={cn(
-            'bg-gray-50 dark:bg-gray-700/50 border-b border-gray-200 dark:border-gray-700',
+            'bg-gray-100/70 dark:bg-gray-700/50 border-b border-gray-200 dark:border-gray-700',
             className,
           )}
           {...resto}
@@ -202,7 +208,8 @@ export const TableHead = forwardRef<HTMLTableCellElement, TableHeadProps>(functi
       ref={ref}
       scope={scope}
       className={cn(
-        'px-4 py-3 text-xs font-semibold uppercase tracking-wider whitespace-nowrap',
+        // Cabecera de 26 px en minúscula de oración (estetica de cash-flow).
+        'px-3 py-1.5 text-xs font-semibold whitespace-nowrap',
         'text-gray-600 dark:text-gray-300',
         numerico ? NUMERICO : 'text-left',
         className,
@@ -225,7 +232,8 @@ export const TableCell = forwardRef<HTMLTableCellElement, TableCellProps>(functi
     <td
       ref={ref}
       className={cn(
-        'px-4 py-3 align-middle text-gray-800 dark:text-gray-100',
+        // Fila de ~32 px: 7 px arriba y abajo más la línea de 13 px.
+        'px-3 py-[7px] align-middle text-gray-800 dark:text-gray-100',
         numerico && NUMERICO,
         className,
       )}

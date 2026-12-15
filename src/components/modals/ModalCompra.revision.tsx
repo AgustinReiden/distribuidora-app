@@ -422,7 +422,8 @@ export default function RevisionEscaneoTabla({
                 className={[
                   'align-top outline-none focus:bg-blue-50 focus:ring-2 focus:ring-inset focus:ring-blue-400 dark:focus:bg-blue-900/20',
                   resolucion.tipo === 'omitida' ? 'opacity-60' : '',
-                  grupo ? 'border-l-4 border-l-blue-300 dark:border-l-blue-700' : '',
+                  // Línea fina y neutra que agrupa renglones (no marca un estado).
+                  grupo ? 'border-l-2 border-l-stone-300 dark:border-l-gray-600' : '',
                 ].join(' ')}
               >
                 <td className="px-2 py-2 text-xs text-gray-500 tabular-nums">{index + 1}</td>

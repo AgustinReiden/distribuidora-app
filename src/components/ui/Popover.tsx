@@ -18,6 +18,7 @@
 import * as React from 'react';
 import * as PopoverPrimitive from '@radix-ui/react-popover';
 import { cn } from '../../lib/utils';
+import { EnCapa } from './vidrio';
 
 const Popover = PopoverPrimitive.Root;
 const PopoverTrigger = PopoverPrimitive.Trigger;
@@ -29,7 +30,7 @@ export type PopoverContentProps = React.ComponentPropsWithoutRef<typeof PopoverP
 const PopoverContent = React.forwardRef<
   React.ElementRef<typeof PopoverPrimitive.Content>,
   PopoverContentProps
->(({ className, align = 'end', sideOffset = 6, collisionPadding = 16, ...props }, ref) => (
+>(({ className, align = 'end', sideOffset = 6, collisionPadding = 16, children, ...props }, ref) => (
   <PopoverPrimitive.Portal>
     <PopoverPrimitive.Content
       ref={ref}
@@ -45,7 +46,10 @@ const PopoverContent = React.forwardRef<
         className,
       )}
       {...props}
-    />
+    >
+      {/* Lo que se abre encima no monta vidrio (ui/vidrio.tsx). */}
+      <EnCapa.Provider value>{children}</EnCapa.Provider>
+    </PopoverPrimitive.Content>
   </PopoverPrimitive.Portal>
 ));
 PopoverContent.displayName = 'PopoverContent';

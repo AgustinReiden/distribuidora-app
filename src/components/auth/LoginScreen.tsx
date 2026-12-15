@@ -55,7 +55,7 @@ export default function LoginScreen() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-brand-600 to-brand-800 dark:from-brand-900 dark:to-brand-950 flex items-center justify-center p-4">
+    <div className="min-h-screen bg-brand-700 dark:bg-brand-950 flex items-center justify-center p-4">
       <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full max-w-md p-6 sm:p-8">
         <div className="text-center mb-8">
           <h1>

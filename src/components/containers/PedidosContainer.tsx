@@ -150,10 +150,14 @@ import { mensajeEntregaConSalvedades, avisoSalvedadesVigentes } from '../../util
 import { useAnularSalvedadMutation, useAnularSalvedadSoloMarcaMutation } from '../../hooks/queries/useAnularSalvedadMutation'
 import { usePedidosGpsQuery } from '../../hooks/queries/pedidoGps'
 import { sumarDeA } from '../../utils/ventaDeA'
+import { precargarEnReposo } from '../../utils/precargaEnReposo'
 
 // Lazy load de componentes
 const VistaPedidos = lazyWithReload(() => import('../vistas/VistaPedidos'))
-const ModalPedido = lazyWithReload(() => import('../modals/ModalPedido'))
+// «Nuevo pedido» es lo que más se toca: su código se baja apenas Pedidos queda
+// libre (precargarEnReposo), así el formulario abre sin esperar la red.
+const cargarModalPedido = () => import('../modals/ModalPedido')
+const ModalPedido = lazyWithReload(cargarModalPedido)
 const ModalConfirmacion = lazyWithReload(() => import('../modals/ModalConfirmacion'))
 const ModalHistorialPedido = lazyWithReload(() => import('../modals/ModalHistorialPedido'))
 const ModalEditarPedido = lazyWithReload(() => import('../modals/ModalEditarPedido'))
@@ -233,6 +237,7 @@ const campoFechaEntrega = (regla: ReglaFechaEntrega): NonNullable<ConfirmConfig[
   campoFechaDeEntrega(regla)
 
 export default function PedidosContainer(): React.ReactElement {
+  useEffect(() => precargarEnReposo([cargarModalPedido]), [])
   const queryClient = useQueryClient()
   const { data: nombresCombos } = useNombresCombosQuery()
   const { user, perfil, isAdmin, isPreventista, isTransportista, isEncargado, isDeposito, isOnline, authReady } = useAuthData()

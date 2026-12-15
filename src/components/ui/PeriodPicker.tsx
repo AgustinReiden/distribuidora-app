@@ -38,6 +38,11 @@
  * ocupan el ancho y se parten en las filas que hagan falta, y las dos fechas van
  * lado a lado debajo; desde `sm` todo sigue en una fila si entra.
  *
+ * Vidrio: no lleva. No es un control segmentado (los presets son botones
+ * sueltos que se parten en filas), así que no va la lente de `Tabs`, y cada
+ * preset con su propio vidrio sumaría de 4 a 8 superficies por pantalla: van en
+ * píldora pero planos (`vidrio={false}`).
+ *
  * Colores: los de `Button` (primario para el activo, secundario para el resto) y
  * los neutros `gray-*` con su par `dark:` — `high-contrast.css` apunta a esos
  * nombres, y el activo lleva el gancho `btn-primary` del primitivo.
@@ -117,6 +122,7 @@ export function PeriodPicker<Id extends string = string>({
               variant={activo ? 'primary' : 'secondary'}
               size="md"
               aria-pressed={activo}
+              vidrio={false}
               onClick={() => onSelectPreset(preset.id)}
             >
               {preset.label}

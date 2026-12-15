@@ -68,9 +68,9 @@ export default function PageHeader({
       )}
     >
       <div className="min-w-0 flex-1">
-        {/* Crumb editorial: eyebrow monoespaciada, en mayúsculas, con
-            separadores decorativos entre item e item. */}
-        <p className="text-[10.5px] sm:text-xs font-mono font-semibold tracking-[0.18em] text-stone-500 dark:text-stone-400 uppercase flex items-center flex-wrap">
+        {/* Crumb: rótulo chico en tinta secundaria, en minúscula de oración
+            (estetica de cash-flow: nada de mayúsculas espaciadas ni mono). */}
+        <p className="text-[12.5px] text-stone-500 dark:text-stone-400 flex items-center flex-wrap">
           {items.map((item, i) => (
             <React.Fragment key={i}>
               {i > 0 && <CrumbDot />}
@@ -84,32 +84,20 @@ export default function PageHeader({
         {/* Título editorial con período en cursiva. El espacio entre el verbo y
             el `<em>` es un nodo de texto real: es lo que hace que el nombre
             accesible del h1 sea "titulo periodo" y no "tituloperiodo". */}
-        <h1
-          className="mt-2 font-display text-[32px] font-semibold text-stone-900 dark:text-white leading-[1.05]"
-          style={{ letterSpacing: '-0.035em' }}
-        >
-          <span className="bg-clip-text text-transparent bg-gradient-to-br from-stone-900 to-stone-700 dark:from-white dark:to-stone-300">
-            {titulo}
-          </span>
+        <h1 className="mt-1 font-titulo text-[30px] text-stone-900 dark:text-white leading-[1.1]">
+          <span>{titulo}</span>
           {periodo && (
             <>
               {' '}
               <em
                 key={periodo}
-                className="font-light italic text-stone-500 dark:text-stone-400 inline-block animate-[fadeSlideIn_300ms_ease-out]"
-                style={{ letterSpacing: '-0.02em' }}
+                className="not-italic font-normal text-stone-500 dark:text-stone-400 inline-block animate-[fadeSlideIn_300ms_ease-out]"
               >
                 {periodo}
               </em>
             </>
           )}
         </h1>
-
-        {/* Acento decorativo: subrayado editorial de 2px que se desvanece. */}
-        <div
-          className="mt-3 h-[2px] w-12 rounded-full bg-gradient-to-r from-blue-600 via-blue-500 to-transparent dark:from-blue-400 dark:via-blue-500"
-          aria-hidden="true"
-        />
       </div>
 
       {acciones && (

@@ -49,6 +49,7 @@ import type {
 } from '../../hooks/queries/useBotDigestConfig';
 import ModalConfigDigest from '../modals/ModalConfigDigest';
 import { Button } from '../ui/Button';
+import { SinVidrio, EnCapa } from '../ui/vidrio';
 
 const TIPO_OPCIONES: Array<{ value: string; label: string }> = [
   { value: '', label: 'Todos los tipos' },
@@ -312,43 +313,45 @@ export default function VistaBotTelegram(props: VistaBotTelegramProps): ReactEle
                   <Th>Activo</Th>
                 </tr>
               </thead>
-              <tbody className="divide-y dark:divide-gray-700">
-                {vinculados.map((u) => (
-                  <tr
-                    key={u.telegram_user_id}
-                    className="hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors"
-                  >
-                    <td className="px-4 py-3 font-medium text-gray-800 dark:text-white">
-                      {u.perfil_nombre ?? '(sin nombre)'}
-                      {u.telegram_username && (
-                        <div className="text-xs text-gray-500 dark:text-gray-400">
-                          @{u.telegram_username}
-                        </div>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-gray-600 dark:text-gray-400">
-                      {u.perfil_email ?? '—'}
-                    </td>
-                    <td className="px-4 py-3 text-gray-600 dark:text-gray-400">{u.rol}</td>
-                    <td className="px-4 py-3 text-gray-600 dark:text-gray-400">
-                      {u.sucursal_nombre ?? '—'}
-                    </td>
-                    <td className="px-4 py-3 text-gray-600 dark:text-gray-400 text-sm">
-                      {formatFecha(u.vinculado_at)}
-                    </td>
-                    <td className="px-4 py-3 text-gray-600 dark:text-gray-400 text-sm">
-                      {u.ultimo_uso_at ? formatDateTime(u.ultimo_uso_at) : '—'}
-                    </td>
-                    <td className="px-4 py-3">
-                      <EstadoBotUsuario
-                        usuario={u}
-                        ocupado={togglingId === u.telegram_user_id}
-                        onCambiar={(activo) => handleToggleUsuario(u, activo)}
-                      />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
+              <SinVidrio.Provider value>
+                <tbody className="divide-y dark:divide-gray-700">
+                  {vinculados.map((u) => (
+                    <tr
+                      key={u.telegram_user_id}
+                      className="hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors"
+                    >
+                      <td className="px-4 py-3 font-medium text-gray-800 dark:text-white">
+                        {u.perfil_nombre ?? '(sin nombre)'}
+                        {u.telegram_username && (
+                          <div className="text-xs text-gray-500 dark:text-gray-400">
+                            @{u.telegram_username}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-gray-600 dark:text-gray-400">
+                        {u.perfil_email ?? '—'}
+                      </td>
+                      <td className="px-4 py-3 text-gray-600 dark:text-gray-400">{u.rol}</td>
+                      <td className="px-4 py-3 text-gray-600 dark:text-gray-400">
+                        {u.sucursal_nombre ?? '—'}
+                      </td>
+                      <td className="px-4 py-3 text-gray-600 dark:text-gray-400 text-sm">
+                        {formatFecha(u.vinculado_at)}
+                      </td>
+                      <td className="px-4 py-3 text-gray-600 dark:text-gray-400 text-sm">
+                        {u.ultimo_uso_at ? formatDateTime(u.ultimo_uso_at) : '—'}
+                      </td>
+                      <td className="px-4 py-3">
+                        <EstadoBotUsuario
+                          usuario={u}
+                          ocupado={togglingId === u.telegram_user_id}
+                          onCambiar={(activo) => handleToggleUsuario(u, activo)}
+                        />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </SinVidrio.Provider>
             </table>
           </div>
         )}
@@ -381,7 +384,7 @@ export default function VistaBotTelegram(props: VistaBotTelegramProps): ReactEle
         ) : (
           <div className="p-4 sm:p-5 space-y-8">
             <div>
-              <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+              <h3 className="mb-3 text-sm font-semibold text-gray-500 dark:text-gray-400">
                 Tu resumen
               </h3>
               {configPropia ? (
@@ -398,7 +401,7 @@ export default function VistaBotTelegram(props: VistaBotTelegramProps): ReactEle
               )}
             </div>
             <div>
-              <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+              <h3 className="mb-3 text-sm font-semibold text-gray-500 dark:text-gray-400">
                 Tus preventistas
               </h3>
               {configPreventistas.length === 0 ? (
@@ -865,7 +868,7 @@ function Th({ children }: { children: ReactNode }): ReactElement {
   return (
     <th
       scope="col"
-      className="px-4 py-3 text-left text-xs font-medium text-gray-700 dark:text-gray-300 uppercase tracking-wider"
+      className="px-4 py-3 text-left text-xs font-medium text-gray-700 dark:text-gray-300"
     >
       {children}
     </th>
@@ -898,7 +901,7 @@ function StatsCard({ label, value, loading, icon: Icon, tone, tooltip }: StatsCa
         <Icon className="w-5 h-5" aria-hidden />
       </div>
       <div>
-        <p className="text-xs text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+        <p className="text-xs text-gray-500 dark:text-gray-400">
           {label}
         </p>
         <p className="text-2xl font-bold text-gray-800 dark:text-white">
@@ -975,36 +978,38 @@ function DetalleEventoModal({ evento, onClose }: DetalleEventoModalProps): React
   );
 
   return (
-    <div
-      className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="evento-detalle-h"
-      onClick={onClose}
-    >
+    <EnCapa.Provider value>
       <div
-        className="bg-white dark:bg-gray-800 rounded-lg shadow-xl max-w-3xl w-full max-h-[80vh] overflow-hidden flex flex-col"
-        onClick={(e) => e.stopPropagation()}
+        className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="evento-detalle-h"
+        onClick={onClose}
       >
-        <div className="px-4 py-3 border-b dark:border-gray-700 flex items-center justify-between">
-          <h3 id="evento-detalle-h" className="font-semibold text-gray-800 dark:text-white">
-            Evento #{evento.id} — {evento.tipo}
-          </h3>
-          <Button
-            type="button"
-            variant="ghost"
-            size="iconSm"
-            onClick={onClose}
-            aria-label="Cerrar detalle"
-          >
-            <X className="w-4 h-4" aria-hidden="true" />
-          </Button>
+        <div
+          className="bg-white dark:bg-gray-800 rounded-lg shadow-xl max-w-3xl w-full max-h-[80vh] overflow-hidden flex flex-col"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="px-4 py-3 border-b dark:border-gray-700 flex items-center justify-between">
+            <h3 id="evento-detalle-h" className="font-semibold text-gray-800 dark:text-white">
+              Evento #{evento.id} — {evento.tipo}
+            </h3>
+            <Button
+              type="button"
+              variant="ghost"
+              size="iconSm"
+              onClick={onClose}
+              aria-label="Cerrar detalle"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </Button>
+          </div>
+          <pre className="overflow-auto p-4 text-xs text-gray-700 dark:text-gray-200 bg-gray-50 dark:bg-gray-900 flex-1">
+            {json}
+          </pre>
         </div>
-        <pre className="overflow-auto p-4 text-xs text-gray-700 dark:text-gray-200 bg-gray-50 dark:bg-gray-900 flex-1">
-          {json}
-        </pre>
       </div>
-    </div>
+    </EnCapa.Provider>
   );
 }
 

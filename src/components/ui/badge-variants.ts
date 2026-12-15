@@ -15,7 +15,7 @@ import { cva } from 'class-variance-authority';
 
 /** Forma y tipografia: lo que el consumidor SI puede pisar con su className. */
 export const badgeFormaVariants = cva(
-  'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap',
+  'inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium whitespace-nowrap',
   {
     variants: {
       // `mono` es para las etiquetas tipo codigo (FC / ZZ / un numero de

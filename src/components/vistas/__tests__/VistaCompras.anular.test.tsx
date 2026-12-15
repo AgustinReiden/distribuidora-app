@@ -47,21 +47,35 @@ function renderVista(over: Partial<VistaComprasProps> = {}) {
   return { onAnularCompra }
 }
 
+// "Anular compra" vive en el menú ⋮ de cada compra (Ver queda a la vista). Abre
+// cada menú (tabla y tarjetas) y toca "Anular compra" donde está.
+async function anularDondeSeOfrece(user: ReturnType<typeof userEvent.setup>): Promise<number> {
+  let ofrecidos = 0
+  for (const menu of screen.getAllByRole('button', { name: /^Más acciones de la compra/ })) {
+    await user.click(menu)
+    const item = screen.queryByRole('menuitem', { name: 'Anular compra' })
+    if (item) {
+      ofrecidos++
+      await user.click(item)
+    } else {
+      await user.keyboard('{Escape}')
+    }
+  }
+  return ofrecidos
+}
+
 describe('VistaCompras — "Anular compra" con notas de crédito (#1095)', () => {
   it('sólo la compra sin notas ofrece anular, en la tabla y en las tarjetas', async () => {
     const { onAnularCompra } = renderVista()
-    const botones = screen.getAllByRole('button', { name: 'Anular compra' })
-    // Una compra (la 2) x dos pantallas.
-    expect(botones).toHaveLength(2)
-
     const user = userEvent.setup()
-    for (const b of botones) await user.click(b)
+    // Una compra (la 2) x dos pantallas.
+    expect(await anularDondeSeOfrece(user)).toBe(2)
     expect(onAnularCompra).toHaveBeenCalledTimes(2)
     expect(onAnularCompra.mock.calls.every(([id]) => id === '2')).toBe(true)
   })
 
-  it('control: sin notas, las dos compras ofrecen anular', () => {
+  it('control: sin notas, las dos compras ofrecen anular', async () => {
     renderVista({ ncResumen: [] })
-    expect(screen.getAllByRole('button', { name: 'Anular compra' })).toHaveLength(4)
+    expect(await anularDondeSeOfrece(userEvent.setup())).toBe(4)
   })
 })

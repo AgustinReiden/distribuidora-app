@@ -201,7 +201,7 @@ export default function ModalFichaCliente({ cliente, onClose, onRegistrarPago, o
         {/* Header */}
         <div className="px-5 pt-5 pb-5 border-b border-gray-200 dark:border-gray-700">
           <div className="flex items-start gap-4">
-            <div className="w-16 h-16 bg-gradient-to-br from-blue-500 to-blue-600 rounded-xl flex items-center justify-center shrink-0">
+            <div className="w-16 h-16 bg-blue-600 rounded-xl flex items-center justify-center shrink-0">
               <User className="w-8 h-8 text-white" />
             </div>
             <div className="flex-1">

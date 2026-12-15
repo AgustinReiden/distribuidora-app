@@ -110,16 +110,24 @@ describe('VistaProductos — inactivos', () => {
     expect(screen.queryByRole('button', { name: /ver inactivos/i })).not.toBeInTheDocument();
   });
 
+  // Desactivar, Reactivar y Eliminar viven en el menú ⋮ de la fila (Editar queda
+  // a la vista). El menú se abre en un portal: sus items se buscan en la página.
+  const abrirMenu = async (user: ReturnType<typeof userEvent.setup>, nombre: string) => {
+    await user.click(within(screen.getByRole('table')).getByRole('button', { name: `Más acciones para ${nombre}` }));
+    return screen.getByRole('menu');
+  };
+
   it('con puedeDesactivar: "Desactivar" en los activos y "Reactivar" en el inactivo', async () => {
     const user = userEvent.setup();
     const { onToggleActivoProducto } = montar({ puedeDesactivar: true });
 
-    let tabla = screen.getByRole('table');
-    expect(within(tabla).getByRole('button', { name: 'Desactivar Activo Uno' })).toBeInTheDocument();
-    expect(within(tabla).queryByRole('button', { name: 'Reactivar Activo Uno' })).not.toBeInTheDocument();
+    let menu = await abrirMenu(user, 'Activo Uno');
+    expect(within(menu).getByRole('menuitem', { name: 'Desactivar Activo Uno' })).toBeInTheDocument();
+    expect(within(menu).queryByRole('menuitem', { name: 'Reactivar Activo Uno' })).not.toBeInTheDocument();
+    await user.keyboard('{Escape}');
     await user.click(screen.getByRole('button', { name: /ver inactivos/i }));
-    tabla = screen.getByRole('table');
-    await user.click(within(tabla).getByRole('button', { name: 'Reactivar Retirado Tres' }));
+    menu = await abrirMenu(user, 'Retirado Tres');
+    await user.click(within(menu).getByRole('menuitem', { name: 'Reactivar Retirado Tres' }));
     expect(onToggleActivoProducto).toHaveBeenCalledWith(expect.objectContaining({ id: '3' }));
   });
 
@@ -127,8 +135,9 @@ describe('VistaProductos — inactivos', () => {
     const user = userEvent.setup();
     montar({ puedeDesactivar: false });
     await user.click(screen.getByRole('button', { name: /ver inactivos/i }));
-    expect(screen.queryByRole('button', { name: /^(Desactivar|Reactivar)/ })).not.toBeInTheDocument();
+    const menu = await abrirMenu(user, 'Retirado Tres');
+    expect(within(menu).queryByRole('menuitem', { name: /^(Desactivar|Reactivar)/ })).not.toBeInTheDocument();
     // Eliminar sigue (sólo admin).
-    expect(screen.getAllByRole('button', { name: /^Eliminar/ }).length).toBeGreaterThan(0);
+    expect(within(menu).getByRole('menuitem', { name: /^Eliminar/ })).toBeInTheDocument();
   });
 });

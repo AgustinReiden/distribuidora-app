@@ -11,6 +11,9 @@ export default defineConfig([
   // Las ignoramos en ESLint del frontend; tienen su propio toolchain en
   // supabase/functions/deno.json (deno lint + deno fmt + deno check).
   globalIgnores(['dist', '**/*.d.ts', 'supabase/functions/**']),
+  // src/components/liquid-glass/** es la librería de vidrio de cash-flow-app
+  // (MIT, código de terceros): se copia tal cual y no se edita para el lint.
+  globalIgnores(['src/components/liquid-glass/**']),
   // JavaScript/JSX files
   {
     files: ['**/*.{js,jsx}'],

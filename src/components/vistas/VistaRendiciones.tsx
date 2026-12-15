@@ -59,6 +59,7 @@ import TransferenciasAVerificar from '../rendiciones/TransferenciasAVerificar'
 import RedondeosDeRendicion from '../rendiciones/RedondeosDeRendicion'
 import type { PersonaQueCobra } from '../rendiciones/CampoQuienCobro'
 import { errorDeSupabase } from '../../utils/errorDeSupabase'
+import { SinVidrio } from '../ui/vidrio'
 
 const SIN_CONEXION_DETALLE = 'Sin conexión. Revisá la señal e intentá de nuevo.'
 
@@ -93,26 +94,22 @@ const FORMA_PAGO_TEXT_COLOR: Record<string, string> = {
 
 const FORMA_PAGO_TEXT_COLOR_NEUTRAL = 'text-gray-700 dark:text-gray-400'
 
-const ESTADO_STYLES: Record<EstadoRendicion, { label: string; badge: string; border: string }> = {
+const ESTADO_STYLES: Record<EstadoRendicion, { label: string; badge: string }> = {
   pendiente: {
     label: 'Pendiente',
-    badge: 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300',
-    border: 'border-gray-300 dark:border-gray-600'
+    badge: 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300'
   },
   confirmada: {
     label: 'Confirmada',
-    badge: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300',
-    border: 'border-emerald-500'
+    badge: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
   },
   disconformidad: {
     label: 'Disconformidad',
-    badge: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300',
-    border: 'border-red-500'
+    badge: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300'
   },
   resuelta: {
     label: 'Resuelta',
-    badge: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300',
-    border: 'border-blue-500'
+    badge: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
   }
 }
 
@@ -370,7 +367,7 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
   const gastosDeLaResolucion = gastosDeResolucion(resumen.faltantes)
 
   return (
-    <div className={`bg-white dark:bg-gray-800 rounded-xl shadow-sm border-l-4 ${estadoStyle.border} overflow-hidden`}>
+    <div data-tarjeta-rendicion className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-xs overflow-hidden">
       <div className="p-4">
         <div className="flex items-start justify-between flex-wrap gap-3">
           <div className="flex-1 min-w-[200px]">
@@ -850,112 +847,114 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
                         <th className="py-1 pl-2 font-medium text-right">Ctas Ctes</th>
                       </tr>
                     </thead>
-                    <tbody>
-                      {detalleVisible.map(d => {
-                        const key = filaKey(d)
-                        const abierta = filaAbierta === key
-                        const pagos = pagosPorFila[key]
-                        const colSpan = formaFiltro ? 6 : 5
-                        return (
-                          <React.Fragment key={key}>
-                            <tr
-                              onClick={() => { void toggleFila(d) }}
-                              className={`border-b border-gray-100 dark:border-gray-700/50 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/40 ${abierta ? 'bg-gray-50 dark:bg-gray-700/40' : ''}`}
-                            >
-                              <td className="py-1 pr-2 text-gray-700 dark:text-gray-300">
-                                <span className="inline-flex items-center gap-1">
-                                  {abierta ? <ChevronUp className="w-3 h-3 text-gray-400" /> : <ChevronDown className="w-3 h-3 text-gray-400" />}
-                                  {d.cliente_nombre}
-                                </span>
-                              </td>
-                              <td className="py-1 px-2 text-gray-500">{d.cobrado_por}</td>
-                              {formaFiltro && (
-                                <td className="py-1 px-2 text-right font-semibold text-blue-700 dark:text-blue-300">{formatPrecio(d[formaFiltro])}</td>
-                              )}
-                              <td className="py-1 px-2 text-right font-medium text-gray-800 dark:text-gray-200">{formatPrecio(d.total)}</td>
-                              <td className="py-1 px-2 text-right text-emerald-600 dark:text-emerald-400">{d.total_entregas > 0 ? formatPrecio(d.total_entregas) : '—'}</td>
-                              <td className="py-1 pl-2 text-right text-blue-600 dark:text-blue-400">{d.total_ctascte > 0 ? formatPrecio(d.total_ctascte) : '—'}</td>
-                            </tr>
-
-                            {abierta && (
-                              <tr className="border-b border-gray-100 dark:border-gray-700/50">
-                                <td colSpan={colSpan} className="py-2 px-2 bg-gray-50/60 dark:bg-gray-900/30">
-                                  {cargandoPagos === key ? (
-                                    <p className="text-xs text-gray-400">Cargando pagos…</p>
-                                  ) : pagos && pagos.length > 0 ? (
-                                    <div className="space-y-1.5">
-                                      {pagos.map(p => (
-                                        <div key={p.pago_id} className="flex items-start justify-between gap-2 flex-wrap">
-                                          <div className="min-w-0">
-                                            <span className="font-medium text-gray-800 dark:text-gray-200">{formatPrecio(p.monto)}</span>
-                                            <span className="text-gray-500"> · {formaPagoLabel(p.forma_pago)}</span>
-                                            <span className="text-gray-400"> · {formatDateTime(p.created_at)}</span>
-                                            {p.pedido_id && (
-                                              <span className="text-gray-500"> · Pedido #{p.pedido_id}
-                                                {p.pedido_fecha ? ` (${formatFechaCorta(p.pedido_fecha)})` : ''}
-                                              </span>
-                                            )}
-                                            {!p.pedido_id && <span className="text-gray-500"> · Pago a cuenta</span>}
-                                            {p.referencia && <span className="text-gray-400"> · Ref: {p.referencia}</span>}
-                                            <span className="text-gray-400"> · cargó {p.cobrado_por}</span>
-                                            {p.notas && <p className="text-gray-400 italic">{p.notas}</p>}
-                                            {sePuedeCorregir && !['adelanto_sueldo', 'nota_credito'].includes(p.forma_pago) && corrigiendo !== p.pago_id && (
-                                              <button
-                                                type="button"
-                                                onClick={(e) => { e.stopPropagation(); setCorrigiendo(p.pago_id) }}
-                                                className="text-blue-600 dark:text-blue-400 underline"
-                                              >
-                                                Corregir
-                                              </button>
-                                            )}
-                                            {corrigiendo === p.pago_id && (
-                                              <CorregirCobro
-                                                pagoId={p.pago_id}
-                                                formaActual={p.forma_pago}
-                                                esAdmin={esAdmin}
-                                                personas={personas}
-                                                soloForma={resumen.estado === 'disconformidad'}
-                                                onCancelar={() => setCorrigiendo(null)}
-                                                onHecho={() => {
-                                                  setCorrigiendo(null)
-                                                  setPagosPorFila({})
-                                                  setFilaAbierta(null)
-                                                  setExpandido(false)
-                                                  onCambio?.()
-                                                }}
-                                              />
-                                            )}
-                                          </div>
-                                          <span className={`px-1.5 py-0.5 rounded shrink-0 ${
-                                            p.es_entrega_del_dia
-                                              ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
-                                              : 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
-                                          }`}>
-                                            {p.es_entrega_del_dia ? 'Entrega del día' : 'Ctas Ctes'}
-                                          </span>
-                                        </div>
-                                      ))}
-                                      {!soloLectura && (
-                                        <Button
-                                          variant="secondary"
-                                          size="sm"
-                                          onClick={(e) => { e.stopPropagation(); onVerFicha(d.cliente_id) }}
-                                          className="mt-1 text-xs gap-1"
-                                        >
-                                          <IdCard className="w-3 h-3" /> Ver ficha del cliente
-                                        </Button>
-                                      )}
-                                    </div>
-                                  ) : (
-                                    <p className="text-xs text-gray-400">Sin pagos para mostrar.</p>
-                                  )}
+                    <SinVidrio.Provider value>
+                      <tbody>
+                        {detalleVisible.map(d => {
+                          const key = filaKey(d)
+                          const abierta = filaAbierta === key
+                          const pagos = pagosPorFila[key]
+                          const colSpan = formaFiltro ? 6 : 5
+                          return (
+                            <React.Fragment key={key}>
+                              <tr
+                                onClick={() => { void toggleFila(d) }}
+                                className={`border-b border-gray-100 dark:border-gray-700/50 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/40 ${abierta ? 'bg-gray-50 dark:bg-gray-700/40' : ''}`}
+                              >
+                                <td className="py-1 pr-2 text-gray-700 dark:text-gray-300">
+                                  <span className="inline-flex items-center gap-1">
+                                    {abierta ? <ChevronUp className="w-3 h-3 text-gray-400" /> : <ChevronDown className="w-3 h-3 text-gray-400" />}
+                                    {d.cliente_nombre}
+                                  </span>
                                 </td>
+                                <td className="py-1 px-2 text-gray-500">{d.cobrado_por}</td>
+                                {formaFiltro && (
+                                  <td className="py-1 px-2 text-right font-semibold text-blue-700 dark:text-blue-300">{formatPrecio(d[formaFiltro])}</td>
+                                )}
+                                <td className="py-1 px-2 text-right font-medium text-gray-800 dark:text-gray-200">{formatPrecio(d.total)}</td>
+                                <td className="py-1 px-2 text-right text-emerald-600 dark:text-emerald-400">{d.total_entregas > 0 ? formatPrecio(d.total_entregas) : '—'}</td>
+                                <td className="py-1 pl-2 text-right text-blue-600 dark:text-blue-400">{d.total_ctascte > 0 ? formatPrecio(d.total_ctascte) : '—'}</td>
                               </tr>
-                            )}
-                          </React.Fragment>
-                        )
-                      })}
-                    </tbody>
+
+                              {abierta && (
+                                <tr className="border-b border-gray-100 dark:border-gray-700/50">
+                                  <td colSpan={colSpan} className="py-2 px-2 bg-gray-50/60 dark:bg-gray-900/30">
+                                    {cargandoPagos === key ? (
+                                      <p className="text-xs text-gray-400">Cargando pagos…</p>
+                                    ) : pagos && pagos.length > 0 ? (
+                                      <div className="space-y-1.5">
+                                        {pagos.map(p => (
+                                          <div key={p.pago_id} className="flex items-start justify-between gap-2 flex-wrap">
+                                            <div className="min-w-0">
+                                              <span className="font-medium text-gray-800 dark:text-gray-200">{formatPrecio(p.monto)}</span>
+                                              <span className="text-gray-500"> · {formaPagoLabel(p.forma_pago)}</span>
+                                              <span className="text-gray-400"> · {formatDateTime(p.created_at)}</span>
+                                              {p.pedido_id && (
+                                                <span className="text-gray-500"> · Pedido #{p.pedido_id}
+                                                  {p.pedido_fecha ? ` (${formatFechaCorta(p.pedido_fecha)})` : ''}
+                                                </span>
+                                              )}
+                                              {!p.pedido_id && <span className="text-gray-500"> · Pago a cuenta</span>}
+                                              {p.referencia && <span className="text-gray-400"> · Ref: {p.referencia}</span>}
+                                              <span className="text-gray-400"> · cargó {p.cobrado_por}</span>
+                                              {p.notas && <p className="text-gray-400 italic">{p.notas}</p>}
+                                              {sePuedeCorregir && !['adelanto_sueldo', 'nota_credito'].includes(p.forma_pago) && corrigiendo !== p.pago_id && (
+                                                <button
+                                                  type="button"
+                                                  onClick={(e) => { e.stopPropagation(); setCorrigiendo(p.pago_id) }}
+                                                  className="text-blue-600 dark:text-blue-400 underline"
+                                                >
+                                                  Corregir
+                                                </button>
+                                              )}
+                                              {corrigiendo === p.pago_id && (
+                                                <CorregirCobro
+                                                  pagoId={p.pago_id}
+                                                  formaActual={p.forma_pago}
+                                                  esAdmin={esAdmin}
+                                                  personas={personas}
+                                                  soloForma={resumen.estado === 'disconformidad'}
+                                                  onCancelar={() => setCorrigiendo(null)}
+                                                  onHecho={() => {
+                                                    setCorrigiendo(null)
+                                                    setPagosPorFila({})
+                                                    setFilaAbierta(null)
+                                                    setExpandido(false)
+                                                    onCambio?.()
+                                                  }}
+                                                />
+                                              )}
+                                            </div>
+                                            <span className={`px-1.5 py-0.5 rounded shrink-0 ${
+                                              p.es_entrega_del_dia
+                                                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
+                                                : 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
+                                            }`}>
+                                              {p.es_entrega_del_dia ? 'Entrega del día' : 'Ctas Ctes'}
+                                            </span>
+                                          </div>
+                                        ))}
+                                        {!soloLectura && (
+                                          <Button
+                                            variant="secondary"
+                                            size="sm"
+                                            onClick={(e) => { e.stopPropagation(); onVerFicha(d.cliente_id) }}
+                                            className="mt-1 text-xs gap-1"
+                                          >
+                                            <IdCard className="w-3 h-3" /> Ver ficha del cliente
+                                          </Button>
+                                        )}
+                                      </div>
+                                    ) : (
+                                      <p className="text-xs text-gray-400">Sin pagos para mostrar.</p>
+                                    )}
+                                  </td>
+                                </tr>
+                              )}
+                            </React.Fragment>
+                          )
+                        })}
+                      </tbody>
+                    </SinVidrio.Provider>
                     {formaFiltro && (
                       <tfoot>
                         <tr className="border-t border-gray-300 dark:border-gray-600">

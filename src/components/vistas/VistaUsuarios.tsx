@@ -6,6 +6,7 @@ import CargandoContenido from '../ui/CargandoContenido';
 import { SkeletonTable } from '../ui/Skeleton';
 import { toneDeRol } from '../../lib/estadoTones';
 import type { PerfilDB } from '../../types';
+import { SinVidrio } from '../ui/vidrio';
 
 export interface VistaUsuariosProps {
   usuarios: PerfilDB[];
@@ -60,38 +61,40 @@ export default function VistaUsuarios({
                 <th scope="col" className="px-4 py-3 text-right text-sm font-medium text-gray-700 dark:text-gray-300">Acciones</th>
               </tr>
             </thead>
-            <tbody className="divide-y dark:divide-gray-700">
-              {usuarios.map((usuario: PerfilDB) => (
-                <tr key={usuario.id} className="hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors">
-                  <td className="px-4 py-3 font-medium text-gray-800 dark:text-white">{usuario.nombre}</td>
-                  <td className="px-4 py-3 text-gray-600 dark:text-gray-400">{usuario.email}</td>
-                  <td className="px-4 py-3">
-                    <Badge tone={toneDeRol(usuario.rol)} className="py-1 text-sm font-normal">
-                      {getRolLabel(usuario.rol)}
-                    </Badge>
-                  </td>
-                  <td className="px-4 py-3">
-                    <span className={`px-2 py-1 rounded-full text-sm ${
-                      usuario.activo ? 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400' : 'bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400'
-                    }`}>
-                      {usuario.activo ? 'Activo' : 'Inactivo'}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <Button
-                      onClick={() => onEditarUsuario(usuario)}
-                      variant="ghost"
-                      size="iconSm"
-                      className="text-blue-500 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30"
-                      title="Editar"
-                      aria-label={`Editar usuario ${usuario.nombre}`}
-                    >
-                      <Edit2 className="w-4 h-4" aria-hidden="true" />
-                    </Button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
+            <SinVidrio.Provider value>
+              <tbody className="divide-y dark:divide-gray-700">
+                {usuarios.map((usuario: PerfilDB) => (
+                  <tr key={usuario.id} className="hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors">
+                    <td className="px-4 py-3 font-medium text-gray-800 dark:text-white">{usuario.nombre}</td>
+                    <td className="px-4 py-3 text-gray-600 dark:text-gray-400">{usuario.email}</td>
+                    <td className="px-4 py-3">
+                      <Badge tone={toneDeRol(usuario.rol)} className="py-1 text-sm font-normal">
+                        {getRolLabel(usuario.rol)}
+                      </Badge>
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className={`px-2 py-1 rounded-full text-sm ${
+                        usuario.activo ? 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400' : 'bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400'
+                      }`}>
+                        {usuario.activo ? 'Activo' : 'Inactivo'}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      <Button
+                        onClick={() => onEditarUsuario(usuario)}
+                        variant="ghost"
+                        size="iconSm"
+                        className="text-blue-500 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30"
+                        title="Editar"
+                        aria-label={`Editar usuario ${usuario.nombre}`}
+                      >
+                        <Edit2 className="w-4 h-4" aria-hidden="true" />
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </SinVidrio.Provider>
           </table>
         </div>
       )}

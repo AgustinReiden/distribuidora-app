@@ -26,6 +26,7 @@ import {
 import { RegistroIlegiblesContext, useRegistroIlegibles } from '../../hooks/useRegistroIlegibles'
 import { useAtrasCierraModal } from '../../hooks/useAtrasCierraModal'
 import { AvisoCamposEnRojo } from '../ui/AvisoCamposEnRojo'
+import { EnCapa } from '../ui/vidrio'
 
 interface CompraItem {
   /** `compra_items.id`: la clave de la línea. Ver `LineaCompraNC`. */
@@ -224,283 +225,285 @@ export default function ModalNotaCredito({
 
   return (
 <RegistroIlegiblesContext.Provider value={ilegibles.registro}>
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-      <div className="bg-white dark:bg-gray-800 rounded-xl shadow-xl w-full max-w-3xl max-h-[90vh] flex flex-col">
-        {/* Header */}
-        <div className="flex items-center justify-between p-4 border-b dark:border-gray-700">
-          <div className="flex items-center gap-2">
-            <div className="p-2 bg-blue-100 dark:bg-blue-900/30 rounded-lg">
-              <FileText className="w-5 h-5 text-blue-600" />
+    <EnCapa.Provider value>
+      <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+        <div className="bg-white dark:bg-gray-800 rounded-xl shadow-xl w-full max-w-3xl max-h-[90vh] flex flex-col">
+          {/* Header */}
+          <div className="flex items-center justify-between p-4 border-b dark:border-gray-700">
+            <div className="flex items-center gap-2">
+              <div className="p-2 bg-blue-100 dark:bg-blue-900/30 rounded-lg">
+                <FileText className="w-5 h-5 text-blue-600" />
+              </div>
+              <div>
+                <h2 className="text-lg font-semibold text-gray-800 dark:text-white">
+                  Nota de Credito
+                </h2>
+                <p className="text-sm text-gray-500 dark:text-gray-400">
+                  {referencia}
+                </p>
+              </div>
             </div>
-            <div>
-              <h2 className="text-lg font-semibold text-gray-800 dark:text-white">
-                Nota de Credito
-              </h2>
-              <p className="text-sm text-gray-500 dark:text-gray-400">
-                {referencia}
-              </p>
-            </div>
-          </div>
-          <Button onClick={onClose} variant="ghost" size="iconSm" aria-label="Cerrar">
-            <X className="w-5 h-5 text-gray-500" />
-          </Button>
-        </div>
-
-        {/* Content */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          <div role="group" aria-label="Tipo de nota de crédito" className="grid grid-cols-2 gap-2">
-            <Button
-              type="button"
-              variant={modo === 'devolucion' ? 'primary' : 'secondary'}
-              size="md"
-              aria-pressed={modo === 'devolucion'}
-              onClick={() => setModo('devolucion')}
-            >
-              Devolución de mercadería
-            </Button>
-            <Button
-              type="button"
-              variant={modo === 'ajuste' ? 'primary' : 'secondary'}
-              size="md"
-              aria-pressed={modo === 'ajuste'}
-              onClick={() => setModo('ajuste')}
-            >
-              Ajuste sin mercadería
+            <Button onClick={onClose} variant="ghost" size="iconSm" aria-label="Cerrar">
+              <X className="w-5 h-5 text-gray-500" />
             </Button>
           </div>
 
-          {modo === 'ajuste' ? (
-            <AjusteSinMercaderia
-              esZZ={sinCredito}
-              leyenda={esZZ ? 'Compra ZZ: sin IVA ni crédito fiscal.' : `Factura ${normalizarLetra(compra.letra_comprobante)}: el IVA no es crédito fiscal, el ajuste es el total.`}
-              neto={ajNeto}
-              iva={ajIvaTexto}
-              ii={ajII}
-              totalZZ={ajTotalZZ}
-              onNeto={setAjNeto}
-              onIva={setAjIvaTexto}
-              onII={setAjII}
-              onTotalZZ={setAjTotalZZ}
-            />
-          ) : (<>
-          {/* Warning if all items fully credited */}
-          {compra.items.every(item => (maxCreditable[item.id] || 0) <= 0) && (
-            <div className="flex items-center gap-2 p-3 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded-lg">
-              <AlertTriangle className="w-5 h-5 text-yellow-600 flex-shrink-0" />
-              <p className="text-sm text-yellow-700 dark:text-yellow-400">
-                Todos los items de esta compra ya fueron acreditados en su totalidad.
-              </p>
+          {/* Content */}
+          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            <div role="group" aria-label="Tipo de nota de crédito" className="grid grid-cols-2 gap-2">
+              <Button
+                type="button"
+                variant={modo === 'devolucion' ? 'primary' : 'secondary'}
+                size="md"
+                aria-pressed={modo === 'devolucion'}
+                onClick={() => setModo('devolucion')}
+              >
+                Devolución de mercadería
+              </Button>
+              <Button
+                type="button"
+                variant={modo === 'ajuste' ? 'primary' : 'secondary'}
+                size="md"
+                aria-pressed={modo === 'ajuste'}
+                onClick={() => setModo('ajuste')}
+              >
+                Ajuste sin mercadería
+              </Button>
             </div>
-          )}
 
-          {/* Items table */}
-          <div className="bg-gray-50 dark:bg-gray-900 rounded-lg overflow-hidden">
-            <table className="w-full text-sm">
-              <thead className="bg-gray-100 dark:bg-gray-800">
-                <tr>
-                  <th className="text-left px-4 py-2 text-gray-600 dark:text-gray-400">Producto</th>
-                  <th className="text-center px-4 py-2 text-gray-600 dark:text-gray-400">Cant. Original</th>
-                  <th className="text-center px-4 py-2 text-gray-600 dark:text-gray-400">Ya Acreditado</th>
-                  <th className="text-center px-4 py-2 text-gray-600 dark:text-gray-400">A Acreditar</th>
-                  <th className="text-right px-4 py-2 text-gray-600 dark:text-gray-400">Subtotal</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y dark:divide-gray-700">
-                {compra.items.map((item) => {
-                  const ya = yaAcreditadoPorLinea[item.id] || 0
-                  const max = maxCreditable[item.id] || 0
-                  const cant = cantidades[item.id] || 0
-                  const razon = razonDeRenglon(item)
-                  const nombre = item.producto?.nombre || 'Producto'
-                  // Convertido: el tope y lo que se tipea van en la medida de la factura.
-                  const maxCampo = razon ? maxEnFactura(max, razon) : max
-                  const cantStock = razon ? (cant * razon.unidadesStock) / razon.unidadesFactura : cant
-                  const multiplo = razon ? multiploFactura(razon) : 1
-                  const costoAcreditable = costosAcreditables[item.producto_id]?.costo ?? 0
-                  const itemSubtotal = cantStock * costoAcreditable
-                  const unidad = razon ? (razon.etiqueta ? pluralEtiqueta(razon.etiqueta) : 'u. de factura') : 'u'
-
-                  return (
-                    <tr key={item.id}>
-                      <td className="px-4 py-3">
-                        <p className="font-medium text-gray-800 dark:text-white">
-                          {nombre}
-                        </p>
-                        <p className="text-xs text-gray-500 dark:text-gray-400">
-                          {formatPrecio(costoAcreditable)} c/u
-                          {Math.abs(costoAcreditable - item.costo_unitario) > 0.005 && (
-                            <span className="block" title="Costo neto de la bonificación, promedio de los renglones del producto en la factura">
-                              neto de bonif. (factura: {formatPrecio(item.costo_unitario)})
-                            </span>
-                          )}
-                        </p>
-                      </td>
-                      <td className="px-4 py-3 text-center text-gray-800 dark:text-white">
-                        {razon ? textoEnMedidaFactura(item.cantidad, razon) : item.cantidad}
-                      </td>
-                      <td className="px-4 py-3 text-center">
-                        <span className={ya > 0 ? 'text-orange-600 dark:text-orange-400 font-medium' : 'text-gray-400 dark:text-gray-500'}>
-                          {razon && ya > 0 ? textoEnMedidaFactura(ya, razon) : ya}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-center">
-                        <NumberInput
-                          integer
-                          min={0}
-                          max={maxCampo}
-                          motivoMax={razon
-                            ? `Quedan ${rotuloFactura(maxCampo, razon.etiqueta)} para devolver`
-                            : `Quedan ${max} para devolver`}
-                          multiplo={multiplo}
-                          motivoMultiplo={razon
-                            ? `No da unidades enteras de stock (${textoEnMedidaFactura((multiplo * razon.unidadesStock) / razon.unidadesFactura, razon)}): va de a ${multiplo}`
-                            : undefined}
-                          emptyValue={0}
-                          commitOnChange
-                          value={cant}
-                          aria-label={razon
-                            ? `Cantidad a acreditar de ${nombre} en ${unidad}`
-                            : `Cantidad a acreditar de ${nombre}`}
-                          onChange={(n) => handleCantidadChange(item.id, String(n))}
-                          // H6a de la revisión de C7: con un valor cargado no se deshabilita (si el límite bajó a 0
-                          // queda en rojo y hay que poder corregirlo).
-                          disabled={maxCampo <= 0 && cant <= 0}
-                          className="w-20 px-2 py-1 text-center border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-800 dark:text-white disabled:opacity-50 disabled:cursor-not-allowed focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                        />
-                        {razon && <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">{unidad}</p>}
-                        {razon && cant > 0 && (
-                          <p className="text-xs text-gray-500 dark:text-gray-400" data-testid={`nc-equivalencia-${item.id}`}>= {cantStock} u</p>
-                        )}
-                        {maxCampo > 0 && (
-                          <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">
-                            max: {razon ? rotuloFactura(maxCampo, razon.etiqueta) : maxCampo}
-                          </p>
-                        )}
-                        {razon && max > 0 && maxCampo <= 0 && (
-                          <p className="text-xs text-amber-700 dark:text-amber-400 mt-1">{textoEnMedidaFactura(max, razon)}</p>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-right font-medium text-gray-800 dark:text-white">
-                        {cant > 0 ? formatPrecio(itemSubtotal) : '-'}
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-          </>)}
-
-          {/* Motivo */}
-          <div>
-            <label htmlFor="nc-motivo" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-              {modo === 'ajuste' ? 'Motivo (obligatorio)' : 'Motivo'}
-            </label>
-            <textarea
-              id="nc-motivo"
-              value={motivo}
-              onChange={(e) => setMotivo(e.target.value)}
-              placeholder={modo === 'ajuste'
-                ? 'Ej: descuento por volumen, diferencia de precio, impuesto interno mal liquidado'
-                : 'Motivo de la nota de credito...'}
-              rows={3}
-              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-800 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 resize-none"
-            />
-          </div>
-
-          {/* Numero de nota */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-              Numero de nota (opcional)
-            </label>
-            <input
-              type="text"
-              value={numeroNota}
-              onChange={(e) => setNumeroNota(e.target.value)}
-              placeholder="Ej: NC-0001"
-              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-800 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-            />
-          </div>
-
-          {/* Totals */}
-          <div className="bg-blue-50 dark:bg-blue-900/20 rounded-lg p-4">
-            {modo === 'devolucion' ? (
-            <div className="space-y-2">
-              <div className="flex justify-between text-sm">
-                <span className="text-gray-600 dark:text-gray-400">Subtotal:</span>
-                <span className="font-medium text-gray-800 dark:text-white">{formatPrecio(subtotal)}</span>
-              </div>
-              <div className="flex justify-between text-sm">
-                {/* Ya no es un 21% fijo: sale de la alícuota de cada línea. */}
-                <span className="text-gray-600 dark:text-gray-400">IVA:</span>
-                <span className="font-medium text-gray-800 dark:text-white">{formatPrecio(iva)}</span>
-              </div>
-              {iiDevolucion > 0 && (
-                <div className="flex justify-between text-sm">
-                  <span className="text-gray-600 dark:text-gray-400">Impuestos internos:</span>
-                  <span className="font-medium text-gray-800 dark:text-white" data-testid="nc-ii">{formatPrecio(iiDevolucion)}</span>
-                </div>
-              )}
-              <div className="flex justify-between text-lg font-bold pt-2 border-t border-blue-200 dark:border-blue-800">
-                <span className="text-gray-800 dark:text-white">Total:</span>
-                <span className="text-blue-600" data-testid="nc-total">{formatPrecio(totalDevolucion)}</span>
-              </div>
-              {tieneAjuste && restanteCompra !== null && (
-                <p
-                  role={devolucionExcede ? 'status' : undefined}
-                  data-testid="nc-devolucion-restante"
-                  className={`text-xs ${devolucionExcede ? 'text-amber-700 dark:text-amber-400' : 'text-gray-600 dark:text-gray-400'}`}
-                >
-                  {devolucionExcede
-                    ? `Puede superar lo que le queda a la compra: ${formatPrecio(Math.max(restanteCompra, 0))} (su total menos las notas que ya tiene, contando los ajustes). Al guardar, el sistema lo mide con el importe neto de los descuentos de la factura y avisa si no entra.`
-                    : `Le quedan ${formatPrecio(Math.max(restanteCompra, 0))} por acreditar (su total menos las notas que ya tiene, contando los ajustes).`}
+            {modo === 'ajuste' ? (
+              <AjusteSinMercaderia
+                esZZ={sinCredito}
+                leyenda={esZZ ? 'Compra ZZ: sin IVA ni crédito fiscal.' : `Factura ${normalizarLetra(compra.letra_comprobante)}: el IVA no es crédito fiscal, el ajuste es el total.`}
+                neto={ajNeto}
+                iva={ajIvaTexto}
+                ii={ajII}
+                totalZZ={ajTotalZZ}
+                onNeto={setAjNeto}
+                onIva={setAjIvaTexto}
+                onII={setAjII}
+                onTotalZZ={setAjTotalZZ}
+              />
+            ) : (<>
+            {/* Warning if all items fully credited */}
+            {compra.items.every(item => (maxCreditable[item.id] || 0) <= 0) && (
+              <div className="flex items-center gap-2 p-3 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded-lg">
+                <AlertTriangle className="w-5 h-5 text-yellow-600 flex-shrink-0" />
+                <p className="text-sm text-yellow-700 dark:text-yellow-400">
+                  Todos los items de esta compra ya fueron acreditados en su totalidad.
                 </p>
-              )}
-            </div>
-            ) : (
-            <div className="space-y-2">
-              <p className="text-xs text-gray-600 dark:text-gray-400">
-                No mueve stock ni costos: en el reporte gerencial suma a &quot;Descuentos de proveedores&quot; en el mes de la nota.
-              </p>
-              <div className="flex justify-between text-lg font-bold pt-2 border-t border-blue-200 dark:border-blue-800">
-                <span className="text-gray-800 dark:text-white">Total:</span>
-                <span className="text-blue-600" data-testid="nc-total">{formatPrecio(ajuste.total)}</span>
               </div>
-              {restanteCompra !== null && (
-                <p
-                  role={ajusteExcede ? 'alert' : undefined}
-                  data-testid="nc-ajuste-restante"
-                  className={`text-xs ${ajusteExcede ? 'text-red-600 dark:text-red-400' : 'text-gray-600 dark:text-gray-400'}`}
-                >
-                  {ajusteExcede
-                    ? `Supera lo que le queda a la compra: ${formatPrecio(Math.max(restanteCompra, 0))} (su total menos las notas que ya tiene).`
-                    : `Le quedan ${formatPrecio(Math.max(restanteCompra, 0))} por acreditar (su total menos las notas que ya tiene).`}
-                </p>
-              )}
-            </div>
             )}
-          </div>
-        </div>
 
-        {/* Footer */}
-        {/* N4/T2: dice por qué está frenado el Guardar y lleva al campo en rojo. */}
-        <AvisoCamposEnRojo className="mb-2" />
-        <div className="flex gap-3 p-4 border-t dark:border-gray-700">
-          <Button variant="secondary" size="md" onClick={onClose} className="flex-1">
-            Cancelar
-          </Button>
-          <Button
-            variant="primary"
-            size="md"
-            onClick={handleGuardar}
-            disabled={saving || !puedeGuardar || ilegibles.hay}
-            className="flex-1"
-          >
-            {saving ? 'Guardando...' : 'Guardar'}
-          </Button>
+            {/* Items table */}
+            <div className="bg-gray-50 dark:bg-gray-900 rounded-lg overflow-hidden">
+              <table className="w-full text-sm">
+                <thead className="bg-gray-100 dark:bg-gray-800">
+                  <tr>
+                    <th className="text-left px-4 py-2 text-gray-600 dark:text-gray-400">Producto</th>
+                    <th className="text-center px-4 py-2 text-gray-600 dark:text-gray-400">Cant. Original</th>
+                    <th className="text-center px-4 py-2 text-gray-600 dark:text-gray-400">Ya Acreditado</th>
+                    <th className="text-center px-4 py-2 text-gray-600 dark:text-gray-400">A Acreditar</th>
+                    <th className="text-right px-4 py-2 text-gray-600 dark:text-gray-400">Subtotal</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y dark:divide-gray-700">
+                  {compra.items.map((item) => {
+                    const ya = yaAcreditadoPorLinea[item.id] || 0
+                    const max = maxCreditable[item.id] || 0
+                    const cant = cantidades[item.id] || 0
+                    const razon = razonDeRenglon(item)
+                    const nombre = item.producto?.nombre || 'Producto'
+                    // Convertido: el tope y lo que se tipea van en la medida de la factura.
+                    const maxCampo = razon ? maxEnFactura(max, razon) : max
+                    const cantStock = razon ? (cant * razon.unidadesStock) / razon.unidadesFactura : cant
+                    const multiplo = razon ? multiploFactura(razon) : 1
+                    const costoAcreditable = costosAcreditables[item.producto_id]?.costo ?? 0
+                    const itemSubtotal = cantStock * costoAcreditable
+                    const unidad = razon ? (razon.etiqueta ? pluralEtiqueta(razon.etiqueta) : 'u. de factura') : 'u'
+
+                    return (
+                      <tr key={item.id}>
+                        <td className="px-4 py-3">
+                          <p className="font-medium text-gray-800 dark:text-white">
+                            {nombre}
+                          </p>
+                          <p className="text-xs text-gray-500 dark:text-gray-400">
+                            {formatPrecio(costoAcreditable)} c/u
+                            {Math.abs(costoAcreditable - item.costo_unitario) > 0.005 && (
+                              <span className="block" title="Costo neto de la bonificación, promedio de los renglones del producto en la factura">
+                                neto de bonif. (factura: {formatPrecio(item.costo_unitario)})
+                              </span>
+                            )}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3 text-center text-gray-800 dark:text-white">
+                          {razon ? textoEnMedidaFactura(item.cantidad, razon) : item.cantidad}
+                        </td>
+                        <td className="px-4 py-3 text-center">
+                          <span className={ya > 0 ? 'text-orange-600 dark:text-orange-400 font-medium' : 'text-gray-400 dark:text-gray-500'}>
+                            {razon && ya > 0 ? textoEnMedidaFactura(ya, razon) : ya}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-center">
+                          <NumberInput
+                            integer
+                            min={0}
+                            max={maxCampo}
+                            motivoMax={razon
+                              ? `Quedan ${rotuloFactura(maxCampo, razon.etiqueta)} para devolver`
+                              : `Quedan ${max} para devolver`}
+                            multiplo={multiplo}
+                            motivoMultiplo={razon
+                              ? `No da unidades enteras de stock (${textoEnMedidaFactura((multiplo * razon.unidadesStock) / razon.unidadesFactura, razon)}): va de a ${multiplo}`
+                              : undefined}
+                            emptyValue={0}
+                            commitOnChange
+                            value={cant}
+                            aria-label={razon
+                              ? `Cantidad a acreditar de ${nombre} en ${unidad}`
+                              : `Cantidad a acreditar de ${nombre}`}
+                            onChange={(n) => handleCantidadChange(item.id, String(n))}
+                            // H6a de la revisión de C7: con un valor cargado no se deshabilita (si el límite bajó a 0
+                            // queda en rojo y hay que poder corregirlo).
+                            disabled={maxCampo <= 0 && cant <= 0}
+                            className="w-20 px-2 py-1 text-center border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-800 dark:text-white disabled:opacity-50 disabled:cursor-not-allowed focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                          />
+                          {razon && <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">{unidad}</p>}
+                          {razon && cant > 0 && (
+                            <p className="text-xs text-gray-500 dark:text-gray-400" data-testid={`nc-equivalencia-${item.id}`}>= {cantStock} u</p>
+                          )}
+                          {maxCampo > 0 && (
+                            <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">
+                              max: {razon ? rotuloFactura(maxCampo, razon.etiqueta) : maxCampo}
+                            </p>
+                          )}
+                          {razon && max > 0 && maxCampo <= 0 && (
+                            <p className="text-xs text-amber-700 dark:text-amber-400 mt-1">{textoEnMedidaFactura(max, razon)}</p>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-right font-medium text-gray-800 dark:text-white">
+                          {cant > 0 ? formatPrecio(itemSubtotal) : '-'}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+            </>)}
+
+            {/* Motivo */}
+            <div>
+              <label htmlFor="nc-motivo" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                {modo === 'ajuste' ? 'Motivo (obligatorio)' : 'Motivo'}
+              </label>
+              <textarea
+                id="nc-motivo"
+                value={motivo}
+                onChange={(e) => setMotivo(e.target.value)}
+                placeholder={modo === 'ajuste'
+                  ? 'Ej: descuento por volumen, diferencia de precio, impuesto interno mal liquidado'
+                  : 'Motivo de la nota de credito...'}
+                rows={3}
+                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-800 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 resize-none"
+              />
+            </div>
+
+            {/* Numero de nota */}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Numero de nota (opcional)
+              </label>
+              <input
+                type="text"
+                value={numeroNota}
+                onChange={(e) => setNumeroNota(e.target.value)}
+                placeholder="Ej: NC-0001"
+                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-800 dark:text-white placeholder-gray-400 dark:placeholder-gray-500 focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+              />
+            </div>
+
+            {/* Totals */}
+            <div className="bg-blue-50 dark:bg-blue-900/20 rounded-lg p-4">
+              {modo === 'devolucion' ? (
+              <div className="space-y-2">
+                <div className="flex justify-between text-sm">
+                  <span className="text-gray-600 dark:text-gray-400">Subtotal:</span>
+                  <span className="font-medium text-gray-800 dark:text-white">{formatPrecio(subtotal)}</span>
+                </div>
+                <div className="flex justify-between text-sm">
+                  {/* Ya no es un 21% fijo: sale de la alícuota de cada línea. */}
+                  <span className="text-gray-600 dark:text-gray-400">IVA:</span>
+                  <span className="font-medium text-gray-800 dark:text-white">{formatPrecio(iva)}</span>
+                </div>
+                {iiDevolucion > 0 && (
+                  <div className="flex justify-between text-sm">
+                    <span className="text-gray-600 dark:text-gray-400">Impuestos internos:</span>
+                    <span className="font-medium text-gray-800 dark:text-white" data-testid="nc-ii">{formatPrecio(iiDevolucion)}</span>
+                  </div>
+                )}
+                <div className="flex justify-between text-lg font-bold pt-2 border-t border-blue-200 dark:border-blue-800">
+                  <span className="text-gray-800 dark:text-white">Total:</span>
+                  <span className="text-blue-600" data-testid="nc-total">{formatPrecio(totalDevolucion)}</span>
+                </div>
+                {tieneAjuste && restanteCompra !== null && (
+                  <p
+                    role={devolucionExcede ? 'status' : undefined}
+                    data-testid="nc-devolucion-restante"
+                    className={`text-xs ${devolucionExcede ? 'text-amber-700 dark:text-amber-400' : 'text-gray-600 dark:text-gray-400'}`}
+                  >
+                    {devolucionExcede
+                      ? `Puede superar lo que le queda a la compra: ${formatPrecio(Math.max(restanteCompra, 0))} (su total menos las notas que ya tiene, contando los ajustes). Al guardar, el sistema lo mide con el importe neto de los descuentos de la factura y avisa si no entra.`
+                      : `Le quedan ${formatPrecio(Math.max(restanteCompra, 0))} por acreditar (su total menos las notas que ya tiene, contando los ajustes).`}
+                  </p>
+                )}
+              </div>
+              ) : (
+              <div className="space-y-2">
+                <p className="text-xs text-gray-600 dark:text-gray-400">
+                  No mueve stock ni costos: en el reporte gerencial suma a &quot;Descuentos de proveedores&quot; en el mes de la nota.
+                </p>
+                <div className="flex justify-between text-lg font-bold pt-2 border-t border-blue-200 dark:border-blue-800">
+                  <span className="text-gray-800 dark:text-white">Total:</span>
+                  <span className="text-blue-600" data-testid="nc-total">{formatPrecio(ajuste.total)}</span>
+                </div>
+                {restanteCompra !== null && (
+                  <p
+                    role={ajusteExcede ? 'alert' : undefined}
+                    data-testid="nc-ajuste-restante"
+                    className={`text-xs ${ajusteExcede ? 'text-red-600 dark:text-red-400' : 'text-gray-600 dark:text-gray-400'}`}
+                  >
+                    {ajusteExcede
+                      ? `Supera lo que le queda a la compra: ${formatPrecio(Math.max(restanteCompra, 0))} (su total menos las notas que ya tiene).`
+                      : `Le quedan ${formatPrecio(Math.max(restanteCompra, 0))} por acreditar (su total menos las notas que ya tiene).`}
+                  </p>
+                )}
+              </div>
+              )}
+            </div>
+          </div>
+
+          {/* Footer */}
+          {/* N4/T2: dice por qué está frenado el Guardar y lleva al campo en rojo. */}
+          <AvisoCamposEnRojo className="mb-2" />
+          <div className="flex gap-3 p-4 border-t dark:border-gray-700">
+            <Button variant="secondary" size="md" onClick={onClose} className="flex-1">
+              Cancelar
+            </Button>
+            <Button
+              variant="primary"
+              size="md"
+              onClick={handleGuardar}
+              disabled={saving || !puedeGuardar || ilegibles.hay}
+              className="flex-1"
+            >
+              {saving ? 'Guardando...' : 'Guardar'}
+            </Button>
+          </div>
         </div>
       </div>
-    </div>
+    </EnCapa.Provider>
     </RegistroIlegiblesContext.Provider>
   )
 }

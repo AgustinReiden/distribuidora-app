@@ -462,3 +462,28 @@ describe('PedidoCard — el detalle se abre con el chevron', () => {
     ]) expect(region.getByText(nombre)).toBeInTheDocument()
   })
 })
+
+describe('PedidoCard — tocar la tarjeta en cualquier lado abre el detalle (pedido del dueño, dic-2026)', () => {
+  const chevron = () => screen.getByRole('button', { name: /detalle del pedido/ })
+
+  it('tocar el nombre del cliente lo abre, y tocarlo otra vez lo cierra', async () => {
+    renderCard(fixture(PENDIENTE), 'admin')
+    const user = userEvent.setup()
+    expect(chevron()).toHaveAttribute('aria-expanded', 'false')
+    await user.click(screen.getByRole('heading', { name: 'Kiosco La Esquina' }))
+    expect(chevron()).toHaveAttribute('aria-expanded', 'true')
+    await user.click(screen.getByRole('heading', { name: 'Kiosco La Esquina' }))
+    expect(chevron()).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('tocar la acción visible o el menú ⋮ no lo abre', async () => {
+    const { handlers } = renderCard(fixture(PENDIENTE), 'admin')
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Marcar en Preparacion' }))
+    expect(handlers.onMarcarEnPreparacion).toHaveBeenCalledTimes(1)
+    expect(chevron()).toHaveAttribute('aria-expanded', 'false')
+    await opcionesDelMenu()
+    await user.click(screen.getAllByRole('menuitem')[0])
+    expect(chevron()).toHaveAttribute('aria-expanded', 'false')
+  })
+})

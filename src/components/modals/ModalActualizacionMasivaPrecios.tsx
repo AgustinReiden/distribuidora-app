@@ -413,7 +413,7 @@ export default function ModalActualizacionMasivaPrecios({
               <div className="max-h-80 overflow-y-auto">
                 <table className="w-full text-sm">
                   <thead className="bg-gray-50 dark:bg-gray-800 sticky top-0 z-10 shadow-sm">
-                    <tr className="text-left text-xs font-semibold uppercase tracking-wide text-gray-600 dark:text-gray-400">
+                    <tr className="text-left text-xs font-semibold text-gray-600 dark:text-gray-400">
                       <th className="px-4 py-3 w-12"></th>
                       <th className="px-4 py-3">Producto</th>
                       <th className="px-4 py-3 hidden sm:table-cell">Proveedor</th>
@@ -532,7 +532,7 @@ export default function ModalActualizacionMasivaPrecios({
             {/* Preview */}
             {productosSeleccionados.length > 0 && porcentajeValido && (
               <div className="bg-gray-50 dark:bg-gray-800/50 border dark:border-gray-700 rounded-lg p-4">
-                <p className="text-xs font-semibold uppercase tracking-wide text-gray-600 dark:text-gray-400 mb-3">
+                <p className="text-xs font-semibold text-gray-600 dark:text-gray-400 mb-3">
                   Vista previa — precio final ({Math.min(PREVIEW_LIMIT, productosSeleccionados.length)} de {productosSeleccionados.length})
                 </p>
                 <ul className="space-y-1.5 text-sm">

@@ -307,15 +307,9 @@ export default function VistaPedidos({
       ) : (
         <>
           <div className="space-y-3">
-            {pedidos.map((pedido, idx) => (
+            {pedidos.map((pedido) => (
               <div
                 key={pedido.id}
-                style={{
-                  // Stagger fade-in: cada card entra 40ms después de la anterior,
-                  // cap a 12 items para que no se sienta lento en páginas largas.
-                  animation: 'card-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) both',
-                  animationDelay: `${Math.min(idx, 12) * 40}ms`,
-                }}
               >
                 <PedidoCard
                   pedido={pedido}

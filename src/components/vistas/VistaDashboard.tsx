@@ -32,16 +32,10 @@ interface TendenciaIndicatorProps {
 }
 
 interface MetricaSemantica {
-  /** Border-left coloreado (border-l-...) */
-  accentBorder: string;
-  /** Color del número y el icono dentro del badge */
+  /** Color del ícono chico del rótulo (decisión del dueño, dic-2026: el ícono en vez del punto) */
+  tonoIcono: string;
+  /** Color de la cifra */
   accentText: string;
-  /** Fondo del badge circular del icono */
-  badgeBg: string;
-  /** Color del icono en el badge */
-  badgeIcon: string;
-  /** Gradient overlay sutil (before:from-...) */
-  gradientFrom: string;
 }
 
 interface MetricaCardProps {
@@ -58,10 +52,8 @@ interface MetricaCardProps {
 }
 
 interface EstadoSemantica {
-  accentBorder: string;
+  tonoIcono: string;
   accentText: string;
-  badgeBg: string;
-  badgeIcon: string;
 }
 
 interface EstadoCardProps {
@@ -156,70 +148,56 @@ const TendenciaIndicator = memo(function TendenciaIndicator({ valor, comparacion
   );
 });
 
-const MetricaCard = memo(function MetricaCard({ icono, titulo, valor, subtitulo, semantica, tendencia, compacta = false }: MetricaCardProps) {
-  const Icono = icono;
+/* «Punto y cifra» (estetica de cash-flow): superficie con borde fino y sombra
+   minima; el tono lo dicen el ícono chico del rótulo y la cifra (el ícono en vez
+   del punto: decisión del dueño, dic-2026). Sin franja lateral, sin degradado,
+   sin salto al pasar y sin rotulos en mayusculas. */
+const MetricaCard = memo(function MetricaCard({ icono: Icono, titulo, valor, subtitulo, semantica, tendencia, compacta = false }: MetricaCardProps) {
   return (
     <div
       className={cn(
-        'group relative overflow-hidden bg-white dark:bg-gray-800 border border-stone-200 dark:border-gray-700 border-l-4 rounded-xl py-4 shadow-warm hover:shadow-warm-md hover:-translate-y-px transition-[transform,box-shadow] duration-200',
-        compacta ? 'px-5 min-[375px]:px-3.5 sm:px-5' : 'px-5',
-        semantica.accentBorder,
-        'before:absolute before:inset-0 before:bg-gradient-to-br before:to-transparent before:pointer-events-none',
-        semantica.gradientFrom,
+        'bg-white dark:bg-gray-800 border border-stone-200 dark:border-gray-700 rounded-xl pt-3 pb-3.5 shadow-xs',
+        compacta ? 'px-4 min-[375px]:px-3.5 sm:px-4' : 'px-4',
       )}
     >
-      <div className="relative flex items-start justify-between gap-3">
-        <span className={cn('inline-flex items-center justify-center w-9 h-9 rounded-lg flex-shrink-0', semantica.badgeBg)}>
-          <Icono className={cn('w-[18px] h-[18px]', semantica.badgeIcon)} aria-hidden="true" />
-        </span>
-        {tendencia && <div className="flex-shrink-0 mt-1">{tendencia}</div>}
+      <div className="flex items-center justify-between gap-3">
+        <p className="flex items-center gap-1.5 min-w-0 text-[12.5px] text-stone-600 dark:text-stone-300">
+          <Icono className={cn('w-3.5 h-3.5 flex-shrink-0', semantica.tonoIcono)} aria-hidden="true" />
+          <span className="truncate">{titulo}</span>
+        </p>
+        {tendencia && <div className="flex-shrink-0">{tendencia}</div>}
       </div>
-      <div className="relative mt-3">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-stone-500 dark:text-stone-400">
-          {titulo}
-        </p>
-        <p
-          className={cn(
-            compacta ? 'text-[28px] min-[375px]:text-[clamp(1rem,4.5vw,1.75rem)] sm:text-[28px]' : 'text-[28px]',
-            'tabular-nums leading-tight mt-1',
-            semantica.accentText,
-          )}
-          style={{ fontWeight: 800, letterSpacing: '-0.025em' }}
-        >
-          {valor}
-        </p>
-        {subtitulo && (
-          <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">{subtitulo}</p>
+      <p
+        className={cn(
+          compacta ? 'text-[24px] min-[375px]:text-[clamp(1rem,4.5vw,1.5rem)] sm:text-[24px]' : 'text-[24px]',
+          'font-titulo tabular-nums leading-tight mt-1.5',
+          semantica.accentText,
         )}
-      </div>
+      >
+        {valor}
+      </p>
+      {subtitulo && (
+        <p className="text-[11.5px] text-stone-500 dark:text-stone-400 mt-0.5">{subtitulo}</p>
+      )}
     </div>
   );
 });
 
-const EstadoCard = memo(function EstadoCard({ icono, titulo, valor, semantica, onClick }: EstadoCardProps) {
-  const Icono = icono;
+const EstadoCard = memo(function EstadoCard({ icono: Icono, titulo, valor, semantica, onClick }: EstadoCardProps) {
   const Container: React.ElementType = onClick ? 'button' : 'div';
   return (
     <Container
       onClick={onClick}
       className={cn(
-        'group relative overflow-hidden text-left bg-white dark:bg-gray-800 border border-stone-200 dark:border-gray-700 border-l-4 rounded-xl px-4 py-3 shadow-warm hover:shadow-warm-md hover:-translate-y-px transition-[transform,box-shadow] duration-200 w-full',
-        semantica.accentBorder,
-        onClick && 'cursor-pointer',
+        'text-left bg-white dark:bg-gray-800 border border-stone-200 dark:border-gray-700 rounded-xl px-3.5 pt-2.5 pb-3 shadow-xs w-full',
+        onClick && 'cursor-pointer transition-shadow duration-150 hover:shadow-md',
       )}
     >
-      <div className="flex items-center gap-2.5">
-        <span className={cn('inline-flex items-center justify-center w-7 h-7 rounded-lg flex-shrink-0', semantica.badgeBg)}>
-          <Icono className={cn('w-3.5 h-3.5', semantica.badgeIcon)} aria-hidden="true" />
-        </span>
-        <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-stone-500 dark:text-stone-400 leading-tight">
-          {titulo}
-        </span>
-      </div>
-      <p
-        className={cn('text-[26px] tabular-nums leading-tight mt-1.5', semantica.accentText)}
-        style={{ fontWeight: 800, letterSpacing: '-0.025em' }}
-      >
+      <span className="flex items-center gap-1.5 text-[12.5px] text-stone-600 dark:text-stone-300 leading-tight">
+        <Icono className={cn('w-3.5 h-3.5 flex-shrink-0', semantica.tonoIcono)} aria-hidden="true" />
+        {titulo}
+      </span>
+      <p className={cn('font-titulo text-[19px] tabular-nums leading-tight mt-1', semantica.accentText)}>
         {valor.toLocaleString('es-AR')}
       </p>
     </Container>
@@ -242,9 +220,7 @@ const BarraProgreso = memo(function BarraProgreso({ dia, ventas, maxVenta, index
         <div
           className={cn(
             'h-7 rounded-full flex items-center justify-end pr-3 transition-all duration-500',
-            esHoy
-              ? 'bg-gradient-to-r from-blue-500 to-blue-600'
-              : 'bg-gradient-to-r from-blue-400/80 to-blue-500/80',
+            esHoy ? 'bg-blue-600' : 'bg-blue-500/75',
           )}
           style={{
             width: `${Math.max(porcentaje, 14)}%`,
@@ -266,53 +242,35 @@ const BarraProgreso = memo(function BarraProgreso({ dia, ventas, maxVenta, index
 // Mapping de semánticas (consistente con KPI cards de Pedidos)
 const METRICAS_SEMANTICA: Record<'ventas' | 'pedidos' | 'ticket' | 'clientes', MetricaSemantica> = {
   ventas: {
-    accentBorder: 'border-l-emerald-500',
+    tonoIcono: 'text-emerald-600 dark:text-emerald-400',
     accentText: 'text-emerald-700 dark:text-emerald-300',
-    badgeBg: 'bg-emerald-100 dark:bg-emerald-500/15',
-    badgeIcon: 'text-emerald-600 dark:text-emerald-400',
-    gradientFrom: 'before:from-emerald-500/[0.07]',
   },
   pedidos: {
-    accentBorder: 'border-l-blue-500',
+    tonoIcono: 'text-blue-600 dark:text-blue-400',
     accentText: 'text-blue-700 dark:text-blue-300',
-    badgeBg: 'bg-blue-100 dark:bg-blue-500/15',
-    badgeIcon: 'text-blue-600 dark:text-blue-400',
-    gradientFrom: 'before:from-blue-500/[0.07]',
   },
   ticket: {
-    accentBorder: 'border-l-purple-500',
+    tonoIcono: 'text-purple-600 dark:text-purple-400',
     accentText: 'text-purple-700 dark:text-purple-300',
-    badgeBg: 'bg-purple-100 dark:bg-purple-500/15',
-    badgeIcon: 'text-purple-600 dark:text-purple-400',
-    gradientFrom: 'before:from-purple-500/[0.07]',
   },
   clientes: {
-    accentBorder: 'border-l-indigo-500',
+    tonoIcono: 'text-indigo-600 dark:text-indigo-400',
     accentText: 'text-indigo-700 dark:text-indigo-300',
-    badgeBg: 'bg-indigo-100 dark:bg-indigo-500/15',
-    badgeIcon: 'text-indigo-600 dark:text-indigo-400',
-    gradientFrom: 'before:from-indigo-500/[0.07]',
   },
 };
 
 const ESTADOS_SEMANTICA: Record<'pendiente' | 'camino' | 'entregado', EstadoSemantica> = {
   pendiente: {
-    accentBorder: 'border-l-amber-500',
+    tonoIcono: 'text-amber-600 dark:text-amber-400',
     accentText: 'text-amber-700 dark:text-amber-300',
-    badgeBg: 'bg-amber-100 dark:bg-amber-500/15',
-    badgeIcon: 'text-amber-600 dark:text-amber-400',
   },
   camino: {
-    accentBorder: 'border-l-blue-500',
+    tonoIcono: 'text-blue-600 dark:text-blue-400',
     accentText: 'text-blue-700 dark:text-blue-300',
-    badgeBg: 'bg-blue-100 dark:bg-blue-500/15',
-    badgeIcon: 'text-blue-600 dark:text-blue-400',
   },
   entregado: {
-    accentBorder: 'border-l-emerald-500',
+    tonoIcono: 'text-emerald-600 dark:text-emerald-400',
     accentText: 'text-emerald-700 dark:text-emerald-300',
-    badgeBg: 'bg-emerald-100 dark:bg-emerald-500/15',
-    badgeIcon: 'text-emerald-600 dark:text-emerald-400',
   },
 };
 
@@ -430,7 +388,7 @@ export default function VistaDashboard({
           queda afuera, junto a las fechas, y es lo único que avisa al padre. El rótulo
           visible es `aria-hidden` porque el grupo de presets ya se anuncia «Período». */}
       <div className="bg-white dark:bg-gray-800 border border-stone-200 dark:border-gray-700 rounded-xl shadow-warm p-4">
-        <span aria-hidden="true" className="block text-[11px] font-semibold uppercase tracking-[0.08em] text-stone-500 dark:text-stone-400 mb-2">
+        <span aria-hidden="true" className="block text-[12.5px] font-semibold text-stone-600 dark:text-stone-300 mb-2">
           Período
         </span>
         <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
@@ -507,7 +465,7 @@ export default function VistaDashboard({
 
       {/* Estados de pedidos */}
       <div>
-        <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-stone-500 dark:text-stone-400 mb-2.5">
+        <h3 className="text-[12.5px] font-semibold text-stone-600 dark:text-stone-300 mb-2.5">
           Estado de pedidos
         </h3>
         <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
@@ -565,9 +523,9 @@ export default function VistaDashboard({
               const maxCantidad = metricas.productosMasVendidos[0]?.cantidad || 1;
               const porcentaje = (p.cantidad / maxCantidad) * 100;
               const rankClass =
-                i === 0 ? 'bg-gradient-to-br from-amber-400 to-amber-500 text-amber-900' :
-                i === 1 ? 'bg-gradient-to-br from-stone-300 to-stone-400 text-stone-800' :
-                i === 2 ? 'bg-gradient-to-br from-orange-400 to-orange-500 text-orange-900' :
+                i === 0 ? 'bg-amber-400 text-amber-900' :
+                i === 1 ? 'bg-stone-300 text-stone-800' :
+                i === 2 ? 'bg-orange-400 text-orange-900' :
                 'bg-stone-100 dark:bg-gray-700 text-stone-600 dark:text-stone-300';
               const barColor =
                 i === 0 ? 'bg-amber-500' :
@@ -621,7 +579,7 @@ export default function VistaDashboard({
           </div>
           <div className="w-full bg-stone-100 dark:bg-gray-700 rounded-full h-3 overflow-hidden">
             <div
-              className="bg-gradient-to-r from-emerald-500 to-emerald-600 h-3 rounded-full transition-all duration-500"
+              className="bg-emerald-500 h-3 rounded-full transition-all duration-500"
               style={{ width: `${metricasCalculadas.tasaEntrega}%` }}
             />
           </div>

@@ -89,7 +89,7 @@ const ModalDetalleMovimiento = memo(function ModalDetalleMovimiento({
         {/* Items */}
         <div>
           <div className="flex items-center justify-between mb-2">
-            <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+            <p className="text-xs font-semibold text-gray-500">
               Productos ({items.length})
             </p>
             <p className="text-xs text-gray-500">{totalUnidades} unidades</p>

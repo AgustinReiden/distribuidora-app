@@ -1389,7 +1389,7 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
                   )}
 
                   {modoDividir ? (
-                    <div className="bg-gradient-to-r from-indigo-500 to-indigo-600 rounded-xl p-4 text-white">
+                    <div className="bg-indigo-600 rounded-xl p-4 text-white">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center space-x-3">
                           <div className="w-12 h-12 bg-white/20 rounded-full flex items-center justify-center">
@@ -1419,7 +1419,7 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
                       )}
                     </div>
                   ) : (
-                    <div className="bg-gradient-to-r from-blue-500 to-blue-600 rounded-xl p-4 text-white">
+                    <div className="bg-blue-600 rounded-xl p-4 text-white">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center space-x-3">
                           <div className="w-12 h-12 bg-white/20 rounded-full flex items-center justify-center">
@@ -1720,7 +1720,7 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
           ) : rutaMulti ? (
             /* Vista de resultado: split multi-repartidor */
             <div className="space-y-4">
-              <div className="bg-gradient-to-r from-green-500 to-green-600 rounded-xl p-4 text-white">
+              <div className="bg-green-700 rounded-xl p-4 text-white">
                 <div className="flex items-center gap-3">
                   <div className="w-12 h-12 bg-white/20 rounded-full flex items-center justify-center">
                     <Route className="w-6 h-6" />
@@ -1776,7 +1776,7 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
             /* Vista de resultado */
             <div className="space-y-4">
               {/* Header con info de la ruta */}
-              <div className="bg-gradient-to-r from-green-500 to-green-600 rounded-xl p-4 text-white">
+              <div className="bg-green-700 rounded-xl p-4 text-white">
                 <div className="flex items-center justify-between mb-3">
                   <div className="flex items-center space-x-3">
                     <div className="w-12 h-12 bg-white/20 rounded-full flex items-center justify-center">

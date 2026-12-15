@@ -519,7 +519,7 @@ export default function ModalCombo({
                     >
                       <div className="max-h-64 overflow-y-auto divide-y dark:divide-gray-600">
                         {cats.length > 0 && (
-                          <p className="px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-gray-800">
+                          <p className="px-3 py-1 text-[11px] font-semibold text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-gray-800">
                             Categorías
                           </p>
                         )}
@@ -543,7 +543,7 @@ export default function ModalCombo({
                           )
                         })}
                         {prods.length > 0 && (
-                          <p className="px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-gray-800">
+                          <p className="px-3 py-1 text-[11px] font-semibold text-gray-500 dark:text-gray-400 bg-gray-50 dark:bg-gray-800">
                             Productos
                           </p>
                         )}

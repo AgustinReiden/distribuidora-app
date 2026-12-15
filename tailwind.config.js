@@ -151,24 +151,40 @@ export default {
           '100%': { transform: 'translateY(100%)' },
         },
       },
-      /* Tipografias auto-alojadas (WP-22, #701). Los @font-face viven en
-         src/index.css: ahi esta el porque de escribirlos a mano y de cargar
-         solo el subset latino. Los nombres son los que declaran los paquetes
-         @fontsource-variable, con el sufijo "Variable" incluido.
-
-         `display` cae a la pila de `sans` a proposito: mientras Bricolage no
-         haya bajado (font-display: swap) o si un caracter se le escapa al
-         subset latino, el titulo se dibuja con Plex y no con el Times del
-         navegador. */
+      /* Tipografia (WP-22, #701; estetica de cash-flow, dic-2026): una sola
+         familia, Archivo. Los @font-face viven en src/index.css. `display` queda
+         como alias de la misma familia para no tocar a quien lo usa: el titulo
+         se distingue por el ancho (`font-titulo`), no por otra letra. */
       fontFamily: {
-        sans: ['IBM Plex Sans Variable', ...defaultTheme.fontFamily.sans],
-        display: ['Bricolage Grotesque Variable', 'IBM Plex Sans Variable', ...defaultTheme.fontFamily.sans],
+        sans: ['Archivo Variable', ...defaultTheme.fontFamily.sans],
+        display: ['Archivo Variable', ...defaultTheme.fontFamily.sans],
       },
-      /* Sombras cálidas (tinte stone en vez de gray puro) */
+      fontSize: {
+        /* Piso de lectura: nada se escribe mas chico. */
+        micro: ['0.6875rem', { lineHeight: '1rem' }],
+      },
+      /* Jerarquia de radios: cuanto mas contenedor, mas redondo. Boton con
+         cuerpo y badge, pildora (rounded-full); boton chico, 8; input, 10;
+         tarjeta, tabla y aviso, 14; dialogo, 18. */
+      borderRadius: {
+        md: '0.5rem',
+        lg: '0.625rem',
+        xl: '0.875rem',
+        '2xl': '1.125rem',
+      },
+      /* Sombras teñidas con la tinta (stone-900), nunca negro puro. Los nombres
+         `warm*` se conservan (los usan ~300 clases) y pasan a la escala nueva. */
       boxShadow: {
-        'warm': '0 1px 2px 0 rgb(120 113 108 / 0.06), 0 1px 3px 0 rgb(120 113 108 / 0.05)',
-        'warm-md': '0 4px 6px -1px rgb(120 113 108 / 0.08), 0 2px 4px -2px rgb(120 113 108 / 0.06)',
-        'warm-lg': '0 10px 15px -3px rgb(120 113 108 / 0.08), 0 4px 6px -4px rgb(120 113 108 / 0.04)',
+        xs: 'var(--sombra-xs)',
+        sm: 'var(--sombra-sm)',
+        DEFAULT: 'var(--sombra-sm)',
+        md: 'var(--sombra-md)',
+        lg: 'var(--sombra-lg)',
+        xl: 'var(--sombra-lg)',
+        dialogo: 'var(--sombra-dialogo)',
+        'warm': 'var(--sombra-xs)',
+        'warm-md': 'var(--sombra-md)',
+        'warm-lg': 'var(--sombra-lg)',
       },
     },
   },

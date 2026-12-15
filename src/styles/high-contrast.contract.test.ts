@@ -417,6 +417,10 @@ describe('contrato: parser de high-contrast.css (sanity check)', () => {
   // cual salio).
   it('extrajo exactamente el conjunto de selectores de clase esperado', () => {
     const ESPERADAS = [
+      // `absolute`, `bg-brand-700` y `bg-white/15`: las reglas de la barra en
+      // petróleo (propuesta C de color). Los desplegables de la barra son
+      // `absolute`, y la pestaña activa es el velo `bg-white/15`.
+      'absolute',
       'badge',
       'bg-black/50',
       'bg-blue-500',
@@ -425,6 +429,7 @@ describe('contrato: parser de high-contrast.css (sanity check)', () => {
       // el primitivo pinta con la escala `brand`, no con `blue`, asi que la regla
       // del primario tuvo que sumar el selector para seguir cubriendolo.
       'bg-brand-600',
+      'bg-brand-700',
       'bg-gray-100',
       'bg-gray-200',
       'bg-gray-300',
@@ -438,9 +443,7 @@ describe('contrato: parser de high-contrast.css (sanity check)', () => {
       'bg-red-500',
       'bg-red-600',
       'bg-white',
-      // El riel de Card con accent (src/components/ui/Card.tsx, mapa ACENTO): la
-      // regla de #815 lo mantiene en 6px en alto contraste.
-      'border-l-4',
+      'bg-white/15',
       'btn',
       'card',
       'dark:bg-gray-800',
@@ -472,6 +475,8 @@ describe('contrato: parser de high-contrast.css (sanity check)', () => {
     const ESPERADOS = [
       'alert',
       'bg-',
+      // El contador rojo de la campana, que la barra en petróleo deja afuera.
+      'bg-red',
       'border',
       'btn-primary',
       'error',
@@ -840,42 +845,10 @@ describe('contrato: el hover no invierte el texto directo donde no invierte el f
 })
 
 // -----------------------------------------------------------------------
-// 9) El riel de color de Card con accent se conserva (#815)
+// 9) (sin riel) Card ya no pinta una franja a la izquierda con `accent`
+// (estética de cash-flow, dic-2026), así que la regla de #815 que la conservaba
+// en alto contraste se fue con ella. Lo vigila sinFranjasNiDegradados.contract.
 // -----------------------------------------------------------------------
-//
-// `Card` con `accent` pinta un riel a la izquierda (`border-l-4 border-l-<tono>`,
-// mapa ACENTO de Card.tsx). La regla genérica de tarjetas pone `border: 2px solid`
-// con !important, que le gana al `border-l-4` sin importar la especificidad: el
-// riel quedaba en un borde parejo de 2px (medido: de 4px a 2px). En alto contraste
-// el riel se conserva en 6px, con el color de borde del modo y sin tono por
-// estado (el estado se lee por el texto del badge). Misma especificidad (0,2,0)
-// que la genérica: gana por ORDEN.
-
-describe('contrato: el riel de color de Card con accent se conserva en alto contraste', () => {
-  it('sigue la regla genérica de tarjetas que pisa el borde de los cuatro lados (el motivo del riel)', () => {
-    const regla = reglaConSelector('.high-contrast .rounded-xl')
-    expect(regla, 'No hay regla ".high-contrast .rounded-xl" en high-contrast.css: si ya no pisa el borde, sacá también el riel').toBeDefined()
-    expect(regla?.cuerpo).toMatch(/(?:^|[;\s])border:\s*2px\s+solid\s+var\(--color-border\)\s*!important/)
-  })
-
-  it('".border-l-4" deja el borde izquierdo en 6px con el color de borde del modo', () => {
-    const regla = reglaConSelector('.high-contrast .border-l-4')
-    expect(
-      regla,
-      'Falta la regla ".high-contrast .border-l-4" en high-contrast.css: sin ella, el borde de 2px de las tarjetas le ' +
-        'gana al riel de Card con accent y desaparece.'
-    ).toBeDefined()
-    expect(regla?.cuerpo).toMatch(/(?:^|[;\s])border-left:\s*6px\s+solid\s+var\(--color-border\)\s*!important/)
-  })
-
-  it('va después de la regla genérica de tarjetas (misma especificidad, gana por orden)', () => {
-    const generica = REGLAS_CSS.findIndex(regla => regla.selectores.includes('.high-contrast .rounded-xl'))
-    const riel = REGLAS_CSS.findIndex(regla => regla.selectores.includes('.high-contrast .border-l-4'))
-
-    expect(generica).toBeGreaterThanOrEqual(0)
-    expect(riel).toBeGreaterThan(generica)
-  })
-})
 
 // -----------------------------------------------------------------------
 // 10) El rótulo de un botón deshabilitado con color propio se lee (#870)

@@ -101,7 +101,7 @@ function KpiCard({ label, value, sub, accent, delta }: { label: string; value: s
   return (
     <div className="bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-xl shadow-sm p-4 relative overflow-hidden">
       <div className="absolute left-0 top-0 bottom-0 w-1" style={{ background: accent }} />
-      <div className="text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 pl-1">{label}</div>
+      <div className="text-[11px] font-semibold text-gray-500 dark:text-gray-400 pl-1">{label}</div>
       <div className="text-2xl font-bold text-gray-900 dark:text-white mt-1.5 pl-1">{value}</div>
       {delta && <div className="mt-0.5 pl-1">{delta}</div>}
       {sub && <div className="text-xs text-gray-500 dark:text-gray-400 mt-0.5 pl-1">{sub}</div>}
@@ -208,7 +208,7 @@ const SOLO_ENTREGADAS = 'Se calculan sobre lo entregado: pasá a «Entregadas»'
 // 1562-b6: un margen sobre un denominador 0 o negativo no es un porcentaje.
 const pctMargen = (x: number | null): string => (x == null ? '—' : pct(x))
 
-const th = 'px-3 py-2.5 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400'
+const th = 'px-3 py-2.5 text-xs font-semibold text-gray-500 dark:text-gray-400'
 
 /** #1472: lo que distingue a dos filas del ranking que se llaman igual. */
 function DetalleTop({ texto }: { texto: string | null }) {
@@ -623,7 +623,7 @@ export default function VistaReportesGerenciales({
               vieja sin la clave: no aparece la palabra. El envío NO está en la venta. */}
           {reporte.envios != null && (
             <div data-testid="envios" className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg px-4 py-3">
-              <p className="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-2">Envíos</p>
+              <p className="text-xs font-semibold text-gray-500 dark:text-gray-400 mb-2">Envíos</p>
               <dl className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-x-4 gap-y-2 text-sm">
                 <div><dt className="text-xs text-gray-500 dark:text-gray-400">Facturado por envíos</dt><dd className="font-semibold tabular-nums text-gray-900 dark:text-gray-100">{money(reporte.envios.recaudado)}</dd></div>
                 <div><dt className="text-xs text-gray-500 dark:text-gray-400">Pagaron</dt><dd className="font-semibold tabular-nums text-gray-900 dark:text-gray-100">{N.format(reporte.envios.cobrados)}</dd></div>
@@ -677,7 +677,7 @@ export default function VistaReportesGerenciales({
               <SectionTitle icon={FileText} title="Posición fiscal (FC/ZZ)" hint="Estimación de gestión — no reemplaza la liquidación del contador. II es costo; percepciones son créditos." />
               <div className="grid md:grid-cols-3 gap-5 text-sm">
                 <div>
-                  <p className="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-2">Ventas</p>
+                  <p className="text-xs font-semibold text-gray-500 mb-2">Ventas</p>
                   <div className="space-y-1 text-gray-700 dark:text-gray-300">
                     <p>FC: <b>{moneyC(posFiscal.ventas.fc_venta)}</b> ({N.format(posFiscal.ventas.fc_pedidos)} pedidos · {posFiscal.ventas.pct_fc}%)</p>
                     <p>ZZ: <b>{moneyC(posFiscal.ventas.zz_venta)}</b> ({N.format(posFiscal.ventas.zz_pedidos)} pedidos)</p>
@@ -691,7 +691,7 @@ export default function VistaReportesGerenciales({
                   </div>
                 </div>
                 <div>
-                  <p className="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-2">Compras</p>
+                  <p className="text-xs font-semibold text-gray-500 mb-2">Compras</p>
                   <div className="space-y-1 text-gray-700 dark:text-gray-300">
                     <p>FC: <b>{moneyC(posFiscal.compras.fc_total)}</b> ({N.format(posFiscal.compras.fc_compras)} · {posFiscal.compras.pct_fc}%)</p>
                     <p>ZZ: <b>{moneyC(posFiscal.compras.zz_total)}</b> ({N.format(posFiscal.compras.zz_compras)})</p>
@@ -714,7 +714,7 @@ export default function VistaReportesGerenciales({
                   </div>
                 </div>
                 <div>
-                  <p className="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-2">Posición IVA</p>
+                  <p className="text-xs font-semibold text-gray-500 mb-2">Posición IVA</p>
                   <div className="space-y-1 text-gray-700 dark:text-gray-300">
                     <p>Débito − crédito − percepción IVA:</p>
                     <p className={`text-xl font-bold ${posFiscal.posicion.saldo_tecnico >= 0 ? 'text-red-600' : 'text-emerald-600'}`}>

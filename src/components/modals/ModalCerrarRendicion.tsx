@@ -278,7 +278,7 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
 
         {/* Efectivo */}
         <div className="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-3 text-sm space-y-1">
-          <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Efectivo</p>
+          <p className="text-xs font-medium text-gray-500">Efectivo</p>
           <div className="flex items-center justify-between">
             <span className="text-gray-600 dark:text-gray-400">Cobrado en efectivo</span>
             <span className="font-medium text-gray-800 dark:text-white">{formatPrecio(totalEfectivo)}</span>

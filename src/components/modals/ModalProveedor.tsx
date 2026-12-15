@@ -9,6 +9,7 @@ import { formatCuitInput } from '../../utils/formatters';
 import { errorDeCuit } from './utils';
 import { useZonasEstandarizadasQuery } from '../../hooks/queries';
 import type { Proveedor } from '../../types';
+import { EnCapa } from '../ui/vidrio';
 
 // Schema CO-LOCADO a propósito (no en lib/schemas.ts): ver ModalCambioProducto.tsx
 // para el incidente de chunk desincronizado que motivó la regla.
@@ -184,207 +185,209 @@ export default function ModalProveedor({
   };
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-      <div className="bg-white dark:bg-gray-800 rounded-xl shadow-xl w-full max-w-lg max-h-[90vh] overflow-hidden flex flex-col">
-        {/* Header */}
-        <div className="flex items-center justify-between p-4 border-b dark:border-gray-700 shrink-0">
-          <div className="flex items-center gap-2">
-            <div className="p-2 bg-blue-100 dark:bg-blue-900/30 rounded-lg">
-              <Building2 className="w-5 h-5 text-blue-600" />
+    <EnCapa.Provider value>
+      <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+        <div className="bg-white dark:bg-gray-800 rounded-xl shadow-xl w-full max-w-lg max-h-[90vh] overflow-hidden flex flex-col">
+          {/* Header */}
+          <div className="flex items-center justify-between p-4 border-b dark:border-gray-700 shrink-0">
+            <div className="flex items-center gap-2">
+              <div className="p-2 bg-blue-100 dark:bg-blue-900/30 rounded-lg">
+                <Building2 className="w-5 h-5 text-blue-600" />
+              </div>
+              <div>
+                <h2 className="text-lg font-semibold text-gray-800 dark:text-white">
+                  {proveedor ? 'Editar Proveedor' : 'Nuevo Proveedor'}
+                </h2>
+                <p className="text-sm text-gray-500">
+                  {proveedor ? 'Modificar datos del proveedor' : 'Agregar proveedor al sistema'}
+                </p>
+              </div>
             </div>
-            <div>
-              <h2 className="text-lg font-semibold text-gray-800 dark:text-white">
-                {proveedor ? 'Editar Proveedor' : 'Nuevo Proveedor'}
-              </h2>
-              <p className="text-sm text-gray-500">
-                {proveedor ? 'Modificar datos del proveedor' : 'Agregar proveedor al sistema'}
-              </p>
-            </div>
-          </div>
-          <Button
-            onClick={onClose}
-            variant="ghost"
-            size="iconSm"
-            aria-label="Cerrar"
-          >
-            <X className="w-5 h-5" />
-          </Button>
-        </div>
-
-        {/* Formulario */}
-        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-4 space-y-4">
-          {/* Nombre */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-              <Building2 className="w-4 h-4 inline mr-1" />
-              Nombre / Razon Social *
-            </label>
-            <input
-              type="text"
-              value={formData.nombre}
-              onChange={(e: ChangeEvent<HTMLInputElement>) => handleChange('nombre', e.target.value)}
-              className="w-full px-4 py-2 border dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
-              placeholder="Nombre del proveedor"
-              required
-            />
+            <Button
+              onClick={onClose}
+              variant="ghost"
+              size="iconSm"
+              aria-label="Cerrar"
+            >
+              <X className="w-5 h-5" />
+            </Button>
           </div>
 
-          {/* CUIT */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-              <Hash className="w-4 h-4 inline mr-1" />
-              CUIT
-            </label>
-            <input
-              type="text"
-              value={formData.cuit}
-              onChange={(e: ChangeEvent<HTMLInputElement>) => handleCuitChange(e.target.value)}
-              className="w-full px-4 py-2 border dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
-              placeholder="XX-XXXXXXXX-X"
-            />
-          </div>
-
-          {/* Contacto */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-              <User className="w-4 h-4 inline mr-1" />
-              Persona de Contacto
-            </label>
-            <input
-              type="text"
-              value={formData.contacto}
-              onChange={(e: ChangeEvent<HTMLInputElement>) => handleChange('contacto', e.target.value)}
-              className="w-full px-4 py-2 border dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
-              placeholder="Nombre del contacto"
-            />
-          </div>
-
-          {/* Telefono y Email */}
-          <div className="grid grid-cols-2 gap-4">
+          {/* Formulario */}
+          <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-4 space-y-4">
+            {/* Nombre */}
             <div>
               <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                <Phone className="w-4 h-4 inline mr-1" />
-                Telefono
+                <Building2 className="w-4 h-4 inline mr-1" />
+                Nombre / Razon Social *
               </label>
               <input
-                type="tel"
-                inputMode="tel"
-                value={formData.telefono}
-                onChange={(e: ChangeEvent<HTMLInputElement>) => handleChange('telefono', e.target.value)}
+                type="text"
+                value={formData.nombre}
+                onChange={(e: ChangeEvent<HTMLInputElement>) => handleChange('nombre', e.target.value)}
                 className="w-full px-4 py-2 border dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
-                placeholder="+54 11 1234-5678"
+                placeholder="Nombre del proveedor"
+                required
               />
             </div>
+
+            {/* CUIT */}
             <div>
               <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                <Mail className="w-4 h-4 inline mr-1" />
-                Email
+                <Hash className="w-4 h-4 inline mr-1" />
+                CUIT
               </label>
               <input
-                type="email"
-                inputMode="email"
-                value={formData.email}
-                onChange={(e: ChangeEvent<HTMLInputElement>) => handleChange('email', e.target.value)}
+                type="text"
+                value={formData.cuit}
+                onChange={(e: ChangeEvent<HTMLInputElement>) => handleCuitChange(e.target.value)}
                 className="w-full px-4 py-2 border dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
-                placeholder="email@ejemplo.com"
+                placeholder="XX-XXXXXXXX-X"
               />
             </div>
-          </div>
 
-          {/* Direccion con Autocompletado */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-              <MapPin className="w-4 h-4 inline mr-1" />
-              Direccion
-            </label>
-            <AddressAutocomplete
-              value={formData.direccion}
-              onChange={(val: string) => handleChange('direccion', val)}
-              onSelect={handleAddressSelect}
-              placeholder="Buscar direccion del proveedor..."
-              className="dark:bg-gray-700 dark:text-white dark:border-gray-600"
-            />
-            {formData.latitud && formData.longitud && (
-              <div className="mt-2 flex items-center text-xs text-green-600 dark:text-green-400 bg-green-50 dark:bg-green-900/20 px-3 py-2 rounded-lg">
-                <CheckCircle className="w-4 h-4 mr-2" />
-                <span>Ubicacion capturada: {formData.latitud.toFixed(6)}, {formData.longitud.toFixed(6)}</span>
+            {/* Contacto */}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                <User className="w-4 h-4 inline mr-1" />
+                Persona de Contacto
+              </label>
+              <input
+                type="text"
+                value={formData.contacto}
+                onChange={(e: ChangeEvent<HTMLInputElement>) => handleChange('contacto', e.target.value)}
+                className="w-full px-4 py-2 border dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
+                placeholder="Nombre del contacto"
+              />
+            </div>
+
+            {/* Telefono y Email */}
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <Phone className="w-4 h-4 inline mr-1" />
+                  Telefono
+                </label>
+                <input
+                  type="tel"
+                  inputMode="tel"
+                  value={formData.telefono}
+                  onChange={(e: ChangeEvent<HTMLInputElement>) => handleChange('telefono', e.target.value)}
+                  className="w-full px-4 py-2 border dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
+                  placeholder="+54 11 1234-5678"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  <Mail className="w-4 h-4 inline mr-1" />
+                  Email
+                </label>
+                <input
+                  type="email"
+                  inputMode="email"
+                  value={formData.email}
+                  onChange={(e: ChangeEvent<HTMLInputElement>) => handleChange('email', e.target.value)}
+                  className="w-full px-4 py-2 border dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
+                  placeholder="email@ejemplo.com"
+                />
+              </div>
+            </div>
+
+            {/* Direccion con Autocompletado */}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                <MapPin className="w-4 h-4 inline mr-1" />
+                Direccion
+              </label>
+              <AddressAutocomplete
+                value={formData.direccion}
+                onChange={(val: string) => handleChange('direccion', val)}
+                onSelect={handleAddressSelect}
+                placeholder="Buscar direccion del proveedor..."
+                className="dark:bg-gray-700 dark:text-white dark:border-gray-600"
+              />
+              {formData.latitud && formData.longitud && (
+                <div className="mt-2 flex items-center text-xs text-green-600 dark:text-green-400 bg-green-50 dark:bg-green-900/20 px-3 py-2 rounded-lg">
+                  <CheckCircle className="w-4 h-4 mr-2" />
+                  <span>Ubicacion capturada: {formData.latitud.toFixed(6)}, {formData.longitud.toFixed(6)}</span>
+                </div>
+              )}
+            </div>
+
+            {/* Zona */}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                <MapPin className="w-4 h-4 inline mr-1" />
+                Zona
+              </label>
+              <select
+                value={formData.zona_id}
+                onChange={(e: ChangeEvent<HTMLSelectElement>) => handleChange('zona_id', e.target.value)}
+                className="w-full px-4 py-2 border dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
+              >
+                <option value="">Sin zona asignada</option>
+                {zonas?.map(z => (
+                  <option key={z.id} value={String(z.id)}>{z.nombre}</option>
+                ))}
+              </select>
+            </div>
+
+            {/* Notas */}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                <FileText className="w-4 h-4 inline mr-1" />
+                Notas
+              </label>
+              <textarea
+                value={formData.notas}
+                onChange={(e: ChangeEvent<HTMLTextAreaElement>) => handleChange('notas', e.target.value)}
+                rows={3}
+                className="w-full px-4 py-2 border dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white resize-none"
+                placeholder="Observaciones adicionales..."
+              />
+            </div>
+
+            {/* Error */}
+            {error && (
+              <div className="p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg">
+                <p className="text-sm text-red-600 dark:text-red-400">{error}</p>
               </div>
             )}
-          </div>
+          </form>
 
-          {/* Zona */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-              <MapPin className="w-4 h-4 inline mr-1" />
-              Zona
-            </label>
-            <select
-              value={formData.zona_id}
-              onChange={(e: ChangeEvent<HTMLSelectElement>) => handleChange('zona_id', e.target.value)}
-              className="w-full px-4 py-2 border dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white"
+          {/* Footer */}
+          <div className="flex gap-3 p-4 border-t dark:border-gray-700 shrink-0">
+            <Button
+              type="button"
+              onClick={onClose}
+              variant="secondary"
+              size="md"
+              className="flex-1"
             >
-              <option value="">Sin zona asignada</option>
-              {zonas?.map(z => (
-                <option key={z.id} value={String(z.id)}>{z.nombre}</option>
-              ))}
-            </select>
+              Cancelar
+            </Button>
+            <Button
+              onClick={(e: React.MouseEvent<HTMLButtonElement>) => handleSubmit(e as unknown as FormEvent<HTMLFormElement>)}
+              disabled={guardando}
+              variant="primary"
+              size="md"
+              className="flex-1"
+            >
+              {guardando ? (
+                <>
+                  <span className="animate-spin">...</span>
+                  Guardando...
+                </>
+              ) : (
+                <>
+                  <Building2 className="w-4 h-4" />
+                  {proveedor ? 'Actualizar' : 'Crear Proveedor'}
+                </>
+              )}
+            </Button>
           </div>
-
-          {/* Notas */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-              <FileText className="w-4 h-4 inline mr-1" />
-              Notas
-            </label>
-            <textarea
-              value={formData.notas}
-              onChange={(e: ChangeEvent<HTMLTextAreaElement>) => handleChange('notas', e.target.value)}
-              rows={3}
-              className="w-full px-4 py-2 border dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-white resize-none"
-              placeholder="Observaciones adicionales..."
-            />
-          </div>
-
-          {/* Error */}
-          {error && (
-            <div className="p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg">
-              <p className="text-sm text-red-600 dark:text-red-400">{error}</p>
-            </div>
-          )}
-        </form>
-
-        {/* Footer */}
-        <div className="flex gap-3 p-4 border-t dark:border-gray-700 shrink-0">
-          <Button
-            type="button"
-            onClick={onClose}
-            variant="secondary"
-            size="md"
-            className="flex-1"
-          >
-            Cancelar
-          </Button>
-          <Button
-            onClick={(e: React.MouseEvent<HTMLButtonElement>) => handleSubmit(e as unknown as FormEvent<HTMLFormElement>)}
-            disabled={guardando}
-            variant="primary"
-            size="md"
-            className="flex-1"
-          >
-            {guardando ? (
-              <>
-                <span className="animate-spin">...</span>
-                Guardando...
-              </>
-            ) : (
-              <>
-                <Building2 className="w-4 h-4" />
-                {proveedor ? 'Actualizar' : 'Crear Proveedor'}
-              </>
-            )}
-          </Button>
         </div>
       </div>
-    </div>
+    </EnCapa.Provider>
   );
 }

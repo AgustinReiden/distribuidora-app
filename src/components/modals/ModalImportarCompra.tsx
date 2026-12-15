@@ -30,6 +30,7 @@ import { motivoLineaFueraDeRango } from '../../utils/rangosCompra';
 import { formatearFechaVencimiento } from '../../utils/vencimientos';
 import type { ProductoDB } from '../../types';
 import type { CompraItemForm } from './ModalCompra.reducer';
+import { EnCapa } from '../ui/vidrio';
 
 // =============================================================================
 // TIPOS
@@ -368,231 +369,233 @@ export default function ModalImportarCompra({
   const productosNoEncontrados = preview.filter(p => p.estado === 'no_encontrado');
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[60] p-4">
-      <div className="bg-white dark:bg-gray-800 rounded-xl shadow-xl w-full max-w-3xl max-h-[90vh] overflow-hidden flex flex-col">
-        {/* Header */}
-        <div className="flex items-center justify-between p-4 border-b dark:border-gray-700 shrink-0">
-          <div className="flex items-center gap-2">
-            <div className="p-2 bg-green-100 dark:bg-green-900/30 rounded-lg">
-              <FileSpreadsheet className="w-5 h-5 text-green-600" />
+    <EnCapa.Provider value>
+      <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[60] p-4">
+        <div className="bg-white dark:bg-gray-800 rounded-xl shadow-xl w-full max-w-3xl max-h-[90vh] overflow-hidden flex flex-col">
+          {/* Header */}
+          <div className="flex items-center justify-between p-4 border-b dark:border-gray-700 shrink-0">
+            <div className="flex items-center gap-2">
+              <div className="p-2 bg-green-100 dark:bg-green-900/30 rounded-lg">
+                <FileSpreadsheet className="w-5 h-5 text-green-600" />
+              </div>
+              <div>
+                <h2 className="text-lg font-semibold text-gray-800 dark:text-white">
+                  Importar Items desde Excel
+                </h2>
+                <p className="text-sm text-gray-500">
+                  Agrega items de compra desde un archivo Excel
+                </p>
+              </div>
             </div>
-            <div>
-              <h2 className="text-lg font-semibold text-gray-800 dark:text-white">
-                Importar Items desde Excel
-              </h2>
-              <p className="text-sm text-gray-500">
-                Agrega items de compra desde un archivo Excel
-              </p>
-            </div>
-          </div>
-          <Button onClick={onClose} variant="ghost" size="iconSm" aria-label="Cerrar">
-            <X className="w-5 h-5" />
-          </Button>
-        </div>
-
-        {/* Contenido */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          {/* Zona de carga */}
-          {!archivo && (
-            <div
-              onDrop={handleDrop}
-              onDragOver={(e) => e.preventDefault()}
-              className="border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-xl p-8 text-center hover:border-blue-500 transition-colors"
-            >
-              <Upload className="w-12 h-12 mx-auto text-gray-400 mb-4" />
-              <p className="text-gray-600 dark:text-gray-400 mb-2">
-                Arrastra un archivo Excel aqui o
-              </p>
-              <label className="inline-block">
-                <input
-                  type="file"
-                  accept=".xlsx,.xls"
-                  onChange={handleFileChange}
-                  className="hidden"
-                />
-                <span className="px-4 py-2 bg-blue-600 text-white rounded-lg cursor-pointer hover:bg-blue-700 transition-colors">
-                  Seleccionar archivo
-                </span>
-              </label>
-              <p className="text-xs text-gray-500 mt-4">
-                Formato esperado: Codigo | Cantidad | Costo | Bonificacion
-              </p>
-              <p className="text-xs text-gray-500 mt-1">
-                Cantidad y costo como en la factura del proveedor. «Unidades por bulto» es opcional.
-              </p>
-              <p className="text-xs text-gray-400 mt-1">
-                Maximo {FILE_LIMITS.maxSizeMB}MB por archivo
-              </p>
-            </div>
-          )}
-
-          {/* Descargar plantilla */}
-          <div className="flex justify-center">
-            <Button
-              onClick={descargarPlantilla}
-              variant="ghost"
-              size="sm"
-              className="gap-2 text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300"
-            >
-              <Download className="w-4 h-4" />
-              Descargar plantilla de ejemplo
+            <Button onClick={onClose} variant="ghost" size="iconSm" aria-label="Cerrar">
+              <X className="w-5 h-5" />
             </Button>
           </div>
 
-          {/* Archivo seleccionado */}
-          {archivo && (
-            <div className="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-3 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <FileSpreadsheet className="w-5 h-5 text-green-600" />
-                <span className="text-sm font-medium dark:text-white">{archivo.name}</span>
+          {/* Contenido */}
+          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            {/* Zona de carga */}
+            {!archivo && (
+              <div
+                onDrop={handleDrop}
+                onDragOver={(e) => e.preventDefault()}
+                className="border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-xl p-8 text-center hover:border-blue-500 transition-colors"
+              >
+                <Upload className="w-12 h-12 mx-auto text-gray-400 mb-4" />
+                <p className="text-gray-600 dark:text-gray-400 mb-2">
+                  Arrastra un archivo Excel aqui o
+                </p>
+                <label className="inline-block">
+                  <input
+                    type="file"
+                    accept=".xlsx,.xls"
+                    onChange={handleFileChange}
+                    className="hidden"
+                  />
+                  <span className="px-4 py-2 bg-blue-600 text-white rounded-lg cursor-pointer hover:bg-blue-700 transition-colors">
+                    Seleccionar archivo
+                  </span>
+                </label>
+                <p className="text-xs text-gray-500 mt-4">
+                  Formato esperado: Codigo | Cantidad | Costo | Bonificacion
+                </p>
+                <p className="text-xs text-gray-500 mt-1">
+                  Cantidad y costo como en la factura del proveedor. «Unidades por bulto» es opcional.
+                </p>
+                <p className="text-xs text-gray-400 mt-1">
+                  Maximo {FILE_LIMITS.maxSizeMB}MB por archivo
+                </p>
               </div>
+            )}
+
+            {/* Descargar plantilla */}
+            <div className="flex justify-center">
               <Button
-                onClick={() => {
-                  setArchivo(null);
-                  setPreview([]);
-                  setErroresParseo([]);
-                }}
+                onClick={descargarPlantilla}
                 variant="ghost"
                 size="sm"
-                className="text-red-600 dark:text-red-400 hover:underline"
+                className="gap-2 text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300"
               >
-                Cambiar archivo
+                <Download className="w-4 h-4" />
+                Descargar plantilla de ejemplo
               </Button>
             </div>
-          )}
 
-          {/* Errores de parseo */}
-          {erroresParseo.length > 0 && (
-            <div className="bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded-lg p-3">
-              <div className="flex items-start gap-2">
-                <AlertCircle className="w-5 h-5 text-yellow-600 flex-shrink-0 mt-0.5" />
-                <div>
-                  <p className="text-sm font-medium text-yellow-700 dark:text-yellow-400">
-                    Advertencias al procesar:
-                  </p>
-                  <ul className="text-xs text-yellow-600 dark:text-yellow-500 mt-1 list-disc list-inside">
-                    {erroresParseo.slice(0, 5).map((err, i) => (
-                      <li key={i}>{err}</li>
-                    ))}
-                    {erroresParseo.length > 5 && (
-                      <li>...y {erroresParseo.length - 5} mas</li>
-                    )}
-                  </ul>
+            {/* Archivo seleccionado */}
+            {archivo && (
+              <div className="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-3 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <FileSpreadsheet className="w-5 h-5 text-green-600" />
+                  <span className="text-sm font-medium dark:text-white">{archivo.name}</span>
                 </div>
+                <Button
+                  onClick={() => {
+                    setArchivo(null);
+                    setPreview([]);
+                    setErroresParseo([]);
+                  }}
+                  variant="ghost"
+                  size="sm"
+                  className="text-red-600 dark:text-red-400 hover:underline"
+                >
+                  Cambiar archivo
+                </Button>
               </div>
-            </div>
-          )}
+            )}
 
-          {/* Preview */}
-          {preview.length > 0 && (
-            <div className="space-y-4">
-              {/* Resumen */}
-              <div className="grid grid-cols-2 gap-4">
-                <div className="bg-green-50 dark:bg-green-900/20 rounded-lg p-4 text-center">
-                  <p className="text-2xl font-bold text-green-600">{productosEncontrados.length}</p>
-                  <p className="text-sm text-green-700 dark:text-green-400">Productos encontrados</p>
-                </div>
-                <div className="bg-red-50 dark:bg-red-900/20 rounded-lg p-4 text-center">
-                  <p className="text-2xl font-bold text-red-600">{productosNoEncontrados.length}</p>
-                  <p className="text-sm text-red-700 dark:text-red-400">No encontrados</p>
-                </div>
-              </div>
-
-              {/* Tabla */}
-              <div className="border dark:border-gray-700 rounded-lg overflow-hidden">
-                <div className="max-h-64 overflow-y-auto">
-                  <table className="w-full text-sm">
-                    <thead className="bg-gray-50 dark:bg-gray-700/50 sticky top-0">
-                      <tr>
-                        <th className="px-3 py-2 text-left">Codigo</th>
-                        <th className="px-3 py-2 text-left">Producto</th>
-                        <th className="px-3 py-2 text-right">Cant.</th>
-                        <th className="px-3 py-2 text-right">Costo</th>
-                        <th className="px-3 py-2 text-right">Bonif.%</th>
-                        <th className="px-3 py-2 text-right">Vencimiento</th>
-                        <th className="px-3 py-2 text-center">Estado</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y dark:divide-gray-700">
-                      {renglones.map(({ fila: item, item: renglon, motivo }, i) => (
-                        <tr key={i} className={item.estado === 'no_encontrado' || motivo ? 'bg-red-50 dark:bg-red-900/10' : ''}>
-                          <td className="px-3 py-2 font-mono dark:text-gray-300">{item.codigo}</td>
-                          <td className="px-3 py-2 dark:text-gray-300">
-                            {item.productoNombre || <span className="text-red-500">No encontrado</span>}
-                            {renglon && <PieUnidadRenglon item={renglon} index={i} />}
-                          </td>
-                          <td className="px-3 py-2 text-right dark:text-gray-300">
-                            {renglon && tieneRazon(renglon) ? cantidadConRotulo(item.cantidad, renglon.razon) : item.cantidad}
-                          </td>
-                          <td className="px-3 py-2 text-right font-medium text-blue-600">
-                            ${(renglon && tieneRazon(renglon) ? renglon.precioFactura : redondearSQL(item.costoUnitario, 2)).toLocaleString()}
-                          </td>
-                          <td className="px-3 py-2 text-right dark:text-gray-300">{item.bonificacion ? `${item.bonificacion}%` : '-'}</td>
-                          <td className="px-3 py-2 text-right dark:text-gray-300">
-                            {item.vencimientoFecha ? formatearFechaVencimiento(item.vencimientoFecha) : '-'}
-                          </td>
-                          <td className="px-3 py-2 text-center">
-                            {item.estado === 'encontrado' && !motivo ? (
-                              <CheckCircle className="w-4 h-4 text-green-500 mx-auto" />
-                            ) : (
-                              <AlertCircle className="w-4 h-4 text-red-500 mx-auto" />
-                            )}
-                          </td>
-                        </tr>
+            {/* Errores de parseo */}
+            {erroresParseo.length > 0 && (
+              <div className="bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded-lg p-3">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-5 h-5 text-yellow-600 flex-shrink-0 mt-0.5" />
+                  <div>
+                    <p className="text-sm font-medium text-yellow-700 dark:text-yellow-400">
+                      Advertencias al procesar:
+                    </p>
+                    <ul className="text-xs text-yellow-600 dark:text-yellow-500 mt-1 list-disc list-inside">
+                      {erroresParseo.slice(0, 5).map((err, i) => (
+                        <li key={i}>{err}</li>
                       ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-
-              {/* Lo que no da unidades enteras de stock (#1775) */}
-              {enRojo.length > 0 && (
-                <div role="alert" className="bg-red-50 dark:bg-red-900/20 rounded-lg p-3 text-sm text-red-700 dark:text-red-400">
-                  <p className="font-medium">
-                    <AlertCircle className="w-4 h-4 inline mr-1" />
-                    Estas filas no se importan:
-                  </p>
-                  <ul className="mt-1 list-disc list-inside text-xs">
-                    {enRojo.map(r => (
-                      <li key={r.fila.fila}>Fila {r.fila.fila} ({r.fila.codigo}): {r.motivo}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {/* No encontrados */}
-              {productosNoEncontrados.length > 0 && (
-                <div className="bg-red-50 dark:bg-red-900/20 rounded-lg p-3">
-                  <p className="text-sm text-red-700 dark:text-red-400">
-                    <AlertCircle className="w-4 h-4 inline mr-1" />
-                    Los siguientes codigos no se encontraron y seran ignorados:
-                  </p>
-                  <div className="flex flex-wrap gap-2 mt-2">
-                    {productosNoEncontrados.map((p, i) => (
-                      <span key={i} className="px-2 py-1 bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300 rounded text-xs font-mono">
-                        {p.codigo}
-                      </span>
-                    ))}
+                      {erroresParseo.length > 5 && (
+                        <li>...y {erroresParseo.length - 5} mas</li>
+                      )}
+                    </ul>
                   </div>
                 </div>
-              )}
-            </div>
-          )}
-        </div>
+              </div>
+            )}
 
-        {/* Footer */}
-        <div className="flex gap-3 p-4 border-t dark:border-gray-700 shrink-0">
-          <Button type="button" onClick={onClose} variant="secondary" size="md" className="flex-1">
-            Cancelar
-          </Button>
-          {importables.length > 0 && (
-            <Button onClick={handleImportar} disabled={cargandoUnidades} variant="success" size="md" className="flex-1">
-              <Upload className="w-4 h-4" />
-              {cargandoUnidades ? 'Buscando unidades del proveedor…' : `Importar ${importables.length} items`}
+            {/* Preview */}
+            {preview.length > 0 && (
+              <div className="space-y-4">
+                {/* Resumen */}
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="bg-green-50 dark:bg-green-900/20 rounded-lg p-4 text-center">
+                    <p className="text-2xl font-bold text-green-600">{productosEncontrados.length}</p>
+                    <p className="text-sm text-green-700 dark:text-green-400">Productos encontrados</p>
+                  </div>
+                  <div className="bg-red-50 dark:bg-red-900/20 rounded-lg p-4 text-center">
+                    <p className="text-2xl font-bold text-red-600">{productosNoEncontrados.length}</p>
+                    <p className="text-sm text-red-700 dark:text-red-400">No encontrados</p>
+                  </div>
+                </div>
+
+                {/* Tabla */}
+                <div className="border dark:border-gray-700 rounded-lg overflow-hidden">
+                  <div className="max-h-64 overflow-y-auto">
+                    <table className="w-full text-sm">
+                      <thead className="bg-gray-50 dark:bg-gray-700/50 sticky top-0">
+                        <tr>
+                          <th className="px-3 py-2 text-left">Codigo</th>
+                          <th className="px-3 py-2 text-left">Producto</th>
+                          <th className="px-3 py-2 text-right">Cant.</th>
+                          <th className="px-3 py-2 text-right">Costo</th>
+                          <th className="px-3 py-2 text-right">Bonif.%</th>
+                          <th className="px-3 py-2 text-right">Vencimiento</th>
+                          <th className="px-3 py-2 text-center">Estado</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y dark:divide-gray-700">
+                        {renglones.map(({ fila: item, item: renglon, motivo }, i) => (
+                          <tr key={i} className={item.estado === 'no_encontrado' || motivo ? 'bg-red-50 dark:bg-red-900/10' : ''}>
+                            <td className="px-3 py-2 font-mono dark:text-gray-300">{item.codigo}</td>
+                            <td className="px-3 py-2 dark:text-gray-300">
+                              {item.productoNombre || <span className="text-red-500">No encontrado</span>}
+                              {renglon && <PieUnidadRenglon item={renglon} index={i} />}
+                            </td>
+                            <td className="px-3 py-2 text-right dark:text-gray-300">
+                              {renglon && tieneRazon(renglon) ? cantidadConRotulo(item.cantidad, renglon.razon) : item.cantidad}
+                            </td>
+                            <td className="px-3 py-2 text-right font-medium text-blue-600">
+                              ${(renglon && tieneRazon(renglon) ? renglon.precioFactura : redondearSQL(item.costoUnitario, 2)).toLocaleString()}
+                            </td>
+                            <td className="px-3 py-2 text-right dark:text-gray-300">{item.bonificacion ? `${item.bonificacion}%` : '-'}</td>
+                            <td className="px-3 py-2 text-right dark:text-gray-300">
+                              {item.vencimientoFecha ? formatearFechaVencimiento(item.vencimientoFecha) : '-'}
+                            </td>
+                            <td className="px-3 py-2 text-center">
+                              {item.estado === 'encontrado' && !motivo ? (
+                                <CheckCircle className="w-4 h-4 text-green-500 mx-auto" />
+                              ) : (
+                                <AlertCircle className="w-4 h-4 text-red-500 mx-auto" />
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Lo que no da unidades enteras de stock (#1775) */}
+                {enRojo.length > 0 && (
+                  <div role="alert" className="bg-red-50 dark:bg-red-900/20 rounded-lg p-3 text-sm text-red-700 dark:text-red-400">
+                    <p className="font-medium">
+                      <AlertCircle className="w-4 h-4 inline mr-1" />
+                      Estas filas no se importan:
+                    </p>
+                    <ul className="mt-1 list-disc list-inside text-xs">
+                      {enRojo.map(r => (
+                        <li key={r.fila.fila}>Fila {r.fila.fila} ({r.fila.codigo}): {r.motivo}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {/* No encontrados */}
+                {productosNoEncontrados.length > 0 && (
+                  <div className="bg-red-50 dark:bg-red-900/20 rounded-lg p-3">
+                    <p className="text-sm text-red-700 dark:text-red-400">
+                      <AlertCircle className="w-4 h-4 inline mr-1" />
+                      Los siguientes codigos no se encontraron y seran ignorados:
+                    </p>
+                    <div className="flex flex-wrap gap-2 mt-2">
+                      {productosNoEncontrados.map((p, i) => (
+                        <span key={i} className="px-2 py-1 bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300 rounded text-xs font-mono">
+                          {p.codigo}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Footer */}
+          <div className="flex gap-3 p-4 border-t dark:border-gray-700 shrink-0">
+            <Button type="button" onClick={onClose} variant="secondary" size="md" className="flex-1">
+              Cancelar
             </Button>
-          )}
+            {importables.length > 0 && (
+              <Button onClick={handleImportar} disabled={cargandoUnidades} variant="success" size="md" className="flex-1">
+                <Upload className="w-4 h-4" />
+                {cargandoUnidades ? 'Buscando unidades del proveedor…' : `Importar ${importables.length} items`}
+              </Button>
+            )}
+          </div>
         </div>
       </div>
-    </div>
+    </EnCapa.Provider>
   );
 }

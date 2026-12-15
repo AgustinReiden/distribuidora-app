@@ -21,6 +21,7 @@ import { Badge } from '../ui/Badge';
 import { Logo } from '../ui/Logo';
 import { toneDeRol } from '../../lib/estadoTones';
 import type { PerfilDB, RolUsuario } from '../../types';
+import { EnCapa } from '../ui/vidrio';
 
 // =============================================================================
 // INTERFACES Y TIPOS
@@ -401,7 +402,10 @@ export default function TopNavigation({
   return (
     <>
       {/* Barra de navegacion fija */}
-      <header className="fixed top-0 left-0 right-0 h-[var(--header-h)] bg-white dark:bg-gray-800 border-b dark:border-gray-700 shadow-sm z-50">
+      {/* En claro, la barra es petróleo lleno (brand-700), con el texto en blanco y
+          brand-100: la propuesta C de color, decisión del dueño. En oscuro queda
+          como estaba: gris, y desde lg deja ver el papel desenfocado. */}
+      <header className="fixed top-0 left-0 right-0 h-[var(--header-h)] bg-brand-700 dark:bg-gray-800 lg:dark:bg-gray-800/90 lg:dark:backdrop-blur-md border-b border-brand-800 dark:border-gray-700 z-50">
         {/* La barra completa aparece desde xl (1280 px, #799). Con `lg` la del
             admin desbordaba el header (#713); desde que "Mis entregas" del
             admin vive en Operaciones, entra en xl con la compactacion de abajo,
@@ -427,15 +431,15 @@ export default function TopNavigation({
               variant="ghost"
               size="icon"
               onClick={alternarMenu}
-              className="xl:hidden"
+              className="xl:hidden hover:bg-white/10 dark:hover:bg-gray-700"
               aria-label={menuAbierto ? 'Cerrar menu' : 'Abrir menu'}
               aria-expanded={menuAbierto}
               aria-controls={idMenu}
             >
               {menuAbierto ? (
-                <X className="w-6 h-6 text-gray-600 dark:text-gray-300" />
+                <X className="w-6 h-6 text-white dark:text-gray-300" />
               ) : (
-                <Menu className="w-6 h-6 text-gray-600 dark:text-gray-300" />
+                <Menu className="w-6 h-6 text-white dark:text-gray-300" />
               )}
             </Button>
 
@@ -461,13 +465,13 @@ export default function TopNavigation({
                       <button
                         key={item.id}
                         onClick={() => handleVistaChange(item.id)}
-                        className={`flex items-center space-x-2 px-2 2xl:px-3 py-2 rounded-lg transition-colors ${
+                        className={`flex items-center space-x-2 px-2.5 2xl:px-3.5 py-2 rounded-full transition-colors ${
                           vista === item.id
-                            ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-200 font-semibold'
-                            : 'text-gray-600 dark:text-gray-300 font-medium hover:bg-gray-100 dark:hover:bg-gray-700/60'
+                            ? 'bg-white/15 dark:bg-blue-900/30 text-white dark:text-blue-200 font-semibold'
+                            : 'text-brand-100 dark:text-gray-300 font-medium hover:bg-white/10 hover:text-white dark:hover:bg-gray-700/60 dark:hover:text-gray-300'
                         }`}
                       >
-                        <ItemIcon className={`w-4 h-4 ${vista === item.id ? 'text-blue-600 dark:text-blue-300' : ''}`} />
+                        <ItemIcon className={`w-4 h-4 ${vista === item.id ? 'text-white dark:text-blue-300' : ''}`} />
                         <span className="text-sm">{item.label}</span>
                       </button>
                     );
@@ -489,15 +493,15 @@ export default function TopNavigation({
                       onClick={() => toggleDropdown(group.id)}
                       aria-expanded={isOpen}
                       aria-haspopup="true"
-                      className={`flex items-center space-x-2 px-2 2xl:px-3 py-2 rounded-lg transition-colors ${
+                      className={`flex items-center space-x-2 px-2.5 2xl:px-3.5 py-2 rounded-full transition-colors ${
                         isActive
-                          ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-200 font-semibold'
-                          : 'text-gray-600 dark:text-gray-300 font-medium hover:bg-gray-100 dark:hover:bg-gray-700/60'
+                          ? 'bg-white/15 dark:bg-blue-900/30 text-white dark:text-blue-200 font-semibold'
+                          : 'text-brand-100 dark:text-gray-300 font-medium hover:bg-white/10 hover:text-white dark:hover:bg-gray-700/60 dark:hover:text-gray-300'
                       }`}
                     >
-                      <GroupIcon className={`w-4 h-4 ${isActive ? 'text-blue-600 dark:text-blue-300' : ''}`} />
+                      <GroupIcon className={`w-4 h-4 ${isActive ? 'text-white dark:text-blue-300' : ''}`} />
                       <span className="text-sm">{group.label}</span>
-                      <ChevronDown className={`w-3 h-3 transition-transform ${isOpen ? 'rotate-180' : ''} ${isActive ? 'text-blue-600 dark:text-blue-300' : ''}`} />
+                      <ChevronDown className={`w-3 h-3 transition-transform ${isOpen ? 'rotate-180' : ''} ${isActive ? 'text-white dark:text-blue-300' : ''}`} />
                     </button>
 
                     {/* Dropdown */}
@@ -510,10 +514,10 @@ export default function TopNavigation({
                               key={item.id}
                               role="menuitem"
                               onClick={() => handleVistaChange(item.id)}
-                              className={`w-full flex items-center space-x-3 px-4 py-2.5 transition-colors border-l-2 ${
+                              className={`w-[calc(100%-0.75rem)] mx-1.5 flex items-center space-x-3 px-3 py-2 rounded-lg transition-colors ${
                                 vista === item.id
-                                  ? 'bg-blue-50/70 dark:bg-blue-900/20 text-blue-700 dark:text-blue-200 border-blue-500'
-                                  : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 border-transparent'
+                                  ? 'bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-200'
+                                  : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700'
                               }`}
                             >
                               <ItemIcon className={`w-4 h-4 ${vista === item.id ? 'text-blue-600 dark:text-blue-300' : ''}`} />
@@ -544,7 +548,7 @@ export default function TopNavigation({
               variant="ghost"
               size="icon"
               onClick={toggleDarkMode}
-              className="hidden sm:inline-flex"
+              className="hidden sm:inline-flex text-brand-100 hover:bg-white/10 hover:text-white dark:text-gray-300 dark:hover:bg-gray-700 dark:hover:text-gray-300"
               aria-label={darkMode ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
             >
               {darkMode ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
@@ -567,10 +571,10 @@ export default function TopNavigation({
                 // p-1.5 y no p-2: con el header de 56 px (WP-42) el boton de
                 // 48 px dejaba el anillo de foco de alto contraste cortado por
                 // el borde de arriba de la ventana; con 44 px entra con aire.
-                className="h-auto p-1.5"
+                className="h-auto p-1.5 hover:bg-white/10 dark:hover:bg-gray-700"
               >
-                <div className="w-8 h-8 rounded-full bg-blue-100 dark:bg-blue-900 flex items-center justify-center">
-                  <span className="text-sm font-semibold text-blue-600 dark:text-blue-400">
+                <div className="w-8 h-8 rounded-full bg-white/15 dark:bg-blue-900 flex items-center justify-center">
+                  <span className="text-sm font-semibold text-white dark:text-blue-400">
                     {perfil?.nombre?.charAt(0)?.toUpperCase() || 'U'}
                   </span>
                 </div>
@@ -579,10 +583,10 @@ export default function TopNavigation({
                     ancha en xl (tenia "Mis entregas" suelta y Operaciones), no
                     entraba en una ventana de 1280 con barra de scroll clasica
                     (#799). Se deja igual: el admin sigue cerca del borde. */}
-                <span className="hidden sm:block text-sm font-medium text-gray-700 dark:text-gray-300 max-w-24 xl:max-w-16 2xl:max-w-24 truncate">
+                <span className="hidden sm:block text-sm font-medium text-white dark:text-gray-300 max-w-24 xl:max-w-16 2xl:max-w-24 truncate">
                   {perfil?.nombre?.split(' ')[0] || 'Usuario'}
                 </span>
-                <ChevronDown className={`w-4 h-4 text-gray-500 transition-transform ${userMenuAbierto ? 'rotate-180' : ''}`} />
+                <ChevronDown className={`w-4 h-4 text-brand-200 dark:text-gray-500 transition-transform ${userMenuAbierto ? 'rotate-180' : ''}`} />
               </Button>
 
               {/* Dropdown de usuario. Con "Administración" (#713) el del admin
@@ -598,77 +602,79 @@ export default function TopNavigation({
                   el `px-1.5` del contenedor deja lugar al contorno de 3 px + 2
                   de separacion que pone high-contrast.css en :focus. */}
               {userMenuAbierto && (
-                <div className="absolute right-0 mt-2 w-64 max-h-[calc(100dvh-var(--header-h)-1rem)] overflow-y-auto overscroll-contain bg-white dark:bg-gray-800 rounded-xl shadow-lg border dark:border-gray-700 py-2 px-1.5 z-50">
-                  <div className="px-4 py-3 border-b dark:border-gray-700">
-                    <p className="font-medium text-gray-800 dark:text-white truncate">{perfil?.nombre}</p>
-                    <p className="text-sm text-gray-500 dark:text-gray-400 truncate">{user?.email ?? perfil?.email}</p>
-                    <Badge tone={toneDeRol(perfil?.rol || '')} className="mt-2 py-1 font-normal">
-                      {getRolLabel(perfil?.rol || '')}
-                    </Badge>
-                  </div>
-                  {/* Vincular Telegram (Phase 1 MVP del bot) */}
-                  <VincularTelegramButton
-                    className="w-full flex items-center space-x-3 px-4 py-3 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors focus-visible:ring-inset focus-visible:ring-offset-0"
-                  />
-                  {/* Tema, solo en el celular (#1047): desde `sm` el boton esta
-                      en la barra. Mismo handler e iconos que ese boton. */}
-                  <Button
-                    variant="ghost"
-                    onClick={toggleDarkMode}
-                    className="sm:hidden w-full h-auto justify-start gap-3 px-4 py-3 text-gray-700 dark:text-gray-200 focus-visible:ring-inset focus-visible:ring-offset-0"
-                  >
-                    {darkMode ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
-                    <span>{darkMode ? 'Modo claro' : 'Modo oscuro'}</span>
-                  </Button>
-                  {/* Administracion (#713): no es un grupo de la barra. */}
-                  {administracionVisible.length > 0 && (
-                    <div
-                      role="group"
-                      aria-labelledby={idTituloAdministracion}
-                      className="py-1 border-y dark:border-gray-700"
-                    >
-                      <p
-                        id={idTituloAdministracion}
-                        className="px-4 pt-2 pb-1 text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider"
-                      >
-                        Administración
-                      </p>
-                      {administracionVisible.map(item => {
-                        const ItemIcon = item.icon;
-                        const activo = vista === item.id;
-                        return (
-                          <Button
-                            key={item.id}
-                            variant="ghost"
-                            onClick={() => handleAdministracion(item.id)}
-                            aria-current={activo ? 'page' : undefined}
-                            className={`w-full h-auto justify-start gap-3 px-4 py-2.5 focus-visible:ring-inset focus-visible:ring-offset-0 ${
-                              activo
-                                ? 'bg-blue-50/70 dark:bg-blue-900/20 text-blue-700 dark:text-blue-200'
-                                : 'text-gray-700 dark:text-gray-200'
-                            }`}
-                          >
-                            <ItemIcon className="w-5 h-5" />
-                            <span>{item.label}</span>
-                          </Button>
-                        );
-                      })}
+                <EnCapa.Provider value>
+                  <div className="absolute right-0 mt-2 w-64 max-h-[calc(100dvh-var(--header-h)-1rem)] overflow-y-auto overscroll-contain bg-white dark:bg-gray-800 rounded-xl shadow-lg border dark:border-gray-700 py-2 px-1.5 z-50">
+                    <div className="px-4 py-3 border-b dark:border-gray-700">
+                      <p className="font-medium text-gray-800 dark:text-white truncate">{perfil?.nombre}</p>
+                      <p className="text-sm text-gray-500 dark:text-gray-400 truncate">{user?.email ?? perfil?.email}</p>
+                      <Badge tone={toneDeRol(perfil?.rol || '')} className="mt-2 py-1 font-normal">
+                        {getRolLabel(perfil?.rol || '')}
+                      </Badge>
                     </div>
-                  )}
-                  <Button
-                    variant="ghost"
-                    onClick={onLogout}
-                    className="w-full h-auto justify-start gap-3 px-4 py-3 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 focus-visible:ring-inset focus-visible:ring-offset-0"
-                  >
-                    <LogOut className="w-5 h-5" />
-                    <span>Cerrar sesion</span>
-                  </Button>
-                  {/* Sin esto, cuando alguien reporta "me sale distinto" no hay
-                      forma de saber que build esta corriendo. */}
-                  <p className="px-4 pt-2 border-t dark:border-gray-700 text-[11px] text-gray-400 dark:text-gray-500">
-                    Version {BUILD_ACTUAL}
-                  </p>
-                </div>
+                    {/* Vincular Telegram (Phase 1 MVP del bot) */}
+                    <VincularTelegramButton
+                      className="w-full flex items-center space-x-3 px-4 py-3 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors focus-visible:ring-inset focus-visible:ring-offset-0"
+                    />
+                    {/* Tema, solo en el celular (#1047): desde `sm` el boton esta
+                        en la barra. Mismo handler e iconos que ese boton. */}
+                    <Button
+                      variant="ghost"
+                      onClick={toggleDarkMode}
+                      className="sm:hidden w-full h-auto justify-start gap-3 px-4 py-3 text-gray-700 dark:text-gray-200 focus-visible:ring-inset focus-visible:ring-offset-0"
+                    >
+                      {darkMode ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
+                      <span>{darkMode ? 'Modo claro' : 'Modo oscuro'}</span>
+                    </Button>
+                    {/* Administracion (#713): no es un grupo de la barra. */}
+                    {administracionVisible.length > 0 && (
+                      <div
+                        role="group"
+                        aria-labelledby={idTituloAdministracion}
+                        className="py-1 border-y dark:border-gray-700"
+                      >
+                        <p
+                          id={idTituloAdministracion}
+                          className="px-4 pt-2 pb-1 text-xs font-semibold text-gray-500 dark:text-gray-400"
+                        >
+                          Administración
+                        </p>
+                        {administracionVisible.map(item => {
+                          const ItemIcon = item.icon;
+                          const activo = vista === item.id;
+                          return (
+                            <Button
+                              key={item.id}
+                              variant="ghost"
+                              onClick={() => handleAdministracion(item.id)}
+                              aria-current={activo ? 'page' : undefined}
+                              className={`w-full h-auto justify-start gap-3 px-4 py-2.5 focus-visible:ring-inset focus-visible:ring-offset-0 ${
+                                activo
+                                  ? 'bg-blue-50/70 dark:bg-blue-900/20 text-blue-700 dark:text-blue-200'
+                                  : 'text-gray-700 dark:text-gray-200'
+                              }`}
+                            >
+                              <ItemIcon className="w-5 h-5" />
+                              <span>{item.label}</span>
+                            </Button>
+                          );
+                        })}
+                      </div>
+                    )}
+                    <Button
+                      variant="ghost"
+                      onClick={onLogout}
+                      className="w-full h-auto justify-start gap-3 px-4 py-3 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 focus-visible:ring-inset focus-visible:ring-offset-0"
+                    >
+                      <LogOut className="w-5 h-5" />
+                      <span>Cerrar sesion</span>
+                    </Button>
+                    {/* Sin esto, cuando alguien reporta "me sale distinto" no hay
+                        forma de saber que build esta corriendo. */}
+                    <p className="px-4 pt-2 border-t dark:border-gray-700 text-[11px] text-gray-400 dark:text-gray-500">
+                      Version {BUILD_ACTUAL}
+                    </p>
+                  </div>
+                </EnCapa.Provider>
               )}
             </div>
           </div>
@@ -698,7 +704,7 @@ export default function TopNavigation({
                 {group.label && GroupIcon && (
                   <div className="flex items-center gap-2 px-2 mb-2">
                     <GroupIcon className="w-4 h-4 text-gray-400" />
-                    <span className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
+                    <span className="text-xs font-semibold text-gray-400">
                       {group.label}
                     </span>
                   </div>

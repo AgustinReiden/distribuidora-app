@@ -24,7 +24,7 @@ export default function SucursalSelector() {
   // Single sucursal: static badge, no dropdown
   if (!hasMultipleSucursales) {
     return (
-      <div className="flex min-w-0 items-center space-x-1.5 px-2 py-1 rounded-md bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 text-sm">
+      <div className="flex min-w-0 items-center space-x-1.5 px-2 py-1 rounded-md bg-white/10 dark:bg-blue-900/30 text-white dark:text-blue-300 text-sm">
         <Building2 className="w-4 h-4" />
         <span className="font-medium truncate max-w-[120px]">{currentSucursalNombre}</span>
       </div>
@@ -42,7 +42,7 @@ export default function SucursalSelector() {
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-label="Cambiar sucursal"
-        className="flex min-w-0 max-w-full items-center space-x-1.5 px-2 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 transition-colors text-sm"
+        className="flex min-w-0 max-w-full items-center space-x-1.5 px-2 py-1.5 rounded-lg bg-white/10 dark:bg-blue-900/30 text-white dark:text-blue-300 hover:bg-white/20 dark:hover:bg-blue-900/50 transition-colors text-sm"
       >
         <Building2 className="w-4 h-4" />
         <span className="font-medium truncate max-w-[120px]">{currentSucursalNombre}</span>

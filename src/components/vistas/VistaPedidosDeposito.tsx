@@ -118,7 +118,7 @@ function CargaRuta({ ruta, opciones }: { ruta: RutaDeposito; opciones: OpcionesM
     <ul className="space-y-3" aria-label={`Para cargar en el camión de ${ruta.transportista.nombre}`}>
       {grupos.map(({ grupo, ventas, bonificados, cambios }) => (
         <li key={`${grupo.rubro}|${grupo.subrubro ?? ''}`}>
-          <p className="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+          <p className="text-xs font-semibold text-gray-500 dark:text-gray-400">
             {grupo.rubro}{grupo.subrubro ? ` · ${grupo.subrubro}` : ''}
           </p>
           <ul className="mt-1 space-y-0.5">{ventas.map(linea)}</ul>

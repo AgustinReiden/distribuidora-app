@@ -25,7 +25,7 @@ export default function KpiCard({ label, value, icon: Icon, tone = 'blue', hint 
       <div className={`absolute top-0 left-0 right-0 h-0.5 ${t.bar}`} aria-hidden />
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400 truncate">{label}</p>
+          <p className="text-xs font-medium text-gray-500 dark:text-gray-400 truncate">{label}</p>
           <p className="mt-1 text-2xl font-semibold text-gray-900 dark:text-white tabular-nums">{value}</p>
           {hint && <p className="mt-1 text-xs text-gray-400 dark:text-gray-500 truncate">{hint}</p>}
         </div>

@@ -8,11 +8,13 @@ import { SkeletonTable, SkeletonListItem } from '../ui/Skeleton';
 import QueryErrorState from '../layout/QueryErrorState';
 import Paginacion from '../layout/Paginacion';
 import { Button } from '../ui/Button';
+import MenuAcciones, { type AccionDeMenu } from '../ui/MenuAcciones';
 import { Badge } from '../ui/Badge';
 import { avisoLetra, comprobanteDe, etiquetaComprobante, normalizarLetra } from '../../utils/letraComprobante';
 import type { Comprobante } from '../../utils/letraComprobante';
 import { toneDeEstadoCompra, ETIQUETA_ESTADO_COMPRA } from '../../lib/estadoTones';
 import type { CompraDBExtended, ProveedorDBExtended, CompraItemDBExtended } from '../../types';
+import { SinVidrio } from '../ui/vidrio';
 
 // =============================================================================
 // CONSTANTES Y TIPOS
@@ -231,6 +233,29 @@ export default function VistaCompras({
   const handleComprobanteChange = (e: ChangeEvent<HTMLSelectElement>): void => {
     setFiltroComprobante(e.target.value as FiltroComprobante);
     setPaginaActual(1);
+  };
+
+  /** El menú ⋮ de una compra: todo menos Ver, que queda a la vista. Las mismas
+      condiciones que tenían los íconos de la fila. */
+  const accionesDelMenu = (compra: CompraDBExtended, nc: NCResumen | undefined): AccionDeMenu[] => {
+    const acciones: AccionDeMenu[] = [];
+    if (onEditarCompra && adminPuedeEditarCompra(compra, isAdmin, undefined, !!nc)) {
+      acciones.push({
+        id: 'editar',
+        label: 'Editar compra',
+        icon: Pencil,
+        onSelect: () => onEditarCompra(compra),
+        ayuda: 'Hasta 7 días desde la creación',
+      });
+    }
+    if ((isAdmin || isEncargado) && compra.estado !== 'cancelada' && onNotaCredito) {
+      acciones.push({ id: 'nc', label: 'Nota de Credito', icon: FileText, onSelect: () => onNotaCredito(compra) });
+    }
+    // #1095: una compra con notas de crédito no se anula (lo rechaza el server).
+    if ((isAdmin || isEncargado) && compra.estado !== 'cancelada' && !nc) {
+      acciones.push({ id: 'anular', label: 'Anular compra', icon: XCircle, onSelect: () => onAnularCompra(compra.id), peligro: true });
+    }
+    return acciones;
   };
 
   return (
@@ -458,119 +483,90 @@ export default function VistaCompras({
                   <th className="px-4 py-3 text-right text-sm font-medium text-gray-700 dark:text-gray-300">Acciones</th>
                 </tr>
               </thead>
-              <tbody className="divide-y dark:divide-gray-700">
-                {comprasPaginadas.map(compra => {
-                  const estadoKey = (compra.estado || 'pendiente') as EstadoCompra;
-                  const estadoNormalizado = ETIQUETA_ESTADO_COMPRA[estadoKey] ? estadoKey : 'pendiente';
-                  const totalItems = (compra.items || []).reduce((sum: number, i: CompraItemDBExtended) => sum + i.cantidad, 0);
-                  const nc = ncMap.get(String(compra.id));
+              <SinVidrio.Provider value>
+                <tbody className="divide-y dark:divide-gray-700">
+                  {comprasPaginadas.map(compra => {
+                    const estadoKey = (compra.estado || 'pendiente') as EstadoCompra;
+                    const estadoNormalizado = ETIQUETA_ESTADO_COMPRA[estadoKey] ? estadoKey : 'pendiente';
+                    const totalItems = (compra.items || []).reduce((sum: number, i: CompraItemDBExtended) => sum + i.cantidad, 0);
+                    const nc = ncMap.get(String(compra.id));
 
-                  return (
-                    <tr key={compra.id} className="hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors">
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-2">
-                          <Calendar className="w-4 h-4 text-gray-400" />
-                          <span className="text-gray-800 dark:text-white">
-                            {parseDateSafe(compra.fecha_compra || compra.created_at || '').toLocaleDateString('es-AR')}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-2">
-                          <Building2 className="w-4 h-4 text-gray-400" />
-                          <span className="font-medium text-gray-800 dark:text-white">
-                            {compra.proveedor?.nombre || compra.proveedor_nombre || 'Sin proveedor'}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 text-gray-500 dark:text-gray-400 font-mono text-sm">
-                        <span className="flex items-center gap-1.5">
-                          {compra.numero_factura || '-'}
-                          <BadgeComprobante compra={compra} />
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-center">
-                        <div className="flex items-center justify-center gap-1">
-                          <Package className="w-4 h-4 text-gray-400" />
-                          <span className="text-gray-800 dark:text-white">{totalItems}</span>
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 text-center">
-                        <div className="flex flex-col items-center gap-1">
-                          <Badge tone={toneDeEstadoCompra(estadoNormalizado)} className="py-1 font-medium">
-                            {ETIQUETA_ESTADO_COMPRA[estadoNormalizado]}
-                          </Badge>
-                          {nc && (
-                            <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400 flex items-center gap-1">
-                              <FileText className="w-3 h-3" />
-                              {nc.cantidad} NC
+                    return (
+                      <tr key={compra.id} className="hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors">
+                        <td className="px-4 py-3">
+                          <div className="flex items-center gap-2">
+                            <Calendar className="w-4 h-4 text-gray-400" />
+                            <span className="text-gray-800 dark:text-white">
+                              {parseDateSafe(compra.fecha_compra || compra.created_at || '').toLocaleDateString('es-AR')}
                             </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <div>
-                          <span className="font-semibold text-green-600 dark:text-green-400">
-                            {formatPrecio(compra.total)}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex items-center gap-2">
+                            <Building2 className="w-4 h-4 text-gray-400" />
+                            <span className="font-medium text-gray-800 dark:text-white">
+                              {compra.proveedor?.nombre || compra.proveedor_nombre || 'Sin proveedor'}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-gray-500 dark:text-gray-400 font-mono text-sm">
+                          <span className="flex items-center gap-1.5">
+                            {compra.numero_factura || '-'}
+                            <BadgeComprobante compra={compra} />
                           </span>
-                          {nc && (
-                            <p className="text-xs text-blue-600 dark:text-blue-400">
-                              NC: -{formatPrecio(nc.total)}
-                            </p>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <div className="flex justify-end gap-1">
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => onVerDetalle(compra)}
-                            className="text-blue-500 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30"
-                            title="Ver detalle"
-                          >
-                            <Eye className="w-4 h-4" />
-                          </Button>
-                          {onEditarCompra && adminPuedeEditarCompra(compra, isAdmin, undefined, !!nc) && (
+                        </td>
+                        <td className="px-4 py-3 text-center">
+                          <div className="flex items-center justify-center gap-1">
+                            <Package className="w-4 h-4 text-gray-400" />
+                            <span className="text-gray-800 dark:text-white">{totalItems}</span>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-center">
+                          <div className="flex flex-col items-center gap-1">
+                            <Badge tone={toneDeEstadoCompra(estadoNormalizado)} className="py-1 font-medium">
+                              {ETIQUETA_ESTADO_COMPRA[estadoNormalizado]}
+                            </Badge>
+                            {nc && (
+                              <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400 flex items-center gap-1">
+                                <FileText className="w-3 h-3" />
+                                {nc.cantidad} NC
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          <div>
+                            <span className="font-semibold text-green-600 dark:text-green-400">
+                              {formatPrecio(compra.total)}
+                            </span>
+                            {nc && (
+                              <p className="text-xs text-blue-600 dark:text-blue-400">
+                                NC: -{formatPrecio(nc.total)}
+                              </p>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          <div className="flex justify-end items-center gap-1">
                             <Button
                               variant="ghost"
-                              size="icon"
-                              onClick={() => onEditarCompra(compra)}
-                              className="text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-900/30"
-                              title="Editar compra (hasta 7 dias desde la creacion)"
+                              size="sm"
+                              onClick={() => onVerDetalle(compra)}
+                              className="h-8 gap-1.5 px-2.5 text-xs font-medium text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/15 border border-blue-200/70 dark:border-blue-800/40 hover:bg-blue-100 dark:hover:bg-blue-900/25"
+                              title="Ver detalle"
+                              aria-label="Ver detalle"
                             >
-                              <Pencil className="w-4 h-4" />
+                              <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Ver</span>
                             </Button>
-                          )}
-                          {(isAdmin || isEncargado) && compra.estado !== 'cancelada' && onNotaCredito && (
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => onNotaCredito(compra)}
-                              className="text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30"
-                              title="Nota de Credito"
-                            >
-                              <FileText className="w-4 h-4" />
-                            </Button>
-                          )}
-                          {/* #1095: una compra con notas de crédito no se anula (lo rechaza el server). */}
-                          {(isAdmin || isEncargado) && compra.estado !== 'cancelada' && !nc && (
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => onAnularCompra(compra.id)}
-                              className="text-red-500 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/30"
-                              title="Anular compra"
-                            >
-                              <XCircle className="w-4 h-4" />
-                            </Button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
+                            <MenuAcciones etiqueta="Más acciones de la compra" acciones={accionesDelMenu(compra, nc)} />
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </SinVidrio.Provider>
             </table>
           </div>
 
@@ -624,54 +620,18 @@ export default function VistaCompras({
                       {totalItems} items
                     </span>
                   </div>
-                  <div className="flex items-center justify-end gap-1 mt-3 pt-3 border-t dark:border-gray-700">
+                  <div className="flex items-center justify-between gap-1 mt-3 pt-3 border-t dark:border-gray-700">
                     <Button
                       variant="ghost"
-                      size="icon"
                       onClick={() => onVerDetalle(compra)}
-                      className="text-blue-500 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30 min-h-11 min-w-11"
+                      className="h-9 gap-1.5 px-3 text-sm font-medium text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/15 border border-blue-200/70 dark:border-blue-800/40 hover:bg-blue-100 dark:hover:bg-blue-900/25"
                       title="Ver detalle"
                       aria-label="Ver detalle"
                     >
-                      <Eye className="w-4 h-4" />
+                      <Eye className="w-4 h-4" aria-hidden="true" />
+                      <span>Ver</span>
                     </Button>
-                    {onEditarCompra && adminPuedeEditarCompra(compra, isAdmin, undefined, !!nc) && (
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => onEditarCompra(compra)}
-                        className="text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-900/30 min-h-11 min-w-11"
-                        title="Editar compra"
-                        aria-label="Editar compra"
-                      >
-                        <Pencil className="w-4 h-4" />
-                      </Button>
-                    )}
-                    {(isAdmin || isEncargado) && compra.estado !== 'cancelada' && onNotaCredito && (
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => onNotaCredito(compra)}
-                        className="text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30 min-h-11 min-w-11"
-                        title="Nota de Credito"
-                        aria-label="Nota de Credito"
-                      >
-                        <FileText className="w-4 h-4" />
-                      </Button>
-                    )}
-                    {/* #1095: una compra con notas de crédito no se anula (lo rechaza el server). */}
-                    {(isAdmin || isEncargado) && compra.estado !== 'cancelada' && !nc && (
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => onAnularCompra(compra.id)}
-                        className="text-red-500 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/30 min-h-11 min-w-11"
-                        title="Anular compra"
-                        aria-label="Anular compra"
-                      >
-                        <XCircle className="w-4 h-4" />
-                      </Button>
-                    )}
+                    <MenuAcciones etiqueta="Más acciones de la compra" acciones={accionesDelMenu(compra, nc)} className="min-h-11 min-w-11" />
                   </div>
                 </div>
               );
