@@ -199,24 +199,19 @@ export const SkeletonTable = memo(function SkeletonTable({
 export const SkeletonPedidoCard = memo(function SkeletonPedidoCard(): React.ReactElement {
   return (
     <Card padding="none" accent="neutral">
-      <div className="flex flex-wrap items-start gap-x-3 gap-y-2 px-4 py-3">
-        <div className="min-w-0 grow basis-48 space-y-1.5">
-          {/* Línea 1: estado, cliente, estado de pago y total */}
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      {/* Las mismas bandas que la PedidoCard cerrada de un pedido pendiente: mide lo
+          mismo a 375 y a 1280 px, así la lista no salta al terminar de cargar. */}
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-x-5 gap-y-2.5 px-4 pt-3.5 pb-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+        <div className="min-w-0 space-y-2">
+          {/* Quién: estado y cliente */}
+          <div className="flex min-w-0 items-center gap-2">
             <Skeleton width={88} height={20} rounded="rounded-full" />
-            <div className="flex h-5 min-w-0 grow basis-32 items-center">
-              <SkeletonText width="70%" />
-            </div>
-            <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-2 gap-y-1">
-              <Skeleton width={118} height={20} rounded="rounded-full" />
-              <div className="flex h-5 items-center">
-                <Skeleton width={97} height={18} rounded="rounded" />
-              </div>
+            <div className="flex h-[21px] min-w-0 grow items-center">
+              <SkeletonText width="60%" />
             </div>
           </div>
-
-          {/* Línea 2: #id, badge FC/ZZ, dirección, vendedor e ítems */}
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          {/* Dónde: #id, badge FC/ZZ y dirección */}
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
             <div className="flex h-5 items-center">
               <SkeletonText width={51} />
             </div>
@@ -224,6 +219,9 @@ export const SkeletonPedidoCard = memo(function SkeletonPedidoCard(): React.Reac
             <div className="flex h-5 min-w-0 max-w-full items-center">
               <SkeletonText width={294} />
             </div>
+          </div>
+          {/* Logística: vendedor e ítems */}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
             <div className="flex h-5 items-center">
               <SkeletonText width={109} />
             </div>
@@ -233,11 +231,18 @@ export const SkeletonPedidoCard = memo(function SkeletonPedidoCard(): React.Reac
           </div>
         </div>
 
-        {/* Acciones: la visible (Button sm, "Marcar en preparación"), el menu ⋮ (icon) y el chevron (iconSm) */}
-        <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5 sm:self-center">
-          <Skeleton width={193} height={32} rounded="rounded-lg" />
-          <Skeleton width={40} height={40} rounded="rounded-lg" />
-          <Skeleton width={32} height={32} rounded="rounded-lg" />
+        {/* El total con su pago, y las acciones: la visible (Button sm, "Marcar en
+            preparación"), el menú ⋮ (icon) y el chevron (iconSm) */}
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-gray-100 pt-2.5 dark:border-gray-700/60 sm:flex-col sm:flex-nowrap sm:items-end sm:border-t-0 sm:pt-0">
+          <div className="flex flex-wrap items-center gap-2 sm:flex-col sm:items-end sm:gap-1">
+            <Skeleton width={124} height={20} rounded="rounded" />
+            <Skeleton width={118} height={20} rounded="rounded-full" />
+          </div>
+          <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5">
+            <Skeleton width={193} height={32} rounded="rounded-lg" />
+            <Skeleton width={36} height={36} rounded="rounded-lg" />
+            <Skeleton width={32} height={32} rounded="rounded-lg" />
+          </div>
         </div>
       </div>
     </Card>

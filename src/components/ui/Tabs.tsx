@@ -35,18 +35,24 @@
  *    pestaña, la activa se trae a la vista dentro de la lista (en un celular un
  *    deep link a la última pestaña, si no, la dejaría fuera de pantalla).
  *
- * El estilo es el de `Button`: la activa es `primary` (fondo de marca, que
- * `high-contrast.css` ya invierte por `.bg-brand-600`) y las demás `ghost`. Con
- * un subrayado en vez de un relleno, el modo de alto contraste lo perdería: ahí
- * todo `<button>` se pinta con borde de 2 px forzado.
+ * El estilo es el de cash-flow: un riel apenas teñido y la activa con un
+ * resaltado plano (`data-glass-highlight`), sobre el que viaja una lente de
+ * vidrio (`GlassLens`, Liquid Glass) al cambiar de pestaña. Sin WebGL2 el
+ * resaltado salta. Dentro de una tabla o de una capa que se abre encima
+ * (`SinVidrio`, `EnCapa`) no hay lente. En alto contraste tampoco hay lente ni
+ * resaltado: la activa la invierte `high-contrast.css` por
+ * `[role="tab"][aria-selected="true"]`, y todo `<button>` lleva su borde de 2 px.
  *
  * `value` tiene que ser seguro como parte de un id (letras, números, `-`, `_`);
  * lo demás se reemplaza por `_`, y dos valores que sólo difieran en eso chocarían.
  */
-import { useEffect, useId, useRef, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
+import { Suspense, useEffect, useId, useRef, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import { cn } from '../../lib/utils'
-import { Button } from './Button'
+import { useAltoContraste } from './useAltoContraste'
+import { useEnCapa, useSinVidrio } from './vidrio'
+import { LenteDeVidrio } from './vidrio-diferido'
+import { useVidrioMontable } from './useVidrioMontable'
 
 export interface TabItem<T extends string = string> {
   /** El id de la pestaña: es lo que viaja en `value` y en `onValueChange`. */
@@ -75,8 +81,16 @@ export interface TabsProps<T extends string = string> {
   panelClassName?: string
 }
 
+// El que scrollea es el marco, no el riel: la lente se ubica dentro del riel y
+// no tiene que seguir un scroll. Los `pt-1 pb-2` del marco son para el anillo de
+// foco, que un contenedor con `overflow` recortaría.
+const MARCO = 'overflow-x-auto px-1 pt-1 pb-2 -mx-1'
 const LISTA =
-  'flex gap-2 overflow-x-auto px-1 pt-1 pb-2 -mx-1 border-b border-gray-200 dark:border-gray-700'
+  'relative isolate inline-flex items-center gap-1 rounded-full bg-gray-900/[0.05] dark:bg-white/[0.07] p-1'
+const PESTANA =
+  'relative inline-flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-full px-3.5 text-[13px] font-semibold ' +
+  'transition-colors select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ' +
+  'focus-visible:ring-offset-2 dark:focus-visible:ring-offset-gray-900 [[data-glass-moving]_&]:transition-none'
 
 function idSeguro(value: string): string {
   return value.replace(/[^A-Za-z0-9_-]/g, '_')
@@ -96,6 +110,11 @@ export function Tabs<T extends string = string>({
   const panelId = `${base}-panel`
   const idDeTab = (v: string): string => `${base}-tab-${idSeguro(v)}`
 
+  const altoContraste = useAltoContraste()
+  const enTabla = useSinVidrio()
+  const enCapa = useEnCapa()
+  const sinLente = enTabla || enCapa
+  const [refRiel, montarLente] = useVidrioMontable(!altoContraste && !sinLente)
   const listaRef = useRef<HTMLDivElement | null>(null)
   const botones = useRef<Array<HTMLButtonElement | null>>([])
 
@@ -143,32 +162,58 @@ export function Tabs<T extends string = string>({
 
   return (
     <div className={cn('space-y-4', className)}>
-      <div ref={listaRef} role="tablist" aria-label={etiqueta} className={cn(LISTA, listClassName)}>
-        {tabs.map((tab, i) => {
-          const activa = i === indiceActivo
-          const Icono = tab.icon
-          return (
-            <Button
-              key={tab.value}
-              ref={(el) => {
-                botones.current[i] = el
-              }}
-              type="button"
-              role="tab"
-              id={idDeTab(tab.value)}
-              aria-selected={activa}
-              aria-controls={panelId}
-              tabIndex={i === indiceTabulable ? 0 : -1}
-              variant={activa ? 'primary' : 'ghost'}
-              onClick={() => onValueChange(tab.value)}
-              onKeyDown={(e) => alTeclado(e, i)}
-              className="shrink-0 whitespace-nowrap"
-            >
-              {Icono && <Icono className="w-4 h-4" aria-hidden="true" />}
-              {tab.label}
-            </Button>
-          )
-        })}
+      <div ref={listaRef} className={MARCO}>
+        <div
+          ref={refRiel}
+          role="tablist"
+          aria-label={etiqueta}
+          {...(montarLente ? { 'data-glass-host': '' } : {})}
+          className={cn(LISTA, listClassName)}
+        >
+          {montarLente && (
+            <Suspense fallback={null}>
+              <LenteDeVidrio value={indiceActivo === -1 ? null : value} />
+            </Suspense>
+          )}
+          {tabs.map((tab, i) => {
+            const activa = i === indiceActivo
+            const Icono = tab.icon
+            return (
+              <button
+                key={tab.value}
+                ref={(el) => {
+                  botones.current[i] = el
+                }}
+                type="button"
+                role="tab"
+                id={idDeTab(tab.value)}
+                aria-selected={activa}
+                aria-controls={panelId}
+                tabIndex={i === indiceTabulable ? 0 : -1}
+                onClick={() => onValueChange(tab.value)}
+                onKeyDown={(e) => alTeclado(e, i)}
+                className={cn(
+                  PESTANA,
+                  activa
+                    ? 'text-gray-900 dark:text-white [[data-glass-traveling]_&]:text-gray-600 dark:[[data-glass-traveling]_&]:text-gray-300'
+                    : 'text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white'
+                )}
+              >
+                {activa && !altoContraste && (
+                  <span
+                    aria-hidden="true"
+                    data-glass-highlight=""
+                    className="absolute inset-0 rounded-full bg-white shadow-xs dark:bg-gray-700 [[data-glass-moving]_&]:opacity-0"
+                  />
+                )}
+                <span className="relative z-20 inline-flex items-center gap-2">
+                  {Icono && <Icono className="w-4 h-4" aria-hidden="true" />}
+                  {tab.label}
+                </span>
+              </button>
+            )
+          })}
+        </div>
       </div>
       <div
         role="tabpanel"

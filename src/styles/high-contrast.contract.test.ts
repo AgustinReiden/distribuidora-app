@@ -417,6 +417,10 @@ describe('contrato: parser de high-contrast.css (sanity check)', () => {
   // cual salio).
   it('extrajo exactamente el conjunto de selectores de clase esperado', () => {
     const ESPERADAS = [
+      // `absolute`, `bg-brand-700` y `bg-white/15`: las reglas de la barra en
+      // petróleo (propuesta C de color). Los desplegables de la barra son
+      // `absolute`, y la pestaña activa es el velo `bg-white/15`.
+      'absolute',
       'badge',
       'bg-black/50',
       'bg-blue-500',
@@ -425,6 +429,7 @@ describe('contrato: parser de high-contrast.css (sanity check)', () => {
       // el primitivo pinta con la escala `brand`, no con `blue`, asi que la regla
       // del primario tuvo que sumar el selector para seguir cubriendolo.
       'bg-brand-600',
+      'bg-brand-700',
       'bg-gray-100',
       'bg-gray-200',
       'bg-gray-300',
@@ -438,6 +443,7 @@ describe('contrato: parser de high-contrast.css (sanity check)', () => {
       'bg-red-500',
       'bg-red-600',
       'bg-white',
+      'bg-white/15',
       'btn',
       'card',
       'dark:bg-gray-800',
@@ -469,6 +475,8 @@ describe('contrato: parser de high-contrast.css (sanity check)', () => {
     const ESPERADOS = [
       'alert',
       'bg-',
+      // El contador rojo de la campana, que la barra en petróleo deja afuera.
+      'bg-red',
       'border',
       'btn-primary',
       'error',

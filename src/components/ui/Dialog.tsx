@@ -14,6 +14,7 @@ import * as React from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 import { cn } from '../../lib/utils';
+import { EnCapa } from './vidrio';
 import { useAtrasCierraModal } from '../../hooks/useAtrasCierraModal';
 
 // =============================================================================
@@ -206,7 +207,8 @@ const DialogContent = React.forwardRef<
         onCloseAutoFocus={devolverFoco}
       >
         <AvisarAlMontar alMontar={recordarQuienAbrio} />
-        {children}
+        {/* Lo que se abre encima no monta vidrio (ui/vidrio.tsx). */}
+        <EnCapa.Provider value>{children}</EnCapa.Provider>
       </DialogPrimitive.Content>
     </DialogPortal>
   );

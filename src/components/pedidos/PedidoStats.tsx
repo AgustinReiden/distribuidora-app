@@ -22,7 +22,7 @@
  * `<button>` sólo vale contenido de frase.
  */
 import React, { memo } from 'react';
-import { Filter } from 'lucide-react';
+import { Clock, Package, Truck, Check, DollarSign, ShoppingCart, Filter, Building2, type LucideIcon } from 'lucide-react';
 import { formatPrecio } from '../../utils/formatters';
 import type { PedidoStatsSummary } from '../../hooks/queries';
 import type { FiltrosPedidosState } from '../../types';
@@ -66,8 +66,9 @@ interface StatItem {
   label: string;
   count: number;
   total: number;
-  /** Punto de 6 px del tono del estado (antes, una franja a la izquierda). */
-  punto: string;
+  /** Ícono chico del rótulo, en el tono del estado (decisión del dueño, dic-2026: el ícono en vez del punto). */
+  icon: LucideIcon;
+  tonoIcono: string;
   /** Color del número grande */
   accentText: string;
   /**
@@ -106,27 +107,30 @@ function PedidoStats({ summary, isEncargado, isDeposito = false, filtros, onFilt
     {
       key: 'pendientes',
       label: 'Pendientes',
+      icon: Clock,
       count: summary.pendientes.count,
       total: summary.pendientes.monto,
-      punto: 'bg-amber-500',
+      tonoIcono: 'text-amber-600 dark:text-amber-400',
       accentText: 'text-amber-700 dark:text-amber-300',
       ringActivo: 'ring-amber-700 dark:ring-amber-500',
     },
     {
       key: 'enPreparacion',
       label: 'En preparación',
+      icon: Package,
       count: summary.enPreparacion.count,
       total: summary.enPreparacion.monto,
-      punto: 'bg-orange-500',
+      tonoIcono: 'text-orange-600 dark:text-orange-400',
       accentText: 'text-orange-700 dark:text-orange-300',
       ringActivo: 'ring-orange-700 dark:ring-orange-500',
     },
     {
       key: 'enCamino',
       label: 'En camino',
+      icon: Truck,
       count: summary.enCamino.count,
       total: summary.enCamino.monto,
-      punto: 'bg-blue-500',
+      tonoIcono: 'text-blue-600 dark:text-blue-400',
       accentText: 'text-blue-700 dark:text-blue-300',
       // No el -500/-600: el anillo de foco es brand-500, que es ese mismo azul,
       // y "presionado" no se distinguiría de "con el foco".
@@ -135,27 +139,30 @@ function PedidoStats({ summary, isEncargado, isDeposito = false, filtros, onFilt
     {
       key: 'entregados',
       label: 'Entregados',
+      icon: Check,
       count: summary.entregados.count,
       total: summary.entregados.monto,
-      punto: 'bg-emerald-500',
+      tonoIcono: 'text-emerald-600 dark:text-emerald-400',
       accentText: 'text-emerald-700 dark:text-emerald-300',
       ringActivo: 'ring-emerald-700 dark:ring-emerald-500',
     },
     {
       key: 'impagos',
       label: 'Impagos',
+      icon: DollarSign,
       count: summary.impagos.count,
       total: summary.impagos.monto,
-      punto: 'bg-rose-500',
+      tonoIcono: 'text-rose-600 dark:text-rose-400',
       accentText: 'text-rose-700 dark:text-rose-300',
       ringActivo: 'ring-rose-600 dark:ring-rose-500',
     },
     ...(mostrarConsumoInterno ? [{
       key: 'consumoInterno' as const,
       label: 'Consumo interno',
+      icon: Building2,
       count: consumoInterno.count,
       total: consumoInterno.monto,
-      punto: 'bg-violet-500',
+      tonoIcono: 'text-violet-600 dark:text-violet-400',
       accentText: 'text-violet-700 dark:text-violet-300',
       // violet-700 sobre stone-100: 6,5; violet-500 sobre stone-900: 4,1.
       ringActivo: 'ring-violet-700 dark:ring-violet-500',
@@ -163,9 +170,10 @@ function PedidoStats({ summary, isEncargado, isDeposito = false, filtros, onFilt
     {
       key: 'total',
       label: 'Total filtrado',
+      icon: ShoppingCart,
       count: summary.total.count,
       total: summary.total.monto,
-      punto: 'bg-stone-400 dark:bg-stone-500',
+      tonoIcono: 'text-stone-500 dark:text-stone-400',
       accentText: 'text-stone-800 dark:text-stone-200',
     },
   ];
@@ -200,31 +208,36 @@ function PedidoStats({ summary, isEncargado, isDeposito = false, filtros, onFilt
         role={interactivo ? 'group' : undefined}
         aria-label={interactivo ? 'Filtrar pedidos por estado o pago' : undefined}
       >
-      {items.map((item) => {
+      {items.map((item, indice) => {
+        const Icono = item.icon;
         const showMonto = mostrarMontosEnStats(rol, item.key);
         // «Punto y cifra» (estetica de cash-flow): superficie, borde fino y
-        // sombra minima; el estado lo dicen el punto, la cifra en su tono y la
+        // sombra minima; el estado lo dicen el ícono, la cifra en su tono y la
         // palabra. Sin franja, sin degradado y sin animacion de entrada.
-        const claseTile = 'relative bg-white dark:bg-gray-800 border border-stone-200 dark:border-gray-700 rounded-xl px-3.5 pt-2.5 pb-3 shadow-xs hover:shadow-md transition-shadow duration-150';
+        // La primera cifra va en petróleo lleno (propuesta C de color, decisión
+        // del dueño): es la principal de la fila. brand-600 en claro y en
+        // oscuro, con blanco y brand-100 encima.
+        const destacado = indice === 0;
+        const claseTile = `relative ${destacado ? 'bg-brand-600 border-brand-600' : 'bg-white dark:bg-gray-800 border-stone-200 dark:border-gray-700'} border rounded-xl px-3.5 pt-2.5 pb-3 shadow-xs hover:shadow-md transition-shadow duration-150`;
         const activo = interactivo && kpiEstaActivo(item.key, filtros);
         const contenido = (
           <span className="block min-w-0">
             <span className="flex items-center gap-1.5">
-              <span className={`inline-block w-1.5 h-1.5 rounded-full flex-shrink-0 ${item.punto}`} aria-hidden="true" />
-              <span className="text-[12.5px] text-stone-600 dark:text-stone-300 leading-tight truncate">
+              <Icono className={`w-3.5 h-3.5 flex-shrink-0 ${destacado ? 'text-white' : item.tonoIcono}`} aria-hidden="true" />
+              <span className={`text-[12.5px] ${destacado ? 'text-brand-100' : 'text-stone-600 dark:text-stone-300'} leading-tight truncate`}>
                 {item.label}
               </span>
               {/* Marca visible del tile activo además del anillo: el modo alto
                   contraste apaga todo box-shadow (y con él el ring), el ícono no. */}
               {activo && (
-                <Filter className="ml-auto w-3.5 h-3.5 flex-shrink-0 text-stone-500 dark:text-stone-400" aria-hidden="true" />
+                <Filter className={`ml-auto w-3.5 h-3.5 flex-shrink-0 ${destacado ? 'text-brand-100' : 'text-stone-500 dark:text-stone-400'}`} aria-hidden="true" />
               )}
             </span>
-            <span className={`block font-titulo text-[19px] tabular-nums leading-tight mt-1 ${item.accentText}`}>
+            <span className={`block font-titulo text-[19px] tabular-nums leading-tight mt-1 ${destacado ? 'text-white' : item.accentText}`}>
               {sinDatos ? '—' : item.count.toLocaleString('es-AR')}
             </span>
             {showMonto && (
-              <span className="block text-[11.5px] tabular-nums text-stone-500 dark:text-stone-400 mt-0.5 truncate">
+              <span className={`block text-[11.5px] tabular-nums ${destacado ? 'text-brand-100' : 'text-stone-500 dark:text-stone-400'} mt-0.5 truncate`}>
                 {sinDatos ? '—' : formatPrecio(item.total)}
               </span>
             )}

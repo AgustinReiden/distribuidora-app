@@ -23,10 +23,14 @@ const EXCEPCIONES: Record<string, string> = {
 const RAIZ = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const COMPONENTES = join(RAIZ, 'src', 'components')
 
+// Fuera del contrato: los tests y la librería de vidrio, que es código de
+// terceros (cash-flow-app, MIT) y se copia tal cual.
+const CARPETAS_FUERA = new Set(['__tests__', 'liquid-glass'])
+
 function archivos(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
     const ruta = join(dir, e.name)
-    if (e.isDirectory()) return e.name === '__tests__' ? [] : archivos(ruta)
+    if (e.isDirectory()) return CARPETAS_FUERA.has(e.name) ? [] : archivos(ruta)
     return /\.(tsx|ts)$/.test(e.name) && !/\.test\./.test(e.name) ? [ruta] : []
   })
 }

@@ -104,9 +104,10 @@ describe('Tabs — roles', () => {
   it('la lista scrollea sola en horizontal: la barra no ensancha la página', () => {
     render(<Fijo value="cuentas" />)
 
-    // jsdom no mide layout; lo que se puede fijar es que el contenedor es el
-    // que scrollea y que las pestañas no se parten ni se achican.
-    expect(screen.getByRole('tablist')).toHaveClass('overflow-x-auto')
+    // jsdom no mide layout; lo que se puede fijar es que el marco de la lista es
+    // el que scrollea (no el riel: la lente de vidrio vive dentro del riel) y
+    // que las pestañas no se parten ni se achican.
+    expect(screen.getByRole('tablist').parentElement).toHaveClass('overflow-x-auto')
     expect(tab('Cuentas por Cobrar')).toHaveClass('shrink-0', 'whitespace-nowrap')
   })
 
@@ -123,7 +124,7 @@ describe('Tabs — roles', () => {
       />
     )
 
-    expect(screen.getByRole('tablist').parentElement).toHaveClass('mi-contenedor')
+    expect(screen.getByRole('tablist').parentElement?.parentElement).toHaveClass('mi-contenedor')
     expect(screen.getByRole('tablist')).toHaveClass('mi-lista')
     expect(screen.getByRole('tabpanel')).toHaveClass('mi-panel')
   })

@@ -62,13 +62,6 @@
    del panel de Pedidos sin tocar el resto de la app. */
 body {
   @apply font-sans bg-stone-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100;
-  /* Papel liso con dos luces muy suaves del acento (brand-600) en esquinas
-     opuestas: sin trama ni cuadricula. `fixed` para que no se estiren con el
-     alto de la pagina. En oscuro no van. */
-  background-image:
-    radial-gradient(90% 75% at 100% 0%, rgba(14, 90, 117, 0.07), rgba(14, 90, 117, 0) 70%),
-    radial-gradient(75% 65% at 0% 100%, rgba(14, 90, 117, 0.05), rgba(14, 90, 117, 0) 70%);
-  background-attachment: fixed;
   /* Numerales de ancho fijo: los montos de las tablas y de la cuenta
      corriente se alinean en columna en vez de bailar digito a digito. */
   font-variant-numeric: tabular-nums;
@@ -79,8 +72,25 @@ body {
   overscroll-behavior: none;
 }
 
-.dark body {
-  background-image: none;
+/* Papel liso con dos luces suaves del acento (brand-600) en esquinas opuestas:
+   sin trama ni cuadricula. Mas presentes desde la propuesta C de color (0,14 y
+   0,10; antes 0,07 y 0,05). Quietas mientras la pagina corre, y en una capa
+   fija propia, no como `background-attachment: fixed` del body: con ese fondo
+   Chrome saca el scroll del compositor y repinta la ventana entera en cada
+   cuadro. La capa fija la mueve la GPU sin pintar nada. En oscuro no van. */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image:
+    radial-gradient(90% 75% at 100% 0%, rgba(14, 90, 117, 0.14), rgba(14, 90, 117, 0) 70%),
+    radial-gradient(75% 65% at 0% 100%, rgba(14, 90, 117, 0.10), rgba(14, 90, 117, 0) 70%);
+}
+
+.dark body::before {
+  display: none;
 }
 
 /* Personalidad para titulares: kerning levemente apretado +

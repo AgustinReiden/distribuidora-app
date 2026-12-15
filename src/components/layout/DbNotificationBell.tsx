@@ -49,7 +49,7 @@ const DbNotificationBell = memo(function DbNotificationBell() {
         variant="ghost"
         size="icon"
         onClick={() => setOpen(o => !o)}
-        className="relative"
+        className="relative text-brand-100 hover:bg-white/10 hover:text-white dark:text-gray-300 dark:hover:bg-gray-700 dark:hover:text-gray-300"
         aria-label="Notificaciones"
         title="Notificaciones"
       >

@@ -71,6 +71,7 @@ import { puedeVerDeudaCliente, puedeVerPreciosLineaPedido } from '../../lib/perm
 import { formatCantidadItem, equivalenteEnUnidades } from '../../utils/unidadesRegalo';
 import { esSalvedadAnulada, salvedadesVigentes, totalRecargoCombos } from '../../utils/salvedades';
 import { nombreDeLaLinea } from '../../utils/nombreLineaRegalo';
+import { SinVidrio } from '../ui/vidrio';
 import type { PedidoDB, PedidoSalvedadResumen, PedidoGps, MotivoSalvedad, RolUsuario, TipoComprobanteVenta } from '../../types';
 import {
   destinosTipoFactura,
@@ -522,48 +523,53 @@ function PedidoCard({
   const verPreciosLinea = puedeVerPreciosLineaPedido(perfil?.rol, pedido.tipo_factura);
   const cantidadItems = pedido.items?.length;
   const idDetalle = `pedido-detalle-${pedido.id}`;
+  // No despliega cuando el toque es de otra cosa: un control de la tarjeta
+  // (botón, enlace, menú), algo que vive en un portal (el menú ⋮ abierto, cuyos
+  // eventos burbujean por el árbol de React pero no están dentro de la tarjeta en
+  // el DOM) o el final de una selección de texto (copiar una dirección).
+  const alTocarTarjeta = (e: React.MouseEvent<HTMLDivElement>): void => {
+    const destino = e.target as HTMLElement;
+    if (!e.currentTarget.contains(destino)) return;
+    if (destino.closest('button, a, input, select, textarea, label, [role="menu"], [role="menuitem"]')) return;
+    if (window.getSelection()?.toString()) return;
+    setExpandido((v) => !v);
+  };
 
   return (
+    // Una tarjeta por pedido es una lista larga: sus botones van planos, sin
+    // vidrio (ui/vidrio.tsx), como los de una fila de tabla.
+    <SinVidrio.Provider value>
     <Card padding="none" accent={tonoEstado} interactive>
-      {/* En celular, datos y acciones comparten fila mientras entren; si no,
-          las acciones bajan a su propia fila a la derecha (flex-wrap + basis):
-          el total y la acción visible no se pierden nunca por falta de ancho. */}
-      <div className="flex flex-wrap items-start gap-x-3 gap-y-2 px-4 py-3">
-        <div className="min-w-0 grow basis-48 space-y-1.5">
-          {/* ══ LÍNEA 1: estado · cliente · pago · total ══ */}
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      {/* La tarjeta en bandas (pedido del dueño, dic-2026: los mismos datos,
+          más ordenados, aunque use un poco más de alto). A la izquierda, de
+          arriba abajo: quién (estado y cliente), dónde (#id, comprobante y
+          dirección), la logística (fechas, personas, ítems) y la plata (avisos
+          de deuda y cobros, sólo si hay). A la derecha, el total con su pago y
+          las acciones; en el celular esa columna baja a una fila al pie, así el
+          total y la acción visible no se pierden nunca por falta de ancho. */}
+      {/* Tocar la tarjeta en cualquier lado abre o cierra el detalle (pedido del
+          dueño, dic-2026). La flecha sigue siendo el control para el teclado y el
+          lector de pantalla; esto es un atajo del mouse y del dedo. */}
+      <div
+        className="grid cursor-pointer grid-cols-[minmax(0,1fr)] gap-x-5 gap-y-2.5 px-4 pt-3.5 pb-3 sm:grid-cols-[minmax(0,1fr)_auto]"
+        onClick={alTocarTarjeta}
+      >
+        <div className="min-w-0 space-y-2">
+          {/* ══ Quién: estado · cliente ══ */}
+          <div className="flex min-w-0 items-center gap-2">
             <Badge tone={tonoEstado} icon={estado.icon} title={estado.titulo}>
               {estado.label}
             </Badge>
             <h3
-              className="min-w-0 grow basis-32 truncate text-base font-semibold leading-tight text-gray-900 dark:text-white"
+              className="min-w-0 truncate font-titulo text-[17px] leading-tight text-gray-900 dark:text-white"
               title={nombreCliente}
             >
               {nombreCliente}
             </h3>
-            {/* Envuelve en vez de encogerse: a 375 px, sin acción visible, la
-                columna de datos comparte fila con el ⋮ y queda angosta; ni el
-                badge ni el total (con espacio duro) se pueden partir, así que el
-                total baja debajo del badge en vez de salirse de la tarjeta. */}
-            <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-2 gap-y-1">
-              {esVB ? (
-                <Badge tone="neutral" icon={Banknote} title="Vale blanco: consumo interno a costo, no es deuda">
-                  {ETIQUETA_CONSUMO_INTERNO}
-                </Badge>
-              ) : pedido.estado_pago && (
-                <Badge tone={toneDeEstadoPago(pedido.estado_pago)} icon={Banknote}>
-                  {getEstadoPagoLabel(pedido.estado_pago)}
-                </Badge>
-              )}
-              <span className="text-lg font-extrabold leading-none tracking-tight tabular-nums text-blue-700 dark:text-blue-300">
-                <span className="sr-only">Total </span>
-                {formatPrecio(pedido.total)}
-              </span>
-            </div>
           </div>
 
-          {/* ══ LÍNEA 2: #id · FC/ZZ · dirección · deuda · entrega · personas · ítems ══ */}
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-gray-600 dark:text-gray-400">
+          {/* ══ Dónde: #id · FC/ZZ · dirección ══ */}
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-gray-600 dark:text-gray-400">
             <span className="font-semibold tabular-nums text-gray-700 dark:text-gray-300">#{pedido.id}</span>
             <BadgeTipoFactura pedido={pedido} isAdmin={isAdmin} isEncargado={isEncargado} />
             {pedido.cliente?.direccion && (
@@ -574,15 +580,10 @@ function PedidoCard({
                 <span className="truncate">{pedido.cliente.direccion}</span>
               </span>
             )}
-            {/* Deuda que el cliente traia de antes de este pedido. Va entre los
-                datos del cliente y no junto al badge de pago porque habla del
-                CLIENTE, no del pedido: ahi se leeria como el estado de pago de
-                este pedido. Es informativo: no bloquea nada. */}
-            {avisoDeuda && (
-              <Badge tone="danger" icon={AlertTriangle} title={avisoDeuda.detalle}>
-                <span className="tabular-nums">{avisoDeuda.etiqueta}</span>
-              </Badge>
-            )}
+          </div>
+
+          {/* ══ Logística: entrega · personas · ítems ══ */}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-gray-600 dark:text-gray-400">
             {mostrarEntrega && (
               <span className="inline-flex items-center gap-1 font-medium text-orange-700 dark:text-orange-400" title="Entrega programada">
                 <Clock className="h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />
@@ -598,33 +599,11 @@ function PedidoCard({
               <span className="inline-flex items-center gap-1" title="Fecha de entrega">
                 <Clock className="h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />
                 entregado {formatFecha(fechaLocalISO(parseDateSafe(pedido.fecha_entrega as string)))}
-              </span>
-            )}
-            {mostrarEntregado && entrega && (
-              <span title="Quién marcó la entrega y cuándo">
-                · {entrega.texto}
-              </span>
-            )}
-            {/* Cuánto se cobró de un pago parcial: a la vista, no en el detalle,
-                porque es lo que mira el que sale a cobrar el resto. */}
-            {!esVB && pedido.estado_pago === 'parcial' && (
-              <span className="inline-flex items-center gap-1 font-medium tabular-nums text-amber-700 dark:text-amber-400" title="Pago parcial">
-                <Banknote className="h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />
-                Pagado: {formatPrecio(pedido.monto_pagado || 0)} de {formatPrecio(pedido.total)}
-              </span>
-            )}
-            {/* #1469: lo que la boleta absorbió del saldo a favor del cliente. Lo
-                mira el que cobra: no se le cobra al cliente lo que ya tenía a favor. */}
-            {!esVB && saldoFavor > 0 && (
-              <span className="inline-flex items-center gap-1 font-medium tabular-nums text-emerald-700 dark:text-emerald-400" title="Pagado con el saldo a favor que el cliente ya tenía">
-                <Banknote className="h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />
-                {textoSaldoAFavorAplicado(saldoFavor)}
-              </span>
-            )}
-            {!esVB && notaCredito > 0 && (
-              <span className="inline-flex items-center gap-1 font-medium tabular-nums text-emerald-700 dark:text-emerald-400" title="Pagado con el crédito de una nota de crédito">
-                <Banknote className="h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />
-                {textoNotaCreditoAplicada(notaCredito)}
+                {entrega && (
+                  <span title="Quién marcó la entrega y cuándo">
+                    · {entrega.texto}
+                  </span>
+                )}
               </span>
             )}
             {(pedido.usuario?.nombre || pedido.transportista) && (
@@ -653,34 +632,88 @@ function PedidoCard({
               </span>
             )}
           </div>
+
+          {/* ══ Plata: deuda previa · pago parcial · saldo a favor · nota de crédito ══ */}
+          {(avisoDeuda || (!esVB && (pedido.estado_pago === 'parcial' || saldoFavor > 0 || notaCredito > 0))) && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px]">
+              {/* Deuda que el cliente traia de antes de este pedido. Habla del
+                  CLIENTE, no del pedido: por eso no va junto al estado de pago,
+                  donde se leeria como el de este pedido. Es informativo: no
+                  bloquea nada. */}
+              {avisoDeuda && (
+                <Badge tone="danger" icon={AlertTriangle} title={avisoDeuda.detalle}>
+                  <span className="tabular-nums">{avisoDeuda.etiqueta}</span>
+                </Badge>
+              )}
+              {/* Cuánto se cobró de un pago parcial: a la vista, no en el detalle,
+                  porque es lo que mira el que sale a cobrar el resto. */}
+              {!esVB && pedido.estado_pago === 'parcial' && (
+                <span className="inline-flex items-center gap-1 font-medium tabular-nums text-amber-700 dark:text-amber-400" title="Pago parcial">
+                  <Banknote className="h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />
+                  Pagado: {formatPrecio(pedido.monto_pagado || 0)} de {formatPrecio(pedido.total)}
+                </span>
+              )}
+              {/* #1469: lo que la boleta absorbió del saldo a favor del cliente. Lo
+                  mira el que cobra: no se le cobra al cliente lo que ya tenía a favor. */}
+              {!esVB && saldoFavor > 0 && (
+                <span className="inline-flex items-center gap-1 font-medium tabular-nums text-emerald-700 dark:text-emerald-400" title="Pagado con el saldo a favor que el cliente ya tenía">
+                  <Banknote className="h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />
+                  {textoSaldoAFavorAplicado(saldoFavor)}
+                </span>
+              )}
+              {!esVB && notaCredito > 0 && (
+                <span className="inline-flex items-center gap-1 font-medium tabular-nums text-emerald-700 dark:text-emerald-400" title="Pagado con el crédito de una nota de crédito">
+                  <Banknote className="h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />
+                  {textoNotaCreditoAplicada(notaCredito)}
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
-        {/* ══ ACCIONES: la visible, el recibo, el menú ⋮ (con TODAS) y el detalle ══ */}
-        <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5 sm:self-center">
-          {accionPrincipal && IconoAccionPrincipal && (
-            <Button variant="secondary" size="sm" onClick={accionPrincipal.onClick}>
-              <IconoAccionPrincipal className="h-4 w-4" aria-hidden="true" />
-              {accionPrincipal.label}
+        {/* ══ Total con su pago · ACCIONES: la visible, el recibo, el menú ⋮ (con TODAS) y el detalle ══ */}
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-gray-100 pt-2.5 dark:border-gray-700/60 sm:flex-col sm:flex-nowrap sm:items-end sm:justify-between sm:border-t-0 sm:pt-0">
+          <div className="flex flex-wrap items-center gap-2 sm:flex-col sm:items-end sm:gap-1">
+            <span className="font-titulo text-[20px] leading-none tabular-nums text-blue-700 dark:text-blue-300">
+              <span className="sr-only">Total </span>
+              {formatPrecio(pedido.total)}
+            </span>
+            {esVB ? (
+              <Badge tone="neutral" icon={Banknote} title="Vale blanco: consumo interno a costo, no es deuda">
+                {ETIQUETA_CONSUMO_INTERNO}
+              </Badge>
+            ) : pedido.estado_pago && (
+              <Badge tone={toneDeEstadoPago(pedido.estado_pago)} icon={Banknote}>
+                {getEstadoPagoLabel(pedido.estado_pago)}
+              </Badge>
+            )}
+          </div>
+          <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5">
+            {accionPrincipal && IconoAccionPrincipal && (
+              <Button variant="secondary" size="sm" onClick={accionPrincipal.onClick}>
+                <IconoAccionPrincipal className="h-4 w-4" aria-hidden="true" />
+                {accionPrincipal.label}
+              </Button>
+            )}
+            {pedido.estado_pago === 'pagado' && (
+              <ReciboDropdown pedido={pedido} rol={perfil?.rol} />
+            )}
+            <AccionesDropdown pedido={pedido} {...contextoAcciones} {...handlersAcciones} />
+            <Button
+              variant="ghost"
+              size="iconSm"
+              onClick={() => setExpandido(!expandido)}
+              aria-expanded={expandido}
+              aria-controls={idDetalle}
+              aria-label={expandido ? 'Ocultar detalle del pedido' : 'Ver detalle del pedido'}
+              title={expandido ? 'Ocultar detalle' : 'Ver detalle'}
+            >
+              <ChevronDown
+                className={`h-5 w-5 transition-transform duration-200 ${expandido ? 'rotate-180' : ''}`}
+                aria-hidden="true"
+              />
             </Button>
-          )}
-          {pedido.estado_pago === 'pagado' && (
-            <ReciboDropdown pedido={pedido} rol={perfil?.rol} />
-          )}
-          <AccionesDropdown pedido={pedido} {...contextoAcciones} {...handlersAcciones} />
-          <Button
-            variant="ghost"
-            size="iconSm"
-            onClick={() => setExpandido(!expandido)}
-            aria-expanded={expandido}
-            aria-controls={idDetalle}
-            aria-label={expandido ? 'Ocultar detalle del pedido' : 'Ver detalle del pedido'}
-            title={expandido ? 'Ocultar detalle' : 'Ver detalle'}
-          >
-            <ChevronDown
-              className={`h-5 w-5 transition-transform duration-200 ${expandido ? 'rotate-180' : ''}`}
-              aria-hidden="true"
-            />
-          </Button>
+          </div>
         </div>
       </div>
 
@@ -994,6 +1027,7 @@ function PedidoCard({
         </div>
       )}
     </Card>
+    </SinVidrio.Provider>
   );
 }
 

@@ -32,8 +32,8 @@ interface TendenciaIndicatorProps {
 }
 
 interface MetricaSemantica {
-  /** Punto de 6 px del tono (antes, una franja a la izquierda) */
-  punto: string;
+  /** Color del ícono chico del rótulo (decisión del dueño, dic-2026: el ícono en vez del punto) */
+  tonoIcono: string;
   /** Color de la cifra */
   accentText: string;
 }
@@ -52,7 +52,7 @@ interface MetricaCardProps {
 }
 
 interface EstadoSemantica {
-  punto: string;
+  tonoIcono: string;
   accentText: string;
 }
 
@@ -149,10 +149,10 @@ const TendenciaIndicator = memo(function TendenciaIndicator({ valor, comparacion
 });
 
 /* «Punto y cifra» (estetica de cash-flow): superficie con borde fino y sombra
-   minima; el tono lo dicen el punto de 6 px y la cifra. Sin franja lateral, sin
-   degradado, sin salto al pasar y sin rotulos en mayusculas. El icono de la
-   metrica queda en la prop por compatibilidad, pero no se dibuja. */
-const MetricaCard = memo(function MetricaCard({ titulo, valor, subtitulo, semantica, tendencia, compacta = false }: MetricaCardProps) {
+   minima; el tono lo dicen el ícono chico del rótulo y la cifra (el ícono en vez
+   del punto: decisión del dueño, dic-2026). Sin franja lateral, sin degradado,
+   sin salto al pasar y sin rotulos en mayusculas. */
+const MetricaCard = memo(function MetricaCard({ icono: Icono, titulo, valor, subtitulo, semantica, tendencia, compacta = false }: MetricaCardProps) {
   return (
     <div
       className={cn(
@@ -162,7 +162,7 @@ const MetricaCard = memo(function MetricaCard({ titulo, valor, subtitulo, semant
     >
       <div className="flex items-center justify-between gap-3">
         <p className="flex items-center gap-1.5 min-w-0 text-[12.5px] text-stone-600 dark:text-stone-300">
-          <span className={cn('inline-block w-1.5 h-1.5 rounded-full flex-shrink-0', semantica.punto)} aria-hidden="true" />
+          <Icono className={cn('w-3.5 h-3.5 flex-shrink-0', semantica.tonoIcono)} aria-hidden="true" />
           <span className="truncate">{titulo}</span>
         </p>
         {tendencia && <div className="flex-shrink-0">{tendencia}</div>}
@@ -183,7 +183,7 @@ const MetricaCard = memo(function MetricaCard({ titulo, valor, subtitulo, semant
   );
 });
 
-const EstadoCard = memo(function EstadoCard({ titulo, valor, semantica, onClick }: EstadoCardProps) {
+const EstadoCard = memo(function EstadoCard({ icono: Icono, titulo, valor, semantica, onClick }: EstadoCardProps) {
   const Container: React.ElementType = onClick ? 'button' : 'div';
   return (
     <Container
@@ -194,7 +194,7 @@ const EstadoCard = memo(function EstadoCard({ titulo, valor, semantica, onClick 
       )}
     >
       <span className="flex items-center gap-1.5 text-[12.5px] text-stone-600 dark:text-stone-300 leading-tight">
-        <span className={cn('inline-block w-1.5 h-1.5 rounded-full flex-shrink-0', semantica.punto)} aria-hidden="true" />
+        <Icono className={cn('w-3.5 h-3.5 flex-shrink-0', semantica.tonoIcono)} aria-hidden="true" />
         {titulo}
       </span>
       <p className={cn('font-titulo text-[19px] tabular-nums leading-tight mt-1', semantica.accentText)}>
@@ -242,34 +242,34 @@ const BarraProgreso = memo(function BarraProgreso({ dia, ventas, maxVenta, index
 // Mapping de semánticas (consistente con KPI cards de Pedidos)
 const METRICAS_SEMANTICA: Record<'ventas' | 'pedidos' | 'ticket' | 'clientes', MetricaSemantica> = {
   ventas: {
-    punto: 'bg-emerald-500',
+    tonoIcono: 'text-emerald-600 dark:text-emerald-400',
     accentText: 'text-emerald-700 dark:text-emerald-300',
   },
   pedidos: {
-    punto: 'bg-blue-500',
+    tonoIcono: 'text-blue-600 dark:text-blue-400',
     accentText: 'text-blue-700 dark:text-blue-300',
   },
   ticket: {
-    punto: 'bg-purple-500',
+    tonoIcono: 'text-purple-600 dark:text-purple-400',
     accentText: 'text-purple-700 dark:text-purple-300',
   },
   clientes: {
-    punto: 'bg-indigo-500',
+    tonoIcono: 'text-indigo-600 dark:text-indigo-400',
     accentText: 'text-indigo-700 dark:text-indigo-300',
   },
 };
 
 const ESTADOS_SEMANTICA: Record<'pendiente' | 'camino' | 'entregado', EstadoSemantica> = {
   pendiente: {
-    punto: 'bg-amber-500',
+    tonoIcono: 'text-amber-600 dark:text-amber-400',
     accentText: 'text-amber-700 dark:text-amber-300',
   },
   camino: {
-    punto: 'bg-blue-500',
+    tonoIcono: 'text-blue-600 dark:text-blue-400',
     accentText: 'text-blue-700 dark:text-blue-300',
   },
   entregado: {
-    punto: 'bg-emerald-500',
+    tonoIcono: 'text-emerald-600 dark:text-emerald-400',
     accentText: 'text-emerald-700 dark:text-emerald-300',
   },
 };

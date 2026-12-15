@@ -5,6 +5,7 @@
  * ya está cargado en RAM. Diseño editorial cálido — gemelo a PedidoStats.
  */
 import React, { memo, useMemo } from 'react';
+import { Users, AlertTriangle, Check, DollarSign, MapPin, Tag, type LucideIcon } from 'lucide-react';
 import { formatPrecio } from '../../utils/formatters';
 import type { ClienteDB } from '../../types';
 
@@ -17,8 +18,9 @@ interface StatItem {
   label: string;
   count: number;
   detail?: string;
-  /** Punto de 6 px del tono (antes, una franja a la izquierda). */
-  punto: string;
+  /** Ícono chico del rótulo, en el tono (decisión del dueño, dic-2026: el ícono en vez del punto). */
+  icon: LucideIcon;
+  tonoIcono: string;
   accentText: string;
 }
 
@@ -56,44 +58,50 @@ function ClienteStats({ clientes }: ClienteStatsProps): React.ReactElement {
     {
       key: 'total',
       label: 'Total clientes',
+      icon: Users,
       count: summary.total,
-      punto: 'bg-stone-400 dark:bg-stone-500',
+      tonoIcono: 'text-stone-500 dark:text-stone-400',
       accentText: 'text-stone-800 dark:text-stone-200',
     },
     {
       key: 'conDeuda',
       label: 'Con deuda',
+      icon: AlertTriangle,
       count: summary.conDeuda,
-      punto: 'bg-rose-500',
+      tonoIcono: 'text-rose-600 dark:text-rose-400',
       accentText: 'text-rose-700 dark:text-rose-300',
     },
     {
       key: 'alDia',
       label: 'Al día',
+      icon: Check,
       count: summary.alDia,
-      punto: 'bg-emerald-500',
+      tonoIcono: 'text-emerald-600 dark:text-emerald-400',
       accentText: 'text-emerald-700 dark:text-emerald-300',
     },
     {
       key: 'saldoAdeudado',
       label: 'Saldo adeudado',
+      icon: DollarSign,
       count: summary.conDeuda,
       detail: formatPrecio(summary.saldoTotal),
-      punto: 'bg-amber-500',
+      tonoIcono: 'text-amber-600 dark:text-amber-400',
       accentText: 'text-amber-700 dark:text-amber-300',
     },
     {
       key: 'geo',
       label: 'Geolocalizados',
+      icon: MapPin,
       count: summary.geo,
-      punto: 'bg-blue-500',
+      tonoIcono: 'text-blue-600 dark:text-blue-400',
       accentText: 'text-blue-700 dark:text-blue-300',
     },
     {
       key: 'rubros',
       label: 'Rubros',
+      icon: Tag,
       count: summary.rubros,
-      punto: 'bg-orange-500',
+      tonoIcono: 'text-orange-600 dark:text-orange-400',
       accentText: 'text-orange-700 dark:text-orange-300',
     },
   ];
@@ -104,7 +112,8 @@ function ClienteStats({ clientes }: ClienteStatsProps): React.ReactElement {
         // Para la card "Saldo adeudado" mostramos el monto como cifra principal
         // y el count de clientes como detalle.
         const showMontoAsMain = item.key === 'saldoAdeudado';
-        // «Punto y cifra» (estetica de cash-flow): sin franja, sin degradado y
+        const Icono = item.icon;
+        // «Ícono y cifra» (estetica de cash-flow): sin franja, sin degradado y
         // sin animacion de entrada.
         return (
           <div
@@ -112,7 +121,7 @@ function ClienteStats({ clientes }: ClienteStatsProps): React.ReactElement {
             className="bg-white dark:bg-gray-800 border border-stone-200 dark:border-gray-700 rounded-xl px-3.5 pt-2.5 pb-3 shadow-xs"
           >
             <p className="flex items-center gap-1.5 text-[12.5px] text-stone-600 dark:text-stone-300 leading-tight">
-              <span className={`inline-block w-1.5 h-1.5 rounded-full flex-shrink-0 ${item.punto}`} aria-hidden="true" />
+              <Icono className={`w-3.5 h-3.5 flex-shrink-0 ${item.tonoIcono}`} aria-hidden="true" />
               <span className="truncate">{item.label}</span>
             </p>
             {showMontoAsMain ? (

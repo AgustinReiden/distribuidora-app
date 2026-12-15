@@ -47,6 +47,7 @@ import {
   type ReactElement,
 } from 'react';
 import { cn } from '../../lib/utils';
+import { SinVidrio } from './vidrio';
 
 /*
  * Dónde está una fila. El hover sólo tiene sentido en el cuerpo: una fila de
@@ -93,8 +94,13 @@ export const Table = forwardRef<HTMLTableElement, TableProps>(function Table(
     : undefined;
 
   return (
-    <div className={cn('overflow-x-auto', marco && MARCO, contenedorClassName)} {...region}>
-      <table ref={ref} className={cn('w-full text-[13px] font-celda', className)} {...resto} />
+    // Dentro de una tabla no hay vidrio (ui/vidrio.tsx): los botones de fila van
+    // planos, y `data-glass-skip` hace que el vidrio de alrededor no fotografíe
+    // las filas.
+    <div data-glass-skip="" className={cn('overflow-x-auto', marco && MARCO, contenedorClassName)} {...region}>
+      <SinVidrio.Provider value>
+        <table ref={ref} className={cn('w-full text-[13px] font-celda', className)} {...resto} />
+      </SinVidrio.Provider>
     </div>
   );
 });

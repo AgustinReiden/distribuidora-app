@@ -38,6 +38,7 @@ import * as React from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 import { cn } from '../../lib/utils';
+import { EnCapa } from './vidrio';
 import { useAtrasCierraModal } from '../../hooks/useAtrasCierraModal';
 
 export interface BottomSheetProps {
@@ -264,6 +265,8 @@ export function BottomSheet({
           onFocusOutside={bloquearAfuera}
           {...(comoDialogo ? { onCloseAutoFocus: devolverFoco } : {})}
         >
+          {/* Lo que se abre encima no monta vidrio (ui/vidrio.tsx). */}
+          <EnCapa.Provider value>
           {comoDialogo && <RecordarQuienAbrio recordar={recordarQuienAbrio} />}
           {/* Drag handle visual */}
           <div className="flex-shrink-0 pt-2 pb-1 flex items-center justify-center">
@@ -324,6 +327,7 @@ export function BottomSheet({
               {footer}
             </div>
           )}
+          </EnCapa.Provider>
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>

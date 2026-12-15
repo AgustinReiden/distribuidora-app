@@ -127,3 +127,8 @@ Object.defineProperty(global, 'crypto', {
     },
   },
 })
+
+// jsdom no tiene WebGL2 ni canvas: el vidrio (src/components/liquid-glass) pide
+// `getContext` al montarse, no lo consigue y el botón queda con su CSS, que es
+// lo que se prueba. Sin esto, jsdom imprime «Not implemented» por cada botón.
+HTMLCanvasElement.prototype.getContext = () => null

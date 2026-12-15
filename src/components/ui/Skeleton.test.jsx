@@ -146,32 +146,33 @@ describe('Skeleton Components', () => {
       expect(card).toHaveClass('rounded-xl')
     })
 
-    it('tiene la estructura de la PedidoCard cerrada: sin franja, dos lineas y acciones a la derecha', () => {
+    it('tiene la estructura de la PedidoCard cerrada: sin franja, tres bandas y el total con las acciones a un costado', () => {
       const { container } = render(<SkeletonPedidoCard />)
       const card = container.firstChild
       // Como la PedidoCard (Card con accent): sin franja lateral y sin padding propio
       expect(card.className).not.toMatch(/border-l-/)
       expect(card).not.toHaveClass('p-4')
-      const fila = card.firstChild
-      expect(fila).toHaveClass('flex', 'flex-wrap', 'px-4', 'py-3')
-      const [datos, acciones] = fila.children
-      expect(datos).toHaveClass('basis-48', 'space-y-1.5')
-      // Dos lineas de datos
-      expect(datos.children).toHaveLength(2)
-      // Acciones: la visible, el menu y el chevron
-      expect(acciones).toHaveClass('ml-auto', 'sm:self-center')
+      const grilla = card.firstChild
+      expect(grilla).toHaveClass('grid', 'px-4', 'sm:grid-cols-[minmax(0,1fr)_auto]')
+      const [datos, lado] = grilla.children
+      expect(datos).toHaveClass('min-w-0', 'space-y-2')
+      // Tres bandas de datos: quién, dónde y logística
+      expect(datos.children).toHaveLength(3)
+      // Al costado: el total con su pago, y las acciones (la visible, el menú y el chevron)
+      const [total, acciones] = lado.children
+      expect(total.children).toHaveLength(2)
       expect(acciones.children).toHaveLength(3)
     })
 
-    it('la linea 2 incluye el badge FC/ZZ y la accion en linea tiene el ancho de "Marcar en preparacion"', () => {
+    it('la banda de dónde incluye el badge FC/ZZ y la accion en linea tiene el ancho de "Marcar en preparacion"', () => {
       const { container } = render(<SkeletonPedidoCard />)
-      const [datos, acciones] = container.firstChild.firstChild.children
-      // #id, badge FC/ZZ (32x20), direccion, vendedor e items
-      const linea2 = datos.children[1]
-      expect(linea2.children).toHaveLength(5)
-      expect(linea2.children[1]).toHaveStyle({ width: '32px', height: '20px' })
+      const [datos, lado] = container.firstChild.firstChild.children
+      // #id, badge FC/ZZ (32x20) y direccion
+      const donde = datos.children[1]
+      expect(donde.children).toHaveLength(3)
+      expect(donde.children[1]).toHaveStyle({ width: '32px', height: '20px' })
       // Button sm con el texto de la accion mas larga: 193x32
-      expect(acciones.children[0]).toHaveStyle({ width: '193px', height: '32px' })
+      expect(lado.children[1].children[0]).toHaveStyle({ width: '193px', height: '32px' })
     })
 
     it('no usa bg-white en los bloques internos (la lista cuenta las cards por esa clase)', () => {
