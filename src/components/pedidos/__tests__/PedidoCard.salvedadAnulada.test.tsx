@@ -179,3 +179,24 @@ describe('PedidoCard — anular una salvedad desde el pedido (#1760)', () => {
     expect(screen.queryAllByRole('button', { name: /^Anular la salvedad de/ })).toHaveLength(0)
   })
 })
+
+describe('PedidoCard — la salvedad se ve con la tarjeta cerrada en todo estado', () => {
+  const enCamino = (salvedades: Salvedad[]): PedidoDB => ({ ...fixtureCon(salvedades), estado: 'asignado' } as PedidoDB)
+
+  it('en camino con una salvedad vigente: «En camino» y además «Con salvedad»', () => {
+    renderCard(enCamino([SODA('resuelto_otro')]))
+    expect(screen.getAllByText('En camino').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Con salvedad').length).toBeGreaterThan(0)
+  })
+
+  it('en camino con la salvedad anulada: sin marca', () => {
+    renderCard(enCamino([SODA('anulada')]))
+    expect(screen.queryAllByText('Con salvedad')).toHaveLength(0)
+  })
+
+  it('entregado no repite la marca: la dice el badge de estado', () => {
+    renderCard(fixtureCon([SODA('pendiente')]))
+    expect(screen.getAllByText('Con Salvedad').length).toBeGreaterThan(0)
+    expect(screen.queryAllByText('Con salvedad')).toHaveLength(0)
+  })
+})

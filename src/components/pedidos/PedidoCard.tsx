@@ -572,6 +572,19 @@ function PedidoCard({
           <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-gray-600 dark:text-gray-400">
             <span className="font-semibold tabular-nums text-gray-700 dark:text-gray-300">#{pedido.id}</span>
             <BadgeTipoFactura pedido={pedido} isAdmin={isAdmin} isEncargado={isEncargado} />
+            {/* La salvedad se ve sin abrir el detalle en todo estado (reclamo de
+                una usuaria, dic-2026): una cargada desde la oficina con el
+                pedido en camino no dejaba ninguna marca. Entregado ya lo dice
+                el badge de estado («Con Salvedad»). */}
+            {tieneSalvedad && pedido.estado !== 'entregado' && (
+              <Badge
+                tone="warning"
+                icon={AlertTriangle}
+                title={`${salvedadesVig.length === 1 ? 'Tiene una salvedad' : `Tiene ${salvedadesVig.length} salvedades`}: el detalle está en el pedido`}
+              >
+                Con salvedad
+              </Badge>
+            )}
             {pedido.cliente?.direccion && (
               // max-w-full + truncate: una dirección larga ocupa su fila y se
               // corta con puntos suspensivos; entera está en el detalle.
