@@ -17,7 +17,7 @@ import {
   useMarcarNotificacionLeidaMutation,
   useMarcarTodasNotificacionesLeidasMutation,
   type NotificacionDB,
-} from '../../hooks/queries'
+} from '../../hooks/queries/useNotificacionesQuery'
 
 function rutaDeNotificacion(n: NotificacionDB): string | null {
   if (n.entidad_tipo === 'movimiento_sucursal') return '/transferencias'

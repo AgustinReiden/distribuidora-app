@@ -13,7 +13,7 @@ import { MemoryRouter } from 'react-router-dom';
 
 const refetch = vi.fn();
 
-vi.mock('../../../hooks/queries', () => ({
+vi.mock('../../../hooks/queries/useNotificacionesQuery', () => ({
   useNotificacionesQuery: vi.fn(() => ({
     data: [],
     isLoading: false,

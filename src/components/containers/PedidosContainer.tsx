@@ -1742,14 +1742,16 @@ export default function PedidosContainer(): React.ReactElement {
       await cambiarEstado.mutateAsync({
         pedidoId: pedido.id, nuevoEstado: 'entregado', fechaEntrega, ...datosDeEntrega(eleccionChofer),
       })
-      queryClient.invalidateQueries({ queryKey: ['pedidos'] })
+      // La lista la recarga el onSettled de useCambiarEstadoMutation, que corre
+      // antes de que resuelva mutateAsync: invalidarla otra vez acá cancelaba
+      // ese refetch y lo volvía a empezar.
       setModalPagoPedidoOpen(false)
       setPedidoPago(null)
       setPedidoEntregaConPago(null)
       notify.success('Pedido entregado sin pago registrado')
     } catch (e) { notify.error((e as Error).message) }
     setGuardando(false)
-  }, [pedidoEntregaConPago, cambiarEstado, queryClient, notify])
+  }, [pedidoEntregaConPago, cambiarEstado, notify])
 
   // Flujo transportista: "Entregar a cuenta corriente (sin cobrar)" desde el
   // modal de cobranza. Marca entregado sin registrar pago (el saldo queda
@@ -1763,13 +1765,13 @@ export default function PedidosContainer(): React.ReactElement {
     const saldado = (pedido.monto_pagado || 0) >= (pedido.total || 0) - 0.01
     try {
       await cambiarEstado.mutateAsync({ pedidoId: pedido.id, nuevoEstado: 'entregado' })
-      queryClient.invalidateQueries({ queryKey: ['pedidos'] })
+      // La lista la recarga el onSettled de useCambiarEstadoMutation.
       notify.success(saldado ? 'Pedido entregado' : 'Entregado a cuenta corriente (sin cobrar)')
     } catch (e) {
       notify.error((e as Error).message)
       throw e
     }
-  }, [cambiarEstado, queryClient, notify])
+  }, [cambiarEstado, notify])
 
   // Modo entrega transportista: "Entregar y registrar pago" → cambia estado y registra pagos.
   // Orden: primero entrega (mas critica), luego pagos. Si falla algun pago, queda

@@ -407,6 +407,14 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
+          // El helper de precarga de Vite (`__vitePreload`) lo usa cada import()
+          // de la app. Sin esta regla Rollup lo dejaba dentro de `lib-pdf`
+          // (jsPDF también hace import() adentro), y el chunk de entrada
+          // importaba los 378 KB de jsPDF al arrancar sólo para tener ese helper.
+          if (id.includes('vite/preload-helper')) {
+            return 'vendor-react'
+          }
+
           if (id.includes('node_modules/react/') ||
               id.includes('node_modules/react-dom/')) {
             return 'vendor-react'
