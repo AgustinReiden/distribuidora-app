@@ -36,6 +36,7 @@ import {
 import { runAgent } from "../_shared/gemini/agent.ts";
 import { compactarRespuestas, MAX_CHARS_RESULTADO_EN_MEMORIA } from "../_shared/gemini/memory.ts";
 import { appendFunctionResponses } from "../_shared/gemini/history-mapper.ts";
+import { AVISO_DATOS } from "../_shared/gemini/datos-de-tools.ts";
 import type { GeminiContent, GeminiGenerateContentRequest } from "../_shared/gemini/types.ts";
 import {
   clearSystemPromptCache,
@@ -701,8 +702,9 @@ Deno.test("runAgent: dos llamadas paralelas → sus respuestas van en UN turno, 
     const ultimo = contents[contents.length - 1];
     assertEquals(ultimo.role, "user");
     assertEquals(ultimo.parts, [
-      { functionResponse: { name: "eco", response: { result: { eco: "uno" } } } },
-      { functionResponse: { name: "eco", response: { result: { eco: "dos" } } } },
+      // H4 de #1801: cada resultado va rotulado como datos.
+      { functionResponse: { name: "eco", response: { aviso: AVISO_DATOS, result: { eco: "uno" } } } },
+      { functionResponse: { name: "eco", response: { aviso: AVISO_DATOS, result: { eco: "dos" } } } },
     ]);
     assertEquals(r.toolCalls.map((t) => t.args.q), ["uno", "dos"]);
     // Sin capturarResultados no se guardan los datos.

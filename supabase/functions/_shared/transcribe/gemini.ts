@@ -2,12 +2,31 @@
 // audio inline (base64) en una `inlineData` part. No requiere API key
 // extra — usa GEMINI_API_KEY que ya está configurada para el LLM.
 //
-// Cost: el audio de entrada se cobra; entra en el techo del mes con
-// `costoTranscripcionUsd` (llm/modelo.ts, #1311). Latencia ~1-2s.
+// Cost: el audio de entrada se cobra y entra en el techo del mes (#1311). Desde
+// H4 de #1801 se cobra lo que Gemini dice que usó (`usageMetadata`), no la
+// duración que declara quien manda el audio. Latencia ~1-2s.
 
-import { callGemini } from "../gemini/client.ts";
+import { callGemini, modeloGeminiPorDefecto } from "../gemini/client.ts";
 import { isTextPart } from "../gemini/types.ts";
+import type { GeminiUsageMetadata } from "../gemini/types.ts";
+import { precioDe } from "../llm/modelo.ts";
 import type { OpcionesTranscripcion, Transcriber } from "./types.ts";
+
+/**
+ * USD por millón de tokens de audio de entrada: el de 2.5 Flash, el más caro de
+ * los modelos de la tabla (Flash-Lite cobra 0,30). Todo el prompt se cobra a
+ * este precio: el texto del pedido son unas decenas de tokens.
+ */
+export const PRECIO_AUDIO_ENTRADA_USD_M = 1.0;
+
+/** Lo que costó una transcripción según el uso que informó Gemini. */
+export function costoTranscripcionGeminiUsd(modelo: string, uso: GeminiUsageMetadata): number {
+  const { precio } = precioDe(modelo);
+  const entrada = Math.max(0, uso.promptTokenCount ?? 0);
+  const salida = Math.max(0, (uso.candidatesTokenCount ?? 0) + (uso.thoughtsTokenCount ?? 0));
+  return (entrada * Math.max(PRECIO_AUDIO_ENTRADA_USD_M, precio.entrada) + salida * precio.salida) /
+    1_000_000;
+}
 
 const PROMPT = "Transcribí literalmente el audio. Devolvé solo el texto " +
   "transcripto, sin explicaciones, sin comillas, sin prefijos. Si el audio " +
@@ -18,6 +37,7 @@ export class GeminiTranscriber implements Transcriber {
 
   async transcribe(audio: Uint8Array, mimeType: string, opciones: OpcionesTranscripcion = {}): Promise<string> {
     const base64 = bytesToBase64(audio);
+    const modelo = modeloGeminiPorDefecto();
 
     const response = await callGemini({
       contents: [{
@@ -29,7 +49,13 @@ export class GeminiTranscriber implements Transcriber {
       }],
       generationConfig: { temperature: 0.0, maxOutputTokens: 1024 },
       // Bot-B13: dentro del plazo del update (sin reintentos si no queda tiempo).
-    }, { vence: opciones.vence });
+    }, { model: modelo, vence: opciones.vence });
+
+    // H4 de #1801: lo que Gemini dice que usó, antes de mirar la respuesta (una
+    // vacía o bloqueada también se cobra).
+    if (response.usageMetadata) {
+      opciones.alConocerCosto?.(costoTranscripcionGeminiUsd(modelo, response.usageMetadata));
+    }
 
     const candidate = response.candidates?.[0];
     if (!candidate) {

@@ -24,6 +24,11 @@ import { esPlazoVencido, LLM_TIMEOUT_MS, plazoDentroDe, quedaTiempo } from "../p
 const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 const DEFAULT_MODEL = "gemini-2.5-flash";
 
+/** El modelo de una llamada sin `model`: GEMINI_MODEL o gemini-2.5-flash. */
+export function modeloGeminiPorDefecto(): string {
+  return Deno.env.get("GEMINI_MODEL") ?? DEFAULT_MODEL;
+}
+
 export interface CallGeminiOptions {
   /** Override del modelo. Default: env GEMINI_MODEL o gemini-2.5-flash. */
   model?: string;
@@ -72,7 +77,7 @@ export async function callGemini(
     throw new GeminiError("GEMINI_API_KEY not set");
   }
 
-  const model = options.model ?? Deno.env.get("GEMINI_MODEL") ?? DEFAULT_MODEL;
+  const model = options.model ?? modeloGeminiPorDefecto();
   const maxRetries = options.maxRetries ?? 2;
   const timeoutMaxMs = options.timeoutMs ?? LLM_TIMEOUT_MS;
   const vence = options.vence;

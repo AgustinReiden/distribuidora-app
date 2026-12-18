@@ -26,6 +26,7 @@ import { TURNO_AGENTE_MS } from "../_shared/plazos.ts";
 import { getServiceRoleClient } from "../_shared/supabase.ts";
 import {
   answerCallbackQuery,
+  ArchivoDemasiadoGrande,
   downloadTelegramFile,
   escapeMarkdownV2,
   getFile,
@@ -33,7 +34,7 @@ import {
   sendMessage,
   sendMessageMarkdownSafe,
 } from "../_shared/telegram.ts";
-import { getTranscriber } from "../_shared/transcribe/index.ts";
+import { getTranscriber, type Transcriber } from "../_shared/transcribe/index.ts";
 import {
   decidirModelo,
   estadoPresupuesto,
@@ -41,7 +42,12 @@ import {
   MENSAJE_SOLO_BOTONES_CHAT,
   registrarCosto,
 } from "../_shared/llm/presupuesto.ts";
-import { costoTranscripcionUsd } from "../_shared/llm/modelo.ts";
+import {
+  AUDIO_MAX_BYTES,
+  AUDIO_MAX_SEGUNDOS,
+  costoEstimadoTranscripcionUsd,
+  mensajeAudioPesado,
+} from "../_shared/transcribe/limites.ts";
 import {
   buildKeyboardForContext,
   buildMainMenuKeyboard,
@@ -261,11 +267,12 @@ export async function handleUpdate(update: TelegramUpdate, opciones: OpcionesUpd
     cupoConsumido = true;
 
     const audio = msg.voice ?? msg.audio!;
-    const MAX_DURATION_SEC = 300; // 5 min cap
-    if (audio.duration > MAX_DURATION_SEC) {
+    // La duración la declara quien manda el audio (H4 de #1801): sirve para
+    // avisar sin bajar nada, pero el tope de verdad son los bytes, abajo.
+    if (audio.duration > AUDIO_MAX_SEGUNDOS) {
       await sendMessage(
         chatId,
-        `🎤 El audio es muy largo (${audio.duration}s). Máximo ${MAX_DURATION_SEC}s ` +
+        `🎤 El audio es muy largo (${audio.duration}s). Máximo ${AUDIO_MAX_SEGUNDOS}s ` +
           "(5 minutos). Probá de nuevo más corto.",
       );
       return;
@@ -273,38 +280,71 @@ export async function handleUpdate(update: TelegramUpdate, opciones: OpcionesUpd
 
     void sendChatAction(chatId, "typing");
 
-    let transcriber;
-    try {
-      transcriber = getTranscriber();
-      const file = await getFile(audio.file_id);
-      const audioData = await downloadTelegramFile(file.file_path);
-      const mime = audio.mime_type ?? "audio/ogg";
-      text = (await transcriber.transcribe(audioData, mime, { vence })).trim();
-      // El audio entra en el techo del mes (#1311, BOT-9): antes sólo sumaban
-      // los turnos del modelo. Se cobra aunque la transcripción venga vacía.
-      await registrarCosto(
+    let transcriber: Transcriber | undefined;
+    // H4 de #1801: el costo es el que informa el proveedor o, si no informa,
+    // el de los bytes que se le mandaron; nunca sólo la duración declarada. Se
+    // cobra apenas se llamó al proveedor, aunque después falle.
+    let bytesEnviados: number | null = null;
+    let costoInformado: number | undefined;
+    const cobrarAudio = () =>
+      registrarCosto(
         getServiceRoleClient(),
-        costoTranscripcionUsd(transcriber.name, audio.duration),
+        costoInformado ??
+          costoEstimadoTranscripcionUsd(transcriber?.name ?? "", bytesEnviados ?? 0, audio.duration),
         1,
         tgUser.id,
       );
+    let muyPesado = false;
+    try {
+      transcriber = getTranscriber();
+      const file = await getFile(audio.file_id);
+      // El tamaño lo cuenta Telegram (`getFile`, o el del mensaje si getFile no
+      // lo trae): se rechaza antes de bajar nada.
+      const tamanio = file.file_size ?? audio.file_size;
+      if (tamanio !== undefined && tamanio > AUDIO_MAX_BYTES) {
+        muyPesado = true;
+      } else {
+        // Y otra vez al bajarlo: sin tamaño de Telegram, corta apenas lo pasa.
+        const audioData = await downloadTelegramFile(file.file_path, AUDIO_MAX_BYTES);
+        const mime = audio.mime_type ?? "audio/ogg";
+        bytesEnviados = audioData.byteLength;
+        text = (await transcriber.transcribe(audioData, mime, {
+          vence,
+          alConocerCosto: (usd) => {
+            costoInformado = usd;
+          },
+        })).trim();
+        // El audio entra en el techo del mes (#1311, BOT-9): antes sólo sumaban
+        // los turnos del modelo. Se cobra aunque la transcripción venga vacía.
+        await cobrarAudio();
+      }
     } catch (err) {
-      console.error("[handler] transcription failed:", err);
-      await logEvent({
-        telegram_user_id: tgUser.id,
-        perfil_id: user?.perfil_id,
-        rol: user?.rol,
-        tipo: "error",
-        resultado_meta: {
-          source: "voice",
-          provider: transcriber?.name,
-          error: err instanceof Error ? err.message : String(err),
-        },
-      }).catch(() => {});
-      await sendMessage(
-        chatId,
-        "🎤 No pude transcribir el audio. Probá de nuevo o tipeá tu mensaje.",
-      );
+      if (err instanceof ArchivoDemasiadoGrande) {
+        muyPesado = true;
+      } else {
+        console.error("[handler] transcription failed:", err);
+        // Llegó al proveedor: se cobra igual (H4 de #1801).
+        if (bytesEnviados !== null) await cobrarAudio();
+        await logEvent({
+          telegram_user_id: tgUser.id,
+          perfil_id: user?.perfil_id,
+          rol: user?.rol,
+          tipo: "error",
+          resultado_meta: {
+            source: "voice",
+            provider: transcriber?.name,
+            error: err instanceof Error ? err.message : String(err),
+          },
+        }).catch(() => {});
+        await sendMessage(
+          chatId,
+          "🎤 No pude transcribir el audio. Probá de nuevo o tipeá tu mensaje.",
+        );
+        return;
+      }
+    }
+    if (muyPesado) {
+      await sendMessage(chatId, mensajeAudioPesado());
       return;
     }
 
@@ -322,9 +362,10 @@ export async function handleUpdate(update: TelegramUpdate, opciones: OpcionesUpd
 
     transcriptionMeta = {
       source: "voice",
-      provider: transcriber.name,
+      provider: transcriber?.name,
       duration: audio.duration,
       file_size: audio.file_size,
+      bytes: bytesEnviados,
     };
   }
 
