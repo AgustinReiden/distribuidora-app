@@ -42,11 +42,17 @@ export async function consumirCupoFactura(
   try {
     r = await llamar(usuarioId, CUPO_FACTURA_POR_MINUTO, CUPO_FACTURA_POR_DIA);
   } catch (e) {
-    console.error("[escanear-factura] el cupo no respondió, se deja pasar:", (e as Error)?.message ?? e);
+    console.error(
+      "[escanear-factura] el cupo no respondió, se deja pasar:",
+      (e as Error)?.message ?? e,
+    );
     return { ok: true };
   }
   if (r.error) {
-    console.error("[escanear-factura] escanear_factura_consumir_cupo falló, se deja pasar:", r.error.message);
+    console.error(
+      "[escanear-factura] escanear_factura_consumir_cupo falló, se deja pasar:",
+      r.error.message,
+    );
     return { ok: true };
   }
   const d = (r.data ?? {}) as { ok?: unknown; motivo?: unknown };

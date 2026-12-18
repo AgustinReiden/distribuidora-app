@@ -13,11 +13,19 @@ import { costoTranscripcionUsd } from "../llm/modelo.ts";
 export const AUDIO_MAX_SEGUNDOS = 300;
 
 /**
- * Tope en bytes: 5 minutos de Opus a 40 kbps (5 KB/s). Una nota de voz de
- * Telegram va a 16–32 kbps, así que 5 minutos reales entran holgados. Un audio
- * en MP3 (128 kbps) entra hasta ~1 minuto y medio.
+ * Tasa de las notas de voz más pesadas que llegaron al bot: 176 kbps (22 KB/s).
+ * Medido en `bot_audit_log` en diciembre de 2026: según el teléfono, una nota
+ * de voz va de unos 32 a 176 kbps. A 40 kbps el tope cortaba una nota de un
+ * minuto y le pedía «hasta 5 minutos».
  */
-export const AUDIO_MAX_BYTES = AUDIO_MAX_SEGUNDOS * 5_000;
+export const AUDIO_BYTES_POR_SEGUNDO_MAXIMO = 22_000;
+
+/**
+ * Tope en bytes: 5 minutos a la tasa más alta medida (6,6 MB), debajo de los
+ * 20 MB que deja bajar Telegram. No afloja el costo: lo cobrado sale del uso
+ * que informa el proveedor, no de este tope.
+ */
+export const AUDIO_MAX_BYTES = AUDIO_MAX_SEGUNDOS * AUDIO_BYTES_POR_SEGUNDO_MAXIMO;
 
 /**
  * Bytes por segundo con que se estiman los segundos de un audio cuando el
@@ -46,7 +54,12 @@ export function costoEstimadoTranscripcionUsd(
   return costoTranscripcionUsd(proveedor, segundosACobrar(bytes, segundosDeclarados));
 }
 
+/** «6,6»: los MB con coma decimal y a lo sumo un decimal. */
+function megabytes(bytes: number): string {
+  return String(Math.round(bytes / 100_000) / 10).replace(".", ",");
+}
+
 export function mensajeAudioPesado(): string {
-  return `🎤 El audio es muy pesado (más de ${Math.round(AUDIO_MAX_BYTES / 1_000_000 * 10) / 10} MB). ` +
-    "Mandá una nota de voz de hasta 5 minutos.";
+  return `🎤 El audio es muy pesado (más de ${megabytes(AUDIO_MAX_BYTES)} MB). ` +
+    `Mandá una nota de voz de hasta ${AUDIO_MAX_SEGUNDOS / 60} minutos.`;
 }

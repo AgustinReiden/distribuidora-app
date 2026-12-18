@@ -74,29 +74,50 @@ export function comoDatos(valor: unknown, profundidad = 0): unknown {
  * Hosts que la respuesta puede nombrar en un link: sólo los de Google Maps, por
  * si una dirección se guardó como link. La lista es corta a propósito.
  */
-const HOSTS_PERMITIDOS = new Set(["maps.google.com", "maps.app.goo.gl"]);
+const HOSTS_MAPS = new Set(["maps.google.com", "maps.google.com.ar", "maps.app.goo.gl"]);
+/** Hosts de Google que valen sólo con el camino `/maps` o `/maps/…`. */
+const HOSTS_CON_CAMINO_MAPS = new Set([
+  "google.com",
+  "www.google.com",
+  "google.com.ar",
+  "www.google.com.ar",
+  "goo.gl",
+]);
 
-function linkPermitido(url: string): boolean {
+function linkPermitido(link: string): boolean {
   let u: URL;
   try {
-    u = new URL(url.startsWith("www.") ? `https://${url}` : url);
+    u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(link) ? link : `https://${link}`);
   } catch {
     return false;
   }
   if (u.protocol !== "https:" && u.protocol !== "http:") return false;
   if (u.username || u.password) return false;
   const host = u.hostname.toLowerCase();
-  if (HOSTS_PERMITIDOS.has(host)) return true;
-  return (host === "google.com" || host === "www.google.com") && u.pathname.startsWith("/maps");
+  if (HOSTS_MAPS.has(host)) return true;
+  return HOSTS_CON_CAMINO_MAPS.has(host) &&
+    (u.pathname === "/maps" || u.pathname.startsWith("/maps/"));
 }
 
-// Un link con esquema (http, https, ftp, tg, javascript…) o que empieza con
-// www., hasta el primer espacio o comilla.
-const LINK = /\b(?:[a-z][a-z0-9+.-]{1,20}:\/\/|www\.)[^\s<>"'`]+/gi;
+// Lo que Telegram puede volver un link, hasta el primer espacio o comilla:
+//  - con esquema (http, https, ftp, tg, javascript…), empiece donde empiece: sin
+//    `\b`, que no corta entre «_» o un dígito y la «h» de `_https://…`;
+//  - un dominio pelado (`evil.com`, `t.me/x`, `www.x.com`), con su puerto y su
+//    camino, y un mail (`a@evil.com`): Telegram los vuelve links sin esquema.
+//    El dominio termina en una «extensión» de 2 letras o más que no sigue con
+//    otra letra o dígito: «1.500,50», «12.30hs» o «S.A.» no son links. Dos
+//    palabras pegadas por un punto sí («Av.Sarmiento», «entregado.Total»): se
+//    pierde ese pedazo del texto antes que dejar pasar un dominio.
+const LINK = new RegExp(
+  "[a-z][a-z0-9+.-]{1,20}:\\/\\/[^\\s<>\"'`]+" +
+    "|(?:[\\p{L}\\p{N}._%+-]+@)?(?:[\\p{L}\\p{N}](?:[\\p{L}\\p{N}-]{0,61}[\\p{L}\\p{N}])?\\.)+" +
+    "(?:\\p{L}{2,24}|xn--[a-z0-9-]{1,59})(?![\\p{L}\\p{N}_-])(?::\\d{1,5})?(?:[/?#][^\\s<>\"'`]*)?",
+  "giu",
+);
 
 export const LINK_QUITADO = "[link quitado]";
 
-/** La respuesta del modelo sin links fuera de `HOSTS_PERMITIDOS`. */
+/** La respuesta del modelo sin links, salvo los de Google Maps. */
 export function neutralizarUrls(texto: string): string {
   return texto.replace(LINK, (link) => {
     // Un punto o un paréntesis al final suele ser de la oración, no del link.
