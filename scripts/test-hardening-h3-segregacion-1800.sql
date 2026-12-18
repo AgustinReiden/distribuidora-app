@@ -36,6 +36,10 @@
 --     K8 · Red (sucursal NULL), con AC y AD2 asignados a todas: AC no la carga (42501); AD2 sí.
 --     K9 · COM-2: PX vendió hoy como preventista y pasa a admin sin ficha: no carga una regla
 --          general (42501), ni cambia el % de preventista (42501) ni el del resto (42501).
+--     K10 · PY vendió como preventista pero el pedido está cancelado, y pasa a admin sin ficha: no
+--          lo traba; carga una regla general y cambia el % de preventista (pasan).
+--     K11 · PZ vendió hoy como encargado y pasa a admin sin ficha: el % del resto no (42501); el de
+--          preventista sí, porque no vendió como preventista (pasa).
 
 DO $ensayo$
 DECLARE
@@ -51,6 +55,8 @@ DECLARE
   v_af     uuid := gen_random_uuid();
   v_pv     uuid := gen_random_uuid();
   v_px     uuid := gen_random_uuid();
+  v_py     uuid := gen_random_uuid();
+  v_pz     uuid := gen_random_uuid();
   v_regla2 bigint;
   v_pf     bigint;
   v_cli    bigint;
@@ -75,7 +81,8 @@ BEGIN
     FROM (VALUES (v_a, 'transportista', 'A'), (v_e, 'encargado', 'E'), (v_e2, 'encargado', 'E2'),
                  (v_ad, 'admin', 'AD'), (v_ad2, 'admin', 'AD2'), (v_ac, 'admin', 'AC'),
                  (v_an, 'admin', 'AN'), (v_af, 'admin', 'AF'), (v_pv, 'preventista', 'P'),
-                 (v_px, 'preventista', 'PX')) AS u(id, rol, que);
+                 (v_px, 'preventista', 'PX'), (v_py, 'preventista', 'PY'),
+                 (v_pz, 'encargado', 'PZ')) AS u(id, rol, que);
 
   -- Fichas de Personal: AC comisiona desde hace 40 días; AN no; AF desde dentro de 10 días.
   INSERT INTO empleados (sucursal_id, nombre, puesto, creado_por, usuario_id)
@@ -234,7 +241,7 @@ BEGIN
     v_fallas := v_fallas || 'F6f · el cobro sigue en una rendición de hoy: el caso no prueba el fallback'::text;
   END IF;
   v_txt := pg_temp.r(v_e, pg_temp.forma(v_pf, 'cheque'));
-  IF v_txt !~ '^42501 .*corrige un admin' THEN
+  IF v_txt !~ '^42501 La rendición de un encargado' THEN
     v_fallas := v_fallas || ('F6f · E cambió la forma de un cobro sin rendición de un encargado: ' || v_txt);
   END IF;
 
@@ -349,7 +356,7 @@ BEGIN
   UPDATE pedidos SET created_at = now() - interval '1 second' WHERE id = v_id;
   ALTER TABLE public.pedidos ENABLE TRIGGER USER;
   UPDATE perfiles SET rol = 'admin' WHERE id = v_px;
-  IF NOT public._comision_vendio_con_otro_rol(v_px, 1) THEN
+  IF NOT public._comision_vendio_con_otro_rol(v_px, 1, true) THEN
     v_fallas := v_fallas || 'K9 · _comision_vendio_con_otro_rol no ve la venta de PX como preventista'::text;
   END IF;
   v_txt := pg_temp.r(v_px, pg_temp.regla(NULL, NULL));
@@ -368,11 +375,58 @@ BEGIN
                                   v_prev, CASE WHEN v_otros >= 99 THEN v_otros - 1 ELSE v_otros + 1 END));
   IF v_txt !~ '^42501 .*otro admin' THEN v_fallas := v_fallas || ('K9 · PX cambió el % del resto: ' || v_txt); END IF;
 
+  -- K10 · PY vende hoy como preventista, el pedido se cancela y PY pasa a admin, sin ficha.
+  INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por,
+                       sucursal_id, transportista_id)
+  VALUES (v_cli, v_hoy, 'asignado', 800, 0, 'pendiente', 'app', v_py, v_py, 1, v_a)
+  RETURNING id INTO v_id;
+  ALTER TABLE public.pedidos DISABLE TRIGGER USER;
+  UPDATE pedidos SET created_at = now() - interval '1 second', estado = 'cancelado', total = 0 WHERE id = v_id;
+  ALTER TABLE public.pedidos ENABLE TRIGGER USER;
+  UPDATE perfiles SET rol = 'admin' WHERE id = v_py;
+  IF public._comision_vendio_con_otro_rol(v_py, 1, false) OR public._comision_vendio_con_otro_rol(v_py, 1, true) THEN
+    v_fallas := v_fallas || 'K10 · el pedido cancelado de PY cuenta como venta con otro rol'::text;
+  END IF;
+  v_txt := pg_temp.r(v_py, pg_temp.regla(NULL, NULL));
+  IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('K10 · PY no cargó una regla general: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_py, format('SELECT public.actualizar_comisiones_default(%s, %s)::text',
+                                  CASE WHEN v_prev >= 99 THEN v_prev - 1 ELSE v_prev + 1 END, v_otros));
+  IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('K10 · PY no cambió el % de preventista: ' || v_txt); END IF;
+
+  -- K11 · PZ vende hoy como encargado y pasa a admin, sin ficha.
+  INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por,
+                       sucursal_id, transportista_id)
+  VALUES (v_cli, v_hoy, 'asignado', 900, 0, 'pendiente', 'app', v_pz, v_pz, 1, v_a)
+  RETURNING id INTO v_id;
+  ALTER TABLE public.pedidos DISABLE TRIGGER USER;
+  UPDATE pedidos SET created_at = now() - interval '1 second' WHERE id = v_id;
+  ALTER TABLE public.pedidos ENABLE TRIGGER USER;
+  UPDATE perfiles SET rol = 'admin' WHERE id = v_pz;
+  IF NOT public._comision_vendio_con_otro_rol(v_pz, 1, false) THEN
+    v_fallas := v_fallas || 'K11 · no ve la venta de PZ como encargado'::text;
+  END IF;
+  IF public._comision_vendio_con_otro_rol(v_pz, 1, true) THEN
+    v_fallas := v_fallas || 'K11 · la venta de PZ como encargado cuenta como de preventista'::text;
+  END IF;
+  SELECT COALESCE((SELECT cv.pct_otros FROM comision_pct_vigencias cv
+                    WHERE cv.sucursal_id = 1 AND cv.vigente_desde <= date_trunc('month', v_hoy)::date
+                    ORDER BY cv.vigente_desde DESC LIMIT 1), 0),
+         COALESCE((SELECT cv.pct_preventista FROM comision_pct_vigencias cv
+                    WHERE cv.sucursal_id = 1 AND cv.vigente_desde <= date_trunc('month', v_hoy)::date
+                    ORDER BY cv.vigente_desde DESC LIMIT 1), 2)
+    INTO v_otros, v_prev;
+  v_txt := pg_temp.r(v_pz, format('SELECT public.actualizar_comisiones_default(%s, %s)::text',
+                                  v_prev, CASE WHEN v_otros >= 99 THEN v_otros - 1 ELSE v_otros + 1 END));
+  IF v_txt !~ '^42501 .*otro admin' THEN v_fallas := v_fallas || ('K11 · PZ cambió el % del resto: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_pz, format('SELECT public.actualizar_comisiones_default(%s, %s)::text',
+                                  CASE WHEN v_prev >= 99 THEN v_prev - 1 ELSE v_prev + 1 END, v_otros));
+  IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('K11 · PZ no cambió el % de preventista: ' || v_txt); END IF;
+
   IF cardinality(v_fallas) > 0 THEN
     RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = 'ENSAYO FALLÓ · ' || array_to_string(v_fallas, ' | ');
   END IF;
   RAISE EXCEPTION USING ERRCODE = 'ZZ0OK',
-    MESSAGE = format('ENSAYO OK · F6a F6b F6c F6d F6e F6f F6g K1 K2 K3 K4 K5 K6 K7 K8 K9 (hoy %s)', v_hoy);
+    MESSAGE = format('ENSAYO OK · F6a F6b F6c F6d F6e F6f F6g K1 K2 K3 K4 K5 K6 K7 K8 K9 K10 K11 (hoy %s)', v_hoy);
  END;
 END
 $ensayo$;

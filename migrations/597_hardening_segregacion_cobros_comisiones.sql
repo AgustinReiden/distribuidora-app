@@ -22,8 +22,9 @@
 --        posterior (también uno que empieza más adelante) con comisiona = true;
 --     b) vendió este mes con otro rol (COM-2: comisiona con el rol que tenía al vender, rol_al):
 --        lo que vendió como preventista o encargado toma las reglas generales, el % del resto y,
---        como preventista, el % de preventista (_comision_vendio_con_otro_rol). Por eso el % de
---        preventista se frena sólo en este caso.
+--        si actuaba como preventista al vender, el % de preventista (_comision_vendio_con_otro_rol).
+--        Por eso el % de preventista se frena sólo en este caso. Cuenta lo que puede comisionar: ni
+--        lo cancelado, ni la comanda de un canje, ni el vale blanco (los filtros de _comision_lineas).
 --     La ventana es la que una regla todavía puede tocar: desde el 1° del mes en curso, porque los
 --     meses anteriores están cerrados (#1320).
 --
@@ -37,7 +38,7 @@
 -- Revertir: las cuatro funciones a sus cuerpos de antes (están en el ledger: 562 para
 -- actualizar_forma_pago_pago, 560 para las dos de reglas y 421 para actualizar_comisiones_default),
 -- DROP FUNCTION public._comision_general_alcanza_a(uuid, bigint) y
--- DROP FUNCTION public._comision_vendio_con_otro_rol(uuid, bigint).
+-- DROP FUNCTION public._comision_vendio_con_otro_rol(uuid, bigint, boolean).
 -- =========================================================================
 
 BEGIN;
@@ -74,7 +75,7 @@ BEGIN
   END LOOP;
 
   IF to_regprocedure('public._comision_general_alcanza_a(uuid,bigint)') IS NOT NULL
-     OR to_regprocedure('public._comision_vendio_con_otro_rol(uuid,bigint)') IS NOT NULL THEN
+     OR to_regprocedure('public._comision_vendio_con_otro_rol(uuid,bigint,boolean)') IS NOT NULL THEN
     RAISE EXCEPTION 'mig NNN · ya está aplicada (existen sus helpers)';
   END IF;
   -- Lo que leen los helpers (COM-2, mig 560).
@@ -101,7 +102,8 @@ $f$;
 -- -------------------------------------------------------------------------
 -- 2a · Los helpers: ¿una regla general de esta sucursal le llega a las ventas de este admin?
 -- -------------------------------------------------------------------------
-CREATE FUNCTION public._comision_vendio_con_otro_rol(p_usuario uuid, p_sucursal_id bigint)
+CREATE FUNCTION public._comision_vendio_con_otro_rol(p_usuario uuid, p_sucursal_id bigint,
+                                                     p_como_preventista boolean)
 RETURNS boolean
 LANGUAGE sql
 STABLE
@@ -112,6 +114,9 @@ AS $function$
   -- mes con un rol que no es admin (preventista, encargado) toma las reglas generales y el % por
   -- defecto aunque hoy sea admin y no tenga ficha. Desde el 1° del mes en curso: lo de antes está
   -- cerrado (#1320). Una regla de la Red (sucursal NULL) toma las ventas de todas las sucursales.
+  -- Sólo lo que puede comisionar: un pedido cancelado, la comanda de un canje o un vale blanco
+  -- cargado con el rol de antes no traban a nadie. Con p_como_preventista, sólo lo que vendió
+  -- actuando como preventista (_actua_como_preventista_al, la regla del % de _comision_lineas).
   SELECT p_usuario IS NOT NULL
      AND EXISTS (SELECT 1 FROM public.perfil_rol_cambios c WHERE c.usuario_id = p_usuario)
      AND EXISTS (
@@ -120,11 +125,19 @@ AS $function$
         WHERE p.usuario_id = p_usuario
           AND p.fecha >= date_trunc('month', public._tablero_hoy())::date
           AND (p_sucursal_id IS NULL OR p.sucursal_id = p_sucursal_id)
-          AND public._rol_al_momento(p_usuario, COALESCE(p.vendido_at, p.created_at)) IS DISTINCT FROM 'admin');
+          AND p.estado IS DISTINCT FROM 'cancelado'
+          AND COALESCE(p.canal, 'app') <> 'cambio'
+          AND p.tipo_factura IS DISTINCT FROM 'VB'
+          AND CASE WHEN p_como_preventista
+                   THEN public._actua_como_preventista_al(p_usuario, p.sucursal_id,
+                                                          COALESCE(p.vendido_at, p.created_at))
+                   ELSE public._rol_al_momento(p_usuario, COALESCE(p.vendido_at, p.created_at))
+                          IS DISTINCT FROM 'admin'
+              END);
 $function$;
 
-REVOKE ALL ON FUNCTION public._comision_vendio_con_otro_rol(uuid, bigint) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public._comision_vendio_con_otro_rol(uuid, bigint) TO service_role;
+REVOKE ALL ON FUNCTION public._comision_vendio_con_otro_rol(uuid, bigint, boolean) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public._comision_vendio_con_otro_rol(uuid, bigint, boolean) TO service_role;
 
 CREATE FUNCTION public._comision_general_alcanza_a(p_usuario uuid, p_sucursal_id bigint)
 RETURNS boolean
@@ -158,7 +171,7 @@ AS $function$
                                 WHERE a.empleado_id = e.id
                                   AND a.vigente_desde > date_trunc('month', public._tablero_hoy())::date
                                   AND a.comisiona))))
-          OR public._comision_vendio_con_otro_rol(p_usuario, p_sucursal_id));
+          OR public._comision_vendio_con_otro_rol(p_usuario, p_sucursal_id, false));
 $function$;
 
 REVOKE ALL ON FUNCTION public._comision_general_alcanza_a(uuid, bigint) FROM PUBLIC, anon, authenticated;
@@ -292,7 +305,8 @@ BEGIN
 ',
     '  -- H3 (#1800, F17; decisión del dueño del 17/12): el % que le toca a las ventas de este admin lo
   -- cambia otro admin. El del resto le toca si su ficha comisiona o si vendió este mes con otro rol;
-  -- el de preventista, sólo si vendió este mes con otro rol (COM-2: como admin no le llega). Sin
+  -- el de preventista, sólo si este mes vendió actuando como preventista (COM-2: como admin o como
+  -- encargado no le llega). Sin
   -- vigencia, los de _comision_lineas: 2 y 0.
   IF public._comision_general_alcanza_a(auth.uid(), v_sucursal)
      AND p_pct_otros IS DISTINCT FROM COALESCE((SELECT cv.pct_otros
@@ -303,13 +317,13 @@ BEGIN
     RAISE EXCEPTION ''Tus ventas cobran el porcentaje del resto: lo tiene que cambiar otro admin''
       USING ERRCODE = ''42501'';
   END IF;
-  IF public._comision_vendio_con_otro_rol(auth.uid(), v_sucursal)
+  IF public._comision_vendio_con_otro_rol(auth.uid(), v_sucursal, true)
      AND p_pct_preventista IS DISTINCT FROM COALESCE((SELECT cv.pct_preventista
                                                         FROM public.comision_pct_vigencias cv
                                                        WHERE cv.sucursal_id = v_sucursal AND cv.vigente_desde <= v_mes
                                                        ORDER BY cv.vigente_desde DESC
                                                        LIMIT 1), 2) THEN
-    RAISE EXCEPTION ''Este mes vendiste con otro rol: el porcentaje de preventista lo tiene que cambiar otro admin''
+    RAISE EXCEPTION ''Este mes vendiste como preventista: ese porcentaje lo tiene que cambiar otro admin''
       USING ERRCODE = ''42501'';
   END IF;
 
@@ -332,7 +346,7 @@ BEGIN
               'public.desactivar_comision_regla(bigint)'::regprocedure,
               'public.actualizar_comisiones_default(numeric,numeric)'::regprocedure,
               'public._comision_general_alcanza_a(uuid,bigint)'::regprocedure,
-              'public._comision_vendio_con_otro_rol(uuid,bigint)'::regprocedure)
+              'public._comision_vendio_con_otro_rol(uuid,bigint,boolean)'::regprocedure)
   LOOP
     IF NOT EXISTS (SELECT 1 FROM unnest(r.proconfig) c WHERE c ~ '^search_path=.*pg_temp$') THEN
       RAISE EXCEPTION 'mig NNN · % no termina su search_path en pg_temp (%)', r.firma, r.proconfig;
@@ -349,7 +363,7 @@ BEGIN
     ('public.desactivar_comision_regla(bigint)', true),
     ('public.actualizar_comisiones_default(numeric,numeric)', true),
     ('public._comision_general_alcanza_a(uuid,bigint)', false),
-    ('public._comision_vendio_con_otro_rol(uuid,bigint)', false)
+    ('public._comision_vendio_con_otro_rol(uuid,bigint,boolean)', false)
   ) AS t(f, auth) LOOP
     IF has_function_privilege('authenticated', r.f::regprocedure, 'EXECUTE') IS DISTINCT FROM r.auth THEN
       RAISE EXCEPTION 'mig NNN · EXECUTE de authenticated sobre % no es %', r.f, r.auth;
