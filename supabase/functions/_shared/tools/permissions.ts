@@ -8,7 +8,7 @@
 // preventista y `mi_recorrido_hoy` como transportista).
 
 import type { Tool } from "./base.ts";
-import { BOT_ROLES, type BotRol } from "../types.ts";
+import { BOT_ROLES, type BotRol, rolesDe } from "../types.ts";
 
 function comoLista(roles: BotRol | ReadonlyArray<BotRol>): ReadonlyArray<BotRol> {
   return typeof roles === "string" ? [roles] : roles;
@@ -24,6 +24,17 @@ export function rolEfectivo(
 ): BotRol | null {
   const propios = comoLista(roles);
   return BOT_ROLES.find((r) => propios.includes(r) && tool.allowedRoles.includes(r)) ?? null;
+}
+
+/**
+ * Si el usuario ve precios de venta (#1798, decisión del dueño del 17/12). Como
+ * `mt_productos_select` en la app (mig 307), el de rol base depósito no los ve,
+ * aunque la tool corra como transportista por el extra de chofer: por eso mira
+ * TODOS sus roles y no el efectivo. Los extra (`perfil_roles`) sólo pueden ser
+ * transportista, así que 'deposito' entre sus roles es su rol base.
+ */
+export function vePrecios(ctx: { rol: BotRol; roles?: ReadonlyArray<BotRol> }): boolean {
+  return !rolesDe(ctx).includes("deposito");
 }
 
 export function canInvoke(roles: BotRol | ReadonlyArray<BotRol>, tool: Tool): boolean {

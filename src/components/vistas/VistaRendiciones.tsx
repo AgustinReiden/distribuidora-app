@@ -354,12 +354,13 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
       const { createMultiSheetExcel } = await import('../../utils/excel')
       await createMultiSheetExcel(
         [{ name: 'Detalle', data: filas, columnWidths: [28, 16, 14, 14, 14, 12, 14, 12, 12, 10, 8] }],
-        `rendicion-${resumen.transportista_nombre}-${resumen.fecha}`.replace(/\s+/g, '_')
+        `rendicion-${resumen.transportista_nombre}-${resumen.fecha}`.replace(/\s+/g, '_'),
+        { recurso: 'rendiciones.excel', filtros: { fecha: resumen.fecha, transportista_id: resumen.transportista_id } }
       )
     } finally {
       setExportando(false)
     }
-  }, [detalle, resumen.transportista_nombre, resumen.fecha])
+  }, [detalle, resumen.transportista_nombre, resumen.fecha, resumen.transportista_id])
 
   const efectivoAEntregarResumen = efectivoAEntregar(
     resumen.total_efectivo, resumen.total_gastos, resumen.total_pagos_personal, resumen.total_faltantes_empleados,

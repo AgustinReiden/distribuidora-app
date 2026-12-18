@@ -43,7 +43,8 @@ export function identidadDe(
     sucursal_id: number | null;
   },
 ): IdentidadMemoria {
-  return { perfil_id: u.perfil_id, firma: `${rolesDe(u).join(",")}@${u.sucursal_id ?? "-"}` };
+  // "v1798:" invalida una vez las memorias de antes de #1798, que podían traer precios o fichas ya fuera de alcance.
+  return { perfil_id: u.perfil_id, firma: `v1798:${rolesDe(u).join(",")}@${u.sucursal_id ?? "-"}` };
 }
 
 /**

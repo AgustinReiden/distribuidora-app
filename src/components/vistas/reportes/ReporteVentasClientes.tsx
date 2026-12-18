@@ -90,7 +90,8 @@ export function ReporteVentasClientes({
             formatos: { Clientes: 'entero', Pedidos: 'entero', Total: 'moneda', '% del total': 'porcentaje', 'Ticket promedio': 'moneda' },
           },
         ],
-        `ventas-por-cliente-${data.meta.preventista_nombre}-${desde}_${hasta}`.replace(/\s+/g, '_')
+        `ventas-por-cliente-${data.meta.preventista_nombre}-${desde}_${hasta}`.replace(/\s+/g, '_'),
+        { recurso: 'reporte.ventas_clientes', filtros: { desde, hasta, preventista_id: preventistaId, sin_empleados: sinEmpleados } }
       );
     } finally {
       setExportando(false);

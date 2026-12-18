@@ -580,7 +580,7 @@ Deno.test("runAgent memoria: carga history previo y persiste el actualizado", as
     conversacionData: {
       mensajes: previo,
       perfil_id: "11111111-1111-1111-1111-111111111111",
-      firma: "admin@1",
+      firma: "v1798:admin@1",
     },
   });
   // deno-lint-ignore no-explicit-any
@@ -632,7 +632,7 @@ Deno.test("runAgent memoria: carga history previo y persiste el actualizado", as
 
     // 4) La memoria se guarda con su dueño (296).
     assertEquals(upsert!.row.perfil_id, "11111111-1111-1111-1111-111111111111");
-    assertEquals(upsert!.row.firma, "admin@1");
+    assertEquals(upsert!.row.firma, "v1798:admin@1");
   } finally {
     fetchStub.restore();
     teardownAgentEnv();
@@ -649,6 +649,8 @@ for (
     ["otros roles", { perfil_id: "11111111-1111-1111-1111-111111111111", firma: "admin@1" }],
     ["otra sucursal", { perfil_id: "11111111-1111-1111-1111-111111111111", firma: "preventista@2" }],
     ["fila sin dueño (anterior a la 296)", { perfil_id: null, firma: null }],
+    // #1798: la misma identidad, escrita antes del cambio de alcance del bot.
+    ["la misma identidad antes de #1798", { perfil_id: "11111111-1111-1111-1111-111111111111", firma: "preventista@1" }],
   ] as const
 ) {
   Deno.test(`runAgent memoria: se descarta si la escribió ${caso}`, async () => {

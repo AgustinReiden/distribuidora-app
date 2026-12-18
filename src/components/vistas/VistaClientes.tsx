@@ -169,7 +169,22 @@ export default function VistaClientes({
         sucursalNombre: currentSucursalNombre,
         incluirSaldo: puedeExportar,
       });
-      await createAndDownloadExcel(filas, `clientes_${fechaLocalISO()}`, 'Clientes', { columnWidth: 20 });
+      await createAndDownloadExcel(
+        filas,
+        `clientes_${fechaLocalISO()}`,
+        {
+          recurso: 'clientes.listado',
+          filtros: {
+            busqueda: busqueda || null,
+            rubro: filtroRubro,
+            zona_id: filtroZonaId || null,
+            saldo: filtroSaldo,
+            ver_inactivos: verInactivos,
+          },
+        },
+        'Clientes',
+        { columnWidth: 20 },
+      );
     } catch (err) {
       notify.error(err instanceof Error ? err.message : 'Error al exportar clientes');
     } finally {
