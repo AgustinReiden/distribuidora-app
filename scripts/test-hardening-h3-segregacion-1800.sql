@@ -381,7 +381,8 @@ BEGIN
   VALUES (v_cli, v_hoy, 'asignado', 800, 0, 'pendiente', 'app', v_py, v_py, 1, v_a)
   RETURNING id INTO v_id;
   ALTER TABLE public.pedidos DISABLE TRIGGER USER;
-  UPDATE pedidos SET created_at = now() - interval '1 second', estado = 'cancelado', total = 0 WHERE id = v_id;
+  UPDATE pedidos SET created_at = now() - interval '1 second', estado = 'cancelado', total = 0,
+         motivo_cancelacion = 'Ensayo H3', motivo_cancelacion_tipo = 'prueba' WHERE id = v_id;
   ALTER TABLE public.pedidos ENABLE TRIGGER USER;
   UPDATE perfiles SET rol = 'admin' WHERE id = v_py;
   IF public._comision_vendio_con_otro_rol(v_py, 1::bigint, false) OR public._comision_vendio_con_otro_rol(v_py, 1::bigint, true) THEN
