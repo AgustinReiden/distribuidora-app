@@ -1,0 +1,259 @@
+-- Ensayo de la migración NNN_hardening_segregacion_cobros_comisiones (H3, #1800).
+--
+-- Un único DO que arma sus propios datos (gente, un cliente y boletas nuevas en la sucursal 1) y
+-- termina SIEMPRE en una excepción (ENSAYO OK / ENSAYO FALLÓ): no deja rastro. Corre sobre la base
+-- de CI sin datos. Sin la migración falla en F6 y en F17. Usa el día argentino (`_tablero_hoy()`),
+-- nunca CURRENT_DATE. «Caja» es lo que _rendicion_pagos le da a cada uno, por forma.
+--
+-- Gente de la sucursal 1: A chofer; E y E2 encargados; AD y AD2 admins sin ficha que comisione;
+-- AC admin con ficha que comisiona; AN admin con ficha que no comisiona; AF admin con ficha que
+-- comisiona desde dentro de 10 días; P preventista.
+--
+--   F6 · actualizar_forma_pago_pago (la regla de corregir_cobro_rendicion, 558):
+--     F6a · A cobra $ 10.000 en efectivo: E le cambia la forma a cheque y la vuelve a efectivo
+--           (la rendición de otro chofer: pasa).
+--     F6b · E cobra $ 3.000 en la oficina (su rendición): E no le cambia la forma (42501) y su caja
+--           sigue en $ 3.000 de efectivo.
+--     F6c · E2 cobra $ 1.000 (la rendición de otro encargado): E no le cambia la forma (42501).
+--     F6d · AD cobra $ 2.000 (la rendición de un admin): E no le cambia la forma (42501).
+--     F6e · AD le cambia la forma al cobro de E (pasa: el admin corrige).
+--   F17 · reglas generales y el % del resto:
+--     K1 · AD2 carga una regla general de la sucursal 1 (pasa: el camino de siempre).
+--     K2 · AC no carga una regla general de la sucursal 1 (42501), ni edita la de AD2 (42501), ni
+--          la da de baja (42501).
+--     K3 · AC carga una regla con el nombre de P (pasa: no le llega) y no con el suyo (42501, COM-1).
+--     K4 · AN (ficha sin la casilla) carga una regla general (pasa) y AD2 da de baja la de K1 (pasa).
+--     K5 · AF (la casilla desde dentro de 10 días) no carga una regla general (42501).
+--     K6 · actualizar_comisiones_default: AC no cambia el % del resto (42501); con el mismo % del
+--          resto, cambia el de preventista (pasa); AD2 cambia el % del resto (pasa).
+
+DO $ensayo$
+DECLARE
+  v_hoy    date := public._tablero_hoy();
+  v_tag    text := 'H3 ' || left(gen_random_uuid()::text, 8);
+  v_a      uuid := gen_random_uuid();
+  v_e      uuid := gen_random_uuid();
+  v_e2     uuid := gen_random_uuid();
+  v_ad     uuid := gen_random_uuid();
+  v_ad2    uuid := gen_random_uuid();
+  v_ac     uuid := gen_random_uuid();
+  v_an     uuid := gen_random_uuid();
+  v_af     uuid := gen_random_uuid();
+  v_pv     uuid := gen_random_uuid();
+  v_cli    bigint;
+  v_p      bigint[] := '{}';
+  v_id     bigint;
+  v_emp    bigint;
+  v_pago   bigint;
+  v_regla  bigint;
+  v_n      int;
+  v_txt    text;
+  v_otros  numeric;
+  v_prev   numeric;
+  v_fallas text[] := '{}';
+BEGIN
+ BEGIN
+  -- ------------------------------------------------------------- personas ---
+  INSERT INTO auth.users (id, instance_id, aud, role, email, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+  SELECT u.id, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
+         'h3-' || u.id || '@ensayo.invalid',
+         jsonb_build_object('rol', u.rol, 'sucursal_id', 1),
+         jsonb_build_object('nombre', v_tag || ' ' || u.que), now(), now()
+    FROM (VALUES (v_a, 'transportista', 'A'), (v_e, 'encargado', 'E'), (v_e2, 'encargado', 'E2'),
+                 (v_ad, 'admin', 'AD'), (v_ad2, 'admin', 'AD2'), (v_ac, 'admin', 'AC'),
+                 (v_an, 'admin', 'AN'), (v_af, 'admin', 'AF'), (v_pv, 'preventista', 'P')) AS u(id, rol, que);
+
+  -- Fichas de Personal: AC comisiona desde hace 40 días; AN no; AF desde dentro de 10 días.
+  INSERT INTO empleados (sucursal_id, nombre, puesto, creado_por, usuario_id)
+  VALUES (1, v_tag || ' AC', 'administracion', v_ad, v_ac) RETURNING id INTO v_emp;
+  INSERT INTO empleado_arreglos (empleado_id, vigente_desde, sueldo, frecuencia, comisiona, creado_por)
+  VALUES (v_emp, v_hoy - 40, 0, 'mensual', true, v_ad);
+  INSERT INTO empleados (sucursal_id, nombre, puesto, creado_por, usuario_id)
+  VALUES (1, v_tag || ' AN', 'administracion', v_ad, v_an) RETURNING id INTO v_emp;
+  INSERT INTO empleado_arreglos (empleado_id, vigente_desde, sueldo, frecuencia, comisiona, creado_por)
+  VALUES (v_emp, v_hoy - 40, 100000, 'mensual', false, v_ad);
+  INSERT INTO empleados (sucursal_id, nombre, puesto, creado_por, usuario_id)
+  VALUES (1, v_tag || ' AF', 'administracion', v_ad, v_af) RETURNING id INTO v_emp;
+  INSERT INTO empleado_arreglos (empleado_id, vigente_desde, sueldo, frecuencia, comisiona, creado_por)
+  VALUES (v_emp, v_hoy - 40, 100000, 'mensual', false, v_ad),
+         (v_emp, v_hoy + 10, 0, 'mensual', true, v_ad);
+
+  INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id)
+  VALUES (v_tag, v_tag, 'Calle H3 1', 1) RETURNING id INTO v_cli;
+
+  -- Boletas de hoy, asignadas a A: p[1] $ 10.000, p[2] $ 3.000, p[3] $ 1.000, p[4] $ 2.000.
+  FOR v_n IN 1..4 LOOP
+    INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por,
+                         sucursal_id, transportista_id)
+    VALUES (v_cli, v_hoy, 'asignado', CASE v_n WHEN 1 THEN 10000 WHEN 2 THEN 3000 WHEN 3 THEN 1000 ELSE 2000 END,
+            0, 'pendiente', 'app', v_e, v_e, 1, v_a)
+    RETURNING id INTO v_id;
+    v_p := v_p || v_id;
+  END LOOP;
+
+  -- ---------------------------------------------------------------- helpers -
+  CREATE OR REPLACE FUNCTION pg_temp.como(p_uid uuid, p_suc bigint) RETURNS void LANGUAGE plpgsql AS $f$
+  BEGIN
+    PERFORM set_config('request.jwt.claims',
+                       CASE WHEN p_uid IS NULL THEN ''
+                            ELSE json_build_object('sub', p_uid, 'role', 'authenticated')::text END, true);
+    PERFORM set_config('request.jwt.claim.sub', COALESCE(p_uid::text, ''), true);
+    PERFORM set_config('request.headers',
+                       CASE WHEN p_suc IS NULL THEN '' ELSE json_build_object('x-sucursal-id', p_suc::text)::text END, true);
+    IF p_uid IS NULL THEN
+      EXECUTE 'RESET ROLE';
+    ELSE
+      EXECUTE 'SET LOCAL ROLE authenticated';
+    END IF;
+  END $f$;
+  -- Corre p_sql como p_uid en la sucursal 1: 'PASA <resultado>' o '<SQLSTATE> <mensaje>'.
+  CREATE OR REPLACE FUNCTION pg_temp.r(p_uid uuid, p_sql text) RETURNS text LANGUAGE plpgsql AS $f$
+  DECLARE v text;
+  BEGIN
+    PERFORM pg_temp.como(p_uid, 1);
+    BEGIN
+      EXECUTE p_sql INTO v;
+      v := 'PASA ' || COALESCE(v, '');
+    EXCEPTION WHEN OTHERS THEN
+      v := SQLSTATE || ' ' || SQLERRM;
+    END;
+    PERFORM pg_temp.como(NULL, NULL);
+    RETURN v;
+  END $f$;
+  CREATE OR REPLACE FUNCTION pg_temp.cobro(p_ped bigint, p_monto numeric) RETURNS text
+  LANGUAGE sql AS $f$
+    SELECT format('SELECT public.registrar_pagos_pedido(%s, %L::jsonb, public._tablero_hoy(), NULL, NULL, NULL, NULL::uuid)::text',
+                  p_ped, jsonb_build_array(jsonb_build_object('monto', p_monto, 'forma_pago', 'efectivo')));
+  $f$;
+  CREATE OR REPLACE FUNCTION pg_temp.forma(p_pago bigint, p_forma text) RETURNS text
+  LANGUAGE sql AS $f$
+    SELECT format('SELECT public.actualizar_forma_pago_pago(%s, %L)::text', p_pago, p_forma);
+  $f$;
+  CREATE OR REPLACE FUNCTION pg_temp.caja(p_t uuid, p_forma text) RETURNS numeric
+  LANGUAGE sql AS $f$
+    SELECT COALESCE(sum(x.monto), 0) FROM public._rendicion_pagos(1, public._tablero_hoy(), public._tablero_hoy()) x
+     WHERE x.t_id = p_t AND x.forma_pago = p_forma;
+  $f$;
+  CREATE OR REPLACE FUNCTION pg_temp.regla(p_id bigint, p_prev uuid) RETURNS text LANGUAGE sql AS $f$
+    SELECT format('SELECT public.guardar_comision_regla(p_id => %s, p_sucursal_id => 1, p_preventista_id => %L::uuid, '
+                  'p_origen_precio => NULL, p_porcentaje => 7.5, p_vigente_desde => public._tablero_hoy())::text',
+                  COALESCE(p_id::text, 'NULL'), p_prev);
+  $f$;
+
+  -- ------------------------------------------------------------------- F6 ---
+  -- F6a · la rendición de otro chofer: el encargado corrige.
+  v_txt := pg_temp.r(v_a, pg_temp.cobro(v_p[1], 10000));
+  IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('F6a · A no cobró: ' || v_txt); END IF;
+  SELECT id INTO v_pago FROM pagos WHERE pedido_id = v_p[1];
+  v_txt := pg_temp.r(v_e, pg_temp.forma(v_pago, 'cheque'));
+  IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('F6a · E no corrigió la rendición de A: ' || v_txt); END IF;
+  IF pg_temp.caja(v_a, 'efectivo') <> 0 OR pg_temp.caja(v_a, 'cheque') <> 10000 THEN
+    v_fallas := v_fallas || format('F6a · caja de A: efectivo %s (0), cheque %s (10000)',
+                                   pg_temp.caja(v_a, 'efectivo'), pg_temp.caja(v_a, 'cheque'));
+  END IF;
+  v_txt := pg_temp.r(v_e, pg_temp.forma(v_pago, 'efectivo'));
+  IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('F6a · E no la volvió a efectivo: ' || v_txt); END IF;
+
+  -- F6b · su propia rendición, no.
+  v_txt := pg_temp.r(v_e, pg_temp.cobro(v_p[2], 3000));
+  IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('F6b · E no cobró: ' || v_txt); END IF;
+  SELECT id INTO v_pago FROM pagos WHERE pedido_id = v_p[2];
+  v_txt := pg_temp.r(v_e, pg_temp.forma(v_pago, 'cheque'));
+  IF v_txt !~ '^42501 .*corrige un admin' THEN
+    v_fallas := v_fallas || ('F6b · E cambió la forma en su propia rendición: ' || v_txt);
+  END IF;
+  IF pg_temp.caja(v_e, 'efectivo') <> 3000 OR pg_temp.caja(v_e, 'cheque') <> 0 THEN
+    v_fallas := v_fallas || format('F6b · caja de E: efectivo %s (3000), cheque %s (0)',
+                                   pg_temp.caja(v_e, 'efectivo'), pg_temp.caja(v_e, 'cheque'));
+  END IF;
+
+  -- F6c · la de otro encargado, tampoco.
+  v_txt := pg_temp.r(v_e2, pg_temp.cobro(v_p[3], 1000));
+  IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('F6c · E2 no cobró: ' || v_txt); END IF;
+  SELECT id INTO v_id FROM pagos WHERE pedido_id = v_p[3];
+  v_txt := pg_temp.r(v_e, pg_temp.forma(v_id, 'cheque'));
+  IF v_txt !~ '^42501 .*corrige un admin' THEN
+    v_fallas := v_fallas || ('F6c · E cambió la forma en la rendición de otro encargado: ' || v_txt);
+  END IF;
+
+  -- F6d · la de un admin, tampoco.
+  v_txt := pg_temp.r(v_ad, pg_temp.cobro(v_p[4], 2000));
+  IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('F6d · AD no cobró: ' || v_txt); END IF;
+  SELECT id INTO v_id FROM pagos WHERE pedido_id = v_p[4];
+  v_txt := pg_temp.r(v_e, pg_temp.forma(v_id, 'cheque'));
+  IF v_txt !~ '^42501 .*corrige un admin' THEN
+    v_fallas := v_fallas || ('F6d · E cambió la forma en la rendición de un admin: ' || v_txt);
+  END IF;
+
+  -- F6e · el admin sí corrige la del encargado.
+  v_txt := pg_temp.r(v_ad, pg_temp.forma(v_pago, 'cheque'));
+  IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('F6e · AD no corrigió la rendición de E: ' || v_txt); END IF;
+  IF pg_temp.caja(v_e, 'efectivo') <> 0 OR pg_temp.caja(v_e, 'cheque') <> 3000 THEN
+    v_fallas := v_fallas || format('F6e · caja de E: efectivo %s (0), cheque %s (3000)',
+                                   pg_temp.caja(v_e, 'efectivo'), pg_temp.caja(v_e, 'cheque'));
+  END IF;
+
+  -- ------------------------------------------------------------------ F17 ---
+  -- K1 · otro admin carga la regla general.
+  v_txt := pg_temp.r(v_ad2, pg_temp.regla(NULL, NULL));
+  IF v_txt NOT LIKE 'PASA%' THEN
+    v_fallas := v_fallas || ('K1 · AD2 no cargó la regla general: ' || v_txt);
+  ELSE
+    v_regla := substr(v_txt, 6)::bigint;
+  END IF;
+
+  -- K2 · el admin con la casilla, no: ni cargarla, ni editarla, ni darla de baja.
+  v_txt := pg_temp.r(v_ac, pg_temp.regla(NULL, NULL));
+  IF v_txt !~ '^42501 .*otro admin' THEN v_fallas := v_fallas || ('K2 · AC cargó una regla general: ' || v_txt); END IF;
+  IF v_regla IS NOT NULL THEN
+    v_txt := pg_temp.r(v_ac, pg_temp.regla(v_regla, NULL));
+    IF v_txt !~ '^42501 .*otro admin' THEN v_fallas := v_fallas || ('K2 · AC editó la regla general: ' || v_txt); END IF;
+    v_txt := pg_temp.r(v_ac, format('SELECT public.desactivar_comision_regla(%s)::text', v_regla));
+    IF v_txt !~ '^42501 .*otro admin' THEN v_fallas := v_fallas || ('K2 · AC dio de baja la regla general: ' || v_txt); END IF;
+    IF NOT EXISTS (SELECT 1 FROM comision_reglas WHERE id = v_regla AND activo AND baja_desde IS NULL AND porcentaje = 7.5) THEN
+      v_fallas := v_fallas || 'K2 · la regla general de AD2 no quedó como estaba'::text;
+    END IF;
+  END IF;
+
+  -- K3 · la regla con el nombre de otro, sí; la suya, no (COM-1).
+  v_txt := pg_temp.r(v_ac, pg_temp.regla(NULL, v_pv));
+  IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('K3 · AC no cargó la regla de P: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_ac, pg_temp.regla(NULL, v_ac));
+  IF v_txt !~ '^42501 ' THEN v_fallas := v_fallas || ('K3 · AC cargó su propia regla: ' || v_txt); END IF;
+
+  -- K4 · el admin con ficha sin la casilla, sí; y el otro admin da de baja la suya.
+  IF v_regla IS NOT NULL THEN
+    v_txt := pg_temp.r(v_ad2, format('SELECT public.desactivar_comision_regla(%s)::text', v_regla));
+    IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('K4 · AD2 no dio de baja la regla general: ' || v_txt); END IF;
+  END IF;
+  v_txt := pg_temp.r(v_an, pg_temp.regla(NULL, NULL));
+  IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('K4 · AN (sin la casilla) no cargó la regla general: ' || v_txt); END IF;
+
+  -- K5 · la casilla desde dentro de 10 días también cuenta: la regla le llegaría.
+  v_txt := pg_temp.r(v_af, pg_temp.regla(NULL, NULL));
+  IF v_txt !~ '^42501 .*otro admin' THEN v_fallas := v_fallas || ('K5 · AF cargó una regla general: ' || v_txt); END IF;
+
+  -- K6 · el % del resto.
+  SELECT COALESCE((SELECT cv.pct_otros FROM comision_pct_vigencias cv
+                    WHERE cv.sucursal_id = 1 AND cv.vigente_desde <= date_trunc('month', v_hoy)::date
+                    ORDER BY cv.vigente_desde DESC LIMIT 1), 0),
+         COALESCE((SELECT cv.pct_preventista FROM comision_pct_vigencias cv
+                    WHERE cv.sucursal_id = 1 AND cv.vigente_desde <= date_trunc('month', v_hoy)::date
+                    ORDER BY cv.vigente_desde DESC LIMIT 1), 2)
+    INTO v_otros, v_prev;
+  v_txt := pg_temp.r(v_ac, format('SELECT public.actualizar_comisiones_default(%s, %s)::text', v_prev, v_otros + 1));
+  IF v_txt !~ '^42501 .*otro admin' THEN v_fallas := v_fallas || ('K6 · AC cambió el % del resto: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_ac, format('SELECT public.actualizar_comisiones_default(%s, %s)::text',
+                                  CASE WHEN v_prev >= 99 THEN v_prev - 1 ELSE v_prev + 1 END, v_otros));
+  IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('K6 · AC no cambió el % de preventista: ' || v_txt); END IF;
+  v_txt := pg_temp.r(v_ad2, format('SELECT public.actualizar_comisiones_default(%s, %s)::text', v_prev, v_otros + 1));
+  IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('K6 · AD2 no cambió el % del resto: ' || v_txt); END IF;
+
+  IF cardinality(v_fallas) > 0 THEN
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = 'ENSAYO FALLÓ · ' || array_to_string(v_fallas, ' | ');
+  END IF;
+  RAISE EXCEPTION USING ERRCODE = 'ZZ0OK',
+    MESSAGE = format('ENSAYO OK · F6a F6b F6c F6d F6e K1 K2 K3 K4 K5 K6 (hoy %s)', v_hoy);
+ END;
+END
+$ensayo$;
