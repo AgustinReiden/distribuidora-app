@@ -1,7 +1,7 @@
 // #1798: el bot ve lo que ve la app.
 //
 //   C · quién ve un cliente lo decide la RPC (`obtener_resumen_cuenta_cliente_bot`
-//       con el perfil y la sucursal, mig 595): la tool la llama ANTES de leer el
+//       con el perfil y la sucursal, mig NNN): la tool la llama ANTES de leer el
 //       teléfono y la dirección, y si la RPC dice que no, no sale nada. Va por
 //       invokeTool, que es el camino del agente y del botón `v1:cliente:<id>`.
 //       La RPC falsa de estos tests hace lo que hacía la vieja cuando no recibe

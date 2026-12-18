@@ -21,7 +21,7 @@
 --   B-1 · el depósito no lee clientes; el transportista sigue
 --     D1 · bot_buscar_cliente como depósito: 0 filas.
 --     D2 · como preventista sigue viendo al huérfano; el admin, todos los activos
---          de A. El transportista, sólo si reparte o le vendió (#1798, mig 595:
+--          de A. El transportista, sólo si reparte o le vendió (#1798, mig NNN:
 --          la regla de la app desde la 522).
 --     D3 · resumen de visita, recurrentes y dejados como depósito: el error y
 --          sin saldo; como transportista y admin, igual que antes.

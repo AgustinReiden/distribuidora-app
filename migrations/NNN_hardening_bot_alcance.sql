@@ -1,5 +1,5 @@
 -- =========================================================================
--- 595 · EL BOT VE LOS CLIENTES QUE VE LA APP, Y EL DEPÓSITO NO VE PRECIOS (#1798)
+-- NNN · EL BOT VE LOS CLIENTES QUE VE LA APP, Y EL DEPÓSITO NO VE PRECIOS (#1798)
 --
 -- Ensayo: scripts/test-bot-alcance-hardening-1798.sql (falla sin esta migración:
 -- _cliente_visible_bot no existe y las firmas nuevas tampoco).
@@ -363,7 +363,7 @@ BEGIN
                              'bot_buscar_cliente', '_cliente_visible_bot')
            GROUP BY proname HAVING count(*) > 1) x;
   IF v_txt IS NOT NULL THEN
-    RAISE EXCEPTION '595: quedaron sobrecargas: %', v_txt;
+    RAISE EXCEPTION 'NNN: quedaron sobrecargas: %', v_txt;
   END IF;
 
   -- Sólo de server.
@@ -379,7 +379,7 @@ BEGIN
       OR has_function_privilege('anon', fn, 'EXECUTE')
       OR NOT has_function_privilege('service_role', fn, 'EXECUTE');
   IF v_txt IS NOT NULL THEN
-    RAISE EXCEPTION '595: permisos de EXECUTE fuera de lo esperado: %', v_txt;
+    RAISE EXCEPTION 'NNN: permisos de EXECUTE fuera de lo esperado: %', v_txt;
   END IF;
 END
 $post$;
