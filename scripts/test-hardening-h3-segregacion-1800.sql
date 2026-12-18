@@ -356,7 +356,7 @@ BEGIN
   UPDATE pedidos SET created_at = now() - interval '1 second' WHERE id = v_id;
   ALTER TABLE public.pedidos ENABLE TRIGGER USER;
   UPDATE perfiles SET rol = 'admin' WHERE id = v_px;
-  IF NOT public._comision_vendio_con_otro_rol(v_px, 1, true) THEN
+  IF NOT public._comision_vendio_con_otro_rol(v_px, 1::bigint, true) THEN
     v_fallas := v_fallas || 'K9 · _comision_vendio_con_otro_rol no ve la venta de PX como preventista'::text;
   END IF;
   v_txt := pg_temp.r(v_px, pg_temp.regla(NULL, NULL));
@@ -384,7 +384,7 @@ BEGIN
   UPDATE pedidos SET created_at = now() - interval '1 second', estado = 'cancelado', total = 0 WHERE id = v_id;
   ALTER TABLE public.pedidos ENABLE TRIGGER USER;
   UPDATE perfiles SET rol = 'admin' WHERE id = v_py;
-  IF public._comision_vendio_con_otro_rol(v_py, 1, false) OR public._comision_vendio_con_otro_rol(v_py, 1, true) THEN
+  IF public._comision_vendio_con_otro_rol(v_py, 1::bigint, false) OR public._comision_vendio_con_otro_rol(v_py, 1::bigint, true) THEN
     v_fallas := v_fallas || 'K10 · el pedido cancelado de PY cuenta como venta con otro rol'::text;
   END IF;
   v_txt := pg_temp.r(v_py, pg_temp.regla(NULL, NULL));
@@ -402,10 +402,10 @@ BEGIN
   UPDATE pedidos SET created_at = now() - interval '1 second' WHERE id = v_id;
   ALTER TABLE public.pedidos ENABLE TRIGGER USER;
   UPDATE perfiles SET rol = 'admin' WHERE id = v_pz;
-  IF NOT public._comision_vendio_con_otro_rol(v_pz, 1, false) THEN
+  IF NOT public._comision_vendio_con_otro_rol(v_pz, 1::bigint, false) THEN
     v_fallas := v_fallas || 'K11 · no ve la venta de PZ como encargado'::text;
   END IF;
-  IF public._comision_vendio_con_otro_rol(v_pz, 1, true) THEN
+  IF public._comision_vendio_con_otro_rol(v_pz, 1::bigint, true) THEN
     v_fallas := v_fallas || 'K11 · la venta de PZ como encargado cuenta como de preventista'::text;
   END IF;
   SELECT COALESCE((SELECT cv.pct_otros FROM comision_pct_vigencias cv
