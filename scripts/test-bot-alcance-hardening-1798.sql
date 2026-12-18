@@ -132,7 +132,16 @@ BEGIN
   PERFORM pg_temp.pedido(c_rep_dep, v_preb, v_depch, 'ZZ');
   -- El dado de baja reparte un pedido de c_rep; después se lo da de baja.
   PERFORM pg_temp.pedido(c_rep, v_preb, v_traoff, 'ZZ');
-  UPDATE perfiles SET activo = false WHERE id = v_traoff;
+  -- La base de CI no tiene auth.users.banned_until, que escribe el trigger del ban al
+  -- desactivar: ahí se apaga para este UPDATE (el ban de Auth no es lo que se prueba).
+  -- Se deshace con el resto del ensayo.
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'auth.users'::regclass AND attname = 'banned_until') THEN
+    ALTER TABLE public.perfiles DISABLE TRIGGER trg_perfiles_sync_acceso_auth;
+    UPDATE perfiles SET activo = false WHERE id = v_traoff;
+    ALTER TABLE public.perfiles ENABLE TRIGGER trg_perfiles_sync_acceso_auth;
+  ELSE
+    UPDATE perfiles SET activo = false WHERE id = v_traoff;
+  END IF;
 
   INSERT INTO productos (nombre, precio, precio_sin_iva, stock, costo_promedio, sucursal_id)
   VALUES ('H1798 Producto', 1500, 1239.67, 40, 900, 1) RETURNING id INTO v_prod;
