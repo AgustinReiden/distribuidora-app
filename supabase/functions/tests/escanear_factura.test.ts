@@ -467,7 +467,10 @@ function depsHandler(over: Partial<EscanearDeps> = {}) {
     },
     geminiConfigurado: true,
     modelo: "gemini-test",
-    cors: crearCors(undefined),
+    cors: crearCors("https://app.ejemplo.com"),
+    problemaCors: null,
+    consumirCupo: () => Promise.resolve({ ok: true }),
+    registrarCosto: () => Promise.resolve(),
     ...over,
   };
   return { deps, llamadas };
@@ -592,7 +595,8 @@ Deno.test("crearCors: APP_ORIGIN con varios orígenes devuelve el del request si
   const de = (origin: string) => new Request("https://fn.local", { headers: { Origin: origin } });
   assertEquals(cors(de("https://staging.ejemplo.com"))["Access-Control-Allow-Origin"], "https://staging.ejemplo.com");
   assertEquals(cors(de("https://malo.com"))["Access-Control-Allow-Origin"], "https://app.ejemplo.com");
-  assertEquals(crearCors(undefined)(de("https://x.com"))["Access-Control-Allow-Origin"], "*");
+  // C18 de H4 (#1801): sin APP_ORIGIN, ningún origen (antes "*").
+  assertEquals(crearCors(undefined)(de("https://x.com"))["Access-Control-Allow-Origin"], undefined);
 });
 
 Deno.test("validación: la M se reconoce como factura M (FC), sin aviso de IVA no discriminado", () => {
