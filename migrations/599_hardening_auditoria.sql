@@ -27,9 +27,14 @@
 --     del día siguiente no fuera a borrar igual. El corte vive en una sola función,
 --     `_audit_logs_corte_retencion()`, que usan la purga y el trigger.
 --
---     Lo que esto NO cubre: el dueño de la tabla (postgres, el editor SQL del panel) puede
---     deshabilitar el trigger. Eso deja rastro en el DDL y es el mismo poder que borra la tabla;
---     la defensa ahí es el acceso al panel, no la base.
+--     Lo que esto NO cubre: postgres —el editor SQL del panel, la conexión directa y toda función
+--     DEFINER— puede escribir audit_logs sin el trigger y SIN rastro en el DDL: supautils le deja
+--     hacer `SET LOCAL session_replication_role = replica` (está en
+--     `supautils.privileged_role_allowed_configs` de prod), y en esa transacción no corre ningún
+--     trigger. También puede deshabilitar el trigger o borrar la tabla, que sí dejan rastro en el
+--     DDL. Hoy ninguna función de public nombra session_replication_role, y sólo purgar_retencion
+--     pone la marca: el ensayo (G1) falla si aparece otra. Contra postgres la defensa es quién
+--     tiene el panel y la conexión directa, no la base.
 --
 -- 2 · Los privilegios: anon y authenticated no escriben audit_logs (en prod ya era así desde el
 --     barrido de #1135; se fija acá para que una base armada desde el baseline quede igual), y
@@ -50,6 +55,11 @@
 -- =========================================================================
 
 BEGIN;
+
+-- audit_logs la escribe el trigger de auditoría de casi toda tabla: un lock de esta migración que
+-- quedara esperando detrás de una transacción larga frenaría, mientras espera, todas las
+-- escrituras de la app. Mejor que falle rápido y se reintente.
+SET LOCAL lock_timeout = '5s';
 
 -- ---------------------------------------------------------------------------
 -- Precondiciones
@@ -234,6 +244,14 @@ RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = public, pg_temp
 AS $$
+DECLARE
+  v_tanda     jsonb;
+  v_n         integer;
+  v_antes     jsonb;
+  v_ahora     jsonb;
+  v_agregados jsonb;
+  v_cierra    boolean;
+  v_ok        boolean := false;
 BEGIN
   IF TG_OP = 'TRUNCATE' THEN
     RAISE EXCEPTION 'La auditoría no se vacía: sólo la purga por retención borra sus filas viejas (#1802)'
@@ -249,34 +267,76 @@ BEGIN
   END IF;
 
   -- b) renombrar_rubro / eliminar_rubro completan su fila «en_curso» una tanda por llamada
-  --    (1596-b9). Pasa sólo eso: la misma operación (tabla, registro, acción, nombres), el mismo
-  --    usuario, sucursal y momento, una tanda más y los productos de antes conservados.
+  --    (1596-b9). Pasa exactamente lo que escriben esas dos al sumar una tanda, y nada más: si
+  --    cambian lo que anotan, cambia acá (el ensayo de #1802 las llama de verdad).
+  --    - Las columnas de la fila no cambian (la operación, el rubro, quién la empezó, cuándo).
+  --    - Una tanda más al final de `tandas`, con las anteriores iguales: hecha por quien llama
+  --      (auth.uid() y su email), en esta transacción (now()) y con cuántos productos movió.
+  --    - `old_data.productos` conserva lo de antes y le suma grupos con justo esos productos.
+  --    - `cantidad_productos` sube en esos productos (en el renombre, la de new_data; en la baja,
+  --      la de old_data y new_data la copia).
+  --    - Nada más cambia, salvo lo que se anota al cerrar: los descuentos (y, en el renombre,
+  --      los huérfanos), y sólo con estado «terminado». Una fila terminada ya no se toca.
   IF TG_OP = 'UPDATE'
      AND OLD.tabla = 'categorias' AND OLD.accion IN ('UPDATE', 'DELETE')
      AND OLD.new_data->>'estado' = 'en_curso'
      AND NEW.new_data->>'estado' IN ('en_curso', 'terminado')
-     AND NEW.id = OLD.id
-     AND NEW.tabla = OLD.tabla
-     AND NEW.registro_id IS NOT DISTINCT FROM OLD.registro_id
-     AND NEW.accion = OLD.accion
-     AND NEW.campos_modificados IS NOT DISTINCT FROM OLD.campos_modificados
-     AND NEW.usuario_id IS NOT DISTINCT FROM OLD.usuario_id
-     AND NEW.usuario_email IS NOT DISTINCT FROM OLD.usuario_email
-     AND NEW.usuario_rol IS NOT DISTINCT FROM OLD.usuario_rol
-     AND NEW.ip_address IS NOT DISTINCT FROM OLD.ip_address
-     AND NEW.user_agent IS NOT DISTINCT FROM OLD.user_agent
-     AND NEW.session_id IS NOT DISTINCT FROM OLD.session_id
-     AND NEW.created_at IS NOT DISTINCT FROM OLD.created_at
-     AND NEW.sucursal_id IS NOT DISTINCT FROM OLD.sucursal_id
-     AND NEW.old_data->>'nombre' IS NOT DISTINCT FROM OLD.old_data->>'nombre'
-     AND NEW.new_data->>'nombre' IS NOT DISTINCT FROM OLD.new_data->>'nombre'
-     AND NEW.old_data->>'categoria_id' IS NOT DISTINCT FROM OLD.old_data->>'categoria_id'
-     AND jsonb_typeof(NEW.old_data->'productos') = 'array'
-     AND NEW.old_data->'productos' @> COALESCE(OLD.old_data->'productos', '[]'::jsonb)
+     AND (to_jsonb(NEW) - 'old_data' - 'new_data') = (to_jsonb(OLD) - 'old_data' - 'new_data')
      AND jsonb_typeof(NEW.new_data->'tandas') = 'array'
-     AND jsonb_array_length(NEW.new_data->'tandas')
-         = COALESCE(jsonb_array_length(OLD.new_data->'tandas'), 0) + 1 THEN
-    RETURN NEW;
+     AND jsonb_typeof(NEW.old_data->'productos') = 'array' THEN
+    BEGIN
+      v_cierra := NEW.new_data->>'estado' = 'terminado';
+      v_tanda := NEW.new_data->'tandas'->-1;
+      v_antes := COALESCE(OLD.old_data->'productos', '[]'::jsonb);
+      v_ahora := NEW.old_data->'productos';
+      SELECT COALESCE(jsonb_agg(t.e ORDER BY t.i), '[]'::jsonb) INTO v_agregados
+        FROM jsonb_array_elements(v_ahora) WITH ORDINALITY t(e, i)
+       WHERE t.i > jsonb_array_length(v_antes);
+      IF jsonb_typeof(v_tanda) = 'object' AND v_tanda->>'productos' ~ '^[0-9]{1,9}$' THEN
+        v_n := (v_tanda->>'productos')::integer;
+      END IF;
+
+      v_ok := v_n IS NOT NULL
+        -- una tanda más, con las anteriores iguales
+        AND (NEW.new_data->'tandas') - (-1) = COALESCE(OLD.new_data->'tandas', '[]'::jsonb)
+        AND (SELECT array_agg(k ORDER BY k) FROM jsonb_object_keys(v_tanda) k)
+            = ARRAY['at', 'productos', 'usuario_email', 'usuario_id']
+        AND v_tanda->>'usuario_id' IS NOT DISTINCT FROM auth.uid()::text
+        AND v_tanda->>'usuario_email' IS NOT DISTINCT FROM (SELECT u.email FROM auth.users u WHERE u.id = auth.uid())
+        AND (v_tanda->>'at')::timestamptz = now()
+        -- los productos de antes intactos, y lo agregado son justo los de la tanda
+        AND (SELECT COALESCE(jsonb_agg(t.e ORDER BY t.i), '[]'::jsonb)
+               FROM jsonb_array_elements(v_ahora) WITH ORDINALITY t(e, i)
+              WHERE t.i <= jsonb_array_length(v_antes)) = v_antes
+        AND (SELECT COALESCE(sum(jsonb_array_length(g->'ids')), 0)
+               FROM jsonb_array_elements(v_agregados) g) = v_n;
+
+      IF v_ok AND OLD.accion = 'UPDATE' THEN
+        -- renombrar_rubro
+        v_ok := (NEW.new_data->>'cantidad_productos')::integer
+                  = (OLD.new_data->>'cantidad_productos')::integer + v_n
+          AND (NEW.old_data - 'productos') = (OLD.old_data - 'productos')
+          AND (NEW.new_data - ARRAY['cantidad_productos', 'estado', 'tandas', 'descuentos', 'descuentos_huerfanos'])
+              = (OLD.new_data - ARRAY['cantidad_productos', 'estado', 'tandas', 'descuentos', 'descuentos_huerfanos'])
+          AND (v_cierra OR NOT (NEW.new_data ?| ARRAY['descuentos', 'descuentos_huerfanos']));
+      ELSIF v_ok THEN
+        -- eliminar_rubro
+        v_ok := (NEW.old_data->>'cantidad_productos')::integer
+                  = (OLD.old_data->>'cantidad_productos')::integer + v_n
+          AND NEW.new_data->'cantidad_productos' = NEW.old_data->'cantidad_productos'
+          AND (NEW.old_data - ARRAY['productos', 'cantidad_productos', 'descuentos'])
+              = (OLD.old_data - ARRAY['productos', 'cantidad_productos', 'descuentos'])
+          AND (NEW.new_data - ARRAY['cantidad_productos', 'estado', 'tandas'])
+              = (OLD.new_data - ARRAY['cantidad_productos', 'estado', 'tandas'])
+          AND (v_cierra OR NOT (NEW.old_data ? 'descuentos'));
+      END IF;
+    EXCEPTION WHEN data_exception THEN
+      -- Un número o una fecha que no se entienden: no es lo que escriben las RPC de rubros.
+      v_ok := false;
+    END;
+    IF v_ok THEN
+      RETURN NEW;
+    END IF;
   END IF;
 
   RAISE EXCEPTION 'La auditoría no se edita ni se borra (#1802)'
@@ -312,11 +372,18 @@ REVOKE UPDATE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN ON public.audit_logs FROM
 -- ---------------------------------------------------------------------------
 -- 5 · La acción 'EXPORT'
 -- ---------------------------------------------------------------------------
--- Más ancho que el anterior: todas las filas lo cumplen. NOT VALID + VALIDATE para no reescribir.
+-- Más ancho que el anterior: todas las filas lo cumplen. El DROP ya toma ACCESS EXCLUSIVE sobre
+-- audit_logs hasta el COMMIT, así que NOT VALID + VALIDATE en esta misma transacción no ahorraba
+-- nada: se agrega validado (un recorrido de la tabla, ~255.000 filas en prod), con el
+-- lock_timeout de arriba.
 ALTER TABLE public.audit_logs DROP CONSTRAINT audit_logs_accion_check;
 ALTER TABLE public.audit_logs ADD CONSTRAINT audit_logs_accion_check
-  CHECK (accion = ANY (ARRAY['INSERT'::text, 'UPDATE'::text, 'DELETE'::text, 'EXPORT'::text])) NOT VALID;
-ALTER TABLE public.audit_logs VALIDATE CONSTRAINT audit_logs_accion_check;
+  CHECK (accion = ANY (ARRAY['INSERT'::text, 'UPDATE'::text, 'DELETE'::text, 'EXPORT'::text]));
+
+-- Para el tope de registrar_exportacion (cuántas de este usuario en el último minuto). Parcial:
+-- hoy no tiene ninguna fila.
+CREATE INDEX audit_logs_export_usuario_fecha ON public.audit_logs (usuario_id, created_at)
+  WHERE accion = 'EXPORT';
 
 -- ---------------------------------------------------------------------------
 -- 6 · registrar_exportacion
@@ -331,6 +398,9 @@ DECLARE
   -- DEFINER para escribir audit_logs, que nadie escribe por REST. Lo que valida: quien llama
   -- tiene sesión y una sucursal activa (current_sucursal_id da NULL a un desactivado, #1474),
   -- y lo que manda es chico y con forma. No recibe usuario ni sucursal: los toma de la sesión.
+  -- No se limita por rol: todos exportan algo (el recibo y la comanda de un pedido los imprime
+  -- quien lo ve, la hoja de ruta, los reportes, los listados), y una exportación sin rastro es
+  -- justo lo que esto viene a cerrar. Lo que se limita es la cantidad (abajo).
   v_uid     uuid := auth.uid();
   v_suc     bigint := public.current_sucursal_id();
   v_recurso text := btrim(COALESCE(p_recurso, ''));
@@ -358,15 +428,30 @@ BEGIN
     RAISE EXCEPTION 'La cantidad de filas exportadas no es válida' USING ERRCODE = '22023';
   END IF;
 
-  -- De dónde vino: los headers que PostgREST deja en request.headers. Un header que no se
-  -- entiende queda en NULL, no frena el registro.
+  -- Tope: 30 por minuto por usuario. Estas filas no se borran en 24 meses, así que una llamada en
+  -- bucle (unos 4 KB por fila) llenaría la base. Pasado el tope no anota y devuelve NULL sin
+  -- error: el front no la espera y el archivo sale igual. Una persona no exporta 30 archivos en
+  -- un minuto; y 30 en un minuto ya es la señal en la auditoría. El lock por usuario ordena dos
+  -- llamadas suyas a la vez, para que el conteo no se pase.
+  PERFORM pg_advisory_xact_lock(hashtextextended('registrar_exportacion:' || v_uid::text, 0));
+  IF (SELECT count(*)
+        FROM (SELECT 1
+                FROM audit_logs a
+               WHERE a.accion = 'EXPORT' AND a.usuario_id = v_uid
+                 AND a.created_at > now() - interval '1 minute'
+               LIMIT 30) s) >= 30 THEN
+    RETURN NULL;
+  END IF;
+
+  -- De dónde vino: los headers que PostgREST deja en request.headers. Sólo los que pone el borde
+  -- (Cloudflare, el gateway): el primer valor de x-forwarded-for lo escribe el cliente y no se
+  -- usa. Sin ninguno de los dos, o uno que no se entiende, la IP queda en NULL y no frena nada.
   BEGIN
     v_headers := NULLIF(current_setting('request.headers', true), '')::jsonb;
   EXCEPTION WHEN others THEN
     v_headers := NULL;
   END;
-  v_ip_txt := btrim(COALESCE(v_headers->>'cf-connecting-ip', v_headers->>'x-real-ip',
-                             split_part(v_headers->>'x-forwarded-for', ',', 1)));
+  v_ip_txt := btrim(COALESCE(v_headers->>'cf-connecting-ip', v_headers->>'x-real-ip'));
   BEGIN
     v_ip := NULLIF(v_ip_txt, '')::inet;
   EXCEPTION WHEN others THEN
@@ -402,6 +487,9 @@ BEGIN
      OR has_table_privilege('authenticated', 'public.audit_logs', 'INSERT, UPDATE, DELETE, TRUNCATE')
      OR has_table_privilege('service_role', 'public.audit_logs', 'UPDATE, TRUNCATE') THEN
     RAISE EXCEPTION 'mig NNN · audit_logs sigue con escritura para anon, authenticated o service_role';
+  END IF;
+  IF to_regclass('public.audit_logs_export_usuario_fecha') IS NULL THEN
+    RAISE EXCEPTION 'mig NNN · falta el índice del tope de registrar_exportacion';
   END IF;
   IF NOT has_table_privilege('service_role', 'public.audit_logs', 'DELETE') THEN
     RAISE EXCEPTION 'mig NNN · service_role perdió el DELETE de audit_logs: la purga (INVOKER) no borraría';

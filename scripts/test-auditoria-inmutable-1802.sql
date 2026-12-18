@@ -3,8 +3,8 @@
 -- Migración: NNN_hardening_auditoria (599 provisorio).
 --
 -- Un único DO con datos propios que termina SIEMPRE en una excepción: no deja rastro. Veredicto:
--- 'ENSAYO OK' o 'ENSAYO FALLÓ' con la lista. Sin la migración falla en D1, D2, D3, S2, P2, R3, R4,
--- T1 y en todo E (registrar_exportacion no existe).
+-- 'ENSAYO OK' o 'ENSAYO FALLÓ' con la lista. Sin la migración falla en D1, D2, D3, S2, P2, los
+-- rechazos de R, T1 y en todo E (registrar_exportacion no existe).
 --
 --   A · authenticated (un admin en su sucursal) no escribe audit_logs por REST: UPDATE, DELETE,
 --       INSERT y TRUNCATE dan 42501.
@@ -17,14 +17,21 @@
 --       no se borra (M1), y un UPDATE tampoco (M2).
 --   P · La purga pasa: purgar_retencion (como service_role, como la llama el workflow) borra la
 --       fila de 25 meses, deja la de 23 (P1), y se lleva la marca al terminar (P2).
---   R · renombrar_rubro / eliminar_rubro completan su fila «en_curso»: una tanda más pasa (R1),
---       el cierre a «terminado» pasa (R2), y no pasan ni cambiar quién la hizo (R3) ni tocar una
---       terminada (R4).
+--   R · renombrar_rubro / eliminar_rubro, llamadas de verdad (como el admin, en tandas de 2 sobre
+--       3 productos), completan su fila «en_curso» y la cierran (R1, R2, R5). A mano, sobre la fila
+--       en curso, no pasan ni cambiar quién la hizo, ni perder productos, ni reescribir una tanda
+--       anterior, ni inflar la cantidad, ni tocar el rubro, ni una tanda a nombre de otro (R3, R6);
+--       una tanda vacía bien formada sí (R0: el control de que cada rechazo es por lo que cambia).
+--       Una terminada no se toca (R4).
 --   T · TRUNCATE como postgres lo frena el trigger de sentencia (T1).
 --   E · registrar_exportacion: el admin registra una fila 'EXPORT' con su usuario, su sucursal,
 --       el recurso, los filtros y las filas (E1); anon no la ejecuta (E2); un recurso con forma
 --       rara, unos filtros que no son objeto o pasan de 4 KB y unas filas negativas dan 22023
---       (E3); la fila es inmutable como las otras (E4).
+--       (E3); la fila es inmutable como las otras (E4). La IP sale de x-real-ip (o cf-connecting-ip),
+--       nunca de x-forwarded-for, que la escribe el cliente (E5). Tope de 30 por minuto por
+--       usuario: la 31 no anota, devuelve NULL sin error, y otro usuario sigue anotando (E6).
+--   G · Ninguna otra función de public se saltea el trigger: ninguna nombra
+--       session_replication_role, y sólo purgar_retencion pone la marca de la purga (G1).
 --
 --   docker exec -i <contenedor> psql -U postgres -h localhost -d postgres -f - < scripts/test-auditoria-inmutable-1802.sql
 
@@ -39,6 +46,9 @@ DECLARE
   v_res    jsonb;
   v_row    record;
   v_app    jsonb := '{"provider":"email","providers":["email"]}';
+  v_adm2   uuid;
+  v_rubro2 uuid;
+  v_n      integer;
   v_fallas text[] := '{}';
   v_notas  text[] := '{}';
 BEGIN
@@ -61,8 +71,9 @@ BEGIN
     PERFORM set_config('request.jwt.claim.sub', COALESCE(p_uid::text, ''), true);
     PERFORM set_config('request.headers',
                        CASE WHEN p_suc IS NULL THEN ''
-                            ELSE json_build_object('x-sucursal-id', p_suc::text, 'user-agent', 'ensayo-1802',
-                                                   'x-forwarded-for', '203.0.113.7, 10.0.0.1')::text END, true);
+                            ELSE (jsonb_build_object('x-sucursal-id', p_suc::text, 'user-agent', 'ensayo-1802')
+                                  || COALESCE(NULLIF(current_setting('ensayo1802.ip', true), '')::jsonb,
+                                              '{"x-real-ip": "203.0.113.7", "x-forwarded-for": "198.51.100.9, 10.0.0.1"}'::jsonb))::text END, true);
   END $f$;
   -- Corre p_sql con el rol p_rol (y, si hay, como p_uid en la sucursal p_suc) y devuelve
   -- 'PASA <valor>' o 'SQLSTATE mensaje'.
@@ -126,6 +137,7 @@ BEGIN
 
   -- ---------------------------------------------------------------- datos ---
   v_adm := pg_temp.u('adm', v_app || '{"rol":"admin","sucursal_id":1}');
+  v_adm2 := pg_temp.u('adm2', v_app || '{"rol":"admin","sucursal_id":1}');
   v_nuevo := pg_temp.fila('nuevo', interval '1 day');
   v_viejo := pg_temp.fila('viejo', interval '25 months');
 
@@ -192,51 +204,112 @@ BEGIN
   END IF;
 
   -- -------------------------------------------------------------------- R ---
-  -- La fila «en_curso» de un renombre, como la escribe renombrar_rubro.
-  v_rubro := gen_random_uuid();
-  INSERT INTO audit_logs (tabla, registro_id, accion, old_data, new_data, campos_modificados,
-                          usuario_id, usuario_email, usuario_rol, sucursal_id)
-  VALUES ('categorias', v_rubro::text, 'UPDATE',
-          jsonb_build_object('nombre', 'Viejo 1802', 'productos', '[]'::jsonb),
-          jsonb_build_object('nombre', 'Nuevo 1802', 'categoria_id', v_rubro, 'cantidad_productos', 0,
-                             'estado', 'en_curso', 'tandas', '[]'::jsonb),
-          ARRAY['nombre'], v_adm, '1802@ensayo.invalid', 'admin', 1)
-  RETURNING id INTO v_id;
-  -- R1: una tanda más, como el UPDATE de renombrar_rubro.
-  v_t := pg_temp.directo(format($q$
-    UPDATE public.audit_logs a
-       SET old_data = jsonb_set(a.old_data, '{productos}', (a.old_data->'productos') || '[{"categoria":"Viejo 1802","ids":[1,2]}]'::jsonb),
-           new_data = a.new_data || jsonb_build_object('cantidad_productos', 2, 'estado', 'en_curso',
-                        'tandas', (a.new_data->'tandas') || '[{"productos":2}]'::jsonb)
-     WHERE a.id = %L RETURNING a.new_data->>'estado'$q$, v_id));
-  IF v_t <> 'PASA en_curso' THEN v_fallas := v_fallas || ('R1 · una tanda más del renombre: ' || v_t); END IF;
-  -- R3: una tanda que además cambia quién la hizo.
-  v_t := pg_temp.directo(format($q$
-    UPDATE public.audit_logs a
-       SET usuario_id = NULL,
-           new_data = a.new_data || jsonb_build_object('tandas', (a.new_data->'tandas') || '[{"productos":0}]'::jsonb)
-     WHERE a.id = %L RETURNING a.new_data->>'estado'$q$, v_id));
-  IF v_t NOT LIKE '42501 %' THEN v_fallas := v_fallas || ('R3 · cambiar el usuario de la fila en curso: ' || v_t); END IF;
-  -- R3b: una tanda que pierde productos de antes.
-  v_t := pg_temp.directo(format($q$
-    UPDATE public.audit_logs a
-       SET old_data = jsonb_set(a.old_data, '{productos}', '[]'::jsonb),
-           new_data = a.new_data || jsonb_build_object('tandas', (a.new_data->'tandas') || '[{"productos":0}]'::jsonb)
-     WHERE a.id = %L RETURNING a.new_data->>'estado'$q$, v_id));
-  IF v_t NOT LIKE '42501 %' THEN v_fallas := v_fallas || ('R3 · borrar los productos de la fila en curso: ' || v_t); END IF;
-  -- R2: la última tanda la cierra.
-  v_t := pg_temp.directo(format($q$
-    UPDATE public.audit_logs a
-       SET new_data = a.new_data || jsonb_build_object('estado', 'terminado', 'descuentos', 0,
-                        'tandas', (a.new_data->'tandas') || '[{"productos":0}]'::jsonb)
-     WHERE a.id = %L RETURNING a.new_data->>'estado'$q$, v_id));
-  IF v_t <> 'PASA terminado' THEN v_fallas := v_fallas || ('R2 · cerrar el renombre: ' || v_t); END IF;
-  -- R4: terminada, ya no se toca.
-  v_t := pg_temp.directo(format($q$
-    UPDATE public.audit_logs a
-       SET new_data = a.new_data || jsonb_build_object('tandas', (a.new_data->'tandas') || '[{"productos":0}]'::jsonb)
-     WHERE a.id = %L RETURNING a.new_data->>'estado'$q$, v_id));
-  IF v_t NOT LIKE '42501 %' THEN v_fallas := v_fallas || ('R4 · tocar un renombre terminado: ' || v_t); END IF;
+  -- Un rubro con 3 productos, renombrado de verdad en tandas de 2.
+  INSERT INTO categorias (nombre, sucursal_id) VALUES ('Rubro 1802 R', 1) RETURNING id INTO v_rubro;
+  INSERT INTO productos (nombre, precio, sucursal_id, categoria_id, categoria)
+  SELECT 'Ensayo 1802 · R' || g, 100, 1, v_rubro, 'Rubro 1802 R' FROM generate_series(1, 3) g;
+  -- R1: la primera tanda deja la fila «en_curso».
+  v_t := pg_temp.intenta('authenticated', v_adm, 1,
+    format('SELECT (public.renombrar_rubro(%L, %L, %L, 2))->>''faltan''', v_rubro, 'Rubro 1802 R', 'Rubro 1802 S'));
+  SELECT a.id INTO v_id FROM audit_logs a
+   WHERE a.tabla = 'categorias' AND a.registro_id = v_rubro::text AND a.accion = 'UPDATE';
+  IF v_t <> 'PASA 1' OR v_id IS NULL
+     OR (SELECT a.new_data->>'estado' FROM audit_logs a WHERE a.id = v_id) IS DISTINCT FROM 'en_curso' THEN
+    v_fallas := v_fallas || ('R1 · la primera tanda del renombre: ' || v_t);
+  ELSE
+    -- R0 (control): una tanda vacía bien formada, hecha a mano como postgres (sin sesión: usuario
+    -- y email NULL), pasa. Los rechazos de abajo son por lo que cada uno cambia de más.
+    v_t := pg_temp.directo(format($q$
+      UPDATE public.audit_logs a
+         SET new_data = a.new_data || jsonb_build_object('tandas', (a.new_data->'tandas') || jsonb_build_array(jsonb_build_object('usuario_id', NULL::uuid, 'usuario_email', NULL::text, 'at', now(), 'productos', 0)))
+       WHERE a.id = %L RETURNING a.new_data->>'estado'$q$, v_id));
+    IF v_t <> 'PASA en_curso' THEN v_fallas := v_fallas || ('R0 · una tanda vacía bien formada: ' || v_t); END IF;
+    -- R3: cambiar quién empezó la operación.
+    v_t := pg_temp.directo(format($q$
+      UPDATE public.audit_logs a
+         SET usuario_id = NULL,
+             new_data = a.new_data || jsonb_build_object('tandas', (a.new_data->'tandas') || jsonb_build_array(jsonb_build_object('usuario_id', NULL::uuid, 'usuario_email', NULL::text, 'at', now(), 'productos', 0)))
+       WHERE a.id = %L RETURNING a.new_data->>'estado'$q$, v_id));
+    IF v_t NOT LIKE '42501 %' THEN v_fallas := v_fallas || ('R3 · cambiar el usuario de la fila en curso: ' || v_t); END IF;
+    -- R3b: perder los productos de antes.
+    v_t := pg_temp.directo(format($q$
+      UPDATE public.audit_logs a
+         SET old_data = jsonb_set(a.old_data, '{productos}', '[]'::jsonb),
+             new_data = a.new_data || jsonb_build_object('tandas', (a.new_data->'tandas') || jsonb_build_array(jsonb_build_object('usuario_id', NULL::uuid, 'usuario_email', NULL::text, 'at', now(), 'productos', 0)))
+       WHERE a.id = %L RETURNING a.new_data->>'estado'$q$, v_id));
+    IF v_t NOT LIKE '42501 %' THEN v_fallas := v_fallas || ('R3 · borrar los productos de la fila en curso: ' || v_t); END IF;
+    -- R3c: reescribir una tanda anterior (y sumar una bien formada).
+    v_t := pg_temp.directo(format($q$
+      UPDATE public.audit_logs a
+         SET new_data = a.new_data || jsonb_build_object('tandas',
+               jsonb_set(a.new_data->'tandas', '{0,productos}', '99'::jsonb) || jsonb_build_array(jsonb_build_object('usuario_id', NULL::uuid, 'usuario_email', NULL::text, 'at', now(), 'productos', 0)))
+       WHERE a.id = %L RETURNING a.new_data->>'estado'$q$, v_id));
+    IF v_t NOT LIKE '42501 %' THEN v_fallas := v_fallas || ('R3 · reescribir una tanda anterior: ' || v_t); END IF;
+    -- R3d: inflar la cantidad de productos con una tanda vacía.
+    v_t := pg_temp.directo(format($q$
+      UPDATE public.audit_logs a
+         SET new_data = a.new_data || jsonb_build_object('cantidad_productos', 500,
+               'tandas', (a.new_data->'tandas') || jsonb_build_array(jsonb_build_object('usuario_id', NULL::uuid, 'usuario_email', NULL::text, 'at', now(), 'productos', 0)))
+       WHERE a.id = %L RETURNING a.new_data->>'estado'$q$, v_id));
+    IF v_t NOT LIKE '42501 %' THEN v_fallas := v_fallas || ('R3 · inflar cantidad_productos: ' || v_t); END IF;
+    -- R3e: cambiar el rubro (categoria_id) con una tanda bien formada.
+    v_t := pg_temp.directo(format($q$
+      UPDATE public.audit_logs a
+         SET new_data = a.new_data || jsonb_build_object('categoria_id', gen_random_uuid(),
+               'tandas', (a.new_data->'tandas') || jsonb_build_array(jsonb_build_object('usuario_id', NULL::uuid, 'usuario_email', NULL::text, 'at', now(), 'productos', 0)))
+       WHERE a.id = %L RETURNING a.new_data->>'estado'$q$, v_id));
+    IF v_t NOT LIKE '42501 %' THEN v_fallas := v_fallas || ('R3 · cambiar el categoria_id: ' || v_t); END IF;
+    -- R3f: una tanda a nombre de otro usuario que el que llama.
+    v_t := pg_temp.directo(format($q$
+      UPDATE public.audit_logs a
+         SET new_data = a.new_data || jsonb_build_object('tandas', (a.new_data->'tandas') || jsonb_build_array(
+               jsonb_build_object('usuario_id', %L::uuid, 'usuario_email', NULL::text, 'at', now(), 'productos', 0)))
+       WHERE a.id = %L RETURNING a.new_data->>'estado'$q$, v_adm2, v_id));
+    IF v_t NOT LIKE '42501 %' THEN v_fallas := v_fallas || ('R3 · una tanda a nombre de otro: ' || v_t); END IF;
+
+    -- R2: la segunda tanda real la cierra, con los 3 productos (y la tanda vacía del control: 3).
+    v_t := pg_temp.intenta('authenticated', v_adm, 1,
+      format('SELECT (public.renombrar_rubro(%L, %L, %L, 2))->>''terminado''', v_rubro, 'Rubro 1802 R', 'Rubro 1802 S'));
+    SELECT * INTO v_row FROM audit_logs WHERE id = v_id;
+    IF v_t <> 'PASA true' OR v_row.new_data->>'estado' IS DISTINCT FROM 'terminado'
+       OR (v_row.new_data->>'cantidad_productos')::int IS DISTINCT FROM 3
+       OR jsonb_array_length(v_row.new_data->'tandas') IS DISTINCT FROM 3 THEN
+      v_fallas := v_fallas || format('R2 · cerrar el renombre: %s · %s', v_t, v_row.new_data);
+    END IF;
+    -- R4: terminada, ya no se toca (ni con una tanda bien formada).
+    v_t := pg_temp.directo(format($q$
+      UPDATE public.audit_logs a
+         SET new_data = a.new_data || jsonb_build_object('tandas', (a.new_data->'tandas') || jsonb_build_array(jsonb_build_object('usuario_id', NULL::uuid, 'usuario_email', NULL::text, 'at', now(), 'productos', 0)))
+       WHERE a.id = %L RETURNING a.new_data->>'estado'$q$, v_id));
+    IF v_t NOT LIKE '42501 %' THEN v_fallas := v_fallas || ('R4 · tocar un renombre terminado: ' || v_t); END IF;
+  END IF;
+
+  -- R5: eliminar_rubro de verdad, en dos tandas; entre las dos, tocar los subrubros no pasa (R6).
+  INSERT INTO categorias (nombre, sucursal_id) VALUES ('Rubro 1802 E', 1) RETURNING id INTO v_rubro2;
+  INSERT INTO productos (nombre, precio, sucursal_id, categoria_id, categoria)
+  SELECT 'Ensayo 1802 · E' || g, 100, 1, v_rubro2, 'Rubro 1802 E' FROM generate_series(1, 3) g;
+  v_t := pg_temp.intenta('authenticated', v_adm, 1,
+    format('SELECT (public.eliminar_rubro(%L, NULL, false, 2))->>''faltan''', v_rubro2));
+  SELECT a.id INTO v_id FROM audit_logs a
+   WHERE a.tabla = 'categorias' AND a.registro_id = v_rubro2::text AND a.accion = 'DELETE';
+  IF v_t <> 'PASA 1' OR v_id IS NULL THEN
+    v_fallas := v_fallas || ('R5 · la primera tanda de la baja: ' || v_t);
+  ELSE
+    v_t := pg_temp.directo(format($q$
+      UPDATE public.audit_logs a
+         SET old_data = a.old_data || jsonb_build_object('subrubros', 7),
+             new_data = a.new_data || jsonb_build_object('tandas', (a.new_data->'tandas') || jsonb_build_array(jsonb_build_object('usuario_id', NULL::uuid, 'usuario_email', NULL::text, 'at', now(), 'productos', 0)))
+       WHERE a.id = %L RETURNING a.new_data->>'estado'$q$, v_id));
+    IF v_t NOT LIKE '42501 %' THEN v_fallas := v_fallas || ('R6 · cambiar los subrubros de la baja en curso: ' || v_t); END IF;
+    v_t := pg_temp.intenta('authenticated', v_adm, 1,
+      format('SELECT (public.eliminar_rubro(%L, NULL, false, 2))->>''terminado''', v_rubro2));
+    SELECT * INTO v_row FROM audit_logs WHERE id = v_id;
+    IF v_t <> 'PASA true' OR v_row.new_data->>'estado' IS DISTINCT FROM 'terminado'
+       OR (v_row.old_data->>'cantidad_productos')::int IS DISTINCT FROM 3
+       OR EXISTS (SELECT 1 FROM categorias WHERE id = v_rubro2) THEN
+      v_fallas := v_fallas || format('R5 · cerrar la baja: %s · %s', v_t, v_row.new_data);
+    END IF;
+  END IF;
 
   -- -------------------------------------------------------------------- T ---
   v_t := pg_temp.directo('TRUNCATE public.audit_logs');
@@ -257,7 +330,7 @@ BEGIN
          OR v_row.usuario_id IS DISTINCT FROM v_adm OR v_row.sucursal_id IS DISTINCT FROM 1
          OR v_row.usuario_rol IS DISTINCT FROM 'admin'
          OR v_row.new_data IS DISTINCT FROM '{"recurso":"reporte.ventas_clientes","filtros":{"desde":"2026-12-01","hasta":"2026-12-17"},"filas":42}'::jsonb
-         OR v_row.ip_address IS DISTINCT FROM '203.0.113.7'::inet
+         OR v_row.ip_address IS DISTINCT FROM '203.0.113.7'::inet  -- x-real-ip, no x-forwarded-for
          OR v_row.user_agent IS DISTINCT FROM 'ensayo-1802' THEN
         v_fallas := v_fallas || format('E1 · la fila de la exportación: %s', to_jsonb(v_row) - 'old_data');
       END IF;
@@ -280,6 +353,53 @@ BEGIN
     IF v_t NOT LIKE '22023 %' THEN v_fallas := v_fallas || ('E3 · filtros de más de 4 KB: ' || v_t); END IF;
     v_t := pg_temp.intenta('authenticated', v_adm, 1, 'SELECT public.registrar_exportacion(''reporte.x'', ''{}''::jsonb, -1)::text');
     IF v_t NOT LIKE '22023 %' THEN v_fallas := v_fallas || ('E3 · filas negativas: ' || v_t); END IF;
+
+    -- E5: con sólo x-forwarded-for (lo escribe el cliente), la IP queda en NULL.
+    PERFORM set_config('ensayo1802.ip', '{"x-forwarded-for": "203.0.113.66, 10.0.0.1"}', true);
+    v_t := pg_temp.intenta('authenticated', v_adm, 1, 'SELECT public.registrar_exportacion(''reporte.e5'', ''{}''::jsonb, 1)::text');
+    PERFORM set_config('ensayo1802.ip', '', true);
+    IF v_t NOT LIKE 'PASA %' OR length(v_t) < 10 THEN
+      v_fallas := v_fallas || ('E5 · registrar sin x-real-ip: ' || v_t);
+    ELSIF (SELECT a.ip_address FROM audit_logs a WHERE a.id = substr(v_t, 6)::uuid) IS NOT NULL THEN
+      v_fallas := v_fallas || ('E5 · la IP salió de x-forwarded-for: '
+        || (SELECT a.ip_address::text FROM audit_logs a WHERE a.id = substr(v_t, 6)::uuid));
+    END IF;
+
+    -- E6: el tope. El admin ya tiene 2 en este minuto (E1 y E5): 28 más llegan a 30, la 31 no anota.
+    FOR v_n IN 1..28 LOOP
+      v_t := pg_temp.intenta('authenticated', v_adm, 1, 'SELECT public.registrar_exportacion(''reporte.e6'', ''{}''::jsonb, 1)::text');
+      EXIT WHEN v_t NOT LIKE 'PASA %' OR length(v_t) < 10;
+    END LOOP;
+    IF v_t NOT LIKE 'PASA %' OR length(v_t) < 10 THEN
+      v_fallas := v_fallas || format('E6 · la exportación %s del minuto no se anotó: %s', v_n + 2, v_t);
+    END IF;
+    v_t := pg_temp.intenta('authenticated', v_adm, 1, 'SELECT public.registrar_exportacion(''reporte.e6'', ''{}''::jsonb, 1)::text');
+    SELECT count(*) INTO v_n FROM audit_logs WHERE accion = 'EXPORT' AND usuario_id = v_adm;
+    IF v_t <> 'PASA ' OR v_n <> 30 THEN
+      v_fallas := v_fallas || format('E6 · la 31 del minuto: %s (filas del admin: %s; tenía que devolver NULL y quedar en 30)', v_t, v_n);
+    END IF;
+    v_t := pg_temp.intenta('authenticated', v_adm2, 1, 'SELECT public.registrar_exportacion(''reporte.e6'', ''{}''::jsonb, 1)::text');
+    IF v_t NOT LIKE 'PASA %' OR length(v_t) < 10 THEN
+      v_fallas := v_fallas || ('E6 · el tope de un admin frenó a otro: ' || v_t);
+    END IF;
+    v_notas := v_notas || ('E6 · tope en ' || v_n);
+  END IF;
+
+  -- -------------------------------------------------------------------- G ---
+  SELECT string_agg(p.oid::regprocedure::text, ', ' ORDER BY p.oid::regprocedure::text) INTO v_t
+    FROM pg_proc p
+   WHERE p.pronamespace = 'public'::regnamespace AND p.prokind IN ('f', 'p')
+     AND pg_get_functiondef(p.oid) ~* 'session_replication_role';
+  IF v_t IS NOT NULL THEN
+    v_fallas := v_fallas || ('G1 · funciones que nombran session_replication_role (se saltean el trigger de audit_logs): ' || v_t);
+  END IF;
+  SELECT string_agg(p.oid::regprocedure::text, ', ' ORDER BY p.oid::regprocedure::text) INTO v_t
+    FROM pg_proc p
+   WHERE p.pronamespace = 'public'::regnamespace AND p.prokind IN ('f', 'p')
+     AND p.proname NOT IN ('purgar_retencion', '_audit_logs_inmutable')
+     AND pg_get_functiondef(p.oid) ~ 'app\.purga_retencion';
+  IF v_t IS NOT NULL THEN
+    v_fallas := v_fallas || ('G1 · funciones que ponen la marca de la purga: ' || v_t);
   END IF;
 
   RAISE EXCEPTION USING ERRCODE = 'P0098';
