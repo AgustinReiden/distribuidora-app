@@ -50,8 +50,11 @@ S2E=$(sed -n 's/^S2 empieza //p' "$TMP/t9k-s2.out")
 S1C=$(sed -n 's/^S1 confirma //p' "$TMP/t9k-s1.out")
 
 psqlc >/dev/null <<SQL
+-- #1802: audit_logs es inmutable; la limpieza la borra con los triggers apagados sólo en esta sentencia.
+SET session_replication_role = replica;
 DELETE FROM audit_logs WHERE tabla IN ('vehiculo_km', 'vehiculos')
    AND (new_data->>'vehiculo_id' = '$V' OR old_data->>'vehiculo_id' = '$V' OR registro_id = '$V');
+SET session_replication_role = origin;
 DELETE FROM vehiculo_km WHERE vehiculo_id = $V;
 DELETE FROM vehiculos WHERE id = $V;
 SQL

@@ -739,5 +739,5 @@ export async function exportarBI(desde: string, hasta: string): Promise<void> {
 
   const filename = `BI_Export_${desde}_${hasta}`
   const { createMultiSheetExcel } = await import('../utils/excel')
-  await createMultiSheetExcel(sheets, filename)
+  await createMultiSheetExcel(sheets, filename, { recurso: 'reporte.analytics', filtros: { reporte: 'bi', desde, hasta } })
 }

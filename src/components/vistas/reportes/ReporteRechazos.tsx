@@ -247,6 +247,7 @@ export function ReporteRechazos({
           },
         ],
         `rechazos-${r.meta.sucursal_nombre}-${desde}_${hasta}`.replace(/\s+/g, '_'),
+        { recurso: 'reporte.rechazos', filtros: { desde, hasta, sucursal_id: sucursalSel } },
       );
     } finally {
       setExportando(false);

@@ -97,9 +97,10 @@ describe('exportarGastosDelMes', () => {
     await exportarGastosDelMes([base], '2026-10-01', { sucursales: SUCURSALES })
 
     expect(descargar).toHaveBeenCalledTimes(1)
-    const [filas, nombre, hoja] = descargar.mock.calls[0]
+    const [filas, nombre, auditoria, hoja] = descargar.mock.calls[0]
     expect(filas).toHaveLength(1)
     expect(nombre).toBe('gastos-2026-10')
+    expect(auditoria).toEqual(expect.objectContaining({ recurso: 'gastos.mes' }))
     expect(hoja).toBe('octubre 2026')
   })
 })

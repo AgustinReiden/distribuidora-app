@@ -136,12 +136,22 @@ function ModalCtaCtePendiente({
       const sufijoDias = diasMin > 0 ? `-${diasMin}dias` : ''
       await createMultiSheetExcel(
         [{ name: 'Cta Cte pendiente', data, columnWidths: [28, 9, 13, 13, 7, 20, 14, 14, 14, 11] }],
-        `ctacte-pendiente${sufijoDias}-${sufijo}`
+        `ctacte-pendiente${sufijoDias}-${sufijo}`,
+        {
+          recurso: 'clientes.cuenta_corriente_pendiente',
+          filtros: {
+            desde: verTodo ? null : fechaDesde,
+            hasta: verTodo ? null : fechaHasta,
+            ver_todo: verTodo,
+            transportista_id: transportistaId || null,
+            dias_min: diasMin,
+          },
+        }
       )
     } finally {
       setExportando(false)
     }
-  }, [filasVisibles, verTodo, fechaDesde, fechaHasta, diasMin])
+  }, [filasVisibles, verTodo, fechaDesde, fechaHasta, diasMin, transportistaId])
 
   return (
     <ModalBase

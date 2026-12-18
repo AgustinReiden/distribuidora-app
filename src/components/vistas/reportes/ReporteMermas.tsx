@@ -253,6 +253,7 @@ export function ReporteMermas({
           },
         ],
         `mermas-${completo.meta.sucursal_nombre}-${desde}_${hasta}`.replace(/\s+/g, '_'),
+        { recurso: 'reporte.mermas', filtros: { desde, hasta, sucursal_id: sucursalSel, motivo: motivoParam } },
       );
     } finally {
       setExportando(false);

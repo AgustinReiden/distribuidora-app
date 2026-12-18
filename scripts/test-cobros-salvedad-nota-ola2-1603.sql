@@ -863,7 +863,10 @@ $fn$;
 CREATE OR REPLACE FUNCTION pg_temp.c1_otra_tx()
 RETURNS void LANGUAGE plpgsql AS $fn$
 BEGIN
+  -- #1802: audit_logs es inmutable (trigger audit_logs_inmutable); el ensayo la reescribe sólo en esta sentencia.
+  SET LOCAL session_replication_role = replica;
   UPDATE public.audit_logs SET created_at = created_at - interval '1 hour' WHERE created_at > now() - interval '2 days';
+  SET LOCAL session_replication_role = origin;
   UPDATE public.salvedades_items SET created_at = created_at - interval '1 hour' WHERE created_at > now() - interval '2 days';
   UPDATE public.pedido_historial SET created_at = created_at - interval '1 hour' WHERE created_at > now() - interval '2 days';
 END

@@ -1478,7 +1478,22 @@ export default function PedidosContainer(): React.ReactElement {
         { name: 'Detalle Items', data: itemsData, columnWidths: [10, 25, 35, 12, 10, 12, 12] },
         { name: 'Resumen Estados', data: estadosData, columnWidths: [20, 12, 12], formatos: { Cantidad: 'entero', Porcentaje: 'porcentaje' } },
         { name: 'Resumen Pagos', data: pagosData, columnWidths: [20, 12, 15] },
-      ], `pedidos-${suffix}-${fechaLocalISO()}`)
+      ], `pedidos-${suffix}-${fechaLocalISO()}`, {
+        recurso: 'pedidos.excel',
+        filtros: {
+          modo,
+          desde: filtros.fechaDesde,
+          hasta: filtros.fechaHasta,
+          estado: filtros.estado,
+          estado_pago: filtros.estadoPago,
+          transportista_id: filtros.transportistaId,
+          usuario_id: filtros.usuarioId,
+          con_salvedad: filtros.conSalvedad,
+          ver_cancelados: filtros.verCancelados,
+          entrega_programada: filtros.fechaEntregaProgramada,
+          busqueda: debouncedBusqueda,
+        },
+      })
 
       notify.success(`Excel exportado: ${pedidosExport.length} pedidos`)
     } catch (e) {
@@ -1488,7 +1503,7 @@ export default function PedidosContainer(): React.ReactElement {
       notify.error('Error al exportar Excel: ' + (e as Error).message)
     }
     setExportando(false)
-  }, [pedidos, notify, fetchAllFilteredPedidos])
+  }, [pedidos, notify, fetchAllFilteredPedidos, filtros, debouncedBusqueda])
 
   // =========================================================================
   // Modal-specific handlers

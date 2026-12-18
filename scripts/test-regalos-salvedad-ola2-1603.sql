@@ -202,7 +202,10 @@ $fn$;
 -- pasa a «un minuto antes», para que la anulación (1592-b5) separe las salvedades.
 CREATE OR REPLACE FUNCTION pg_temp.b1_audit_atras()
 RETURNS void LANGUAGE sql AS $fn$
+  -- #1802: audit_logs es inmutable (trigger audit_logs_inmutable); el ensayo la reescribe sólo en esta sentencia.
+  SET LOCAL session_replication_role = replica;
   UPDATE public.audit_logs SET created_at = created_at - interval '1 minute' WHERE created_at = now();
+  SET LOCAL session_replication_role = origin;
 $fn$;
 
 CREATE OR REPLACE FUNCTION pg_temp.b1_entregar(p_ped bigint)

@@ -34,7 +34,7 @@ function ctxUnaSucursal() {
 ctxUnaSucursal()
 
 vi.mock('../../../../utils/excel', () => ({
-  createMultiSheetExcel: (hojas: unknown[], filename: string) => mockCrearExcel(hojas, filename),
+  createMultiSheetExcel: (hojas: unknown[], filename: string, auditoria?: unknown) => mockCrearExcel(hojas, filename, auditoria),
 }))
 
 vi.mock('../../../../hooks/queries/useMermasReporteQuery', () => ({
@@ -411,6 +411,7 @@ describe('ReporteMermas', () => {
       renderTab()
       await userEvent.click(screen.getByRole('button', { name: /Exportar a Excel/i }))
       const [hojas, filename] = mockCrearExcel.mock.calls[0]
+      expect(mockCrearExcel.mock.calls[0][2]).toEqual(expect.objectContaining({ recurso: 'reporte.mermas' }))
       expect(hojas.map((h: { name: string }) => h.name)).toEqual(['Info', 'Resumen por motivo', 'Detalle'])
       expect(filename).toBe('mermas-Tucumán-2026-01-01_2026-09-07')
     })
