@@ -19,7 +19,7 @@ vi.mock('../../../../hooks/queries/useBonificacionesReporteQuery', () => ({
 }))
 
 vi.mock('../../../../utils/excel', () => ({
-  createMultiSheetExcel: (hojas: unknown[], filename: string) => mockCrearExcel(hojas, filename),
+  createMultiSheetExcel: (hojas: unknown[], filename: string, auditoria?: unknown) => mockCrearExcel(hojas, filename, auditoria),
 }))
 
 vi.mock('../../../../contexts/SucursalContext', () => ({
@@ -158,6 +158,7 @@ describe('ReporteBonificaciones', () => {
     await userEvent.click(screen.getByRole('button', { name: /Exportar a Excel/i }))
     expect(mockFetch).toHaveBeenCalledWith(1, '2026-10-01', '2026-10-31')
     const [hojas, archivo] = mockCrearExcel.mock.calls[0] as [{ name: string; data: unknown[] }[], string]
+    expect(mockCrearExcel.mock.calls[0][2]).toEqual(expect.objectContaining({ recurso: 'reporte.bonificaciones' }))
     expect(hojas.map((h) => h.name)).toEqual([
       'Info', 'Por promoción', 'Por producto', 'Promoción × producto', 'Por vendedor', 'Por cliente', 'Detalle',
     ])

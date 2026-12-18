@@ -21,7 +21,7 @@ interface HojaExcel {
   columnWidths?: number[];
 }
 
-const mockCrearExcel = vi.fn<(hojas: HojaExcel[], filename: string) => Promise<void>>(() =>
+const mockCrearExcel = vi.fn<(hojas: HojaExcel[], filename: string, auditoria?: unknown) => Promise<void>>(() =>
   Promise.resolve()
 );
 
@@ -33,7 +33,7 @@ vi.mock('../../../lib/supabase', () => ({
 }));
 
 vi.mock('../../../utils/excel', () => ({
-  createMultiSheetExcel: (hojas: HojaExcel[], filename: string) => mockCrearExcel(hojas, filename),
+  createMultiSheetExcel: (hojas: HojaExcel[], filename: string, auditoria?: unknown) => mockCrearExcel(hojas, filename, auditoria),
 }));
 
 // Los gráficos son chart.js: montarlos en jsdom no aporta nada al export y
@@ -139,6 +139,7 @@ describe('VistaReportesGerenciales › export fraccionado', () => {
     // El export hace un import() dinámico: hay que esperar la llamada, no leerla en el acto (#1006).
     await waitFor(() => expect(mockCrearExcel).toHaveBeenCalledTimes(1));
     const [hojas, filename] = mockCrearExcel.mock.calls[0];
+    expect(mockCrearExcel.mock.calls[0][2]).toEqual(expect.objectContaining({ recurso: 'reporte.gerencial' }));
     expect(hojas.map(h => h.name)).toEqual(['Info', 'Resumen']);
     expect(filename).toBe('gerencial-resumen-Tucumán-2026-08-01_2026-08-31');
   });

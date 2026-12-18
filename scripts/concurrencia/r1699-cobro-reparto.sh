@@ -360,7 +360,10 @@ DELETE FROM clientes WHERE id IN (SELECT id FROM zz_r1699);
 DELETE FROM productos WHERE id = $PROD;
 DELETE FROM pagos_solicitudes WHERE usuario_id IN ('$T', '$T2', '$AD');
 -- La auditoría de lo que tocó el guion (si quedara, apuntaría a perfiles borrados).
+-- #1802: audit_logs es inmutable; la limpieza la borra con los triggers apagados sólo en esta sentencia.
+SET session_replication_role = replica;
 DELETE FROM audit_logs WHERE usuario_id IN ('$T', '$T2', '$AD');
+SET session_replication_role = origin;
 DELETE FROM usuario_sucursales WHERE usuario_id IN ('$T', '$T2', '$AD');
 DELETE FROM perfiles WHERE id IN ('$T', '$T2', '$AD');
 DELETE FROM auth.users WHERE id IN ('$T', '$T2', '$AD');

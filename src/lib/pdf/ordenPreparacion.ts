@@ -5,6 +5,7 @@
 import { jsPDF } from 'jspdf'
 import type { PedidoDB } from '../../types/hooks'
 import { TICKET } from './constants'
+import { idsParaAuditoria, registrarExportacion } from '../../utils/registrarExportacion'
 import { lineaItemImpresion } from './utils/lineaItem'
 import {
   formatFecha,
@@ -51,6 +52,13 @@ function calcularAltura(pedidos: PedidoDB[]): number {
  * @returns Descarga el PDF
  */
 export function generarOrdenPreparacion(pedidos: PedidoDB[]): void {
+  // #1802: la descarga queda en la auditoría (sin esperarla).
+  void registrarExportacion({
+    recurso: 'pedidos.orden_preparacion',
+    formato: 'pdf',
+    filas: pedidos.length,
+    filtros: { pedidos: idsParaAuditoria(pedidos.map(p => p.id)) },
+  })
   const { width: ticketWidth, margin } = TICKET
 
   const doc = new jsPDF({

@@ -133,7 +133,11 @@ export function ReporteValuacionInventario({
           { name: 'Por categoría', data: categoriasFilas, columnWidths: [28, 11, 11, 20, 20, 16] },
           { name: 'Detalle', data: filas, columnWidths: [40, 24, 18, 9, 16, 17, 14, 20, 20, 16] },
         ],
-        `valuacion-inventario-${nombreSucursal}-${data.meta.generado_at.slice(0, 10)}`.replace(/\s+/g, '_')
+        `valuacion-inventario-${nombreSucursal}-${data.meta.generado_at.slice(0, 10)}`.replace(/\s+/g, '_'),
+        {
+          recurso: 'reporte.valuacion_inventario',
+          filtros: { sucursal_id: currentSucursalId, sucursal_filtro: sucursalFiltro, categoria: categoriaFiltro },
+        }
       );
     } finally {
       setExportando(false);

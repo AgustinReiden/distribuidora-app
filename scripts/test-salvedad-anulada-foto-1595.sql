@@ -375,8 +375,11 @@ BEGIN
   v_promo := pg_temp.t_promo(p_suc, v_prod, 10, 2);
   PERFORM pg_temp.t_regalo(v_ped, v_promo, v_prod, p_suc, 2);
   v_s := pg_temp.t_salvedad(v_ped, v_item, 5);
+  -- #1802: audit_logs es inmutable (trigger audit_logs_inmutable); el ensayo la reescribe sólo en esta sentencia.
+  SET LOCAL session_replication_role = replica;
   DELETE FROM public.audit_logs
    WHERE tabla = 'pedido_items' AND accion IN ('UPDATE', 'DELETE') AND created_at = now();
+  SET LOCAL session_replication_role = origin;
   v_res := public.anular_salvedad(v_s, 'ensayo 1592');
   f := pg_temp.t_si(f, NOT COALESCE((v_res->>'success')::boolean, false)
                        AND v_res->>'codigo' = 'anulacion_toca_promociones'
@@ -391,7 +394,10 @@ $fn$;
 CREATE OR REPLACE FUNCTION pg_temp.t_otra_tx(p_h int)
 RETURNS void LANGUAGE plpgsql AS $fn$
 BEGIN
+  -- #1802: audit_logs es inmutable (trigger audit_logs_inmutable); el ensayo la reescribe sólo en esta sentencia.
+  SET LOCAL session_replication_role = replica;
   UPDATE public.audit_logs SET created_at = created_at - make_interval(hours => p_h) WHERE created_at = now();
+  SET LOCAL session_replication_role = origin;
   UPDATE public.salvedades_items SET created_at = created_at - make_interval(hours => p_h) WHERE created_at = now();
   UPDATE public.pedido_historial SET created_at = created_at - make_interval(hours => p_h) WHERE created_at = now();
 END

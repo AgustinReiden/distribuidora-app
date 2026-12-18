@@ -17,7 +17,7 @@ interface HojaExcel {
 }
 
 const mockUseQuery = vi.fn();
-const mockCrearExcel = vi.fn<(hojas: HojaExcel[], filename: string) => Promise<void>>(() =>
+const mockCrearExcel = vi.fn<(hojas: HojaExcel[], filename: string, auditoria?: unknown) => Promise<void>>(() =>
   Promise.resolve()
 );
 
@@ -27,7 +27,7 @@ vi.mock('../../../../hooks/queries/useVentasPorClienteQuery', () => ({
 }));
 
 vi.mock('../../../../utils/excel', () => ({
-  createMultiSheetExcel: (hojas: HojaExcel[], filename: string) => mockCrearExcel(hojas, filename),
+  createMultiSheetExcel: (hojas: HojaExcel[], filename: string, auditoria?: unknown) => mockCrearExcel(hojas, filename, auditoria),
 }));
 
 vi.mock('../../../layout/LoadingSpinner', () => ({
@@ -87,6 +87,7 @@ describe('ReporteVentasZonas › export', () => {
     // El export hace un import() dinámico: hay que esperar la llamada, no leerla en el acto (#1006).
     await waitFor(() => expect(mockCrearExcel).toHaveBeenCalledTimes(1));
     const [hojas, nombreArchivo] = mockCrearExcel.mock.calls[0];
+    expect(mockCrearExcel.mock.calls[0][2]).toEqual(expect.objectContaining({ recurso: 'reporte.ventas_zonas' }));
 
     expect(hojas.map((h) => h.name)).toEqual(['Por zona']);
     expect(hojas[0].data[0]).toMatchObject({
