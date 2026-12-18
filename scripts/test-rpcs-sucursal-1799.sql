@@ -1,4 +1,4 @@
--- Ensayo de la migración NNN_hardening_rpcs_sucursal (#1799, H2: las RPCs que cruzaban de
+-- Ensayo de la migración 602_hardening_rpcs_sucursal (#1799, H2: las RPCs que cruzaban de
 -- sucursal).
 --
 -- Un único DO que arma sus propios datos (usuarios de las sucursales 1 y 2, clientes, pedidos,

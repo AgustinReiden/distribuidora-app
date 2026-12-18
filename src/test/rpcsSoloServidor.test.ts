@@ -158,8 +158,8 @@ const RPCS_SIN_EXECUTE_PARA_AUTHENTICATED: Record<string, string> = {
   _rendicion_motivo_negativo: '565_ola3_efectivo_contado',
   // #1799 (H2): las auditorías de integridad las corren el CI y el cron con
   // service_role; el front no las llama.
-  auditoria_sucursal_cruzada: 'NNN_hardening_rpcs_sucursal',
-  auditoria_integridad: 'NNN_hardening_rpcs_sucursal',
+  auditoria_sucursal_cruzada: '602_hardening_rpcs_sucursal',
+  auditoria_integridad: '602_hardening_rpcs_sucursal',
 }
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))

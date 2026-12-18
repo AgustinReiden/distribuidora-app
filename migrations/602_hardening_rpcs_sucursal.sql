@@ -1,5 +1,5 @@
 -- =========================================================================
--- NNN · LAS RPCs QUE CRUZABAN DE SUCURSAL (#1799, H2 del endurecimiento)
+-- 602 · LAS RPCs QUE CRUZABAN DE SUCURSAL (#1799, H2 del endurecimiento)
 --
 -- Ensayo: scripts/test-rpcs-sucursal-1799.sql (falla sin esta migración en D1 a D4, R1,
 -- R3, R5, R6, A1, A2, AU1, E1 y E2; D5 a D7, R2, R4, R7, R8, A3, A4, AU2 y E3 son controles
@@ -71,11 +71,11 @@ BEGIN
     ('public.guardar_empleado(jsonb)', '363c40508a58eb4cfa3810be93cb20cc')
   ) AS t(f, h) LOOP
     IF to_regprocedure(r.f) IS NULL THEN
-      RAISE EXCEPTION 'mig NNN · % no existe: rehacer sobre lo vigente', r.f;
+      RAISE EXCEPTION 'mig 602 · % no existe: rehacer sobre lo vigente', r.f;
     END IF;
     SELECT md5(prosrc) INTO v FROM pg_proc WHERE oid = r.f::regprocedure;
     IF v IS DISTINCT FROM r.h THEN
-      RAISE EXCEPTION 'mig NNN · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
+      RAISE EXCEPTION 'mig 602 · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
     END IF;
   END LOOP;
   FOR r IN SELECT * FROM (VALUES
@@ -87,7 +87,7 @@ BEGIN
     ('public.auditoria_integridad()')
   ) AS t(f) LOOP
     IF to_regprocedure(r.f) IS NULL THEN
-      RAISE EXCEPTION 'mig NNN · % no existe: rehacer sobre lo vigente', r.f;
+      RAISE EXCEPTION 'mig 602 · % no existe: rehacer sobre lo vigente', r.f;
     END IF;
   END LOOP;
 END
@@ -100,7 +100,7 @@ DECLARE
   v_n int := (length(p_def) - length(replace(p_def, p_ancla, ''))) / length(p_ancla);
 BEGIN
   IF v_n <> p_n THEN
-    RAISE EXCEPTION 'mig NNN · %: el ancla aparece % vez/veces y se esperaba %', p_que, v_n, p_n;
+    RAISE EXCEPTION 'mig 602 · %: el ancla aparece % vez/veces y se esperaba %', p_que, v_n, p_n;
   END IF;
   RETURN replace(p_def, p_ancla, p_nuevo);
 END
@@ -110,7 +110,7 @@ $f$;
 CREATE FUNCTION pg_temp.ejecutar(p_def text, p_que text) RETURNS void LANGUAGE plpgsql AS $f$
 BEGIN
   IF position(E' SET search_path TO ''public'', ''pg_temp''\n' IN p_def) = 0 THEN
-    RAISE EXCEPTION 'mig NNN · %: no encuentro su search_path', p_que;
+    RAISE EXCEPTION 'mig 602 · %: no encuentro su search_path', p_que;
   END IF;
   EXECUTE p_def;
 END
@@ -420,12 +420,12 @@ BEGIN
   ) AS t(f, nuevo, viejo) LOOP
     SELECT prosrc INTO v_src FROM pg_proc WHERE oid = r.f::regprocedure;
     IF position(r.nuevo IN v_src) = 0 OR position(r.viejo IN v_src) > 0 THEN
-      RAISE EXCEPTION 'mig NNN · % no quedó como se esperaba', r.f;
+      RAISE EXCEPTION 'mig 602 · % no quedó como se esperaba', r.f;
     END IF;
     IF (SELECT prosecdef FROM pg_proc WHERE oid = r.f::regprocedure) IS NOT TRUE
        OR has_function_privilege('anon', r.f, 'EXECUTE')
        OR NOT has_function_privilege('authenticated', r.f, 'EXECUTE') THEN
-      RAISE EXCEPTION 'mig NNN · % cambió de definer o de permisos', r.f;
+      RAISE EXCEPTION 'mig 602 · % cambió de definer o de permisos', r.f;
     END IF;
   END LOOP;
   -- La distancia del RETURN (no la del aviso a administración, que también la redondea): la
@@ -437,13 +437,13 @@ BEGIN
      OR position($r$'distancia_m', CASE WHEN v_dist IS NULL THEN NULL ELSE round(v_dist, 1) END,
     'cliente_visible'$r$ IN (SELECT prosrc FROM pg_proc
         WHERE oid = 'public.verificar_duplicado_cliente(numeric,numeric,text,bigint)'::regprocedure)) > 0 THEN
-    RAISE EXCEPTION 'mig NNN · verificar_duplicado_cliente no quedó con la distancia por visibilidad en el RETURN';
+    RAISE EXCEPTION 'mig 602 · verificar_duplicado_cliente no quedó con la distancia por visibilidad en el RETURN';
   END IF;
   FOR r IN SELECT * FROM (VALUES ('public.auditoria_sucursal_cruzada()'), ('public.auditoria_integridad()')) AS t(f) LOOP
     IF has_function_privilege('authenticated', r.f, 'EXECUTE')
        OR has_function_privilege('anon', r.f, 'EXECUTE')
        OR NOT has_function_privilege('service_role', r.f, 'EXECUTE') THEN
-      RAISE EXCEPTION 'mig NNN · los permisos de % no quedaron sólo para service_role', r.f;
+      RAISE EXCEPTION 'mig 602 · los permisos de % no quedaron sólo para service_role', r.f;
     END IF;
   END LOOP;
 END
