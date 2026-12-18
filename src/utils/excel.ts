@@ -7,6 +7,9 @@
 import ExcelJS from 'exceljs'
 import { fechaLocalISO } from './formatters'
 import { nuevoRequestId } from './idempotencia'
+import { registrarExportacion, type Exportacion } from './registrarExportacion'
+
+export type { Exportacion } from './registrarExportacion'
 
 export interface ExcelOptions {
   columnWidth?: number;
@@ -17,6 +20,8 @@ export interface ReportConfig {
   datos: Record<string, unknown>[];
   columnas: { header: string; key: string; width?: number }[];
   filename: string;
+  /** Qué se exporta, para la auditoría (#1802). */
+  auditoria: Exportacion;
 }
 
 /** Formato numérico de una celda de Excel. */
@@ -140,13 +145,26 @@ function downloadBuffer(buffer: ArrayBuffer, filename: string, mimeType: string)
 }
 
 /**
- * Crea un archivo Excel a partir de datos y lo descarga
+ * Crea un archivo Excel a partir de datos y lo descarga. `auditoria` dice qué se exporta: la
+ * descarga queda registrada (#1802) antes de armar el archivo, sin esperarla.
  */
 export async function createAndDownloadExcel(
   data: Record<string, unknown>[],
   filename: string,
+  auditoria: Exportacion,
   sheetName = 'Datos',
   options: ExcelOptions = {}
+): Promise<void> {
+  if (data.length > 0) void registrarExportacion({ ...auditoria, formato: 'xlsx', filas: data.length })
+  await armarYDescargarHoja(data, filename, sheetName, options)
+}
+
+/** Una hoja con los datos, descargada. Sin auditoría: la pone quien la llama. */
+async function armarYDescargarHoja(
+  data: Record<string, unknown>[],
+  filename: string,
+  sheetName: string,
+  options: ExcelOptions
 ): Promise<void> {
   const workbook = new ExcelJS.Workbook()
   workbook.creator = 'Distribuidora App'
@@ -188,21 +206,23 @@ export async function createAndDownloadExcel(
 }
 
 /**
- * Crea una plantilla Excel con estructura predefinida
+ * Crea una plantilla Excel con estructura predefinida. No se audita: lleva filas de ejemplo
+ * escritas en el código, no datos de la base.
  */
 export async function createTemplate(
   templateData: Record<string, unknown>[],
   filename: string,
   sheetName = 'Plantilla'
 ): Promise<void> {
-  await createAndDownloadExcel(templateData, filename, sheetName, { columnWidth: 20 })
+  await armarYDescargarHoja(templateData, filename, sheetName, { columnWidth: 20 })
 }
 
 /**
  * Exporta datos a Excel con formato de reporte
  */
 export async function exportReport(config: ReportConfig): Promise<void> {
-  const { titulo, datos, columnas, filename } = config
+  const { titulo, datos, columnas, filename, auditoria } = config
+  void registrarExportacion({ ...auditoria, formato: 'xlsx', filas: datos.length })
 
   const workbook = new ExcelJS.Workbook()
   workbook.creator = 'Distribuidora App'
@@ -307,9 +327,13 @@ export function armarWorkbookMultiHoja(sheets: SheetConfig[]): ExcelJS.Workbook 
 }
 
 /**
- * Crea un archivo Excel con múltiples hojas
+ * Crea un archivo Excel con múltiples hojas. `auditoria` dice qué se exporta: la descarga
+ * queda registrada (#1802) antes de armar el archivo, sin esperarla. Las filas son las de
+ * todas las hojas.
  */
-export async function createMultiSheetExcel(sheets: SheetConfig[], filename: string): Promise<void> {
+export async function createMultiSheetExcel(sheets: SheetConfig[], filename: string, auditoria: Exportacion): Promise<void> {
+  const filas = sheets.reduce((total, hoja) => total + (hoja.data?.length ?? 0), 0)
+  void registrarExportacion({ ...auditoria, formato: 'xlsx', filas })
   const workbook = armarWorkbookMultiHoja(sheets)
 
   // Generar buffer y descargar
@@ -331,9 +355,16 @@ const UUID_EN_TEXTO = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
  * archivo volvía a restar cada diferencia. Devuelve el id.
  */
 export async function exportControlStock(
-  productos: { codigo?: string | null; nombre: string; categoria?: string | null; stock: number }[]
+  productos: { codigo?: string | null; nombre: string; categoria?: string | null; stock: number }[],
+  filtros: Record<string, unknown> = {}
 ): Promise<string> {
   const planillaId = nuevoRequestId()
+  void registrarExportacion({
+    recurso: 'productos.control_stock',
+    formato: 'xlsx',
+    filas: productos.length,
+    filtros: { ...filtros, planilla_id: planillaId },
+  })
   const workbook = new ExcelJS.Workbook()
   workbook.creator = 'Distribuidora App'
   workbook.created = new Date()

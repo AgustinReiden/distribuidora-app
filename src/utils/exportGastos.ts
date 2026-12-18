@@ -72,5 +72,5 @@ export async function exportarGastosDelMes(
   opciones: OpcionesExportGastos = {},
 ): Promise<void> {
   const filas = armarFilasGastos(gastos, mes, opciones)
-  await createAndDownloadExcel(filas, `gastos-${mes.slice(0, 7)}`, etiquetaMes(mes))
+  await createAndDownloadExcel(filas, `gastos-${mes.slice(0, 7)}`, { recurso: 'gastos.mes', filtros: { mes: mes.slice(0, 7) } }, etiquetaMes(mes))
 }

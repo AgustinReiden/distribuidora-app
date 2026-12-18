@@ -40,6 +40,13 @@ vi.mock('./base', () => ({
   },
 }))
 
+// #1802: la exportación queda registrada; acá se mira qué se registra, sin RPC.
+const registrarExportacion = vi.fn(async () => {})
+vi.mock('../../utils/registrarExportacion', async (orig) => ({
+  ...(await orig<typeof import('../../utils/registrarExportacion')>()),
+  registrarExportacion: (...args: unknown[]) => registrarExportacion(...(args as [])),
+}))
+
 vi.mock('../../contexts/SucursalContext', () => ({
   useSucursal: () => ({ currentSucursalId: 1 }),
 }))
@@ -269,6 +276,8 @@ describe('useBackup — el backup completo tiene que estar completo', () => {
         ).rejects.toThrow(/incompleto/)
 
         expect(click).not.toHaveBeenCalled()
+        // Lo que no se bajó no se registra como exportado.
+        expect(registrarExportacion).not.toHaveBeenCalled()
       } finally {
         click.mockRestore()
       }
@@ -282,6 +291,15 @@ describe('useBackup — el backup completo tiene que estar completo', () => {
         const { result } = renderHook(() => useBackup())
         await act(async () => { await result.current.descargarJSON('completo') })
         expect(click).toHaveBeenCalledTimes(1)
+        // #1802: el backup queda en audit_logs con todas sus filas, antes del archivo.
+        expect(registrarExportacion).toHaveBeenCalledTimes(1)
+        expect(registrarExportacion).toHaveBeenCalledWith(expect.objectContaining({
+          recurso: 'backup.json',
+          formato: 'json',
+          filtros: { tipo: 'completo' },
+        }))
+        const [{ filas }] = registrarExportacion.mock.calls[0] as unknown as [{ filas: number }]
+        expect(filas).toBeGreaterThanOrEqual(FILAS_EN_PROD.pedidos + FILAS_EN_PROD.clientes + FILAS_EN_PROD.productos)
       } finally {
         click.mockRestore()
       }

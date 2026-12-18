@@ -20,6 +20,7 @@ import { consolidarCarga, type OpcionesManifiesto } from '../../utils/manifiesto
 import { barridasEfectivas, ETIQUETA_BARRIDA, type Barrida } from '../../utils/barridas'
 import { partirTarjeta } from '../../utils/partirTarjeta'
 import { horarioParaRutear } from '../../hooks/useOptimizarRuta'
+import { idsParaAuditoria, registrarExportacion } from '../../utils/registrarExportacion'
 
 export {
   SIN_RUBRO,
@@ -875,12 +876,23 @@ function dibujarManifiesto(
   })
 }
 
+/** #1802: la descarga de una hoja de ruta o un manifiesto queda en la auditoría (sin esperarla). */
+function auditarRuta(recurso: string, transportista: PerfilDB, pedidos: PedidoDB[], fecha: unknown): void {
+  void registrarExportacion({
+    recurso,
+    formato: 'pdf',
+    filas: pedidos.length,
+    filtros: { transportista_id: transportista?.id ?? null, fecha, pedidos: idsParaAuditoria(pedidos.map(p => p.id)) },
+  })
+}
+
 /**
  * Genera PDF de Hoja de Ruta en A4 horizontal con 3 columnas.
  */
 export function generarHojaRutaOptimizada(transportista: PerfilDB, pedidos: PedidoDB[], infoRuta: InfoRuta = {}): void {
   const doc = nuevoDocA4()
   const info = normalizarInfo(infoRuta)
+  auditarRuta('pedidos.hoja_ruta', transportista, pedidos, info.fecha)
   dibujarHojaRuta(doc, transportista, pedidos, info)
   doc.save(generateFilename('ruta', transportista?.nombre, info.fecha))
 }
@@ -898,6 +910,7 @@ export function generarManifiestoCarga(
 ): void {
   const doc = nuevoDocA4()
   const info = normalizarInfo(infoRuta)
+  auditarRuta('pedidos.manifiesto_carga', transportista, pedidos, info.fecha)
   dibujarManifiesto(doc, transportista, pedidos, info, opciones)
   doc.save(generateFilename('manifiesto-carga', transportista?.nombre, info.fecha))
 }
@@ -916,6 +929,7 @@ export function generarHojaRutaYManifiesto(
 ): void {
   const doc = nuevoDocA4()
   const info = normalizarInfo(infoRuta)
+  auditarRuta('pedidos.hoja_ruta_y_manifiesto', transportista, pedidos, info.fecha)
   dibujarHojaRuta(doc, transportista, pedidos, info)
   doc.addPage()
   dibujarManifiesto(doc, transportista, pedidos, info, opciones)

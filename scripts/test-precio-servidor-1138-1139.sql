@@ -166,6 +166,8 @@ RETURNS integer LANGUAGE plpgsql AS $fn$
 DECLARE
   v_n integer;
 BEGIN
+  -- #1802: audit_logs es inmutable (trigger audit_logs_inmutable); el ensayo la reescribe sólo en esta sentencia.
+  SET LOCAL session_replication_role = replica;
   UPDATE public.audit_logs
      SET created_at = now() - p_hace
    WHERE tabla = p_tabla AND registro_id = p_reg::text
@@ -173,6 +175,7 @@ BEGIN
               -- jsonb compara numeros por valor: '21' calza con 21.00.
               ELSE accion IN ('UPDATE', 'DELETE') AND old_data->p_campo = p_viejo::jsonb END;
   GET DIAGNOSTICS v_n = ROW_COUNT;
+  SET LOCAL session_replication_role = origin;
   RETURN v_n;
 END
 $fn$;
