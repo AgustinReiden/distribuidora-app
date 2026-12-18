@@ -12,10 +12,10 @@
 -- verificar_duplicado_cliente. K es un cliente de la 1, asignado a P2, en un punto; la sonda va
 -- a 5 m (avisa) o a su misma dirección (bloquea).
 --   D1 · [F] un chofer de la 1 que no lo reparte: avisa, sin id, código, nombre ni activo, y la
---        distancia en tramos (10), no la exacta.
+--        distancia es el umbral fijo (30), no la exacta: no cambia con el punto.
 --   D2 · [F] el depósito: igual que D1.
---   D3 · [F] un preventista al que no está asignado: sin identidad (ya era así) y la distancia en
---        tramos (antes, la exacta).
+--   D3 · [F] un preventista al que no está asignado: sin identidad (ya era así) y la distancia
+--        fija (antes, la exacta).
 --   D4 · [F] el depósito con la misma dirección: bloquea por dirección, sin identidad; y en el
 --        mismo punto (con otra dirección): bloquea por punto, distancia 0, sin identidad.
 --   D5 · [R] el encargado: lo ve entero, con la distancia exacta.
@@ -30,6 +30,8 @@
 --   R5 · [F] la ruta de un chofer de la 1 con un pedido de la 2: 22023 y no queda nada.
 --   R6 · [F] el armado con un pedido de la 2: 22023 y no queda nada.
 --   R7 · [R] la ruta del chofer de la 1 con dos pedidos de la 1: se arma con sus dos paradas.
+--   R8 · [R] el armado con un pedido que ya no existe: no corta todo con el rechazo de otra
+--        sucursal (sigue como antes; lo que haga queda deshecho).
 -- Alícuotas de impuestos internos.
 --   A1 · [F] un admin sólo de la 1 no cambia una alícuota (42501).
 --   A2 · [F] ni cancela una programada (42501), y la alícuota sigue.
@@ -189,21 +191,21 @@ BEGIN
   IF v_txt ~ '^ERR ' OR (v_txt::jsonb->>'avisa')::boolean IS NOT TRUE
      OR v_txt::jsonb->>'motivo' IS DISTINCT FROM 'distancia'
      OR jsonb_typeof(v_txt::jsonb->'cliente_visible') IS DISTINCT FROM 'null'
-     OR (v_txt::jsonb->>'distancia_m')::numeric IS DISTINCT FROM 10 THEN
+     OR (v_txt::jsonb->>'distancia_m')::numeric IS DISTINCT FROM 30 THEN
     v_fallas := v_fallas || ('D1 · el chofer que no lo ve: ' || v_txt);
   END IF;
   -- ------------------------------------------------------------------- D2 ---
   v_txt := pg_temp.rv(v_dp, 1, pg_temp.dup(v_lat5, v_lng, NULL));
   IF v_txt ~ '^ERR ' OR (v_txt::jsonb->>'avisa')::boolean IS NOT TRUE
      OR jsonb_typeof(v_txt::jsonb->'cliente_visible') IS DISTINCT FROM 'null'
-     OR (v_txt::jsonb->>'distancia_m')::numeric IS DISTINCT FROM 10 THEN
+     OR (v_txt::jsonb->>'distancia_m')::numeric IS DISTINCT FROM 30 THEN
     v_fallas := v_fallas || ('D2 · el depósito: ' || v_txt);
   END IF;
   -- ------------------------------------------------------------------- D3 ---
   v_txt := pg_temp.rv(v_p1, 1, pg_temp.dup(v_lat5, v_lng, NULL));
   IF v_txt ~ '^ERR ' OR (v_txt::jsonb->>'avisa')::boolean IS NOT TRUE
      OR jsonb_typeof(v_txt::jsonb->'cliente_visible') IS DISTINCT FROM 'null'
-     OR (v_txt::jsonb->>'distancia_m')::numeric IS DISTINCT FROM 10
+     OR (v_txt::jsonb->>'distancia_m')::numeric IS DISTINCT FROM 30
      OR (v_txt::jsonb->>'aviso_admin')::boolean IS NOT TRUE THEN
     v_fallas := v_fallas || ('D3 · el preventista que no lo tiene: ' || v_txt);
   END IF;
@@ -287,6 +289,17 @@ BEGIN
      OR pg_temp.ruta_de(v_t1, v_hoy) IS NOT NULL
      OR (SELECT estado FROM pedidos WHERE id = v_p[1]) <> 'pendiente' THEN
     v_fallas := v_fallas || format('R6 · el armado con un pedido de la 2: %s (ruta %s)', v_txt, pg_temp.ruta_de(v_t1, v_hoy));
+  END IF;
+  -- ------------------------------------------------------------------- R8 ---
+  -- Lo que escriba se deshace con el ZZ0R8, así R7 arranca de cero.
+  BEGIN
+    v_txt := pg_temp.rv(v_e1, 1, pg_temp.rutas(v_t1,
+               ARRAY[v_p[1], (SELECT COALESCE(max(id), 0) + 1000 FROM pedidos)], v_hoy));
+    RAISE EXCEPTION USING ERRCODE = 'ZZ0R8';
+  EXCEPTION WHEN SQLSTATE 'ZZ0R8' THEN NULL;
+  END;
+  IF v_txt ~ 'no son de esta sucursal' THEN
+    v_fallas := v_fallas || ('R8 · el armado con un pedido que no existe: ' || v_txt);
   END IF;
   -- ------------------------------------------------------------------- R7 ---
   v_txt := pg_temp.rv(v_e1, 1, pg_temp.ruta(v_t1, v_p, v_hoy));
@@ -373,7 +386,7 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = 'ENSAYO FALLÓ · ' || array_to_string(v_fallas, ' | ');
   END IF;
   RAISE EXCEPTION USING ERRCODE = 'ZZ0OK',
-    MESSAGE = format('ENSAYO OK · D1 D2 D3 D4 D5 D6 D7 R1 R2 R3 R4 R5 R6 R7 A1 A2 A3 A4 AU1 AU2 E1 E2 E3 E4 (hoy %s; ruta %s)', v_hoy, v_rid);
+    MESSAGE = format('ENSAYO OK · D1 D2 D3 D4 D5 D6 D7 R1 R2 R3 R4 R5 R6 R7 R8 A1 A2 A3 A4 AU1 AU2 E1 E2 E3 E4 (hoy %s; ruta %s)', v_hoy, v_rid);
  END;
 END
 $ensayo$;

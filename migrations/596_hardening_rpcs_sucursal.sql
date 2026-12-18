@@ -2,7 +2,7 @@
 -- NNN · LAS RPCs QUE CRUZABAN DE SUCURSAL (#1799, H2 del endurecimiento)
 --
 -- Ensayo: scripts/test-rpcs-sucursal-1799.sql (falla sin esta migración en D1 a D4, R1,
--- R3, R5, R6, A1, A2, AU1, E1 y E2; D5 a D7, R2, R4, R7, A3, A4, AU2 y E3 son controles
+-- R3, R5, R6, A1, A2, AU1, E1 y E2; D5 a D7, R2, R4, R7, R8, A3, A4, AU2 y E3 son controles
 -- que pasan antes y después). Se aplica en LF. Ninguna firma de la API cambia: un bundle
 -- viejo del PWA sigue llamando igual.
 --
@@ -12,16 +12,18 @@
 --     vecino es la regla de mt_clientes_select (_cliente_visible, D52) para todo el que no
 --     es admin ni encargado. A quien no lo ve no le dice cuál es (decisión del dueño del
 --     17/12): sigue bloqueando o avisando con su motivo, sin id, código, nombre ni activo,
---     y la distancia va en tramos (0 si está a menos de un metro, si no 10, 20 o 30 m
---     redondeando para arriba), no la exacta. El aviso a administración no cambia.
+--     y la distancia es un valor fijo que no depende del punto (0 si bloquea o es otra
+--     unidad de la misma puerta, 30 si sólo avisa): no dice más que `bloquea` y `avisa`.
+--     El aviso a administración no cambia.
 -- 2 · aplicar_orden_ruta y aplicar_ordenes_rutas (F5, F8, F14, F15).
 --     a) El nombre del chofer rechazado (en el mensaje y en `fallidas`) sale sólo si el que
 --        llama puede ver ese perfil (perfil_de_sucursal_activa o admin_comparte_sucursal_con,
 --        la regla de emails_de_usuarios); si no, «ese usuario» y `nombre` null. Un id de
 --        otra sucursal da lo mismo que uno que no existe.
---     b) Un pedido que no es de la sucursal activa (o que no existe) se rechaza (22023)
---        antes de tomar nada, y el lock de recorridos se acota a la sucursal activa: antes
---        tomaba FOR NO KEY UPDATE los recorridos de otra sucursal por el id de su pedido.
+--     b) Un pedido de otra sucursal se rechaza (22023) antes de tomar nada, y el lock de
+--        recorridos se acota a la sucursal activa: antes tomaba FOR NO KEY UPDATE los
+--        recorridos de otra sucursal por el id de su pedido. Un pedido que ya no existe
+--        (borrado con el armado abierto) sigue como antes: este rechazo no lo corta.
 -- 3 · cambiar_alicuota_ii y cancelar_alicuota_programada (F11). ii_alicuotas es de toda la
 --     empresa y su cambio recalcula los productos de todas las sucursales: las cambia sólo un
 --     admin de todas las sucursales, como los encuadres (D49).
@@ -161,13 +163,15 @@ $a$  -- #1799 (H2): ver al vecino es la regla de mt_clientes_select (_cliente_vi
   v_def := pg_temp.parche(v_def,
 $a$    'distancia_m', CASE WHEN v_dist IS NULL THEN NULL ELSE round(v_dist, 1) END,
     'cliente_visible', CASE WHEN v_visible$a$,
-$a$    -- #1799 (H2, decisión del dueño del 17/12): a quien no ve al vecino, la distancia en
-    -- tramos y no la exacta (con la exacta se lo ubica por trilateración). Menos de un metro
-    -- es 0: la pantalla lo lee como «otra unidad de la misma puerta».
+$a$    -- #1799 (H2, decisión del dueño del 17/12): a quien no ve al vecino no le damos una
+    -- distancia que cambie con el punto (sondeando, se lo ubicaría). Va un valor fijo que
+    -- lleva a la pantalla a la misma rama de siempre: 0 si bloquea o es otra unidad de la
+    -- misma puerta, el umbral de aviso si sólo avisa. Sólo dice que hay alguien dentro de ese
+    -- radio, que es lo que ya dicen `bloquea` y `avisa`.
     'distancia_m', CASE WHEN v_dist IS NULL THEN NULL
                         WHEN v_visible THEN round(v_dist, 1)
-                        WHEN v_dist < c_bloqueo_m THEN 0
-                        ELSE ceil(v_dist / 10) * 10 END,
+                        WHEN v_bloquea OR v_dist < c_bloqueo_m THEN 0
+                        ELSE c_aviso_m END,
     'cliente_visible', CASE WHEN v_visible$a$,
     1, 'verificar_duplicado_cliente (la distancia)');
 
@@ -213,11 +217,12 @@ $a$  SELECT array_agg((value->>'pedido_id')::BIGINT)
     INTO v_nuevos
   FROM jsonb_array_elements(p_pedidos);
 
-  -- #1799 (H2): todos los pedidos son de la sucursal activa. Uno de otra (o que no existe) se
-  -- rechaza antes de tomar nada: con él, el lock de abajo tomaba recorridos de otra sucursal.
-  IF EXISTS (SELECT 1 FROM unnest(v_nuevos) AS x(id)
-              WHERE x.id IS NOT NULL
-                AND NOT EXISTS (SELECT 1 FROM pedidos pe WHERE pe.id = x.id AND pe.sucursal_id = v_sucursal)) THEN
+  -- #1799 (H2): un pedido de otra sucursal se rechaza antes de tomar nada: con él, el lock de
+  -- abajo tomaba recorridos de otra sucursal. Uno que ya no existe (borrado con el armado
+  -- abierto) sigue como antes: no corta nada acá.
+  IF EXISTS (SELECT 1 FROM pedidos pe
+              WHERE pe.id = ANY(v_nuevos)
+                AND pe.sucursal_id IS DISTINCT FROM v_sucursal) THEN
     RAISE EXCEPTION 'Hay pedidos que no son de esta sucursal: volvé a armar la ruta.' USING ERRCODE = '22023';
   END IF;
 $a$,
@@ -267,11 +272,12 @@ $a$    RAISE EXCEPTION 'Un pedido aparece dos veces en el mismo armado' USING ER
 $a$,
 $a$    RAISE EXCEPTION 'Un pedido aparece dos veces en el mismo armado' USING ERRCODE = '22023';
   END IF;
-  -- #1799 (H2): todos los pedidos son de la sucursal activa. Uno de otra (o que no existe) se
-  -- rechaza antes de tomar nada: con él, el lock de abajo tomaba recorridos de otra sucursal.
-  IF EXISTS (SELECT 1 FROM unnest(v_pedidos) AS x(id)
-              WHERE x.id IS NOT NULL
-                AND NOT EXISTS (SELECT 1 FROM pedidos pe WHERE pe.id = x.id AND pe.sucursal_id = v_sucursal)) THEN
+  -- #1799 (H2): un pedido de otra sucursal se rechaza antes de tomar nada: con él, el lock de
+  -- abajo tomaba recorridos de otra sucursal. Uno que ya no existe (borrado con el armado
+  -- abierto) sigue como antes: no corta nada acá.
+  IF EXISTS (SELECT 1 FROM pedidos pe
+              WHERE pe.id = ANY(v_pedidos)
+                AND pe.sucursal_id IS DISTINCT FROM v_sucursal) THEN
     RAISE EXCEPTION 'Hay pedidos que no son de esta sucursal: volvé a armar las rutas.' USING ERRCODE = '22023';
   END IF;
 $a$,
@@ -422,9 +428,16 @@ BEGIN
       RAISE EXCEPTION 'mig NNN · % cambió de definer o de permisos', r.f;
     END IF;
   END LOOP;
-  IF position('ROUND(V_DIST, 1)' IN upper((SELECT prosrc FROM pg_proc
-        WHERE oid = 'public.verificar_duplicado_cliente(numeric,numeric,text,bigint)'::regprocedure))) = 0 THEN
-    RAISE EXCEPTION 'mig NNN · verificar_duplicado_cliente perdió la distancia exacta de quien ve al vecino';
+  -- La distancia del RETURN (no la del aviso a administración, que también la redondea): la
+  -- exacta para quien ve al vecino y la fija para quien no.
+  IF position($r$WHEN v_visible THEN round(v_dist, 1)
+                        WHEN v_bloquea OR v_dist < c_bloqueo_m THEN 0
+                        ELSE c_aviso_m END,$r$ IN (SELECT prosrc FROM pg_proc
+        WHERE oid = 'public.verificar_duplicado_cliente(numeric,numeric,text,bigint)'::regprocedure)) = 0
+     OR position($r$'distancia_m', CASE WHEN v_dist IS NULL THEN NULL ELSE round(v_dist, 1) END,
+    'cliente_visible'$r$ IN (SELECT prosrc FROM pg_proc
+        WHERE oid = 'public.verificar_duplicado_cliente(numeric,numeric,text,bigint)'::regprocedure)) > 0 THEN
+    RAISE EXCEPTION 'mig NNN · verificar_duplicado_cliente no quedó con la distancia por visibilidad en el RETURN';
   END IF;
   FOR r IN SELECT * FROM (VALUES ('public.auditoria_sucursal_cruzada()'), ('public.auditoria_integridad()')) AS t(f) LOOP
     IF has_function_privilege('authenticated', r.f, 'EXECUTE')
