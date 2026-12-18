@@ -89,9 +89,13 @@ BEGIN
     RETURN v;
   END $f$;
   CREATE FUNCTION pg_temp.pedido(p_cli bigint, p_vend uuid, p_tra uuid, p_factura text) RETURNS void LANGUAGE sql AS $f$
-    INSERT INTO pedidos (cliente_id, sucursal_id, usuario_id, total, estado, fecha, canal, tipo_factura, transportista_id)
-    VALUES (p_cli, 1, p_vend, 0, CASE WHEN p_tra IS NULL THEN 'pendiente' ELSE 'asignado' END,
-            public._tablero_hoy(), 'app', p_factura, p_tra);
+    -- Un vale blanco nace entregado y saldado (pedidos_vb_coherente).
+    INSERT INTO pedidos (cliente_id, sucursal_id, usuario_id, total, monto_pagado, estado, estado_pago, fecha,
+                         fecha_entrega, canal, tipo_factura, transportista_id)
+    VALUES (p_cli, 1, p_vend, 0, 0,
+            CASE WHEN p_factura = 'VB' THEN 'entregado' WHEN p_tra IS NULL THEN 'pendiente' ELSE 'asignado' END,
+            CASE WHEN p_factura = 'VB' THEN 'pagado' ELSE 'pendiente' END,
+            public._tablero_hoy(), CASE WHEN p_factura = 'VB' THEN now() END, 'app', p_factura, p_tra);
   $f$;
 
   -- ------------------------------------------------------------------ fixtures -
