@@ -3,18 +3,13 @@
 // Obtiene la ficha financiera completa de un cliente reusando la RPC SQL
 // `obtener_resumen_cuenta_cliente_bot` (definida en migrations/015_bot_rpcs_phase2.sql).
 //
-// La RPC `_bot` es una copia de `obtener_resumen_cuenta_cliente` SIN la check
-// `auth.uid() IS NULL` — necesaria porque la edge function corre con
-// service_role (sin JWT de usuario) y la RPC original siempre devolvería
-// `{error: 'No autenticado'}`. El control de acceso al cliente lo hace esta
-// tool antes de invocar el RPC (lookup en `clientes` con join opcional a
-// `cliente_preventistas` y filtro de sucursal).
-//
-// Antes de invocar la RPC, validamos que el cliente exista Y, si el rol es
-// "preventista", que esté asignado al preventista que invoca O que sea
-// huérfano (sin asignación a NINGÚN preventista). Bloqueamos clientes
-// asignados a OTRO preventista. Como las edge functions usan service_role
-// (bypass RLS), este filtrado server-side es crítico.
+// La RPC `_bot` es una copia de `obtener_resumen_cuenta_cliente` que recibe
+// quién pregunta (`p_perfil_id`, `p_sucursal_id`) en vez de leer `auth.uid()`:
+// la edge function corre con service_role, sin JWT de usuario. Adentro aplica
+// la regla de la app, `_cliente_visible_bot` (mig 595, #1798), y rechaza con
+// 42501 el cliente que ese perfil no ve. Es el único gate: no se repite acá,
+// para que el bot no se aparte de la app. Por eso se la llama ANTES de leer
+// los datos de contacto del cliente.
 //
 // Sobre el shape de ultimo_pedido/ultimo_pago: la RPC actual retorna sólo
 // la fecha — `MAX(pedidos.fecha)`, un YYYY-MM-DD, desde #1387; el último pago
@@ -106,8 +101,6 @@ interface ClienteLookupRow {
   telefono: string | null;
   /** La zona sale de `zonas` por `zona_id` (#1336): `clientes.zona` ya no existe. */
   zona_ref: { nombre: string | null } | null;
-  /** Reservado a administración (mig 214): ningún preventista lo toma. */
-  reservado_admin: boolean;
   /** 'VB' = cliente de consumo interno (vale blanco). */
   tipo_factura_default?: string | null;
 }
@@ -137,9 +130,9 @@ export const fichaClienteTool: Tool<FichaClienteParams, FichaClienteResult> = {
   description:
     "Obtiene la ficha financiera completa de un cliente: saldo actual, " +
     "límite de crédito, total comprado/pagado, último pedido y último pago. " +
-    "Para preventistas: permite consultar clientes asignados a ellos O " +
-    "clientes huérfanos (sin preventista asignado). Bloquea clientes " +
-    "asignados a otro preventista.",
+    "Sólo de los clientes que el usuario ve en la app: el preventista, los " +
+    "suyos y los sin asignar; el transportista, los de los pedidos que reparte " +
+    "o vendió. Si no lo ve, responde 'Cliente no encontrado o sin permiso'.",
   parameters: {
     type: "object",
     properties: {
@@ -167,13 +160,32 @@ export const fichaClienteTool: Tool<FichaClienteParams, FichaClienteResult> = {
     }
 
     const sb = ctx.supabase;
-    const isPreventista = ctx.rol === "preventista";
 
-    // Step 1: traer al cliente (sin filtro de preventista — el gate va aparte
-    // para que la regla "asignado a mí O huérfano" sea expresable sin truco
-    // de inner join).
+    // Step 1: el gate. Quién ve el cliente lo decide la RPC con la regla de la app
+    // (`_cliente_visible_bot`, la copia de `_cliente_visible` para el server; #1798):
+    // admin y encargado, todos los de la sucursal; quien actúa como preventista, los
+    // libres y los suyos sin reservados; cualquiera, el que le vendió y el de un
+    // pedido que reparte. Va ANTES de leer el teléfono y la dirección: esta tool
+    // corre con service_role y no pasa por RLS. Cubre también el callback
+    // `v1:cliente:<id>`, que llega por invokeTool.
+    const { data: resumen, error: rErr } = await sb.rpc(
+      "obtener_resumen_cuenta_cliente_bot",
+      { p_cliente_id: cliente_id, p_perfil_id: ctx.perfil_id, p_sucursal_id: ctx.sucursal_id },
+    );
+    if (rErr) {
+      // 42501: no existe o no lo ve. El mismo mensaje para los dos casos.
+      if (rErr.code === "42501") {
+        throw new Error("Cliente no encontrado o sin permiso");
+      }
+      throw new Error(`ficha_cliente: rpc: ${rErr.message}`);
+    }
+    if (resumen === null || resumen === undefined) {
+      throw new Error("Cliente no encontrado o sin permiso");
+    }
+
+    // Step 2: los datos de contacto, del mismo cliente, activo y de la sucursal.
     let clienteQuery = sb.from("clientes")
-      .select("id, codigo, nombre_fantasia, razon_social, direccion, telefono, zona_ref:zonas(nombre), sucursal_id, reservado_admin, tipo_factura_default")
+      .select("id, codigo, nombre_fantasia, razon_social, direccion, telefono, zona_ref:zonas(nombre), sucursal_id, tipo_factura_default")
       .eq("id", cliente_id)
       .eq("activo", true);
     if (ctx.sucursal_id != null) {
@@ -189,58 +201,7 @@ export const fichaClienteTool: Tool<FichaClienteParams, FichaClienteResult> = {
 
     const cliente = clienteData as unknown as ClienteLookupRow;
 
-    // Step 2 (solo preventista): chequear asignaciones del cliente. La regla:
-    //   * asignado a mí → permitido
-    //   * sin asignaciones (huérfano) → permitido
-    //   * asignado a otro preventista (sin incluirme) → denegado
-    if (isPreventista) {
-      const { data: asignaciones, error: aErr } = await sb
-        .from("cliente_preventistas")
-        .select("preventista_id")
-        .eq("cliente_id", cliente_id);
-      if (aErr) {
-        throw new Error(`ficha_cliente: asignación lookup: ${aErr.message}`);
-      }
-      const rows = (asignaciones ?? []) as Array<{ preventista_id: string }>;
-      const tieneAsignaciones = rows.length > 0;
-      const meIncluye = rows.some((r) => r.preventista_id === ctx.perfil_id);
-      // Bloquear: tiene asignaciones Y no me incluye.
-      if (tieneAsignaciones && !meIncluye) {
-        throw new Error("Cliente asignado a otro preventista");
-      }
-      // Si no tiene asignaciones (huérfano) o me incluye → seguimos.
-
-      // Reservado a administración (mig 214). El cliente reservado NO tiene
-      // asignaciones, así que llega hasta acá por la rama de huérfano — que es
-      // justo la que significa "lo ve cualquier preventista". Hay que repetir
-      // el filtro a mano porque el bot corre con service_role y la RLS no lo
-      // frena. Excepción: si ya le vendió, sigue viendo la ficha, si no sus
-      // pedidos viejos quedarían sin cliente.
-      if (cliente.reservado_admin) {
-        const { count, error: hErr } = await sb
-          .from("pedidos")
-          .select("id", { count: "exact", head: true })
-          .eq("cliente_id", cliente_id)
-          .eq("usuario_id", ctx.perfil_id);
-        if (hErr) {
-          throw new Error(`ficha_cliente: historial lookup: ${hErr.message}`);
-        }
-        if ((count ?? 0) === 0) {
-          throw new Error("Cliente reservado a administración");
-        }
-      }
-    }
-
-    const { data: resumen, error: rErr } = await sb.rpc(
-      "obtener_resumen_cuenta_cliente_bot",
-      { p_cliente_id: cliente_id },
-    );
-    if (rErr) {
-      throw new Error(`ficha_cliente: rpc: ${rErr.message}`);
-    }
-
-    // La RPC `_bot` no chequea auth.uid() (service_role-only), pero
-    // mantenemos el guard por si una futura migración cambia el shape.
+    // Guard por si una futura migración cambia el shape a un {error}.
     const r = (resumen ?? {}) as Record<string, unknown>;
     if (typeof r.error === "string") {
       throw new Error(`ficha_cliente: ${r.error}`);

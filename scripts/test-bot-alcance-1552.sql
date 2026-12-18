@@ -20,8 +20,9 @@
 --     L4 · Z (A y B) ve todo lo suyo. Un admin sólo de B, si hay, ve lo de B.
 --   B-1 · el depósito no lee clientes; el transportista sigue
 --     D1 · bot_buscar_cliente como depósito: 0 filas.
---     D2 · como transportista y preventista sigue viendo al huérfano; el admin,
---          todos los activos de A.
+--     D2 · como preventista sigue viendo al huérfano; el admin, todos los activos
+--          de A. El transportista, sólo si reparte o le vendió (#1798, mig 595:
+--          la regla de la app desde la 522).
 --     D3 · resumen de visita, recurrentes y dejados como depósito: el error y
 --          sin saldo; como transportista y admin, igual que antes.
 --   B-2 · sin fecha, el recorrido de hoy
@@ -234,8 +235,12 @@ BEGIN
       v_fallas := v_fallas || format('D1 · bot_buscar_cliente como depósito devuelve %s clientes', v_n);
     END IF;
     -- D2
-    IF NOT EXISTS (SELECT 1 FROM public.bot_buscar_cliente('', v_tr, 'transportista', v_a, 100000) b WHERE b.id = v_cli) THEN
-      v_fallas := v_fallas || 'D2 · el transportista dejó de encontrar al huérfano'::text;
+    IF EXISTS (SELECT 1 FROM public.bot_buscar_cliente('', v_tr, 'transportista', v_a, 100000) b WHERE b.id = v_cli)
+       IS DISTINCT FROM EXISTS (SELECT 1 FROM pedidos pe
+                                 WHERE pe.cliente_id = v_cli
+                                   AND ((pe.transportista_id = v_tr AND pe.tipo_factura IS DISTINCT FROM 'VB')
+                                        OR pe.usuario_id = v_tr)) THEN
+      v_fallas := v_fallas || 'D2 · el transportista encuentra al huérfano según otra regla que la de la app (#1798)'::text;
     END IF;
     IF NOT EXISTS (SELECT 1 FROM public.bot_buscar_cliente('', v_prev, 'preventista', v_a, 100000) b WHERE b.id = v_cli) THEN
       v_fallas := v_fallas || 'D2 · el preventista dejó de encontrar al huérfano'::text;

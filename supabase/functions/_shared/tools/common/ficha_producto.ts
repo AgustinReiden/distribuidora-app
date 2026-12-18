@@ -6,9 +6,12 @@
 // pueda responder consultas de detalle ("dame los datos del producto X").
 //
 // Delega 100% al RPC bot_ficha_producto (migration 021). El gate de
-// sucursal lo hace el RPC (filtra por sucursal_id), igual que ficha_cliente.
+// sucursal lo hace el RPC (filtra por sucursal_id). El precio, también: con el
+// perfil, la RPC lo devuelve en null para el de rol base depósito (mig 595,
+// #1798), y acá se repite con `vePrecios` por si el SQL se rompiera.
 
 import type { Tool } from "../base.ts";
+import { vePrecios } from "../permissions.ts";
 import { stockBajo, stockMinimoEfectivo } from "../../utils/stockMinimo.ts";
 
 export interface FichaProductoParams {
@@ -20,7 +23,8 @@ export interface FichaProductoResult {
     id: number;
     codigo: string | null;
     nombre: string;
-    precio: number;
+    /** null para el depósito, que no ve precios (#1798). */
+    precio: number | null;
     precio_sin_iva: number | null;
     stock: number;
     stock_minimo: number;
@@ -62,7 +66,8 @@ interface RpcRow {
 export const fichaProductoTool: Tool<FichaProductoParams, FichaProductoResult> = {
   name: "ficha_producto",
   description:
-    "Devuelve el detalle completo de un producto: precio, stock, stock " +
+    "Devuelve el detalle completo de un producto: precio (null para el " +
+    "depósito, que no ve precios), stock, stock " +
     "mínimo, categoría, proveedor + métricas (cantidad vendida en los " +
     "últimos 30 días, fecha de última venta). Filtra por sucursal del " +
     "bot user. Unidades VENDIDAS (entregadas, mig 241) en 30 días y, aparte, " +
@@ -90,19 +95,10 @@ export const fichaProductoTool: Tool<FichaProductoParams, FichaProductoResult> =
         "Sucursal no asignada en bot_usuarios — contactá al administrador",
       );
     }
-    if (ctx.sucursal_id == null) {
-      // Admin sin sucursal default — necesitamos una. Hoy no hay forma de
-      // pasar la sucursal explícitamente; rechazamos hasta que el plan de
-      // multi-sucursal switch (próxima iter) la resuelva.
-      throw new Error(
-        "Sucursal no resuelta para esta consulta. Mencionale al admin que " +
-          "te asigne una sucursal default en bot_usuarios.",
-      );
-    }
-
     const { data, error } = await ctx.supabase.rpc("bot_ficha_producto", {
       p_producto_id: producto_id,
       p_sucursal_id: ctx.sucursal_id,
+      p_perfil_id: ctx.perfil_id,
     });
 
     if (error) {
@@ -116,16 +112,18 @@ export const fichaProductoTool: Tool<FichaProductoParams, FichaProductoResult> =
     const stock = Number(row.producto.stock ?? 0);
     // CAT-13 (#1596): vacío usa 10 y 0 es "sin alerta", como en las pantallas.
     const stockMin = stockMinimoEfectivo(row.producto.stock_minimo);
+    // Doble guarda: aunque la RPC los mande, el depósito no los recibe.
+    const conPrecio = vePrecios(ctx);
 
     return {
       producto: {
         id: Number(row.producto.id),
         codigo: row.producto.codigo ?? null,
         nombre: row.producto.nombre,
-        precio: Number(row.producto.precio ?? 0),
-        precio_sin_iva: row.producto.precio_sin_iva == null
-          ? null
-          : Number(row.producto.precio_sin_iva),
+        precio: conPrecio && row.producto.precio != null ? Number(row.producto.precio) : null,
+        precio_sin_iva: conPrecio && row.producto.precio_sin_iva != null
+          ? Number(row.producto.precio_sin_iva)
+          : null,
         stock,
         stock_minimo: stockMin,
         bajo_stock: stockBajo(stock, stockMin),
