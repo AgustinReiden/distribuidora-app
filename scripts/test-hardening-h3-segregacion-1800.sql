@@ -1,4 +1,4 @@
--- Ensayo de la migración NNN_hardening_segregacion_cobros_comisiones (H3, #1800).
+-- Ensayo de la migración 600_hardening_segregacion_cobros_comisiones (H3, #1800).
 --
 -- Un único DO que arma sus propios datos (gente, un cliente y boletas nuevas en la sucursal 1) y
 -- termina SIEMPRE en una excepción (ENSAYO OK / ENSAYO FALLÓ): no deja rastro. Corre sobre la base

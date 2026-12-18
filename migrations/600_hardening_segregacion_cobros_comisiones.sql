@@ -1,5 +1,5 @@
 -- =========================================================================
--- NNN · H3 · SEGREGACIÓN DE FUNCIONES EN LOS COBROS Y LAS COMISIONES (#1800)
+-- 600 · H3 · SEGREGACIÓN DE FUNCIONES EN LOS COBROS Y LAS COMISIONES (#1800)
 --
 -- Dos caminos dejaban a alguien cambiar lo que después se le controla o se le paga a él mismo.
 -- Ensayo: scripts/test-hardening-h3-segregacion-1800.sql. Se aplica en LF.
@@ -66,22 +66,22 @@ BEGIN
   ) AS t(f, h)
   LOOP
     IF to_regprocedure(r.f) IS NULL THEN
-      RAISE EXCEPTION 'mig NNN · % no existe: rehacer sobre lo vigente', r.f;
+      RAISE EXCEPTION 'mig 600 · % no existe: rehacer sobre lo vigente', r.f;
     END IF;
     SELECT md5(prosrc) INTO v FROM pg_proc WHERE oid = r.f::regprocedure;
     IF v IS DISTINCT FROM r.h THEN
-      RAISE EXCEPTION 'mig NNN · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
+      RAISE EXCEPTION 'mig 600 · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
     END IF;
   END LOOP;
 
   IF to_regprocedure('public._comision_general_alcanza_a(uuid,bigint)') IS NOT NULL
      OR to_regprocedure('public._comision_vendio_con_otro_rol(uuid,bigint,boolean)') IS NOT NULL THEN
-    RAISE EXCEPTION 'mig NNN · ya está aplicada (existen sus helpers)';
+    RAISE EXCEPTION 'mig 600 · ya está aplicada (existen sus helpers)';
   END IF;
   -- Lo que leen los helpers (COM-2, mig 560).
   IF to_regclass('public.perfil_rol_cambios') IS NULL
      OR to_regprocedure('public._rol_al_momento(uuid,timestamptz)') IS NULL THEN
-    RAISE EXCEPTION 'mig NNN · falta perfil_rol_cambios o _rol_al_momento (560)';
+    RAISE EXCEPTION 'mig 600 · falta perfil_rol_cambios o _rol_al_momento (560)';
   END IF;
 END
 $premisas$;
@@ -93,7 +93,7 @@ DECLARE
   n int := (length(p_def) - length(replace(p_def, p_viejo, ''))) / length(p_viejo);
 BEGIN
   IF n <> p_veces THEN
-    RAISE EXCEPTION 'mig NNN · un ancla aparece % veces (esperaba %): %', n, p_veces, left(p_viejo, 120);
+    RAISE EXCEPTION 'mig 600 · un ancla aparece % veces (esperaba %): %', n, p_veces, left(p_viejo, 120);
   END IF;
   RETURN replace(p_def, p_viejo, p_nuevo);
 END
@@ -349,10 +349,10 @@ BEGIN
               'public._comision_vendio_con_otro_rol(uuid,bigint,boolean)'::regprocedure)
   LOOP
     IF NOT EXISTS (SELECT 1 FROM unnest(r.proconfig) c WHERE c ~ '^search_path=.*pg_temp$') THEN
-      RAISE EXCEPTION 'mig NNN · % no termina su search_path en pg_temp (%)', r.firma, r.proconfig;
+      RAISE EXCEPTION 'mig 600 · % no termina su search_path en pg_temp (%)', r.firma, r.proconfig;
     END IF;
     IF has_function_privilege('anon', r.oid, 'EXECUTE') THEN
-      RAISE EXCEPTION 'mig NNN · % quedó con EXECUTE para anon', r.firma;
+      RAISE EXCEPTION 'mig 600 · % quedó con EXECUTE para anon', r.firma;
     END IF;
   END LOOP;
 
@@ -366,7 +366,7 @@ BEGIN
     ('public._comision_vendio_con_otro_rol(uuid,bigint,boolean)', false)
   ) AS t(f, auth) LOOP
     IF has_function_privilege('authenticated', r.f::regprocedure, 'EXECUTE') IS DISTINCT FROM r.auth THEN
-      RAISE EXCEPTION 'mig NNN · EXECUTE de authenticated sobre % no es %', r.f, r.auth;
+      RAISE EXCEPTION 'mig 600 · EXECUTE de authenticated sobre % no es %', r.f, r.auth;
     END IF;
   END LOOP;
 
@@ -381,7 +381,7 @@ BEGIN
        !~ 'alcanza tus ventas: la tiene que dar de baja otro admin'
      OR (SELECT prosrc FROM pg_proc WHERE oid = 'public.actualizar_comisiones_default(numeric,numeric)'::regprocedure)
        !~ '_comision_general_alcanza_a.*_comision_vendio_con_otro_rol' THEN
-    RAISE EXCEPTION 'mig NNN · un parche no quedó';
+    RAISE EXCEPTION 'mig 600 · un parche no quedó';
   END IF;
 
   -- La lista de SEG-A no encuentra nada de esta migración.
@@ -390,7 +390,7 @@ BEGIN
                                 'guardar_comision_regla(bigint,bigint,uuid,text,numeric,date,date,bigint,uuid)',
                                 'desactivar_comision_regla(bigint)',
                                 'actualizar_comisiones_default(numeric,numeric)')) THEN
-    RAISE EXCEPTION 'mig NNN · auditoria_definer_sin_rol encuentra una función de esta migración';
+    RAISE EXCEPTION 'mig 600 · auditoria_definer_sin_rol encuentra una función de esta migración';
   END IF;
 END
 $pos$;
