@@ -535,12 +535,14 @@ export function mensajeDuplicado(v: VeredictoDuplicadoRPC): MensajeDuplicado {
               '¿Seguro que es otro comercio y querés crearlo igual?',
         }
       }
+      // A quien no ve al vecino la RPC no le da la distancia (#1799): manda el umbral fijo, y
+      // el texto dice el radio, no un número que lo ubique.
       return {
         titulo: 'Hay un cliente muy cerca',
         mensaje: nombre
           ? `${nombre} está a ${metros}. Puede ser el mismo comercio cargado dos veces.${avisado} ` +
             '¿Seguro que es otro y querés crearlo igual?'
-          : `Hay un cliente a ${metros}. ${SIN_IDENTIDAD} ` +
+          : `Hay un cliente a menos de ${DUPLICADO_AVISO_METROS} m. ${SIN_IDENTIDAD} ` +
             '¿Seguro que es otro y querés crearlo igual?',
       }
 

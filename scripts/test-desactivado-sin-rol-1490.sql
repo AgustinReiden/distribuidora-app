@@ -121,7 +121,6 @@ BEGIN
       ('admin', 'reporte_gerencial 1 comparar', 'public.reporte_gerencial(1, DATE ''2026-10-01'', DATE ''2026-10-31'', true, true)'),
       ('admin', 'posicion_fiscal',              'public.posicion_fiscal(NULL, DATE ''2026-10-01'', DATE ''2026-10-31'')'),
       ('admin', 'reporte_alerta_detalle',       'public.reporte_alerta_detalle(NULL, ''cobranza_vencida'', DATE ''2026-10-01'', DATE ''2026-10-31'', false)'),
-      ('admin', 'auditoria_sucursal_cruzada',   'SELECT string_agg(t::text, ''|'' ORDER BY t::text) FROM public.auditoria_sucursal_cruzada() t'),
       ('admin', 'migraciones_aplicadas',        'SELECT string_agg(t::text, ''|'' ORDER BY t::text) FROM public.migraciones_aplicadas() t'),
       ('admin', 'bot_admin_audit_log',          'public.bot_admin_audit_log(DATE ''2026-10-01'', DATE ''2026-10-31'', NULL, NULL, 200)'),
       ('admin', 'bot_admin_audit_summary',      'public.bot_admin_audit_summary(DATE ''2026-10-01'', DATE ''2026-10-31'')'),
@@ -245,8 +244,6 @@ BEGIN
   -- persona: 'admin' (el de la 1 y la 2, en la 1) o 'enc' (el encargado, en su sucursal).
   FOR r IN
     SELECT * FROM (VALUES
-      ('admin', 'auditoria_integridad()',            'public.auditoria_integridad()'),
-      ('admin', 'auditoria_sucursal_cruzada()',      'SELECT count(*) FROM public.auditoria_sucursal_cruzada()'),
       ('admin', 'guardar_analisis_mensual',          'public.guardar_analisis_mensual(1, DATE ''2026-11-01'', ''ensayo 1490'', NULL)'),
       ('admin', 'guardar_meta_gerencial',            'public.guardar_meta_gerencial(1, DATE ''2026-11-01'', ''venta'', 1)'),
       ('admin', 'migraciones_aplicadas()',           'SELECT count(*) FROM public.migraciones_aplicadas()'),

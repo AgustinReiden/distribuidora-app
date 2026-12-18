@@ -17,6 +17,7 @@ vi.mock('../supabase/base', () => {
   const conSelect = { select: () => ({ single }) }
   return {
     supabase: {
+      rpc: () => Promise.resolve(m.respuesta),
       from: () => ({
         insert: () => conSelect,
         update: () => ({ eq: () => conSelect }),
@@ -25,7 +26,7 @@ vi.mock('../supabase/base', () => {
   }
 })
 
-import { useGuardarEncuadreIIMutation } from './useImpuestosInternosQuery'
+import { useCambiarAlicuotaIIMutation, useGuardarEncuadreIIMutation } from './useImpuestosInternosQuery'
 
 function wrapper({ children }: { children: ReactNode }) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
@@ -71,5 +72,16 @@ describe('useGuardarEncuadreIIMutation — sólo un admin de todas las sucursale
       id = await result.current.mutateAsync({ data: { nombre: 'Bebidas' } })
     })
     expect(id).toBe('7')
+  })
+})
+
+describe('useCambiarAlicuotaIIMutation — sólo un admin de todas las sucursales (#1799)', () => {
+  it('el rechazo del server (42501) dice quién la cambia', async () => {
+    m.respuesta = { data: null, error: { code: '42501', message: 'texto de la base' } }
+    const { result } = renderHook(() => useCambiarAlicuotaIIMutation(), { wrapper })
+    await act(async () => {
+      await expect(result.current.mutateAsync({ encuadreId: '3', tasaNominal: 0.1, vigenteDesde: '2026-12-17' }))
+        .rejects.toThrow('Las alícuotas de impuestos internos las cambia sólo un administrador de todas las sucursales.')
+    })
   })
 })

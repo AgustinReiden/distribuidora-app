@@ -52,7 +52,7 @@ describe('useCancelarAlicuotaProgramadaMutation', () => {
   })
 
   it.each([
-    ['42501', 'Solo un administrador puede cancelar una alícuota programada.'],
+    ['42501', 'Una alícuota programada la cancela sólo un administrador de todas las sucursales.'],
     ['22023', 'Esa alícuota ya empezó a regir: no se puede cancelar. Para corregirla, cargá otra tasa.'],
     ['P0002', 'Esa alícuota ya no existe: puede que la haya cancelado otra persona.'],
   ])('traduce el error %s', async (code, mensaje) => {
