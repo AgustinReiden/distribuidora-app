@@ -110,16 +110,19 @@ BEGIN
   c_dea     := pg_temp.cliente('de A', 1, false);
   c_deb_vta := pg_temp.cliente('de B, le vendio A', 1, false);
   c_res     := pg_temp.cliente('reservado', 1, true);
-  c_res_vta := pg_temp.cliente('reservado, le vendio A', 1, true);
+  c_res_vta := pg_temp.cliente('reservado, le vendio A', 1, false);
   c_rep     := pg_temp.cliente('reparto del chofer', 1, false);
   c_rep_vb  := pg_temp.cliente('vale blanco del chofer', 1, false);
   c_rep_dep := pg_temp.cliente('reparto del deposito', 1, false);
   c_otra    := pg_temp.cliente('otra sucursal', 2, false);
+  -- A le vende antes de que el cliente pase a B o quede reservado: el alta de
+  -- un pedido rechaza vender a un cliente de otro preventista o reservado.
+  PERFORM pg_temp.pedido(c_deb_vta, v_prea, NULL, 'ZZ');
+  PERFORM pg_temp.pedido(c_res_vta, v_prea, NULL, 'ZZ');
+  UPDATE clientes SET reservado_admin = true WHERE id = c_res_vta;
   INSERT INTO cliente_preventistas (cliente_id, preventista_id)
   VALUES (c_dea, v_prea), (c_deb_vta, v_preb), (c_rep, v_preb), (c_rep_vb, v_preb), (c_rep_dep, v_preb);
 
-  PERFORM pg_temp.pedido(c_deb_vta, v_prea, NULL, 'ZZ');
-  PERFORM pg_temp.pedido(c_res_vta, v_prea, NULL, 'ZZ');
   PERFORM pg_temp.pedido(c_rep, v_preb, v_tra, 'ZZ');
   PERFORM pg_temp.pedido(c_rep_vb, v_adm, v_tra, 'VB');
   PERFORM pg_temp.pedido(c_rep_dep, v_preb, v_depch, 'ZZ');
