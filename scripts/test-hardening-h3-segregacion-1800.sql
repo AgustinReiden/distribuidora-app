@@ -31,8 +31,8 @@
 --     K5 · AF (la casilla desde dentro de 10 días) no carga una regla general (42501).
 --     K6 · actualizar_comisiones_default: AC no cambia el % del resto (42501); con el mismo % del
 --          resto, cambia el de preventista (pasa); AD2 cambia el % del resto (pasa).
---     K7 · general a nominada y al revés: AC no pasa la regla general de AN al nombre de P (42501);
---          AD2 sí; AC no la vuelve general (42501).
+--     K7 · general a nominada y al revés: AC no pasa la regla general de AN al nombre de PX (42501;
+--          P ya tiene la suya de K3 con la misma clave); AD2 sí; AC no la vuelve general (42501).
 --     K8 · Red (sucursal NULL), con AC y AD2 asignados a todas: AC no la carga (42501); AD2 sí.
 --     K9 · COM-2: PX vendió hoy como preventista y pasa a admin sin ficha: no carga una regla
 --          general (42501), ni cambia el % de preventista (42501) ni el del resto (42501).
@@ -208,8 +208,10 @@ BEGIN
   END IF;
 
   -- F6f · un cobro que no está en ninguna rendición y sin cobrado_por (hay en prod): su dueño es el
-  -- de la fórmula de _rendicion_pagos, la boleta (E2 en el reparto). Se arma sin triggers: E2 tiene
-  -- hoy una disconformidad cuyo corte es anterior al cobro, así que _rendicion_pagos lo pasa a mañana.
+  -- de la fórmula de _rendicion_pagos, la boleta (E2 en el reparto). E2 tiene hoy
+  -- una disconformidad cuyo corte es anterior al cobro, así que _rendicion_pagos lo pasa a mañana.
+  -- Fuera de authenticated, pagos_cobrado_por deja poner cobrado_por en NULL; el chofer de la boleta
+  -- se cambia con los triggers de pedidos apagados (un dato armado, no un camino de la app).
   INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por,
                        sucursal_id, transportista_id)
   VALUES (v_cli, v_hoy, 'asignado', 500, 0, 'pendiente', 'app', v_e, v_e, 1, v_a)
@@ -217,13 +219,17 @@ BEGIN
   v_txt := pg_temp.r(v_e2, pg_temp.cobro(v_id, 500));
   IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('F6f · E2 no cobró: ' || v_txt); END IF;
   SELECT id INTO v_pf FROM pagos WHERE pedido_id = v_id;
-  PERFORM set_config('session_replication_role', 'replica', true);
-  UPDATE pagos SET cobrado_por = NULL, de_saldo_a_favor = false WHERE id = v_pf;
+  UPDATE pagos SET cobrado_por = NULL WHERE id = v_pf;
+  ALTER TABLE public.pedidos DISABLE TRIGGER USER;
   UPDATE pedidos SET transportista_id = v_e2 WHERE id = v_id;
+  ALTER TABLE public.pedidos ENABLE TRIGGER USER;
+  -- rendicion_control_disconformidad_at conserva el corte que se le pasa.
   INSERT INTO rendiciones_control (fecha, transportista_id, sucursal_id, estado, disconformidad_at)
   VALUES (v_hoy, v_e2, 1, 'disconformidad', now() - interval '1 minute'),
          (v_hoy, v_a, 1, 'disconformidad', now() - interval '1 minute');
-  PERFORM set_config('session_replication_role', 'origin', true);
+  IF (SELECT cobrado_por FROM pagos WHERE id = v_pf) IS NOT NULL THEN
+    v_fallas := v_fallas || 'F6f · el cobro quedó con cobrado_por: el caso no prueba el fallback'::text;
+  END IF;
   IF EXISTS (SELECT 1 FROM public._rendicion_pagos(1, v_hoy, v_hoy) x WHERE x.pago_id = v_pf) THEN
     v_fallas := v_fallas || 'F6f · el cobro sigue en una rendición de hoy: el caso no prueba el fallback'::text;
   END IF;
@@ -233,9 +239,9 @@ BEGIN
   END IF;
 
   -- F6g · el mismo cobro con la boleta de A (chofer, también con su disconformidad): E sí.
-  PERFORM set_config('session_replication_role', 'replica', true);
+  ALTER TABLE public.pedidos DISABLE TRIGGER USER;
   UPDATE pedidos SET transportista_id = v_a WHERE id = v_id;
-  PERFORM set_config('session_replication_role', 'origin', true);
+  ALTER TABLE public.pedidos ENABLE TRIGGER USER;
   IF EXISTS (SELECT 1 FROM public._rendicion_pagos(1, v_hoy, v_hoy) x WHERE x.pago_id = v_pf) THEN
     v_fallas := v_fallas || 'F6g · el cobro sigue en una rendición de hoy: el caso no prueba el fallback'::text;
   END IF;
@@ -307,17 +313,17 @@ BEGIN
 
   -- K7 · general a nominada (la general alcanza a AC) y nominada a general.
   IF v_regla2 IS NOT NULL THEN
-    v_txt := pg_temp.r(v_ac, pg_temp.regla(v_regla2, v_pv));
-    IF v_txt !~ '^42501 .*otro admin' THEN v_fallas := v_fallas || ('K7 · AC pasó la regla general a P: ' || v_txt); END IF;
+    v_txt := pg_temp.r(v_ac, pg_temp.regla(v_regla2, v_px));
+    IF v_txt !~ '^42501 .*otro admin' THEN v_fallas := v_fallas || ('K7 · AC pasó la regla general a PX: ' || v_txt); END IF;
     IF NOT EXISTS (SELECT 1 FROM comision_reglas WHERE id = v_regla2 AND preventista_id IS NULL) THEN
       v_fallas := v_fallas || 'K7 · la regla general de AN no quedó general'::text;
     END IF;
-    v_txt := pg_temp.r(v_ad2, pg_temp.regla(v_regla2, v_pv));
-    IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('K7 · AD2 no pasó la regla general a P: ' || v_txt); END IF;
+    v_txt := pg_temp.r(v_ad2, pg_temp.regla(v_regla2, v_px));
+    IF v_txt NOT LIKE 'PASA%' THEN v_fallas := v_fallas || ('K7 · AD2 no pasó la regla general a PX: ' || v_txt); END IF;
     v_txt := pg_temp.r(v_ac, pg_temp.regla(v_regla2, NULL));
-    IF v_txt !~ '^42501 .*otro admin' THEN v_fallas := v_fallas || ('K7 · AC volvió general la regla de P: ' || v_txt); END IF;
-    IF NOT EXISTS (SELECT 1 FROM comision_reglas WHERE id = v_regla2 AND preventista_id = v_pv) THEN
-      v_fallas := v_fallas || 'K7 · la regla de P no quedó con su nombre'::text;
+    IF v_txt !~ '^42501 .*otro admin' THEN v_fallas := v_fallas || ('K7 · AC volvió general la regla de PX: ' || v_txt); END IF;
+    IF NOT EXISTS (SELECT 1 FROM comision_reglas WHERE id = v_regla2 AND preventista_id = v_px) THEN
+      v_fallas := v_fallas || 'K7 · la regla de PX no quedó con su nombre'::text;
     END IF;
   END IF;
 
@@ -335,7 +341,13 @@ BEGIN
   -- K9 · COM-2: PX vende hoy como preventista (un segundo antes del cambio) y pasa a admin, sin ficha.
   INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por,
                        sucursal_id, transportista_id, created_at)
-  VALUES (v_cli, v_hoy, 'asignado', 700, 0, 'pendiente', 'app', v_px, v_px, 1, v_a, now() - interval '1 second');
+  VALUES (v_cli, v_hoy, 'asignado', 700, 0, 'pendiente', 'app', v_px, v_px, 1, v_a, now() - interval '1 second')
+  RETURNING id INTO v_id;
+  -- El momento de la venta es created_at (vendido_at queda NULL en el alta): se fija aparte, por si
+  -- un trigger de alta lo pisara.
+  ALTER TABLE public.pedidos DISABLE TRIGGER USER;
+  UPDATE pedidos SET created_at = now() - interval '1 second' WHERE id = v_id;
+  ALTER TABLE public.pedidos ENABLE TRIGGER USER;
   UPDATE perfiles SET rol = 'admin' WHERE id = v_px;
   IF NOT public._comision_vendio_con_otro_rol(v_px, 1) THEN
     v_fallas := v_fallas || 'K9 · _comision_vendio_con_otro_rol no ve la venta de PX como preventista'::text;
