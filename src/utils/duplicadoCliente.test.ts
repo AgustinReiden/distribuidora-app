@@ -442,6 +442,16 @@ describe('mensajeDuplicado — el número que se muestra es el CÓDIGO, no el id
     expect(m).not.toContain('#')
     expect(m).toMatch(/administración/)
   })
+
+  // #1799: tapado, el aviso dice el radio y no depende de la distancia que llegue (la RPC
+  // manda el umbral fijo; un número que cambie con el punto ubica al vecino sondeando).
+  it('si el vecino está tapado, el aviso dice el radio y no una distancia', () => {
+    const m30 = mensajeDuplicado(veredicto({ cliente_visible: null, motivo: 'distancia', distancia_m: 30 }))
+    const m5 = mensajeDuplicado(veredicto({ cliente_visible: null, motivo: 'distancia', distancia_m: 5.2 }))
+    expect(m30.mensaje).toContain(`a menos de ${DUPLICADO_AVISO_METROS} m`)
+    expect(m30.mensaje).not.toMatch(/a 30 m/)
+    expect(m5).toEqual(m30)
+  })
 })
 
 describe('mensajeDuplicado — el vecino se ve pero no es de su cartera (#1189)', () => {

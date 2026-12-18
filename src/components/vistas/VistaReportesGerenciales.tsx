@@ -354,7 +354,10 @@ export default function VistaReportesGerenciales({
       const bloque = BLOQUES_GERENCIAL.find(b => b.id === bloqueId)
       const hojas = bloque ? hojasDeBloque(reporte, bloque) : hojasTodo(reporte)
       const { createMultiSheetExcel } = await import('../../utils/excel')
-      await createMultiSheetExcel(hojas, nombreArchivo(reporte, bloqueId))
+      await createMultiSheetExcel(hojas, nombreArchivo(reporte, bloqueId), {
+        recurso: 'reporte.gerencial',
+        filtros: { desde: periodoSel.desde, hasta: periodoSel.hasta, sucursal_id: sucursalSel, bloque: bloqueId },
+      })
     } finally {
       setExportando(null)
     }

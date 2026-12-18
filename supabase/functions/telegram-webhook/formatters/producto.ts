@@ -22,7 +22,10 @@ export function formatBuscarProductoResult(r: BuscarProductoResult): string {
     const warn = p.bajo_stock ? `${statusBadge("warn")} ` : "";
     const codigo = p.codigo ? `\\[${escapeMarkdownV2(p.codigo)}\\] ` : "";
     const nombre = `*${escapeMarkdownV2(p.nombre)}*`;
-    const precio = ` \\| 💰 ${escapeMarkdownV2(formatCurrency(p.precio))}`;
+    // Sin precio (el depósito, #1798) no va la línea.
+    const precio = p.precio == null
+      ? ""
+      : ` \\| 💰 ${escapeMarkdownV2(formatCurrency(p.precio))}`;
     const stock = p.bajo_stock
       ? ` \\| stock: *${p.stock}*/${p.stock_minimo}`
       : ` \\| stock: ${p.stock}`;

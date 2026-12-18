@@ -44,7 +44,7 @@ export interface InlineKeyboardMarkup {
 
 export interface SendMessageOptions {
   parse_mode?: "MarkdownV2" | "HTML";
-  disable_web_page_preview?: boolean;
+  // Sin opción de vista previa: sendMessage la apaga siempre (H4 de #1801).
   reply_to_message_id?: number;
   /** Inline keyboard que aparece debajo del mensaje. */
   reply_markup?: InlineKeyboardMarkup;
@@ -199,11 +199,24 @@ export function partirMensaje(text: string, max = TELEGRAM_MAX_TEXTO): string[] 
 }
 
 /**
+ * H4 de #1801: todo mensaje sale sin vista previa de links. Para armar la vista
+ * previa, los servidores de Telegram piden la URL apenas sale el mensaje, sin
+ * que nadie la toque: una URL que el modelo escribiera (por un texto de la base
+ * que se lo pidiera) le llevaba al dueño de ese host lo que tuviera en la query.
+ * Es `link_preview_options` de la Bot API 7.0 (la de ahora; el bot llama a la
+ * API HTTP sin versión fija), que reemplazó a `disable_web_page_preview`. El bot
+ * nunca manda un link que necesite vista previa, así que no hay opción para
+ * prenderla.
+ */
+export const SIN_VISTA_PREVIA = { is_disabled: true } as const;
+
+/**
  * POST a sendMessage. Lee TELEGRAM_BOT_TOKEN del env. Lanza si la API
  * responde con `ok: false` o si la red falla — el caller decide qué hacer.
  *
  * Un texto de más de 4096 caracteres sale en varios mensajes seguidos
  * (`partirMensaje`); el teclado, si lo hay, va en el último, debajo de todo.
+ * Ninguno lleva vista previa de links (`SIN_VISTA_PREVIA`).
  */
 export async function sendMessage(
   chatId: number,
@@ -220,6 +233,8 @@ export async function sendMessage(
       text: partes[i],
       ...resto,
       ...(ultima && reply_markup !== undefined ? { reply_markup } : {}),
+      // Al final: ninguna opción del que llama la vuelve a prender.
+      link_preview_options: SIN_VISTA_PREVIA,
     };
     r = await callTelegramApi("sendMessage", body);
   }
@@ -267,14 +282,28 @@ export async function getFile(
   return { file_path: r.result.file_path, file_size: r.result.file_size };
 }
 
+/** H4 de #1801: el archivo pasa el tope de bytes que pidió quien lo baja. */
+export class ArchivoDemasiadoGrande extends Error {
+  constructor(readonly maxBytes: number) {
+    super(`El archivo pasa el tope de ${maxBytes} bytes`);
+    this.name = "ArchivoDemasiadoGrande";
+  }
+}
+
 /**
  * Descarga el binary del archivo. La URL es distinta de la API JSON: el
  * endpoint de archivos es `/file/bot{token}/{file_path}` (sin /bot{token}/
  * como prefijo de método).
  *
+ * Con `maxBytes`, corta (ArchivoDemasiadoGrande) apenas lo bajado lo pasa, sin
+ * leer el resto: el tamaño de `getFile` se mira antes, pero puede no venir.
+ *
  * Errores propagan.
  */
-export async function downloadTelegramFile(file_path: string): Promise<Uint8Array> {
+export async function downloadTelegramFile(
+  file_path: string,
+  maxBytes?: number,
+): Promise<Uint8Array> {
   const token = Deno.env.get("TELEGRAM_BOT_TOKEN");
   if (!token) {
     throw new Error("TELEGRAM_BOT_TOKEN not set in Edge Function environment");
@@ -288,7 +317,38 @@ export async function downloadTelegramFile(file_path: string): Promise<Uint8Arra
       }`,
     );
   }
-  return new Uint8Array(await res.arrayBuffer());
+  if (maxBytes === undefined) return new Uint8Array(await res.arrayBuffer());
+
+  const declarado = Number(res.headers.get("content-length") ?? "");
+  if (Number.isFinite(declarado) && declarado > maxBytes) {
+    await res.body?.cancel().catch(() => {});
+    throw new ArchivoDemasiadoGrande(maxBytes);
+  }
+  if (!res.body) {
+    const todo = new Uint8Array(await res.arrayBuffer());
+    if (todo.byteLength > maxBytes) throw new ArchivoDemasiadoGrande(maxBytes);
+    return todo;
+  }
+  const lector = res.body.getReader();
+  const pedazos: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await lector.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await lector.cancel().catch(() => {});
+      throw new ArchivoDemasiadoGrande(maxBytes);
+    }
+    pedazos.push(value);
+  }
+  const salida = new Uint8Array(total);
+  let pos = 0;
+  for (const p of pedazos) {
+    salida.set(p, pos);
+    pos += p.byteLength;
+  }
+  return salida;
 }
 
 /**

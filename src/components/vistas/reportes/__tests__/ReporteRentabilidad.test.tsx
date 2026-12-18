@@ -13,12 +13,12 @@ interface HojaExcel {
   formatoCelda?: (fila: Record<string, unknown>, columna: string) => string | undefined;
 }
 
-const mockCrearExcel = vi.fn<(hojas: HojaExcel[], filename: string) => Promise<void>>(() =>
+const mockCrearExcel = vi.fn<(hojas: HojaExcel[], filename: string, auditoria?: unknown) => Promise<void>>(() =>
   Promise.resolve()
 );
 
 vi.mock('../../../../utils/excel', () => ({
-  createMultiSheetExcel: (hojas: HojaExcel[], filename: string) => mockCrearExcel(hojas, filename),
+  createMultiSheetExcel: (hojas: HojaExcel[], filename: string, auditoria?: unknown) => mockCrearExcel(hojas, filename, auditoria),
 }));
 
 vi.mock('../../../layout/LoadingSpinner', () => ({
@@ -86,6 +86,7 @@ describe('ReporteRentabilidad › export', () => {
     // El export hace un import() dinámico: hay que esperar la llamada, no leerla en el acto (#1006).
     await waitFor(() => expect(mockCrearExcel).toHaveBeenCalledTimes(1));
     const [hojas, nombreArchivo] = mockCrearExcel.mock.calls[0];
+    expect(mockCrearExcel.mock.calls[0][2]).toEqual(expect.objectContaining({ recurso: 'reporte.rentabilidad' }));
     expect(hojas[0].name).toBe('Resumen');
     expect(hojas[1].name).toBe('Productos (todos, 3)');
     expect(nombreArchivo).toBe('rentabilidad-2026-06-01_2026-08-20');

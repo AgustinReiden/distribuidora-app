@@ -14,6 +14,7 @@
 //     `functionResponse` huérfano al inicio (sin su `functionCall` previo),
 //     descartamos hasta el primer turno "user con texto plano".
 
+import { AVISO_DATOS } from "./datos-de-tools.ts";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { GeminiContent } from "./types.ts";
 import { isTextPart } from "./types.ts";
@@ -42,7 +43,8 @@ export function identidadDe(
     sucursal_id: number | null;
   },
 ): IdentidadMemoria {
-  return { perfil_id: u.perfil_id, firma: `${rolesDe(u).join(",")}@${u.sucursal_id ?? "-"}` };
+  // "v1798:" invalida una vez las memorias de antes de #1798, que podían traer precios o fichas ya fuera de alcance.
+  return { perfil_id: u.perfil_id, firma: `v1798:${rolesDe(u).join(",")}@${u.sucursal_id ?? "-"}` };
 }
 
 /**
@@ -194,8 +196,17 @@ export function compactarRespuestas(history: GeminiContent[]): GeminiContent[] {
       ...turno,
       parts: turno.parts.map((p) => {
         if (!("functionResponse" in p)) return p;
-        const json = JSON.stringify(p.functionResponse.response);
-        if (json.length <= MAX_CHARS_RESULTADO_EN_MEMORIA) return p;
+        // El rótulo de datos (#1801) acompaña al resultado en el turno en que
+        // llega; en la memoria se re-manda en cada turno y le comía ~150 de
+        // estos caracteres a cada resultado, así que no se guarda.
+        const { aviso, ...sinAviso } = p.functionResponse.response;
+        const response = aviso === AVISO_DATOS ? sinAviso : p.functionResponse.response;
+        const json = JSON.stringify(response);
+        if (json.length <= MAX_CHARS_RESULTADO_EN_MEMORIA) {
+          return response === p.functionResponse.response
+            ? p
+            : { ...p, functionResponse: { ...p.functionResponse, response } };
+        }
         return {
           functionResponse: {
             name: p.functionResponse.name,

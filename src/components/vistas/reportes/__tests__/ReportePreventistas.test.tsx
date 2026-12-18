@@ -12,12 +12,12 @@ interface HojaExcel {
   formatos?: Record<string, string>;
 }
 
-const mockCrearExcel = vi.fn<(hojas: HojaExcel[], filename: string) => Promise<void>>(() =>
+const mockCrearExcel = vi.fn<(hojas: HojaExcel[], filename: string, auditoria?: unknown) => Promise<void>>(() =>
   Promise.resolve()
 );
 
 vi.mock('../../../../utils/excel', () => ({
-  createMultiSheetExcel: (hojas: HojaExcel[], filename: string) => mockCrearExcel(hojas, filename),
+  createMultiSheetExcel: (hojas: HojaExcel[], filename: string, auditoria?: unknown) => mockCrearExcel(hojas, filename, auditoria),
 }));
 
 vi.mock('../../../layout/LoadingSpinner', () => ({
@@ -70,6 +70,7 @@ describe('ReportePreventistas › redondeo (#1747)', () => {
     await user.click(screen.getByRole('button', { name: /Exportar a Excel/i }));
     await waitFor(() => expect(mockCrearExcel).toHaveBeenCalledTimes(1));
     const [hojas] = mockCrearExcel.mock.calls[0];
+    expect(mockCrearExcel.mock.calls[0][2]).toEqual(expect.objectContaining({ recurso: 'reporte.ventas_preventistas' }));
     expect(hojas[0].data[0]).toMatchObject({ Preventista: 'Christian', Redondeo: 21 });
     expect(hojas[0].data[hojas[0].data.length - 1]).toMatchObject({ Preventista: 'TOTAL', Redondeo: 12 });
   });

@@ -8,6 +8,7 @@
 //     el volumen de la sucursal no lo ve en la app (mig 296).
 
 import type { Tool } from "../base.ts";
+import { vePrecios } from "../permissions.ts";
 
 // ---------------------------------------------------------------------------
 // productos_sin_venta_con_stock
@@ -118,7 +119,8 @@ export interface StockYVentasResult {
     proveedor: string | null;
     stock: number;
     stock_minimo: number | null;
-    precio: number;
+    /** null para el depósito, que no ve precios (#1798). */
+    precio: number | null;
     /** null si el rol no ve ventas de la sucursal. */
     vendidas_30d: number | null;
     regaladas_30d: number | null;
@@ -134,8 +136,8 @@ export const stockYVentasTool: Tool<StockYVentasParams, StockYVentasResult> = {
     "`texto` del nombre. Usala en vez de llamar a ficha_producto producto por " +
     "producto cuando preguntan por una marca, proveedor o familia. Si el usuario " +
     "nombra algo y no sabés si es proveedor o producto, probá primero como " +
-    "proveedor y si no trae nada, como texto. Para preventista/transportista/" +
-    "depósito vienen sólo stock y precio. Para listar el catálogo de una " +
+    "proveedor y si no trae nada, como texto. Para preventista y transportista " +
+    "vienen sólo stock y precio; para el depósito, sólo stock (no ve precios). Para listar el catálogo de una " +
     "categoría sin stock ni ventas, productos_por_categoria.",
   parameters: {
     type: "object",
@@ -163,6 +165,7 @@ export const stockYVentasTool: Tool<StockYVentasParams, StockYVentasResult> = {
     const { data, error } = await ctx.supabase.rpc("bot_stock_y_ventas", {
       p_sucursal_id: ctx.sucursal_id,
       p_rol: ctx.rol,
+      p_perfil_id: ctx.perfil_id,
       p_texto: t,
       p_proveedor: pv,
       p_categoria: ca,
@@ -176,6 +179,8 @@ export const stockYVentasTool: Tool<StockYVentasParams, StockYVentasResult> = {
     // Guarda propia, no la bandera de la RPC: si el SQL se rompiera, igual no salen.
     const veVentas = (ctx.rol === "admin" || ctx.rol === "encargado") && r.ventas_visibles === true;
     const num = (v: unknown) => (v == null ? null : Number(v));
+    // Lo mismo con el precio (#1798): el depósito no lo recibe aunque venga.
+    const conPrecio = vePrecios(ctx);
     return {
       ventas_visibles: veVentas,
       criterio: (r.criterio as string | null) ?? null,
@@ -188,7 +193,7 @@ export const stockYVentasTool: Tool<StockYVentasParams, StockYVentasResult> = {
         proveedor: (p.proveedor as string | null) ?? null,
         stock: Number(p.stock ?? 0),
         stock_minimo: num(p.stock_minimo),
-        precio: Number(p.precio ?? 0),
+        precio: conPrecio ? num(p.precio) : null,
         // Doble guarda: aunque la RPC los mande, sin permiso no salen.
         vendidas_30d: veVentas ? num(p.vendidas_30d) : null,
         regaladas_30d: veVentas ? num(p.regaladas_30d) : null,

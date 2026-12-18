@@ -22,6 +22,7 @@ import {
   setItalicStyle
 } from './utils'
 import { lineaItemImpresion, nombreDeLaLinea } from './utils/lineaItem'
+import { idsParaAuditoria, registrarExportacion } from '../../utils/registrarExportacion'
 import { ventaDePedido } from '../../utils/montoMinimo'
 import { bloqueDeudaComanda, deudaSinBoletasDelLote } from '../../utils/deudaCliente'
 import { notaCreditoAplicada, saldoAFavorAplicado, textoNotaCreditoAplicada, textoSaldoAFavorAplicado } from '../../utils/saldoAFavor'
@@ -766,6 +767,13 @@ function generarReciboComanda(pedido: PedidoDB, verPrecios = true, nombresCombos
  */
 export function generarComandasMultiples(pedidos: PedidoDB[], options: Pick<OpcionesRecibo, 'rol' | 'nombresCombos'> = {}): void {
   if (!pedidos || pedidos.length === 0) return
+  // #1802: la impresión queda en la auditoría (sin esperarla: window.open necesita el clic fresco).
+  void registrarExportacion({
+    recurso: 'pedidos.comandas',
+    formato: 'pdf',
+    filas: pedidos.length,
+    filtros: { pedidos: idsParaAuditoria(pedidos.map(p => p.id)) },
+  })
 
   const { width: ticketWidth } = TICKET
   let isFirstPage = true
@@ -812,6 +820,13 @@ export function generarComandasMultiples(pedidos: PedidoDB[], options: Pick<Opci
 export function generarReciboPedido(pedido: PedidoDB, _empresa: unknown = {}, options: OpcionesRecibo = {}): void {
   const formato = options.formato || 'a4'
   const verPrecios = puedeVerPreciosLineaPedido(options.rol, pedido.tipo_factura)
+  // #1802: la descarga queda en la auditoría (sin esperarla).
+  void registrarExportacion({
+    recurso: 'pedidos.recibo',
+    formato: 'pdf',
+    filas: 1,
+    filtros: { pedido_id: pedido.id ?? null, formato_recibo: formato },
+  })
   if (formato === 'comanda') {
     generarReciboComanda(pedido, verPrecios, options.nombresCombos)
   } else {

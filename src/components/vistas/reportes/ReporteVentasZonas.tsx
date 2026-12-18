@@ -56,7 +56,8 @@ export function ReporteVentasZonas({
           columnWidths: [24, 10, 10, 15, 12, 15],
           formatos: { Clientes: 'entero', Pedidos: 'entero', Total: 'moneda', '% del total': 'porcentaje', 'Ticket promedio': 'moneda' }
         }],
-        `ventas-por-zona-${data.meta.preventista_nombre}-${desde}_${hasta}`.replace(/\s+/g, '_')
+        `ventas-por-zona-${data.meta.preventista_nombre}-${desde}_${hasta}`.replace(/\s+/g, '_'),
+        { recurso: 'reporte.ventas_zonas', filtros: { desde, hasta, preventista_id: preventistaId, sin_empleados: sinEmpleados } }
       );
     } finally {
       setExportando(false);

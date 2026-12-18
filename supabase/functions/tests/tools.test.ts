@@ -89,7 +89,7 @@ interface MockSupabaseOpts {
     error: { message: string } | null;
   };
   /** Respuesta para `.rpc(...)` */
-  rpcResponse?: { data: unknown; error: { message: string } | null };
+  rpcResponse?: { data: unknown; error: { message: string; code?: string } | null };
   /** Si distintas tablas necesitan distintas respuestas, override por tabla. */
   perTable?: Record<string, MockSupabaseOpts>;
 }
@@ -448,6 +448,9 @@ Deno.test("ficha_cliente happy path retorna saldo + último pedido", async () =>
   );
   assert(rpcCall, "no se llamó al RPC obtener_resumen_cuenta_cliente_bot");
   assertEquals(rpcCall!.params.p_cliente_id, 42);
+  // #1798: con quién pregunta, que es lo que la RPC usa para decidir si lo ve.
+  assertEquals(rpcCall!.params.p_perfil_id, ctx.perfil_id);
+  assertEquals(rpcCall!.params.p_sucursal_id, 1);
 });
 
 Deno.test("ficha_cliente acepta ultimo_pedido como objeto {fecha, monto}", async () => {
@@ -755,16 +758,17 @@ Deno.test("ficha_cliente rechaza encargado sin sucursal asignada", async () => {
 });
 
 // ============================================================================
-// 11. Preventista bypass via cliente_id NO asignado
+// 11. ficha_cliente: el gate es la RPC (#1798)
 // ============================================================================
 
-// La regla nueva (migration 028): preventista ve sus asignados + huérfanos,
-// NO ve los asignados a OTRO preventista. La verificación va en 2 queries:
-// (1) clientes, (2) cliente_preventistas. Estos 3 tests cubren los 3 paths.
+// Quién ve el cliente lo decide `obtener_resumen_cuenta_cliente_bot` con el
+// perfil y la sucursal (la regla de la app, `_cliente_visible`). La tool la llama
+// antes de leer el contacto y no repite la regla en TS. Los casos por rol están
+// en bot_alcance_1798.test.ts; la regla misma, en
+// scripts/test-bot-alcance-hardening-1798.sql.
 
-Deno.test("ficha_cliente preventista — cliente asignado a OTRO preventista → denegado", async () => {
+Deno.test("ficha_cliente preventista — la RPC lo niega → 'no encontrado o sin permiso', sin leer clientes", async () => {
   const callerPerfilId = "66666666-6666-6666-6666-666666666666";
-  const otroPerfilId = "99999999-9999-9999-9999-999999999999";
   const { client, spy } = createMockSupabase({
     perTable: {
       clientes: {
@@ -772,24 +776,20 @@ Deno.test("ficha_cliente preventista — cliente asignado a OTRO preventista →
           data: {
             id: 999,
             codigo: 1,
-            nombre_fantasia: "Cliente Robado",
-            razon_social: "Cliente Robado SA",
-            direccion: null,
-            telefono: null,
+            nombre_fantasia: "Cliente Ajeno",
+            razon_social: "Cliente Ajeno SA",
+            direccion: "Calle 1",
+            telefono: "381000",
             zona_ref: null,
             sucursal_id: 1,
           },
           error: null,
         },
       },
-      cliente_preventistas: {
-        // El cliente está asignado SOLO a otro preventista — sin caller.
-        selectResponse: {
-          data: [{ preventista_id: otroPerfilId }],
-          error: null,
-          count: 1,
-        },
-      },
+    },
+    rpcResponse: {
+      data: null,
+      error: { message: "Cliente no encontrado o sin permiso", code: "42501" },
     },
   });
 
@@ -799,98 +799,23 @@ Deno.test("ficha_cliente preventista — cliente asignado a OTRO preventista →
     perfil_id: callerPerfilId,
   });
 
-  let threw = false;
+  let mensaje = "";
   try {
     await fichaClienteTool.handler({ cliente_id: 999 }, ctx);
   } catch (err) {
-    threw = true;
-    assertStringIncludes(
-      err instanceof Error ? err.message : String(err),
-      "asignado a otro preventista",
-    );
+    mensaje = err instanceof Error ? err.message : String(err);
   }
-  assert(threw, "debió bloquear porque está asignado a otro");
-
-  // Step 1: clientes query SIN inner join.
-  const clienteQuery = spy.queries.find((q) => q.table === "clientes");
-  assert(clienteQuery, "no se hizo query a clientes");
-  assert(
-    !(clienteQuery!.selectCols ?? "").includes("cliente_preventistas"),
-    "el select a clientes ya NO debe incluir el inner join",
-  );
-
-  // Step 2: cliente_preventistas query con eq cliente_id=999 (NO con perfil_id
-  // del caller — leemos todas las filas y decidimos en TS).
-  const cpQuery = spy.queries.find((q) => q.table === "cliente_preventistas");
-  assert(cpQuery, "debió consultar cliente_preventistas para verificar asignación");
-  assert(
-    cpQuery!.filters.some((f) =>
-      f.type === "eq" && f.args[0] === "cliente_id" && f.args[1] === 999
-    ),
-    "cliente_preventistas debe filtrar por cliente_id",
-  );
-
-  // No invocó RPC.
-  assertEquals(spy.rpcCalls.length, 0);
-});
-
-Deno.test("ficha_cliente preventista — cliente HUÉRFANO (sin asignación) → permitido", async () => {
-  const callerPerfilId = "66666666-6666-6666-6666-666666666666";
-  const { client, spy } = createMockSupabase({
-    perTable: {
-      clientes: {
-        maybeSingleResponse: {
-          data: {
-            id: 500,
-            codigo: 12,
-            nombre_fantasia: "Almacén Huérfano",
-            razon_social: "Huérfano SA",
-            direccion: "Calle 1",
-            telefono: null,
-            zona_ref: { nombre: "Centro" },
-            sucursal_id: 1,
-          },
-          error: null,
-        },
-      },
-      cliente_preventistas: {
-        // Cero asignaciones: huérfano.
-        selectResponse: { data: [], error: null, count: 0 },
-      },
-    },
-    rpcResponse: {
-      data: {
-        saldo_actual: 5000,
-        limite_credito: 10000,
-        credito_disponible: 5000,
-        total_pedidos: 3,
-        total_compras: 12000,
-        total_pagos: 7000,
-        pedidos_pendientes_pago: 1,
-        ultimo_pedido: null,
-        ultimo_pago: null,
-      },
-      error: null,
-    },
-  });
-
-  const ctx = makeCtx(client, {
-    rol: "preventista",
-    sucursal_id: 1,
-    perfil_id: callerPerfilId,
-  });
-
-  const result = await fichaClienteTool.handler({ cliente_id: 500 }, ctx);
-  assertEquals(result.cliente.nombre, "Almacén Huérfano");
-  assertEquals(result.saldo_actual, 5000);
-  // Confirmamos que TUVO que ir a cliente_preventistas para chequear
-  // (defensa-en-profundidad: aunque sea huérfano, la query corre).
-  assert(spy.queries.find((q) => q.table === "cliente_preventistas"));
-  // RPC sí se invocó porque el cliente es accesible.
+  assertEquals(mensaje, "Cliente no encontrado o sin permiso");
   assertEquals(spy.rpcCalls.length, 1);
+  assertEquals(spy.rpcCalls[0].params, {
+    p_cliente_id: 999,
+    p_perfil_id: callerPerfilId,
+    p_sucursal_id: 1,
+  });
+  assertEquals(spy.queries.filter((q) => q.table === "clientes").length, 0);
 });
 
-Deno.test("ficha_cliente preventista — cliente asignado a MÍ → permitido", async () => {
+Deno.test("ficha_cliente preventista — la RPC lo deja (le vendió aunque lo atienda otro) → permitido", async () => {
   const callerPerfilId = "66666666-6666-6666-6666-666666666666";
   const { client, spy } = createMockSupabase({
     perTable: {
@@ -909,17 +834,7 @@ Deno.test("ficha_cliente preventista — cliente asignado a MÍ → permitido", 
           error: null,
         },
       },
-      cliente_preventistas: {
-        // El caller está entre los asignados (incluso si hay otros).
-        selectResponse: {
-          data: [
-            { preventista_id: callerPerfilId },
-            { preventista_id: "otro-id-cualquiera" },
-          ],
-          error: null,
-          count: 2,
-        },
-      },
+      pedidos: { selectResponse: { data: [], error: null } },
     },
     rpcResponse: {
       data: {
@@ -946,6 +861,8 @@ Deno.test("ficha_cliente preventista — cliente asignado a MÍ → permitido", 
   const result = await fichaClienteTool.handler({ cliente_id: 100 }, ctx);
   assertEquals(result.cliente.nombre, "Mi Cliente");
   assertEquals(spy.rpcCalls.length, 1);
+  // La cartera no se mira en TS: la decide la RPC (en la app, el que le vendió lo ve).
+  assertEquals(spy.queries.filter((q) => q.table === "cliente_preventistas").length, 0);
 });
 
 // ============================================================================

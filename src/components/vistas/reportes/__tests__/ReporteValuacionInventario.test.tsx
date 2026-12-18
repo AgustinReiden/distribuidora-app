@@ -20,7 +20,7 @@ interface HojaExcel {
 
 const mockUseQuery = vi.fn();
 let mockSucursalActiva: number | null = 2;
-const mockCrearExcel = vi.fn<(hojas: HojaExcel[], filename: string) => Promise<void>>(() =>
+const mockCrearExcel = vi.fn<(hojas: HojaExcel[], filename: string, auditoria?: unknown) => Promise<void>>(() =>
   Promise.resolve()
 );
 
@@ -33,7 +33,7 @@ vi.mock('../../../../contexts/SucursalContext', () => ({
 }));
 
 vi.mock('../../../../utils/excel', () => ({
-  createMultiSheetExcel: (hojas: HojaExcel[], filename: string) => mockCrearExcel(hojas, filename),
+  createMultiSheetExcel: (hojas: HojaExcel[], filename: string, auditoria?: unknown) => mockCrearExcel(hojas, filename, auditoria),
 }));
 
 vi.mock('../../../layout/LoadingSpinner', () => ({
@@ -79,6 +79,7 @@ async function exportar(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole('button', { name: /Exportar a Excel/i }));
   // El export hace un import() dinámico: hay que esperar la llamada, no leerla en el acto (#1006).
   await waitFor(() => expect(mockCrearExcel).toHaveBeenCalledTimes(1));
+  expect(mockCrearExcel.mock.calls[0][2]).toEqual(expect.objectContaining({ recurso: 'reporte.valuacion_inventario' }));
   return mockCrearExcel.mock.calls[0];
 }
 

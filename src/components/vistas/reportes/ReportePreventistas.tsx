@@ -108,7 +108,11 @@ export function ReportePreventistas({
             columnWidths: [110]
           }
         ],
-        `ventas-por-preventista-${periodo}${sacaEmpleados(empleados) ? '-sin-empleados' : ''}`
+        `ventas-por-preventista-${periodo}${sacaEmpleados(empleados) ? '-sin-empleados' : ''}`,
+        {
+          recurso: 'reporte.ventas_preventistas',
+          filtros: { desde: desde || null, hasta: hasta || null, sin_empleados: sacaEmpleados(empleados) },
+        }
       );
     } finally {
       setExportando(false);

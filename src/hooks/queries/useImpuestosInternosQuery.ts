@@ -122,6 +122,8 @@ export function useCambiarAlicuotaIIMutation() {
         // Desde la mig 282 la base ya no rechaza fechas futuras con 22023; si
         // vuelve a aparecer es otro dato inválido, y el mensaje de la base dice cuál.
         if (error.code === '22023') throw new Error(`La base rechazó la alícuota: ${error.message}`)
+        // #1799: la alícuota rige para todas las sucursales; la cambia sólo un admin de todas (D49).
+        if (error.code === '42501') throw new Error('Las alícuotas de impuestos internos las cambia sólo un administrador de todas las sucursales.')
         if (error.code === '23P01') throw new Error('Esa vigencia se superpone con otra alícuota del mismo encuadre.')
         throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar que la alícuota se haya guardado. Revisá antes de reintentar.')
       }
@@ -148,7 +150,7 @@ export function useCancelarAlicuotaProgramadaMutation() {
         p_alicuota_id: Number(alicuotaId),
       })
       if (error) {
-        if (error.code === '42501') throw new Error('Solo un administrador puede cancelar una alícuota programada.')
+        if (error.code === '42501') throw new Error('Una alícuota programada la cancela sólo un administrador de todas las sucursales.')
         if (error.code === '22023') throw new Error('Esa alícuota ya empezó a regir: no se puede cancelar. Para corregirla, cargá otra tasa.')
         if (error.code === 'P0002') throw new Error('Esa alícuota ya no existe: puede que la haya cancelado otra persona.')
         throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar que la alícuota se haya cancelado. Revisá antes de reintentar.')

@@ -250,11 +250,14 @@ BEGIN
     v_prod := pg_temp.t_producto(v_suc, 'gravado', 21);
     v_ped  := pg_temp.t_vender(v_cli, v_admin, v_prod);
     v_salv := pg_temp.t_borrar(v_ped, v_prod);
+    -- #1802: audit_logs es inmutable (trigger audit_logs_inmutable); el ensayo la reescribe sólo en esta sentencia.
+    SET LOCAL session_replication_role = replica;
     DELETE FROM audit_logs
      WHERE tabla = 'pedido_items' AND accion = 'DELETE' AND old_data->>'pedido_id' = v_ped::text;
     IF NOT FOUND THEN
       v_fallas := v_fallas || 'H el borrado de la linea no dejo fila en audit_logs';
     END IF;
+    SET LOCAL session_replication_role = origin;
     UPDATE productos SET condicion_iva = 'exento', porcentaje_iva = NULL WHERE id = v_prod;
     v_fallas := v_fallas || pg_temp.t_anular('H sin log', v_ped, v_prod, v_salv, 0, 1210, 0);
   EXCEPTION WHEN OTHERS THEN

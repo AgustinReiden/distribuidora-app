@@ -29,9 +29,12 @@ export function formatFichaProducto(r: FichaProductoResult): string {
 
   // ----- Bloque numérico --------------------------------------------------
   parts.push(divider());
-  parts.push(
-    kvRowRaw("Precio", `*${escapeMarkdownV2(formatCurrency(p.precio))}*`),
-  );
+  // Sin precio (el depósito, #1798) no va la línea.
+  if (p.precio != null) {
+    parts.push(
+      kvRowRaw("Precio", `*${escapeMarkdownV2(formatCurrency(p.precio))}*`),
+    );
+  }
 
   // Stock con badge si está bajo el mínimo.
   const stockBadge = p.bajo_stock ? `${statusBadge("warn")} ` : "";

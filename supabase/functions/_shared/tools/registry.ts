@@ -98,7 +98,9 @@ export async function invokeTool<TResult = unknown>(
     }).catch(() => {});
     return { ok: false, error: "permiso_denegado" };
   }
-  ctx = { ...ctx, rol };
+  // `roles` se fija antes de pisar `rol`: sin la lista, el principal se perdería
+  // y `vePrecios` (que mira el rol base) no lo vería.
+  ctx = { ...ctx, rol, roles: rolesDe(ctx) };
 
   // Audit del call (entrada). Suprimimos errores: si el audit falla, igual
   // queremos ejecutar la tool — el caller decidirá qué hacer con el resultado.

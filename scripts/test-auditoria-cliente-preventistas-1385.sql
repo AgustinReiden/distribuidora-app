@@ -91,7 +91,10 @@ BEGIN
   $f$;
 
   CREATE OR REPLACE FUNCTION pg_temp.limpiar(p_cliente bigint) RETURNS void LANGUAGE sql AS $f$
+    -- #1802: audit_logs es inmutable (trigger audit_logs_inmutable); el ensayo la reescribe sólo en esta sentencia.
+    SET LOCAL session_replication_role = replica;
     DELETE FROM audit_logs WHERE tabla = 'cliente_preventistas' AND registro_id = p_cliente::text;
+    SET LOCAL session_replication_role = origin;
   $f$;
 
   -- ------------------------------------------------------------------ fixtures -

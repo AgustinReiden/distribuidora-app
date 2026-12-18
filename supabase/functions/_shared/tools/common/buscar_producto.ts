@@ -1,13 +1,14 @@
 // Tool: buscar_producto
 //
 // Busca productos por nombre o código. Catálogo es global por sucursal —
-// cualquier rol del bot puede consultarlo. No hay filtrado por rol más allá
-// de la lista de allowedRoles.
+// cualquier rol del bot puede consultarlo. El depósito, sin precio (#1798):
+// `vePrecios`.
 //
 // Devuelve stock + stock_minimo + flag bajo_stock para que el caller pueda
 // decidir si alertar.
 
 import type { Tool } from "../base.ts";
+import { vePrecios } from "../permissions.ts";
 import { stockBajo, stockMinimoEfectivo } from "../../utils/stockMinimo.ts";
 import { filtroOrNombreCodigo } from "../../utils/postgrestFiltro.ts";
 import {
@@ -26,7 +27,8 @@ export interface BuscarProductoResult {
     id: number;
     codigo: string | null;
     nombre: string;
-    precio: number;
+    /** null para el depósito, que no ve precios (#1798). */
+    precio: number | null;
     stock: number;
     stock_minimo: number;
     bajo_stock: boolean;
@@ -38,7 +40,7 @@ interface ProductoRow {
   id: number;
   codigo: string | null;
   nombre: string;
-  precio: number | string | null;
+  precio?: number | string | null;
   stock: number | null;
   stock_minimo: number | null;
   categoria: string | null;
@@ -47,7 +49,8 @@ interface ProductoRow {
 export const buscarProductoTool: Tool<BuscarProductoParams, BuscarProductoResult> = {
   name: "buscar_producto",
   description:
-    "Busca productos del catálogo por nombre o código. Devuelve precio, stock, " +
+    "Busca productos del catálogo por nombre o código. Devuelve precio (null " +
+    "para el depósito, que no ve precios), stock, " +
     "stock mínimo y un flag bajo_stock cuando stock <= stock_minimo " +
     "(un mínimo de 0 es sin alerta). " +
     "Filtra por sucursal del bot user cuando aplica.",
@@ -88,6 +91,9 @@ export const buscarProductoTool: Tool<BuscarProductoParams, BuscarProductoResult
     }
 
     const sb = ctx.supabase;
+    // El depósito no ve precios (#1798): ni se piden. El filtro de catálogo
+    // (precio > 0) va igual en la query.
+    const conPrecio = vePrecios(ctx);
 
     // Catálogo ofrecible: activo AND (stock > 0 OR mostrar_sin_stock). El
     // filtro va en la query (no en memoria) para que count y limit sean ciertos.
@@ -95,7 +101,11 @@ export const buscarProductoTool: Tool<BuscarProductoParams, BuscarProductoResult
 
     let query = sb.from("productos")
       .select(
-        "id, codigo, nombre, precio, stock, stock_minimo, categoria, sucursal_id",
+        // Dos literales enteros (y no un `${...}` adentro): el gate de embeds
+        // (scripts/lib/embedsSelect.mjs) lee cada select como texto.
+        conPrecio
+          ? "id, codigo, nombre, precio, stock, stock_minimo, categoria, sucursal_id"
+          : "id, codigo, nombre, stock, stock_minimo, categoria, sucursal_id",
         { count: "exact" },
       )
       .order("nombre", { ascending: true })
@@ -128,7 +138,7 @@ export const buscarProductoTool: Tool<BuscarProductoParams, BuscarProductoResult
           id: Number(p.id),
           codigo: p.codigo ?? null,
           nombre: p.nombre,
-          precio: Number(p.precio ?? 0),
+          precio: conPrecio ? Number(p.precio ?? 0) : null,
           stock,
           stock_minimo: stockMin,
           bajo_stock: stockBajo(stock, stockMin),

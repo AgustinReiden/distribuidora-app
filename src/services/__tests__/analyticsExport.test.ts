@@ -1217,8 +1217,9 @@ describe('analyticsExport', () => {
 
       expect(createMultiSheetExcel).toHaveBeenCalledTimes(1)
 
-      const [sheets, filename] = vi.mocked(createMultiSheetExcel).mock.calls[0]
+      const [sheets, filename, auditoria] = vi.mocked(createMultiSheetExcel).mock.calls[0]
 
+      expect(auditoria).toEqual(expect.objectContaining({ recurso: 'reporte.analytics' }))
       expect(sheets).toHaveLength(7)
       expect(sheets[0].name).toBe('Info_Exportacion')
       expect(sheets[1].name).toBe('Ventas_Detallado')
