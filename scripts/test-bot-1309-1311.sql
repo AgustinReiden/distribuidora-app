@@ -366,21 +366,32 @@ BEGIN
   END LOOP;
 
   -- Las compras de la ficha son la venta: con un cliente que pagó envío.
+  -- #1798: la ficha la pide un admin de la sucursal del cliente (la RPC recibe quién pregunta).
   FOR r IN
-    SELECT cliente_id FROM pedidos WHERE cargo_envio > 0 AND estado = 'entregado' ORDER BY id DESC LIMIT 1
+    SELECT pe.cliente_id, pe.sucursal_id, adm.usuario_id AS admin_id
+      FROM pedidos pe
+      JOIN LATERAL (SELECT us.usuario_id FROM usuario_sucursales us JOIN perfiles pf ON pf.id = us.usuario_id
+                     WHERE us.sucursal_id = pe.sucursal_id AND pf.rol = 'admin' AND pf.activo
+                     ORDER BY us.usuario_id LIMIT 1) adm ON true
+     WHERE pe.cargo_envio > 0 AND pe.estado = 'entregado' ORDER BY pe.id DESC LIMIT 1
   LOOP
     SELECT COALESCE(sum(GREATEST(total - cargo_envio, 0)), 0) INTO v_num FROM pedidos
      WHERE cliente_id = r.cliente_id AND estado = 'entregado' AND canal <> 'cambio'
        AND tipo_factura IS DISTINCT FROM 'VB';
-    v_num2 := (public.obtener_resumen_cuenta_cliente_bot(r.cliente_id::int) ->> 'total_compras')::numeric;
+    v_num2 := (public.obtener_resumen_cuenta_cliente_bot(r.cliente_id::int, r.admin_id, r.sucursal_id)
+               ->> 'total_compras')::numeric;
     IF v_num2 <> v_num THEN
       v_fallas := v_fallas || format('4.7 · compras de la ficha %s, venta %s (cliente %s)', v_num2, v_num, r.cliente_id);
     END IF;
   END LOOP;
 
   -- ------------------------------------------- 5 · el buscador (BOT-6) -------
+  -- #1798: el encargado es uno de verdad de la sucursal (la regla mira el perfil, no p_rol).
   FOR r IN
-    SELECT c.id, c.sucursal_id, c.nombre_fantasia, c.razon_social FROM clientes c
+    SELECT c.id, c.sucursal_id, c.nombre_fantasia, c.razon_social, enc.usuario_id AS encargado_id FROM clientes c
+      JOIN LATERAL (SELECT us.usuario_id FROM usuario_sucursales us JOIN perfiles pf ON pf.id = us.usuario_id
+                     WHERE us.sucursal_id = c.sucursal_id AND pf.rol = 'encargado' AND pf.activo
+                     ORDER BY us.usuario_id LIMIT 1) enc ON true
      WHERE c.activo AND NOT c.reservado_admin
        AND EXISTS (SELECT 1 FROM cliente_preventistas cp WHERE cp.cliente_id = c.id)
        AND COALESCE(NULLIF(c.nombre_fantasia, ''), c.razon_social) IS NOT NULL
@@ -388,7 +399,7 @@ BEGIN
   LOOP
     v_txt := COALESCE(NULLIF(r.nombre_fantasia, ''), r.razon_social);
     SELECT count(*) INTO v_n
-      FROM public.bot_buscar_cliente(v_txt, gen_random_uuid(), 'encargado', r.sucursal_id, 1000) b
+      FROM public.bot_buscar_cliente(v_txt, r.encargado_id, 'encargado', r.sucursal_id, 1000) b
      WHERE b.id = r.id;
     IF v_n <> 1 THEN
       v_fallas := v_fallas || format('5.1 · el encargado no encuentra al cliente %s, que tiene preventista', r.id);

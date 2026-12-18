@@ -176,7 +176,7 @@ BEGIN
   INSERT INTO pedidos (cliente_id, sucursal_id, total, estado, estado_pago, fecha, created_at)
   VALUES (v_cli, 1, 100, 'pendiente', 'pendiente', DATE '2026-10-25', now() - interval '2 days'),
          (v_cli, 1, 100, 'pendiente', 'pendiente', DATE '2026-10-20', now());
-  v_txt := public.obtener_resumen_cuenta_cliente_bot(v_cli::int) ->> 'ultimo_pedido';
+  v_txt := public.obtener_resumen_cuenta_cliente_bot(v_cli::int, v_admin, 1) ->> 'ultimo_pedido';  -- #1798
   IF v_txt IS DISTINCT FROM '2026-10-25' THEN
     v_fallas := v_fallas || format('2.1 · ultimo_pedido tenía que ser la fecha 2026-10-25, fue %s', v_txt);
   END IF;

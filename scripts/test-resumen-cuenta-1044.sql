@@ -119,7 +119,7 @@ BEGIN
      AND canal <> 'cambio' AND estado_pago IS DISTINCT FROM 'pagado';
 
   -- La _bot es de servidor: se la llama como el dueño de la función.
-  v_bot := public.obtener_resumen_cuenta_cliente_bot(v_cliente::int);
+  v_bot := public.obtener_resumen_cuenta_cliente_bot(v_cliente::int, v_admin, v_suc);  -- #1798: con quién pregunta
 
   PERFORM set_config('request.headers', json_build_object('x-sucursal-id', v_suc::text)::text, true);
   PERFORM set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
