@@ -10,6 +10,8 @@ import type { AutorizacionEscaneo } from "./auth.ts";
 import { detectarMime, MAX_BYTES_FACTURA, validarRutaFactura } from "./ruta.ts";
 import { aBase64, construirPedidoGemini, leerRespuestaGemini } from "./extraccion.ts";
 import { normalizarFactura } from "./validacion.ts";
+import { mensajeCupoFacturaAgotado, type ResultadoCupoFactura } from "./cupo.ts";
+import { costoUsd } from "../_shared/llm/modelo.ts";
 
 export interface EscanearDeps {
   autorizar: (req: Request) => Promise<AutorizacionEscaneo>;
@@ -21,16 +23,28 @@ export interface EscanearDeps {
   modelo: string;
   /** Headers CORS para el origen de este request. */
   cors: (req: Request) => Record<string, string>;
+  /**
+   * C18 de H4 (#1801): qué le falta a APP_ORIGIN (`problemaDeCors`), o null. Con algo, la
+   * función no atiende: contesta 500 sin CORS y lo dice en el log.
+   */
+  problemaCors: string | null;
+  /** H4 de #1801: una unidad del cupo del usuario (cupo.ts). Deja pasar si la base no contesta. */
+  consumirCupo: (usuarioId: string) => Promise<ResultadoCupoFactura>;
+  /**
+   * H4 de #1801: suma lo que costó el escaneo al techo del mes del asistente
+   * (bot_costo_llm_sumar), con el uso que informó Gemini. Nunca lanza.
+   */
+  registrarCosto: (usd: number) => Promise<void>;
 }
 
 /**
  * Orígenes permitidos: `APP_ORIGIN`, uno o varios separados por coma (prod +
  * staging). Si el origen del request está en la lista se le devuelve ese; si
- * no, el primero (el navegador lo bloquea). Sin `APP_ORIGIN`, "*". La función
- * vive en _shared/cors.ts desde Rut-B14 (ola 3), sin cambios: la usa también
- * optimizar-ruta.
+ * no, el primero (el navegador lo bloquea). Sin `APP_ORIGIN` (o con "*"),
+ * ninguno: falla cerrada desde C18 de H4 (#1801). La función vive en
+ * _shared/cors.ts desde Rut-B14 (ola 3): la usa también optimizar-ruta.
  */
-export { crearCors } from "../_shared/cors.ts";
+export { crearCors, problemaDeCors } from "../_shared/cors.ts";
 
 export function crearHandler(deps: EscanearDeps): (req: Request) => Promise<Response> {
   return async (req: Request): Promise<Response> => {
@@ -42,6 +56,10 @@ export function crearHandler(deps: EscanearDeps): (req: Request) => Promise<Resp
       });
     const fallar = (status: number, error: string) => responder({ success: false, error }, status);
 
+    if (deps.problemaCors !== null) {
+      console.error(`[escanear-factura] ${deps.problemaCors}`);
+      return fallar(500, "El escáner de facturas no está configurado en el servidor. Avisale al administrador.");
+    }
     if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
     if (req.method !== "POST") return fallar(405, "Método no permitido.");
 
@@ -62,6 +80,10 @@ export function crearHandler(deps: EscanearDeps): (req: Request) => Promise<Resp
       console.error("[escanear-factura] falta GEMINI_API_KEY");
       return fallar(503, "El escáner de facturas no está configurado en el servidor. Avisale al administrador.");
     }
+
+    // H4 de #1801: el cupo por usuario, antes de bajar el archivo y de llamar a Gemini.
+    const cupo = await deps.consumirCupo(auth.userId);
+    if (!cupo.ok) return fallar(429, mensajeCupoFacturaAgotado(cupo.motivo));
 
     let bytes: Uint8Array | null;
     try {
@@ -86,6 +108,17 @@ export function crearHandler(deps: EscanearDeps): (req: Request) => Promise<Resp
       // El detalle (status y cuerpo de Google) va al log, nunca al cliente.
       console.error("[escanear-factura] Gemini falló:", err instanceof Error ? err.message : err);
       return fallar(502, "El servicio que lee las facturas no respondió. Probá de nuevo en un rato.");
+    }
+
+    // H4 de #1801: lo que Gemini dice que usó entra en el techo del mes, también si la
+    // respuesta después no sirve (cortada, vacía): se cobró igual.
+    const uso = respuesta.usageMetadata;
+    if (uso) {
+      await deps.registrarCosto(costoUsd(deps.modelo, {
+        entrada: uso.promptTokenCount ?? 0,
+        entradaCacheada: uso.cachedContentTokenCount ?? 0,
+        salida: (uso.candidatesTokenCount ?? 0) + (uso.thoughtsTokenCount ?? 0),
+      }));
     }
 
     const lectura = leerRespuestaGemini(respuesta);
