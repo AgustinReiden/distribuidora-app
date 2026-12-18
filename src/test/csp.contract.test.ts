@@ -51,7 +51,9 @@ describe('la CSP del repo', () => {
   it('no abre Supabase a imágenes ni a frames: se baja por connect-src', () => {
     expect(directiva(csp, 'img-src')?.some(s => s.includes('supabase'))).toBe(false)
     expect(directiva(csp, 'frame-src')?.some(s => s.includes('supabase'))).toBe(false)
-    expect(directiva(csp, 'connect-src')).toContain('https://*.supabase.co')
+    expect(directiva(csp, 'connect-src')).toContain('https://hmuchlzmuqqxcldbzkgc.supabase.co')
+    // H6 de #1803: sin comodines sobre Supabase; un proyecto ajeno no recibe datos de esta app.
+    expect(directiva(csp, 'connect-src')?.some(s => s.includes('*.supabase'))).toBe(false)
   })
 
   it('nadie puede enmarcar la app', () => {
