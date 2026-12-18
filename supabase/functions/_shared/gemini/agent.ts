@@ -54,6 +54,7 @@ import {
 } from "./history-mapper.ts";
 import type { ToolContext, ToolResult } from "../tools/base.ts";
 import { aplicarCorteDatos, extraerCorte } from "./corte-datos.ts";
+import { neutralizarUrls, respuestaDeTool } from "./datos-de-tools.ts";
 
 /**
  * Cap del loop de tool-calls. Configurable via env var `BOT_MAX_TOOL_ITERATIONS`
@@ -501,8 +502,9 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
         : isSilentStop
         ? "No estoy seguro qué consulta hacer para esto. ¿Podés agregar un poco más de contexto (cliente, producto, período)?"
         : "No pude generar una respuesta. Probá reformular.";
+      // H4 de #1801: sin links fuera de la lista corta (datos-de-tools.ts).
       let text = textParts.trim().length > 0
-        ? aplicarCorteDatos(textParts, corteDatos)
+        ? neutralizarUrls(aplicarCorteDatos(textParts, corteDatos))
         : fallback;
 
       // Si Gemini cortó por límite de tokens, avisamos al usuario para que
@@ -584,10 +586,8 @@ export async function runAgent(opts: RunAgentOptions): Promise<RunAgentResult> {
     // no se toca); 2.5 acepta las dos formas.
     history = appendFunctionResponses(
       history,
-      results.map(({ name, result }) => ({
-        name,
-        response: result.ok ? { result: result.data } : { error: result.error },
-      })),
+      // H4 de #1801: rotulado como datos, con cada texto limpio y recortado.
+      results.map(({ name, result }) => ({ name, response: respuestaDeTool(result) })),
     );
     results.forEach(({ name, result }, i) => {
       toolCallsRegistradas.push({
