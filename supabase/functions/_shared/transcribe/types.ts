@@ -20,4 +20,11 @@ export interface Transcriber {
 export interface OpcionesTranscripcion {
   /** El plazo del update, absoluto (ms de Date.now()). Sin él, el de cada proveedor. */
   vence?: number;
+  /**
+   * H4 de #1801: el proveedor contestó y dijo cuánto usó (Gemini,
+   * `usageMetadata`). Se llama antes de devolver o de lanzar por una respuesta
+   * vacía, que también se cobra. Un proveedor que no informa el uso no la
+   * llama, y el que llama estima por los bytes (limites.ts).
+   */
+  alConocerCosto?: (usd: number) => void;
 }
