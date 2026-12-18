@@ -7,7 +7,7 @@
 //
 // Delega 100% al RPC bot_ficha_producto (migration 021). El gate de
 // sucursal lo hace el RPC (filtra por sucursal_id). El precio, también: con el
-// perfil, la RPC lo devuelve en null para el de rol base depósito (mig NNN,
+// perfil, la RPC lo devuelve en null para el de rol base depósito (mig 601,
 // #1798), y acá se repite con `vePrecios` por si el SQL se rompiera.
 
 import type { Tool } from "../base.ts";

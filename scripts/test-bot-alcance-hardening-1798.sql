@@ -1,4 +1,4 @@
--- Ensayo de la migración NNN_hardening_bot_alcance (#1798): el bot ve los clientes que ve la app, y
+-- Ensayo de la migración 601_hardening_bot_alcance (#1798): el bot ve los clientes que ve la app, y
 -- el depósito no ve precios en el bot.
 --
 --   V1 · Paridad: para cada usuario y cada cliente del ensayo, el bot (`_cliente_visible_bot`, con el

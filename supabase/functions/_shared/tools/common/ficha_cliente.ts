@@ -6,7 +6,7 @@
 // La RPC `_bot` es una copia de `obtener_resumen_cuenta_cliente` que recibe
 // quién pregunta (`p_perfil_id`, `p_sucursal_id`) en vez de leer `auth.uid()`:
 // la edge function corre con service_role, sin JWT de usuario. Adentro aplica
-// la regla de la app, `_cliente_visible_bot` (mig NNN, #1798), y rechaza con
+// la regla de la app, `_cliente_visible_bot` (mig 601, #1798), y rechaza con
 // 42501 el cliente que ese perfil no ve. Es el único gate: no se repite acá,
 // para que el bot no se aparte de la app. Por eso se la llama ANTES de leer
 // los datos de contacto del cliente.
