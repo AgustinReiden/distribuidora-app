@@ -338,7 +338,7 @@ export function initSentry(): void {
         maskAllInputs: true,
         unmask: ['.sentry-unmask'],
         // No grabar elementos sensibles
-        blockAllMedia: false,
+        blockAllMedia: true,
         // Redactar selectores específicos
         block: ['.sensitive-data', '[data-sentry-block]'],
         // Las URLs de los requests y los breadcrumbs que graba el Replay.
