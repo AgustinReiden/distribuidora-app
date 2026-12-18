@@ -520,8 +520,11 @@ BEGIN
   IF NOT COALESCE((j->>'success')::boolean, false) THEN
     RAISE EXCEPTION 'D4 · preparación: no se pudo cambiar el regalo de la promo (%)', j;
   END IF;
+  -- #1802: audit_logs es inmutable (trigger audit_logs_inmutable); el ensayo la reescribe sólo en esta sentencia.
+  SET LOCAL session_replication_role = replica;
   UPDATE public.audit_logs SET created_at = now() - interval '12 hours'
    WHERE tabla = 'promociones' AND registro_id = p::text AND accion = 'UPDATE';
+  SET LOCAL session_replication_role = origin;
   j := pg_temp.t6b_editar(v_enc, v_suc, p1, pg_temp.t6b_items(V, 10, R, 4, p));
   IF NOT COALESCE((j->>'success')::boolean, false) THEN
     RAISE EXCEPTION 'D4 · preparación: la edición sin cambios no anduvo (%)', j;

@@ -134,9 +134,12 @@ else echo "   FALLA: el cliente $C1, ahora en la zona $W, quedó de «$DUENOS»"
 psqlc >/dev/null <<SQL
 DELETE FROM cliente_preventistas WHERE cliente_id IN (SELECT id FROM clientes WHERE razon_social = '$MARCA');
 DELETE FROM preventista_zonas WHERE zona_id IN (SELECT id FROM zonas WHERE nombre LIKE '$MARCA %');
+-- #1802: audit_logs es inmutable; la limpieza la borra con los triggers apagados sólo en esta sentencia.
+SET session_replication_role = replica;
 DELETE FROM audit_logs WHERE tabla IN ('clientes', 'cliente_preventistas')
    AND (new_data->>'razon_social' = '$MARCA' OR old_data->>'razon_social' = '$MARCA'
         OR new_data->>'preventista_id' IN ('$P0', '$P1', '$P2') OR old_data->>'preventista_id' IN ('$P0', '$P1', '$P2'));
+SET session_replication_role = origin;
 DELETE FROM clientes WHERE razon_social = '$MARCA';
 DELETE FROM zonas WHERE nombre LIKE '$MARCA %';
 DELETE FROM auth.users WHERE id IN ('$P0', '$P1', '$P2');

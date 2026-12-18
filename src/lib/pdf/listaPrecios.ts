@@ -9,6 +9,7 @@
 import { jsPDF } from 'jspdf'
 import type { SeccionListaPrecios, FilaListaPrecios } from '../../utils/listaPrecios'
 import { A4, COLORS } from './constants'
+import { registrarExportacion } from '../../utils/registrarExportacion'
 import {
   formatFecha,
   formatPrecio,
@@ -295,5 +296,12 @@ export function construirListaPreciosPdf(datos: DatosListaPreciosPdf): jsPDF {
 /** Arma la lista y la descarga. */
 export function generarListaPrecios(datos: DatosListaPreciosPdf): void {
   const fecha = datos.fecha ?? new Date()
+  // #1802: la descarga queda en la auditoría (sin esperarla).
+  void registrarExportacion({
+    recurso: 'productos.lista_precios',
+    formato: 'pdf',
+    filas: datos.secciones.reduce((total, s) => total + s.filas.length, 0),
+    filtros: { sucursal: datos.sucursal, secciones: datos.secciones.length },
+  })
   construirListaPreciosPdf({ ...datos, fecha }).save(generateFilename('lista-precios', datos.sucursal, fecha))
 }

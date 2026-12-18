@@ -115,7 +115,8 @@ export function ReporteCuentasPorCobrar({
         ],
         // Sin período: la cuenta corriente es una foto de HOY, no de un rango. El día es el
         // argentino, no el del dispositivo (#1544, 1544-b9): a la noche el reloj UTC ya es mañana.
-        `cuentas-por-cobrar-${fechaLocalISO()}`
+        `cuentas-por-cobrar-${fechaLocalISO()}`,
+        { recurso: 'reporte.cuentas_por_cobrar' }
       );
     } finally {
       setExportando(false);

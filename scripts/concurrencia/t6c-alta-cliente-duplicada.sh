@@ -57,7 +57,10 @@ S1C=$(sed -n 's/^S1 confirma //p' "$TMP/t6c-s1.out")
 psqlc >/dev/null <<SQL
 DELETE FROM cliente_preventistas WHERE cliente_id IN (SELECT id FROM clientes WHERE direccion = '$DIR');
 DELETE FROM altas_por_clave WHERE usuario_id IN ('$U1', '$U2');
+-- #1802: audit_logs es inmutable; la limpieza la borra con los triggers apagados sólo en esta sentencia.
+SET session_replication_role = replica;
 DELETE FROM audit_logs WHERE tabla = 'clientes' AND registro_id IN (SELECT id::text FROM clientes WHERE direccion = '$DIR');
+SET session_replication_role = origin;
 DELETE FROM clientes WHERE direccion = '$DIR';
 DELETE FROM auth.users WHERE id IN ('$U1', '$U2');
 SQL

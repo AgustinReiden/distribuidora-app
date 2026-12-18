@@ -267,6 +267,7 @@ export function ReporteBonificaciones({
           },
         ],
         `bonificaciones-${r.meta.sucursal_nombre}-${desde}_${hasta}`.replace(/\s+/g, '_'),
+        { recurso: 'reporte.bonificaciones', filtros: { desde, hasta, sucursal_id: sucursalSel } },
       );
     } finally {
       setExportando(false);

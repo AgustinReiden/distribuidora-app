@@ -354,7 +354,10 @@ BEGIN
     BEGIN
       -- Todo lo viejo que hubiera queda fuera: el ensayo mira sólo sus filas.
       DELETE FROM notificaciones WHERE created_at < now() - interval '90 days';
+      -- #1802: audit_logs sólo la borra la purga (su marca, y filas más viejas que su corte).
+      PERFORM set_config('app.purga_retencion', 'on', true);
       DELETE FROM audit_logs WHERE created_at < now() - interval '24 months';
+      PERFORM set_config('app.purga_retencion', '', true);
       INSERT INTO notificaciones (usuario_id, sucursal_id, tipo, titulo, created_at) VALUES
         (v_adm, 1, 'b6b', 'b6b viejo 1', now() - interval '91 days'),
         (v_adm, 1, 'b6b', 'b6b viejo 2', now() - interval '200 days'),

@@ -130,7 +130,8 @@ export function ReporteRentabilidadSection({
             }
           }
         ],
-        `rentabilidad-${periodo}${combos === 'incluir' ? '' : `-${combos === 'solo' ? 'solo-combos' : 'sin-combos'}`}`
+        `rentabilidad-${periodo}${combos === 'incluir' ? '' : `-${combos === 'solo' ? 'solo-combos' : 'sin-combos'}`}`,
+        { recurso: 'reporte.rentabilidad', filtros: { desde: desde || null, hasta: hasta || null, combos } }
       );
     } finally {
       setExportando(false);

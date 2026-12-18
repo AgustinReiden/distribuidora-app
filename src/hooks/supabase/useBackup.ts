@@ -16,6 +16,7 @@ import { PRODUCTO_COLUMNAS } from '../../lib/productoColumnas'
 import { PEDIDO_ITEM_COLUMNAS } from '../../lib/pedidoItemColumnas'
 import { conCostos } from '../queries/costosProductos'
 import { fetchCostosPedidoItems } from '../queries/costosPedidoItems'
+import { idsParaAuditoria, registrarExportacion } from '../../utils/registrarExportacion'
 
 interface PedidoExportacion {
   id: string;
@@ -175,6 +176,10 @@ export function useBackup(): UseBackupReturnExtended {
 
   const descargarJSON = async (tipo: BackupTipo | string = 'completo'): Promise<void> => {
     const datos = await exportarDatos(tipo)
+    // #1802: el backup es la exportación más grande; queda en audit_logs (sin esperar).
+    const filas = Object.values(datos as unknown as Record<string, unknown>)
+      .reduce<number>((n, v) => n + (Array.isArray(v) ? v.length : 0), 0)
+    void registrarExportacion({ recurso: 'backup.json', formato: 'json', filas, filtros: { tipo } })
     const blob = new Blob([JSON.stringify(datos, null, 2)], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
@@ -331,7 +336,18 @@ export function useBackup(): UseBackupReturnExtended {
           name: 'Resumen Pagos',
           data: resumenPagos as unknown as Record<string, unknown>[]
         }
-      ], `pedidos_${fecha}`)
+      ], `pedidos_${fecha}`, {
+        recurso: 'pedidos.excel',
+        filtros: {
+          estado: filtrosActivos.estado ?? null,
+          estado_pago: filtrosActivos.estadoPago ?? null,
+          transportista_id: filtrosActivos.transportistaId ?? null,
+          fecha_desde: filtrosActivos.fechaDesde ?? null,
+          fecha_hasta: filtrosActivos.fechaHasta ?? null,
+          con_busqueda: Boolean(filtrosActivos.busqueda),
+          pedidos: idsParaAuditoria(pedidos.map(p => p.id)),
+        },
+      })
     } finally {
       setExportando(false)
     }
