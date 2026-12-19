@@ -233,12 +233,26 @@ function redactarEvento<E extends Event>(event: E, hint?: EventHint): E {
 const ATRIBUTOS_ENMASCARADOS_EN_REPLAY = ['title', 'placeholder', 'aria-label', 'alt', 'href', 'src']
 // Lo que además lleva el nodo de un breadcrumb de interacción.
 const ATRIBUTOS_DE_NODO = new Set([...ATRIBUTOS_ENMASCARADOS_EN_REPLAY, 'name'])
-const CATEGORIAS_DE_INTERACCION = new Set(['ui.click', 'ui.input'])
-/** Los segmentos `[aria-label="…"]` con que el SDK describe el elemento en el mensaje de un click o un input. */
-const SEGMENTO_DE_ATRIBUTO = /\[(?:aria-label|title|alt|name)="[^"]*"\]/g
+/** Toda miga de interacción (`ui.click`, `ui.input`, y las que arma el Replay: `ui.multiClick`, `ui.slowClickDetected`, `ui.keyDown`…). */
+const esCategoriaDeInteraccion = (categoria: unknown): boolean => typeof categoria === 'string' && categoria.startsWith('ui.')
+/** Dónde empieza el segmento `[aria-label="…"]` con que el SDK describe el elemento en el mensaje. */
+const INICIO_DE_SEGMENTO = /\[(?:aria-label|title|alt|name)="/
+/**
+ * Dónde termina: el SDK no escapa las comillas del valor, así que el cierre es el
+ * `"]` que sigue al final, a otro segmento (`[`) o al próximo elemento (` > `).
+ */
+const CIERRE_DE_SEGMENTO = /"\](?= > |\[|$)/g
 
+/** Saca los segmentos de atributo del mensaje, aunque el valor tenga comillas adentro. Sin cierre, tapa hasta el final. */
 function sinSegmentosDeAtributo(mensaje: string): string {
-  return mensaje.replace(SEGMENTO_DE_ATRIBUTO, '')
+  let resultado = mensaje
+  for (;;) {
+    const inicio = resultado.search(INICIO_DE_SEGMENTO)
+    if (inicio === -1) return resultado
+    CIERRE_DE_SEGMENTO.lastIndex = inicio
+    const cierre = CIERRE_DE_SEGMENTO.exec(resultado)
+    resultado = resultado.slice(0, inicio) + (cierre ? resultado.slice(cierre.index + 2) : '')
+  }
 }
 
 function taparAtributos(atributos: unknown): void {
@@ -287,7 +301,7 @@ function redactarFrameDeReplay<F>(frame: F): F {
   if (!payload || (data.tag !== 'performanceSpan' && data.tag !== 'breadcrumb')) return frame
   if (typeof payload.description === 'string') payload.description = redactarTexto(payload.description)
   if (typeof payload.message === 'string') {
-    const mensaje = CATEGORIAS_DE_INTERACCION.has(String(payload.category)) ? sinSegmentosDeAtributo(payload.message) : payload.message
+    const mensaje = esCategoriaDeInteraccion(payload.category) ? sinSegmentosDeAtributo(payload.message) : payload.message
     payload.message = redactarTexto(mensaje)
   }
   if (payload.data && typeof payload.data === 'object') {
@@ -350,7 +364,7 @@ export function initSentry(): void {
     // Un click o un input se describe en el mensaje con los atributos del
     // elemento (`[aria-label="…"]`, `[title="…"]`): ahí cae lo que hay en pantalla.
     beforeBreadcrumb(crumb) {
-      if (crumb.category && CATEGORIAS_DE_INTERACCION.has(crumb.category) && typeof crumb.message === 'string') {
+      if (esCategoriaDeInteraccion(crumb.category) && typeof crumb.message === 'string') {
         crumb.message = sinSegmentosDeAtributo(crumb.message)
       }
       return crumb

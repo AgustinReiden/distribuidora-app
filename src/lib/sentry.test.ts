@@ -268,6 +268,35 @@ describe('initSentry', () => {
       expect(input?.message).toBe('input#campo')
     })
 
+    it('también las migas de interacción que arma el Replay (multiClick, slowClickDetected, keyDown)', async () => {
+      const config = await configDeInit()
+      const replay = await configDeReplay()
+      for (const category of ['ui.multiClick', 'ui.slowClickDetected', 'ui.keyDown']) {
+        const crumb = config.beforeBreadcrumb({ category, message: 'button.btn[aria-label="Persona Ejemplo"]' })
+        expect(crumb?.message).toBe('button.btn')
+        const frame = replay.beforeAddRecordingEvent!({
+          type: 5, timestamp: 0,
+          data: { tag: 'breadcrumb', payload: { category, message: 'button.btn[aria-label="Persona Ejemplo"]' } },
+        })
+        expect(JSON.stringify(frame)).not.toContain('Persona')
+      }
+    })
+
+    it('un valor con comillas adentro (el SDK no las escapa) también se saca', async () => {
+      const config = await configDeInit()
+      const casos: Array<[string, string]> = [
+        ['div > button.btn[aria-label="Llamar a Almacén "Don José""]', 'div > button.btn'],
+        ['button.btn[title="Almacén "Don José""][alt="Otro "Nombre""] > span.x', 'button.btn > span.x'],
+        ['button.btn[name="sin cierre "Persona', 'button.btn'],
+      ]
+      for (const [entrada, esperado] of casos) {
+        const crumb = config.beforeBreadcrumb({ category: 'ui.click', message: entrada })
+        expect(crumb?.message).toBe(esperado)
+        expect(crumb?.message).not.toContain('Persona')
+        expect(crumb?.message).not.toContain('Don')
+      }
+    })
+
     it('no toca el mensaje de otras categorías', async () => {
       const config = await configDeInit()
       const crumb = config.beforeBreadcrumb({ category: 'navigation', message: 'a[title="x"]' })

@@ -9,6 +9,7 @@ import { fijarUsuarioRequestIds } from '../../utils/requestIdPersistente'
 import { fijarUsuarioNotificaciones } from '../../utils/notificacionesGuardadas'
 import { olvidarBorradoresDeOtrosUsuarios } from '../../utils/borradorCompraClaves'
 import { limpiarDatosSensiblesLocales } from '../../lib/limpiezaLocal'
+import { olvidarRastroDeOtrosUsuarios } from '../../lib/offlineDb'
 import { queryClient } from '../../lib/queryClient'
 import { guardarAvisoDeCierre } from '../../utils/avisoDeCierreDeSesion'
 import { EVENTO_REVALIDAR_PERFIL } from '../../utils/revalidarPerfil'
@@ -198,7 +199,13 @@ export function AuthProvider({ children }: AuthProviderProps) {
     fijarUsuarioNotificaciones(nextUser?.id ?? null)
     // Los borradores de compra de otros usuarios no quedan para éste; los suyos
     // se conservan (no se borran al cerrar sesión).
-    if (nextUser) olvidarBorradoresDeOtrosUsuarios(nextUser.id)
+    if (nextUser) {
+      olvidarBorradoresDeOtrosUsuarios(nextUser.id)
+      // Y el rastro de lo que otro descartó en la cola offline (lleva lo que cargó).
+      olvidarRastroDeOtrosUsuarios(nextUser.id).catch(err => {
+        logger.warn('[useAuth] No se pudo limpiar el rastro de otros usuarios:', err)
+      })
+    }
     setUserState(nextUser)
   }, [])
 

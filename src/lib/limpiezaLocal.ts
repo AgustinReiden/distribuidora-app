@@ -47,7 +47,7 @@ export interface OpcionesDeLimpieza {
  * `conservarClavesDeReintento`) y las notificaciones que hubieran quedado guardadas.
  *
  * Las sucursales cacheadas para arrancar sin red (`SUCURSALES_CACHEADAS_STORAGE_KEY`) se
- * borran con el cierre por cuenta propia o el cambio de usuario; un cierre forzado las
+ * borran con el cierre por cuenta propia o el cambio de usuario, cuando se sabe quién sale; un cierre forzado las
  * conserva, porque casi siempre el mismo usuario vuelve a entrar con mala señal.
  * Las operaciones ya sincronizadas del usuario que se va y el log de eventos de la
  * cola también se borran (`limpiarRastroDeSesion`).
@@ -75,10 +75,15 @@ export function limpiarDatosSensiblesLocales(
   // sólo cuando sale por su cuenta o entra otro (INF-3).
   if (!conservarClavesDeReintento) {
     olvidarRequestIdsDe(usuarioId)
-    try {
-      localStorage.removeItem(SUCURSALES_CACHEADAS_STORAGE_KEY)
-    } catch {
-      // Sin storage no hay nada que olvidar.
+    // Sólo cuando se sabe quién sale: el SIGNED_OUT que dispara un cierre forzado
+    // llega con el usuario ya en null y no puede borrar lo que el forzado conservó.
+    // El logout explícito la borra en su primera llamada, que lleva el id.
+    if (usuarioId) {
+      try {
+        localStorage.removeItem(SUCURSALES_CACHEADAS_STORAGE_KEY)
+      } catch {
+        // Sin storage no hay nada que olvidar.
+      }
     }
   }
 

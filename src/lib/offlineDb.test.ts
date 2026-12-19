@@ -14,6 +14,7 @@ import {
   clearAllData,
   limpiarCachesDeLectura,
   limpiarRastroDeSesion,
+  olvidarRastroDeOtrosUsuarios,
   getDbStats,
   retryFailedOperation,
   retryAllFailedOperations,
@@ -223,6 +224,18 @@ describe('offlineDb', () => {
       expect(await db.syncEvents.count()).toBe(0)
     })
 
+    it('al cerrar sesión se borra el rastro de descarte con su payload', async () => {
+      const id = await queueOperation('CREATE_PEDIDO', payload, 'user-A', 1, 1)
+      await markAsFailed(id, 'rechazo')
+      await discardFailedOperations('user-A', 1)
+      const antes = await db.syncEvents.filter(e => e.type === 'operation_discarded').toArray()
+      expect(antes[0].operacion?.payload).toEqual(payload)
+
+      await limpiarRastroDeSesion('user-A')
+
+      expect(await db.syncEvents.filter(e => e.operacion !== undefined).count()).toBe(0)
+    })
+
     it('NUNCA borra lo que todavía tiene que subir: pendiente, en proceso ni fallida', async () => {
       const { pendienteA, fallidaA, procesandoA } = await armar()
 
@@ -241,6 +254,38 @@ describe('offlineDb', () => {
 
       expect(await db.pendingOperations.get(hechaA)).toBeUndefined()
       expect(await db.pendingOperations.get(hechaB)).toBeUndefined()
+    })
+  })
+
+  describe('olvidarRastroDeOtrosUsuarios', () => {
+    async function descartar(userId: string) {
+      const id = await queueOperation('CREATE_PEDIDO', { n: userId }, userId, 1, 1)
+      await markAsFailed(id, 'rechazo')
+      await discardFailedOperations(userId, 1)
+    }
+
+    it('al entrar un usuario se borra el rastro de descarte de los demás y se conserva el suyo', async () => {
+      await descartar('user-A')
+      await descartar('user-B')
+
+      await olvidarRastroDeOtrosUsuarios('user-B')
+
+      const quedan = await db.syncEvents.filter(e => e.type === 'operation_discarded').toArray()
+      expect(quedan).toHaveLength(1)
+      expect(quedan[0].descartadaPor).toBe('user-B')
+    })
+
+    it('no toca la cola: una operación pendiente o fallida de otro usuario sigue ahí', async () => {
+      const pendiente = await queueOperation('CREATE_PEDIDO', { n: 1 }, 'user-A', 5, 1)
+      // En otra sucursal, para que el descarte de abajo (sucursal 1) no la alcance.
+      const fallida = await queueOperation('CREATE_PEDIDO', { n: 2 }, 'user-A', 5, 2)
+      await markAsFailed(fallida, 'rechazo', { terminal: true })
+      await descartar('user-A')
+
+      await olvidarRastroDeOtrosUsuarios('user-B')
+
+      expect(await db.pendingOperations.get(pendiente)).toBeDefined()
+      expect((await db.pendingOperations.get(fallida))!.status).toBe('failed')
     })
   })
 
@@ -769,8 +814,7 @@ describe('offlineDb', () => {
         expect(await db.pendingOperations.get(heredada)).toBeUndefined()
         const rastro = await db.syncEvents.filter(e => e.type === 'operation_discarded').toArray()
         expect(rastro).toHaveLength(1)
-        expect(rastro[0].operacion).toMatchObject({ id: heredada })
-        expect(rastro[0].operacion).not.toHaveProperty('payload')
+        expect(rastro[0].operacion?.payload).toMatchObject({ usuarioId: 'user-A' })
       })
 
       it('el userId anotado manda sobre el del payload', async () => {
@@ -880,8 +924,8 @@ describe('offlineDb', () => {
       expect(await db.pendingOperations.get(deBotraSucursal)).toBeDefined()
     })
 
-    it('discardFailedOperations deja rastro de lo que borró (tipo, ids, fechas, motivo y quién), sin el payload', async () => {
-      // El rastro dura 90 días: lo que se cargó en pantalla no se guarda.
+    it('discardFailedOperations deja rastro de lo que borró: la operación entera, payload incluido, y quién la borró', async () => {
+      // Para reconstruir un «Eliminar» equivocado en el día; se borra al cerrar sesión.
       const payload = { n: 'B', clienteId: '77', total: 1500, offlineUuid: 'uuid-descartada' }
       const deB = await fallida(payload, 'user-B', 1)
 
@@ -891,20 +935,15 @@ describe('offlineDb', () => {
       const descarte = rastro.find(e => e.type === 'operation_discarded')
       expect(descarte).toBeDefined()
       expect(descarte!.descartadaPor).toBe('user-B')
-      expect(descarte!.details).toContain('rechazo de B')
       expect(descarte!.operacion).toMatchObject({
         id: deB,
         type: 'CREATE_PEDIDO',
         status: 'failed',
         userId: 'user-B',
         sucursalId: 1,
-        offlineUuid: 'uuid-descartada',
+        lastError: 'rechazo de B',
+        payload,
       })
-      expect(descarte!.operacion!.createdAt).toBeInstanceOf(Date)
-      expect(descarte!.operacion).not.toHaveProperty('payload')
-      expect(descarte!.operacion).not.toHaveProperty('lastError')
-      expect(JSON.stringify(descarte)).not.toContain('1500')
-      expect(JSON.stringify(descarte)).not.toContain('"77"')
     })
   })
 

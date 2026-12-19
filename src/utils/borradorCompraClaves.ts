@@ -15,8 +15,25 @@ export function claveBorradorCompra(sucursalId: number | string, usuarioId: stri
   return `${PREFIJO_BORRADOR_COMPRA}${sucursalId}:${usuarioId}`
 }
 
+/** El usuario con sesión: `null` mientras no se sabe (nadie entró todavía en esta carga). */
+let usuarioActivo: string | null = null
+
+export function fijarUsuarioActivoDeBorradores(usuarioId: string | null): void {
+  usuarioActivo = usuarioId
+}
+
+/**
+ * ¿Esta clave es del usuario con sesión? Un modal de compra que sigue abierto cuando entra otro usuario
+ * escribe su borrador al desmontarse: sin esta pregunta, volvería a dejar en el teléfono lo que
+ * `olvidarBorradoresDeOtrosUsuarios` acaba de borrar. Sin usuario conocido, no frena nada.
+ */
+export function claveEsDelUsuarioActivo(clave: string): boolean {
+  return usuarioActivo === null || clave.endsWith(`:${usuarioActivo}`)
+}
+
 /** Borra los `compra-borrador:*` que no son de `usuarioId`. Nunca toca los suyos. */
 export function olvidarBorradoresDeOtrosUsuarios(usuarioId: string): void {
+  usuarioActivo = usuarioId
   try {
     const propios = `:${usuarioId}`
     const ajenas: string[] = []

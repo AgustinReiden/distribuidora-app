@@ -11,7 +11,8 @@ import React from 'react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { act, renderHook, waitFor } from '@testing-library/react'
 
-const { mockSupabase, queryClientClear, olvidarTodasLasRutas, limpiarCachesDeLectura } = vi.hoisted(() => ({
+const { mockSupabase, queryClientClear, olvidarTodasLasRutas, limpiarCachesDeLectura, olvidarRastroDeOtrosUsuarios } = vi.hoisted(() => ({
+  olvidarRastroDeOtrosUsuarios: vi.fn().mockResolvedValue(undefined),
   queryClientClear: vi.fn(),
   olvidarTodasLasRutas: vi.fn(),
   limpiarCachesDeLectura: vi.fn().mockResolvedValue(undefined),
@@ -23,7 +24,7 @@ const { mockSupabase, queryClientClear, olvidarTodasLasRutas, limpiarCachesDeLec
 vi.mock('./base', () => ({ supabase: mockSupabase }))
 vi.mock('../../lib/queryClient', () => ({ queryClient: { clear: queryClientClear } }))
 vi.mock('../../lib/rutaOfflineCache', () => ({ olvidarRuta: vi.fn(), olvidarTodasLasRutas }))
-vi.mock('../../lib/offlineDb', () => ({ limpiarCachesDeLectura, limpiarRastroDeSesion: vi.fn().mockResolvedValue(undefined) }))
+vi.mock('../../lib/offlineDb', () => ({ limpiarCachesDeLectura, limpiarRastroDeSesion: vi.fn().mockResolvedValue(undefined), olvidarRastroDeOtrosUsuarios }))
 vi.mock('../../contexts/SucursalContext', () => ({ SUCURSAL_STORAGE_KEY: 'distribuidora_sucursal_activa' }))
 
 import { AuthProvider, useAuth } from './useAuth'
@@ -110,6 +111,11 @@ describe('INF-3: SIGNED_IN de otro usuario sin logout', () => {
     await waitFor(() => expect(result.current.perfil?.id).toBe('user-B'))
     expect(localStorage.getItem('compra-borrador:1:user-A')).toBeNull()
     expect(localStorage.getItem('compra-borrador:1:user-B')).toBe('borrador de B')
+  })
+
+  it('al entrar un usuario se pide borrar el rastro de descarte de los demás, con su id', async () => {
+    await sesionDeA()
+    expect(olvidarRastroDeOtrosUsuarios).toHaveBeenCalledWith('user-A')
   })
 
   it('un SIGNED_IN del mismo usuario (otra pestaña que reentra) no borra nada', async () => {
