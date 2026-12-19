@@ -409,7 +409,13 @@ export function cambiaIdentidadDuplicado(
 export interface VeredictoDuplicadoRPC {
   bloquea: boolean
   avisa: boolean
-  motivo: MotivoDuplicado | null
+  /**
+   * `'tope'` (#1816): quien no es admin pasó el tope de verificaciones por hora. Viene con
+   * `bloquea` y su `mensaje`, sin distancia ni cliente: no se guarda.
+   */
+  motivo: MotivoDuplicado | 'tope' | null
+  /** El texto del server para `motivo: 'tope'` (#1816). */
+  mensaje?: string | null
   distancia_m: number | null
   cliente_visible: {
     id: number | string
@@ -466,6 +472,15 @@ const AJENO_AVISADO =
  * (última línea de defensa), y tienen que decir lo mismo.
  */
 export function mensajeDuplicado(v: VeredictoDuplicadoRPC): MensajeDuplicado {
+  // #1816: pasado el tope de verificaciones por hora no hay vecino que mostrar: se dice eso.
+  if (v.motivo === 'tope') {
+    return {
+      titulo: 'Llegaste al tope de verificaciones',
+      mensaje: v.mensaje?.trim() ||
+        'Llegaste al tope de verificaciones de clientes por hora. ' +
+        'Probá de nuevo en un rato o pedile a administración que cargue el cliente.',
+    }
+  }
   const vecino = v.cliente_visible
   // El número es el CÓDIGO, nunca el id. El aviso decía "(#18)" de un cliente
   // que en la app figura como #10, y el buscador de clientes filtra por código:

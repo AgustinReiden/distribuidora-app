@@ -11,16 +11,22 @@
 --
 -- verificar_duplicado_cliente. K es un cliente de la 1, asignado a P2, en un punto; la sonda va
 -- a 5 m (avisa) o a su misma dirección (bloquea).
---   D1 · [F] un chofer de la 1 que no lo reparte: avisa, sin id, código, nombre ni activo, y la
---        distancia es el umbral fijo (30), no la exacta: no cambia con el punto.
---   D2 · [F] el depósito: igual que D1.
+--   D1 · un chofer de la 1 que no lo reparte: 42501 (#1816, decisión del dueño del 19/12: la
+--        usa sólo quien da de alta o edita clientes).
+--   D2 · el depósito: 42501 (#1816).
 --   D3 · [F] un preventista al que no está asignado: sin identidad (ya era así) y la distancia
 --        fija (antes, la exacta).
---   D4 · [F] el depósito con la misma dirección: bloquea por dirección, sin identidad; y en el
---        mismo punto (con otra dirección): bloquea por punto, distancia 0, sin identidad.
+--   D4 · [R] un preventista al que no está asignado, con la misma dirección: bloquea por
+--        dirección, sin identidad; y en el mismo punto (con otra dirección): bloquea por punto,
+--        distancia 0, sin identidad. (Era [F] con el depósito, que desde #1816 recibe 42501: ver
+--        D4b.)
+--   D4b · el depósito con la misma dirección: 42501 (#1816).
 --   D5 · [R] el encargado: lo ve entero, con la distancia exacta.
 --   D6 · [R] P2, que lo tiene asignado: lo ve, con la distancia exacta.
---   D7 · [R] el chofer que le reparte un pedido: lo ve (la regla de reparto de _cliente_visible).
+--   D7 · [R] un preventista con el extra de chofer que le reparte un pedido: lo ve (la regla de
+--        reparto de _cliente_visible). (Era un chofer de rol base, que desde #1816 recibe 42501:
+--        ver D7b.)
+--   D7b · el chofer de rol base que le reparte un pedido: 42501 (#1816).
 -- aplicar_orden_ruta y aplicar_ordenes_rutas, como el encargado de la 1.
 --   R1 · [F] la ruta a nombre de un chofer de la 2: 42501 con «ese usuario», sin su nombre.
 --   R2 · [R] la ruta a nombre de un preventista de la 1: 42501 con su nombre.
@@ -62,6 +68,7 @@ DECLARE
   v_e1     uuid := gen_random_uuid();   -- encargado de la 1
   v_t1     uuid := gen_random_uuid();   -- chofer de la 1
   v_t1b    uuid := gen_random_uuid();   -- chofer de la 1 que le reparte a K
+  v_pxt    uuid := gen_random_uuid();   -- preventista de la 1 con el extra de chofer, que le reparte a K
   v_dp     uuid := gen_random_uuid();   -- depósito de la 1
   v_p1     uuid := gen_random_uuid();   -- preventista de la 1
   v_p2     uuid := gen_random_uuid();   -- preventista de la 1, dueño de K
@@ -99,10 +106,12 @@ BEGIN
          jsonb_build_object('nombre', v_tag || ' ' || u.que), now(), now()
     FROM (VALUES (v_e1, 'encargado', 1, 'E1'), (v_t1, 'transportista', 1, 'T1'), (v_t1b, 'transportista', 1, 'T1b'),
                  (v_dp, 'deposito', 1, 'DP'), (v_p1, 'preventista', 1, 'P1'), (v_p2, 'preventista', 1, 'P2'),
+                 (v_pxt, 'preventista', 1, 'PXT'),
                  (v_x, 'transportista', 2, 'X'), (v_u2, 'preventista', 2, 'U2'),
                  (v_ad1, 'admin', 1, 'AD1'), (v_adt, 'admin', 1, 'ADT')) AS u(id, rol, suc, que);
   INSERT INTO usuario_sucursales (usuario_id, sucursal_id, es_default)
   SELECT v_adt, s.id, false FROM sucursales s WHERE s.activa AND s.id <> 1;
+  INSERT INTO perfil_roles (usuario_id, sucursal_id, rol) VALUES (v_pxt, 1, 'transportista');
 
   -- ------------------------------------------------------- clientes y pedidos ---
   INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id, latitud, longitud)
@@ -111,6 +120,9 @@ BEGIN
   INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por,
                        sucursal_id, transportista_id)
   VALUES (v_k, v_hoy, 'asignado', 1000, 0, 'pendiente', 'app', v_e1, v_e1, 1, v_t1b);
+  INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por,
+                       sucursal_id, transportista_id)
+  VALUES (v_k, v_hoy, 'asignado', 1000, 0, 'pendiente', 'app', v_e1, v_e1, 1, v_pxt);
 
   INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id)
   VALUES (v_tag || ' KR', v_tag || ' KR', 'Calle RS 1', 1) RETURNING id INTO v_kr;
@@ -188,18 +200,13 @@ BEGIN
 
   -- ------------------------------------------------------------------- D1 ---
   v_txt := pg_temp.rv(v_t1, 1, pg_temp.dup(v_lat5, v_lng, NULL));
-  IF v_txt ~ '^ERR ' OR (v_txt::jsonb->>'avisa')::boolean IS NOT TRUE
-     OR v_txt::jsonb->>'motivo' IS DISTINCT FROM 'distancia'
-     OR jsonb_typeof(v_txt::jsonb->'cliente_visible') IS DISTINCT FROM 'null'
-     OR (v_txt::jsonb->>'distancia_m')::numeric IS DISTINCT FROM 30 THEN
-    v_fallas := v_fallas || ('D1 · el chofer que no lo ve: ' || v_txt);
+  IF v_txt !~ '^ERR 42501 ' THEN
+    v_fallas := v_fallas || ('D1 · el chofer que no lo ve no recibe 42501: ' || v_txt);
   END IF;
   -- ------------------------------------------------------------------- D2 ---
   v_txt := pg_temp.rv(v_dp, 1, pg_temp.dup(v_lat5, v_lng, NULL));
-  IF v_txt ~ '^ERR ' OR (v_txt::jsonb->>'avisa')::boolean IS NOT TRUE
-     OR jsonb_typeof(v_txt::jsonb->'cliente_visible') IS DISTINCT FROM 'null'
-     OR (v_txt::jsonb->>'distancia_m')::numeric IS DISTINCT FROM 30 THEN
-    v_fallas := v_fallas || ('D2 · el depósito: ' || v_txt);
+  IF v_txt !~ '^ERR 42501 ' THEN
+    v_fallas := v_fallas || ('D2 · el depósito no recibe 42501: ' || v_txt);
   END IF;
   -- ------------------------------------------------------------------- D3 ---
   v_txt := pg_temp.rv(v_p1, 1, pg_temp.dup(v_lat5, v_lng, NULL));
@@ -210,18 +217,23 @@ BEGIN
     v_fallas := v_fallas || ('D3 · el preventista que no lo tiene: ' || v_txt);
   END IF;
   -- ------------------------------------------------------------------- D4 ---
-  v_txt := pg_temp.rv(v_dp, 1, pg_temp.dup(NULL, NULL, v_dir));
+  v_txt := pg_temp.rv(v_p1, 1, pg_temp.dup(NULL, NULL, v_dir));
   IF v_txt ~ '^ERR ' OR (v_txt::jsonb->>'bloquea')::boolean IS NOT TRUE
      OR v_txt::jsonb->>'motivo' IS DISTINCT FROM 'direccion'
      OR jsonb_typeof(v_txt::jsonb->'cliente_visible') IS DISTINCT FROM 'null' THEN
-    v_fallas := v_fallas || ('D4 · el depósito con la misma dirección: ' || v_txt);
+    v_fallas := v_fallas || ('D4 · el preventista que no lo tiene, con la misma dirección: ' || v_txt);
   END IF;
-  v_txt := pg_temp.rv(v_dp, 1, pg_temp.dup(v_lat, v_lng, 'Otra Calle Ensayo 55'));
+  v_txt := pg_temp.rv(v_p1, 1, pg_temp.dup(v_lat, v_lng, 'Otra Calle Ensayo 55'));
   IF v_txt ~ '^ERR ' OR (v_txt::jsonb->>'bloquea')::boolean IS NOT TRUE
      OR v_txt::jsonb->>'motivo' IS DISTINCT FROM 'punto'
      OR jsonb_typeof(v_txt::jsonb->'cliente_visible') IS DISTINCT FROM 'null'
      OR (v_txt::jsonb->>'distancia_m')::numeric IS DISTINCT FROM 0 THEN
-    v_fallas := v_fallas || ('D4 · el depósito en el mismo punto: ' || v_txt);
+    v_fallas := v_fallas || ('D4 · el preventista que no lo tiene, en el mismo punto: ' || v_txt);
+  END IF;
+  -- ------------------------------------------------------------------ D4b ---
+  v_txt := pg_temp.rv(v_dp, 1, pg_temp.dup(NULL, NULL, v_dir));
+  IF v_txt !~ '^ERR 42501 ' THEN
+    v_fallas := v_fallas || ('D4b · el depósito con la misma dirección no recibe 42501: ' || v_txt);
   END IF;
   -- ------------------------------------------------------------------- D5 ---
   v_txt := pg_temp.rv(v_e1, 1, pg_temp.dup(v_lat5, v_lng, NULL));
@@ -242,11 +254,16 @@ BEGIN
     v_fallas := v_fallas || ('D6 · el preventista dueño: ' || v_txt);
   END IF;
   -- ------------------------------------------------------------------- D7 ---
-  v_txt := pg_temp.rv(v_t1b, 1, pg_temp.dup(v_lat5, v_lng, NULL));
+  v_txt := pg_temp.rv(v_pxt, 1, pg_temp.dup(v_lat5, v_lng, NULL));
   IF v_txt ~ '^ERR '
      OR (v_txt::jsonb->'cliente_visible'->>'id')::bigint IS DISTINCT FROM v_k
      OR (v_txt::jsonb->>'distancia_m')::numeric NOT BETWEEN 4.9 AND 5.1 THEN
-    v_fallas := v_fallas || ('D7 · el chofer que le reparte: ' || v_txt);
+    v_fallas := v_fallas || ('D7 · el preventista con el extra de chofer que le reparte: ' || v_txt);
+  END IF;
+  -- ------------------------------------------------------------------ D7b ---
+  v_txt := pg_temp.rv(v_t1b, 1, pg_temp.dup(v_lat5, v_lng, NULL));
+  IF v_txt !~ '^ERR 42501 ' THEN
+    v_fallas := v_fallas || ('D7b · el chofer de rol base que le reparte no recibe 42501: ' || v_txt);
   END IF;
 
   -- ------------------------------------------------------------------- R1 ---
@@ -386,7 +403,7 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = 'ENSAYO FALLÓ · ' || array_to_string(v_fallas, ' | ');
   END IF;
   RAISE EXCEPTION USING ERRCODE = 'ZZ0OK',
-    MESSAGE = format('ENSAYO OK · D1 D2 D3 D4 D5 D6 D7 R1 R2 R3 R4 R5 R6 R7 R8 A1 A2 A3 A4 AU1 AU2 E1 E2 E3 E4 (hoy %s; ruta %s)', v_hoy, v_rid);
+    MESSAGE = format('ENSAYO OK · D1 D2 D3 D4 D4b D5 D6 D7 D7b R1 R2 R3 R4 R5 R6 R7 R8 A1 A2 A3 A4 AU1 AU2 E1 E2 E3 E4 (hoy %s; ruta %s)', v_hoy, v_rid);
  END;
 END
 $ensayo$;
