@@ -254,7 +254,8 @@ describe('SyncStatusBanner', () => {
       expect(rastro).toHaveLength(1)
       expect(rastro[0].operationId).toBe(deB)
       expect(rastro[0].descartadaPor).toBe('user-B')
-      expect(rastro[0].operacion?.payload).toEqual({ clienteId: '2', total: 700 })
+      expect(rastro[0].operacion?.id).toBe(deB)
+      expect(rastro[0].operacion).not.toHaveProperty('payload')
     })
 
     it('"Reintentar" de B reintenta sólo lo de B', async () => {

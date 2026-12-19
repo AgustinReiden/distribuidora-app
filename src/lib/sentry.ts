@@ -195,6 +195,9 @@ function redactarEvento<E extends Event>(event: E, hint?: EventHint): E {
   if (event.request) event.request = redactarDatos(event.request)
   if (event.extra) event.extra = redactarDatos(event.extra)
   if (event.contexts) event.contexts = redactarDatos(event.contexts)
+  // Los tags pasan por la misma redacción: llevan nombres de componentes y de
+  // pantallas que a veces se arman con lo que hay en pantalla.
+  if (event.tags) event.tags = redactarDatos(event.tags)
 
   // Recursivo: un objeto anidado (ej. { cliente: { direccion, telefono } })
   // antes sólo se redactaba en su primer nivel.
@@ -223,18 +226,74 @@ function redactarEvento<E extends Event>(event: E, hint?: EventHint): E {
   return event
 }
 
+// Atributos de un elemento que llevan lo que hay en pantalla: el `href` de un
+// `tel:` o de un mapa, la `src` de un archivo, un `aria-label` o un `title` con
+// el nombre de un cliente o de un empleado. El Replay los graba aparte del texto,
+// y `maskAllText` no los cubre.
+const ATRIBUTOS_ENMASCARADOS_EN_REPLAY = ['title', 'placeholder', 'aria-label', 'alt', 'href', 'src']
+// Lo que además lleva el nodo de un breadcrumb de interacción.
+const ATRIBUTOS_DE_NODO = new Set([...ATRIBUTOS_ENMASCARADOS_EN_REPLAY, 'name'])
+const CATEGORIAS_DE_INTERACCION = new Set(['ui.click', 'ui.input'])
+/** Los segmentos `[aria-label="…"]` con que el SDK describe el elemento en el mensaje de un click o un input. */
+const SEGMENTO_DE_ATRIBUTO = /\[(?:aria-label|title|alt|name)="[^"]*"\]/g
+
+function sinSegmentosDeAtributo(mensaje: string): string {
+  return mensaje.replace(SEGMENTO_DE_ATRIBUTO, '')
+}
+
+function taparAtributos(atributos: unknown): void {
+  if (!atributos || typeof atributos !== 'object') return
+  const mapa = atributos as Record<string, unknown>
+  for (const clave of Object.keys(mapa)) {
+    if (ATRIBUTOS_DE_NODO.has(clave.toLowerCase()) && typeof mapa[clave] === 'string') mapa[clave] = '[REDACTED]'
+  }
+}
+
+/** Un nodo de un snapshot o de una mutación del DOM, con sus hijos. */
+function taparNodo(nodo: unknown): void {
+  if (!nodo || typeof nodo !== 'object') return
+  const n = nodo as { attributes?: unknown; childNodes?: unknown }
+  taparAtributos(n.attributes)
+  if (Array.isArray(n.childNodes)) n.childNodes.forEach(taparNodo)
+}
+
 /**
  * El Replay graba los requests por su cuenta (no pasa por `beforeSend`): cada
  * fetch es un `performanceSpan` con la URL en `description`, y los breadcrumbs
- * van como frames propios. Enmascarar el DOM no tapa eso.
+ * van como frames propios. Enmascarar el DOM no tapa eso. Los atributos del DOM
+ * ya salen enmascarados (`maskAttributes`); acá se vuelve a pasar por los
+ * snapshots, las mutaciones y los breadcrumbs de interacción.
  */
 function redactarFrameDeReplay<F>(frame: F): F {
-  const data = (frame as { data?: { tag?: unknown; payload?: Record<string, unknown> } }).data
+  const f = frame as {
+    type?: unknown
+    data?: {
+      tag?: unknown
+      source?: unknown
+      node?: unknown
+      adds?: Array<{ node?: unknown }>
+      attributes?: Array<{ attributes?: unknown }>
+      payload?: Record<string, unknown>
+    }
+  }
+  const data = f.data
+  if (f.type === 2) taparNodo(data?.node)
+  if (f.type === 3 && data?.source === 0) {
+    if (Array.isArray(data.adds)) data.adds.forEach(a => taparNodo(a?.node))
+    if (Array.isArray(data.attributes)) data.attributes.forEach(a => taparAtributos(a?.attributes))
+  }
+
   const payload = data?.payload
   if (!payload || (data.tag !== 'performanceSpan' && data.tag !== 'breadcrumb')) return frame
   if (typeof payload.description === 'string') payload.description = redactarTexto(payload.description)
-  if (typeof payload.message === 'string') payload.message = redactarTexto(payload.message)
-  if (payload.data && typeof payload.data === 'object') payload.data = redactarDatos(payload.data)
+  if (typeof payload.message === 'string') {
+    const mensaje = CATEGORIAS_DE_INTERACCION.has(String(payload.category)) ? sinSegmentosDeAtributo(payload.message) : payload.message
+    payload.message = redactarTexto(mensaje)
+  }
+  if (payload.data && typeof payload.data === 'object') {
+    taparNodo((payload.data as { node?: unknown }).node)
+    payload.data = redactarDatos(payload.data)
+  }
   return frame
 }
 
@@ -286,6 +345,15 @@ export function initSentry(): void {
       }
 
       return redactarEvento(event, hint)
+    },
+
+    // Un click o un input se describe en el mensaje con los atributos del
+    // elemento (`[aria-label="…"]`, `[title="…"]`): ahí cae lo que hay en pantalla.
+    beforeBreadcrumb(crumb) {
+      if (crumb.category && CATEGORIAS_DE_INTERACCION.has(crumb.category) && typeof crumb.message === 'string') {
+        crumb.message = sinSegmentosDeAtributo(crumb.message)
+      }
+      return crumb
     },
 
     // Filtrar transacciones de performance
@@ -341,6 +409,9 @@ export function initSentry(): void {
         blockAllMedia: true,
         // Redactar selectores específicos
         block: ['.sensitive-data', '[data-sentry-block]'],
+        // Los atributos que llevan lo que hay en pantalla. Reemplaza la lista
+        // por defecto del SDK (title, placeholder, aria-label): se repite entera.
+        maskAttributes: ATRIBUTOS_ENMASCARADOS_EN_REPLAY,
         // Las URLs de los requests y los breadcrumbs que graba el Replay.
         beforeAddRecordingEvent: redactarFrameDeReplay
       }),

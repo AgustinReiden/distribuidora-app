@@ -7,6 +7,7 @@ import { beginAuthTrace, logAuthEvent, logAuthTiming, resetAuthTrace } from '../
 import { esFalloDeRed } from '../../utils/falloDeRed'
 import { fijarUsuarioRequestIds } from '../../utils/requestIdPersistente'
 import { fijarUsuarioNotificaciones } from '../../utils/notificacionesGuardadas'
+import { olvidarBorradoresDeOtrosUsuarios } from '../../utils/borradorCompraClaves'
 import { limpiarDatosSensiblesLocales } from '../../lib/limpiezaLocal'
 import { queryClient } from '../../lib/queryClient'
 import { guardarAvisoDeCierre } from '../../utils/avisoDeCierreDeSesion'
@@ -195,6 +196,9 @@ export function AuthProvider({ children }: AuthProviderProps) {
     // las notificaciones guardadas también (INF-5, #1563).
     fijarUsuarioRequestIds(nextUser?.id ?? null)
     fijarUsuarioNotificaciones(nextUser?.id ?? null)
+    // Los borradores de compra de otros usuarios no quedan para éste; los suyos
+    // se conservan (no se borran al cerrar sesión).
+    if (nextUser) olvidarBorradoresDeOtrosUsuarios(nextUser.id)
     setUserState(nextUser)
   }, [])
 

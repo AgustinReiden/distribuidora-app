@@ -51,10 +51,7 @@ export type LecturaBorrador =
   /** No es JSON, o no tiene la forma mínima. */
   | { tipo: 'ilegible'; crudo: string }
 
-/** Una clave por sucursal y usuario: el borrador de Tucumán no aparece en Taco Pozo. */
-export function claveBorradorCompra(sucursalId: number | string, usuarioId: string): string {
-  return `compra-borrador:${sucursalId}:${usuarioId}`
-}
+export { claveBorradorCompra } from './borradorCompraClaves'
 
 export function estadoParaBorrador(state: CompraState): EstadoBorradorCompra {
   // Desestructurar en vez de copiar campo por campo: un campo nuevo del reducer

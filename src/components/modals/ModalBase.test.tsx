@@ -4,6 +4,12 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactElement } from 'react'
 import ModalBase from './ModalBase'
+import { captureException } from '../../lib/sentry'
+
+vi.mock('../../lib/sentry', () => ({
+  captureException: vi.fn(),
+  addBreadcrumb: vi.fn(),
+}))
 
 function Boom(): ReactElement {
   throw new Error('explosion en modal')
@@ -41,6 +47,25 @@ describe('ModalBase ErrorBoundary', () => {
     // el boundary envuelve solo el body, no todo el modal — si el
     // boundary estuviera afuera, al capturar perderíamos el frame.
     expect(screen.getByText('Test')).toBeInTheDocument()
+
+    errSpy.mockRestore()
+  })
+
+  it('el tag que va a Sentry es fijo: nunca el título, que lleva datos de la pantalla', () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const titulo = 'Cobrar a Persona Ejemplo'
+
+    render(
+      <ModalBase onClose={() => {}} title={titulo}>
+        <Boom />
+      </ModalBase>
+    )
+
+    const llamadas = vi.mocked(captureException).mock.calls
+    const llamada = llamadas[llamadas.length - 1]
+    expect(llamada).toBeDefined()
+    expect(llamada![1]?.tags?.component).toBe('ModalBase')
+    expect(JSON.stringify(llamada![1])).not.toContain('Persona Ejemplo')
 
     errSpy.mockRestore()
   })

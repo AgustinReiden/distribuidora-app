@@ -12,6 +12,7 @@ interface ReplayConfig {
   maskAllText?: boolean
   maskAllInputs?: boolean
   unmask?: string[]
+  maskAttributes?: string[]
   beforeAddRecordingEvent?: (frame: ReplayFrame) => ReplayFrame
 }
 
@@ -30,6 +31,7 @@ interface EventoDePrueba {
   breadcrumbs?: Array<{ category?: string; message?: string; data?: BreadcrumbData }>
   exception?: { values: Array<{ type: string; value: string }> }
   extra?: Record<string, unknown>
+  tags?: Record<string, unknown>
   spans?: Array<{ description?: string; data?: Record<string, unknown> }>
   transaction?: string
 }
@@ -37,6 +39,7 @@ interface EventoDePrueba {
 interface SentryInitConfig {
   beforeSend: (event: EventoDePrueba, hint?: { originalException?: unknown }) => EventoDePrueba
   beforeSendTransaction: (event: EventoDePrueba) => EventoDePrueba | null
+  beforeBreadcrumb: (crumb: { category?: string; message?: string }) => { category?: string; message?: string } | null
 }
 
 const initMock = vi.fn()
@@ -216,6 +219,116 @@ describe('initSentry', () => {
       const descripcion = decodeURIComponent(String(frame.data.payload.description))
       expect(descripcion).toContain('https://abc.supabase.co/rest/v1/pedidos?')
       expect(descripcion).not.toContain('12345678')
+    })
+  })
+  /**
+   * Higiene de datos del Replay y de los breadcrumbs: lo que hay en pantalla
+   * (nombres, teléfonos, direcciones) no tiene que viajar en atributos del DOM,
+   * en el mensaje de un click ni en los tags.
+   */
+  describe('atributos del DOM, breadcrumbs de interacción y tags', () => {
+    async function configDeInit(): Promise<SentryInitConfig> {
+      const { initSentry } = await import('./sentry')
+      initSentry()
+      return initMock.mock.calls[0][0] as SentryInitConfig
+    }
+
+    async function configDeReplay(): Promise<ReplayConfig> {
+      const { initSentry } = await import('./sentry')
+      initSentry()
+      return replayIntegrationMock.mock.calls[0][0]
+    }
+
+    it('el Replay enmascara los atributos que llevan lo que hay en pantalla', async () => {
+      const replay = await configDeReplay()
+      for (const atributo of ['title', 'placeholder', 'aria-label', 'alt', 'href', 'src']) {
+        expect(replay.maskAttributes).toContain(atributo)
+      }
+    })
+
+    it('redacta los tags del evento', async () => {
+      const config = await configDeInit()
+      const result = config.beforeSend({ tags: { component: 'Cobro a cliente@ejemplo.com', boundary: 'compact' } })
+      expect(JSON.stringify(result.tags)).not.toContain('cliente@ejemplo.com')
+      expect(result.tags?.boundary).toBe('compact')
+    })
+
+    it('un click o un input pierden los atributos del elemento en el mensaje', async () => {
+      const config = await configDeInit()
+      const click = config.beforeBreadcrumb({
+        category: 'ui.click',
+        message: 'div.lista > button.btn[aria-label="Llamar a Persona Ejemplo"][title="Persona Ejemplo"]',
+      })
+      expect(click?.message).toBe('div.lista > button.btn')
+
+      const input = config.beforeBreadcrumb({
+        category: 'ui.input',
+        message: 'input#campo[name="persona"][alt="Persona Ejemplo"]',
+      })
+      expect(input?.message).toBe('input#campo')
+    })
+
+    it('no toca el mensaje de otras categorías', async () => {
+      const config = await configDeInit()
+      const crumb = config.beforeBreadcrumb({ category: 'navigation', message: 'a[title="x"]' })
+      expect(crumb?.message).toBe('a[title="x"]')
+    })
+
+    it('el breadcrumb de interacción que graba el Replay pierde mensaje y atributos del nodo', async () => {
+      const replay = await configDeReplay()
+      const frame = replay.beforeAddRecordingEvent!({
+        type: 5,
+        timestamp: 0,
+        data: {
+          tag: 'breadcrumb',
+          payload: {
+            category: 'ui.click',
+            message: 'button[aria-label="Llamar a Persona Ejemplo"]',
+            data: {
+              nodeId: 7,
+              node: {
+                id: 7,
+                tagName: 'button',
+                attributes: { 'aria-label': 'Llamar a Persona Ejemplo', title: 'Persona Ejemplo', alt: 'Persona', name: 'persona', class: 'btn' },
+              },
+            },
+          },
+        },
+      })
+      const texto = JSON.stringify(frame)
+      expect(texto).not.toContain('Persona')
+      expect(texto).toContain('btn')
+    })
+
+    it('los snapshots y las mutaciones del DOM pierden href, src y atributos de texto', async () => {
+      const replay = await configDeReplay()
+      const completo = replay.beforeAddRecordingEvent!({
+        type: 2,
+        timestamp: 0,
+        data: {
+          node: {
+            type: 0,
+            childNodes: [
+              { type: 2, tagName: 'a', attributes: { href: 'tel:3815550100', class: 'enlace' }, childNodes: [] },
+            ],
+          },
+        },
+      } as unknown as ReplayFrame)
+      const mutacion = replay.beforeAddRecordingEvent!({
+        type: 3,
+        timestamp: 0,
+        data: {
+          source: 0,
+          adds: [{ node: { type: 2, tagName: 'a', attributes: { href: 'https://maps.example/?q=Calle+Falsa+123', title: 'Calle Falsa 123' }, childNodes: [] } }],
+          attributes: [{ id: 3, attributes: { src: 'https://archivos.example/factura.pdf?firma=abc' } }],
+        },
+      } as unknown as ReplayFrame)
+
+      const texto = JSON.stringify([completo, mutacion])
+      expect(texto).not.toContain('3815550100')
+      expect(texto).not.toContain('Calle')
+      expect(texto).not.toContain('firma')
+      expect(texto).toContain('enlace')
     })
   })
 })

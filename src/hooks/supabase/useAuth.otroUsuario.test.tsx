@@ -23,7 +23,7 @@ const { mockSupabase, queryClientClear, olvidarTodasLasRutas, limpiarCachesDeLec
 vi.mock('./base', () => ({ supabase: mockSupabase }))
 vi.mock('../../lib/queryClient', () => ({ queryClient: { clear: queryClientClear } }))
 vi.mock('../../lib/rutaOfflineCache', () => ({ olvidarRuta: vi.fn(), olvidarTodasLasRutas }))
-vi.mock('../../lib/offlineDb', () => ({ limpiarCachesDeLectura }))
+vi.mock('../../lib/offlineDb', () => ({ limpiarCachesDeLectura, limpiarRastroDeSesion: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('../../contexts/SucursalContext', () => ({ SUCURSAL_STORAGE_KEY: 'distribuidora_sucursal_activa' }))
 
 import { AuthProvider, useAuth } from './useAuth'
@@ -84,6 +84,32 @@ describe('INF-3: SIGNED_IN de otro usuario sin logout', () => {
     expect(requestIdPersistente(HUELLA_COBRO)).not.toBe(claveCobroDeA)
     // Las notificaciones que se guarden desde ahora son de B.
     expect(usuarioNotificaciones()).toBe('user-B')
+  })
+
+  it('al entrar B se borran los borradores de compra de A; los de B se conservan, y al salir no se borran', async () => {
+    localStorage.setItem('compra-borrador:1:user-A', 'borrador de A')
+    localStorage.setItem('compra-borrador:1:user-B', 'borrador de B')
+    const { result } = await sesionDeA()
+    // Al entrar A ya se borró el de B, y el propio quedó.
+    expect(localStorage.getItem('compra-borrador:1:user-B')).toBeNull()
+    expect(localStorage.getItem('compra-borrador:1:user-A')).toBe('borrador de A')
+
+    localStorage.setItem('compra-borrador:1:user-B', 'borrador de B')
+    await act(async () => {
+      emitir?.('SIGNED_OUT', null)
+      await new Promise(r => setTimeout(r, 20))
+    })
+    // Cerrar sesión no borra el borrador del que sale: lo retoma al volver.
+    expect(localStorage.getItem('compra-borrador:1:user-A')).toBe('borrador de A')
+    expect(result.current.perfil).toBeNull()
+
+    await act(async () => {
+      emitir?.('SIGNED_IN', { user: B })
+      await new Promise(r => setTimeout(r, 20))
+    })
+    await waitFor(() => expect(result.current.perfil?.id).toBe('user-B'))
+    expect(localStorage.getItem('compra-borrador:1:user-A')).toBeNull()
+    expect(localStorage.getItem('compra-borrador:1:user-B')).toBe('borrador de B')
   })
 
   it('un SIGNED_IN del mismo usuario (otra pestaña que reentra) no borra nada', async () => {

@@ -6,7 +6,7 @@ import { notifyError } from '../hooks/supabase/base'
 import { esMotivoDeUsuarioDesactivado, pedirRevalidacionDelPerfil } from '../utils/revalidarPerfil'
 import { logger } from '../utils/logger'
 import { esFalloDeRed } from '../utils/falloDeRed'
-import { SUCURSAL_STORAGE_KEY } from '../lib/sucursalStorageKey'
+import { SUCURSAL_STORAGE_KEY, SUCURSALES_CACHEADAS_STORAGE_KEY } from '../lib/sucursalStorageKey'
 
 /** Exportada para que `useAuth` pueda leer la sucursal activa al hacer logout. */
 export { SUCURSAL_STORAGE_KEY }
@@ -61,7 +61,7 @@ export type ResultadoCambioSucursal = 'ok' | 'rechazado' | 'fallo'
  * usuario no tiene sucursales, eso es una respuesta y se respeta: el cartel es
  * correcto (ver C6, que reemplazó el fallback fantasma a la sucursal id=1).
  */
-const CLAVE_SUCURSALES_CACHEADAS = 'distribuidora:ultimas-sucursales'
+const CLAVE_SUCURSALES_CACHEADAS = SUCURSALES_CACHEADAS_STORAGE_KEY
 
 function guardarSucursalesCacheadas(userId: string, sucursales: SucursalInfo[]): void {
   try {
@@ -78,7 +78,11 @@ function leerSucursalesCacheadas(userId: string): SucursalInfo[] | null {
     const guardado = JSON.parse(crudo) as { userId?: string; sucursales?: SucursalInfo[] }
     // De ESTE usuario y de nadie más: en un teléfono compartido, las sucursales
     // del anterior le darían a este acceso a un tenant que no es suyo.
-    if (guardado?.userId !== userId || !Array.isArray(guardado.sucursales)) return null
+    if (guardado?.userId !== userId || !Array.isArray(guardado.sucursales)) {
+      // Lo de otro usuario no se usa y tampoco se deja en el teléfono.
+      if (guardado?.userId !== userId) localStorage.removeItem(CLAVE_SUCURSALES_CACHEADAS)
+      return null
+    }
     return guardado.sucursales.length > 0 ? guardado.sucursales : null
   } catch {
     return null

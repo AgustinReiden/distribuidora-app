@@ -69,6 +69,18 @@ export interface PendingOperation {
 }
 
 /**
+ * Lo que queda de una operación descartada a mano: identifica qué se borró,
+ * sin lo que se había cargado.
+ */
+export type RastroDeOperacion = Pick<
+  PendingOperation,
+  'id' | 'type' | 'status' | 'retryCount' | 'maxRetries' | 'createdAt' | 'updatedAt' | 'userId' | 'sucursalId'
+> & {
+  /** La clave de idempotencia del pedido: con ella se cruza contra el server. */
+  offlineUuid?: string
+}
+
+/**
  * Cache de datos offline
  */
 export interface OfflineCache {
@@ -109,11 +121,12 @@ export interface SyncEvent {
   createdAt: Date
   /**
    * #1264: rastro de una operación borrada a mano desde el banner (sólo en
-   * `operation_discarded`). La operación entera, payload incluido, para poder
-   * reconstruir el pedido si se borró por error. No están indexados: no
+   * `operation_discarded`). Lleva sólo lo mínimo para auditar qué se borró
+   * (tipo, ids, fechas; el motivo va en `details`), NUNCA el payload: es lo que
+   * se cargó en pantalla y el rastro dura 90 días. No están indexados: no
    * cambian el esquema.
    */
-  operacion?: PendingOperation
+  operacion?: RastroDeOperacion
   /** Quién la borró (el usuario activo, que puede no ser el dueño). */
   descartadaPor?: string
 }
@@ -361,9 +374,13 @@ export async function markAsProcessing(id: number): Promise<void> {
  */
 export async function markAsCompleted(id: number): Promise<void> {
   const now = new Date()
+  // Ya subió: la fila queda sólo como marca (para que otra pestaña no la
+  // reintente), sin lo que se cargó en pantalla ni el último error.
   await db.pendingOperations.update(id, {
     status: 'completed',
-    updatedAt: now
+    updatedAt: now,
+    payload: {},
+    lastError: undefined
   })
 
   await db.syncEvents.add({
@@ -737,14 +754,35 @@ export async function clearAllData(): Promise<void> {
  * Limpia los caches de LECTURA (datos de productos/clientes cacheados y
  * rutas guardadas). Para logout: a diferencia de `clearAllData`, NO toca
  * `pendingOperations` -- la cola offline sobrevive al logout (decisión FE-1)
- * y se oculta por usuario en la UI, no se descarta acá -- ni `syncEvents`,
- * que guarda el rastro de lo borrado a mano (#1264) y se poda solo
- * (`cleanupOldSyncEvents`).
+ * y se oculta por usuario en la UI, no se descarta acá. Lo que ya subió y el
+ * rastro de eventos se borran aparte (`limpiarRastroDeSesion`).
  */
 export async function limpiarCachesDeLectura(): Promise<void> {
   await db.transaction('rw', [db.offlineCache, db.savedRoutes], async () => {
     await db.offlineCache.clear()
     await db.savedRoutes.clear()
+  })
+}
+
+/**
+ * Lo que una sesión que se cierra no tiene que dejar: las operaciones ya
+ * sincronizadas (`completed`) del usuario que se va y el log de eventos de
+ * sincronización (`syncEvents`, con el rastro de lo descartado a mano).
+ *
+ * NUNCA toca una operación `pending`, `processing` o `failed`: es una venta que
+ * todavía no subió. `usuarioId` null (el ErrorBoundary no sabe quién era) barre
+ * las completadas de todos: no llevan nada que mandar. Una completada sin
+ * `userId` (de antes de que se anotara) también.
+ */
+export async function limpiarRastroDeSesion(usuarioId: string | null): Promise<void> {
+  await db.transaction('rw', [db.pendingOperations, db.syncEvents], async () => {
+    const completadas = await db.pendingOperations
+      .where('status')
+      .equals('completed')
+      .filter(op => usuarioId == null || op.userId == null || op.userId === usuarioId)
+      .primaryKeys()
+    await db.pendingOperations.bulkDelete(completadas)
+    await db.syncEvents.clear()
   })
 }
 
@@ -934,13 +972,29 @@ export async function retryAllFailedOperations(
   })
 }
 
+function rastroDeOperacion(op: PendingOperation): RastroDeOperacion {
+  const uuid = (op.payload as { offlineUuid?: unknown } | undefined)?.offlineUuid
+  return {
+    id: op.id,
+    type: op.type,
+    status: op.status,
+    retryCount: op.retryCount,
+    maxRetries: op.maxRetries,
+    createdAt: op.createdAt,
+    updatedAt: op.updatedAt,
+    userId: op.userId,
+    sucursalId: op.sucursalId,
+    ...(typeof uuid === 'string' && uuid ? { offlineUuid: uuid } : {})
+  }
+}
+
 /**
  * Descartar (eliminar) las operaciones fallidas de la sesión activa.
  *
  * El alcance es obligatorio (#1264): sin él, "Eliminar" de B borraba para
  * siempre los pedidos fallidos de A. Cada operación borrada deja su rastro en
- * `syncEvents` (`operation_discarded`, con la operación entera y quién la
- * borró): un pedido descartado por error se puede reconstruir.
+ * `syncEvents` (`operation_discarded`: tipo, ids, fechas, el motivo y quién la
+ * borró), sin el payload: lo que se había cargado no se guarda 90 días.
  */
 export async function discardFailedOperations(
   userId: string,
@@ -956,7 +1010,7 @@ export async function discardFailedOperations(
       operationId: op.id,
       type: 'operation_discarded' as const,
       details: `Eliminada a mano: ${op.lastError ?? 'sin motivo'}`,
-      operacion: op,
+      operacion: rastroDeOperacion(op),
       descartadaPor: userId,
       createdAt: now
     })))

@@ -23,7 +23,7 @@ const { mockSupabase, queryClientClear, olvidarTodasLasRutas, limpiarCachesDeLec
 vi.mock('./base', () => ({ supabase: mockSupabase }))
 vi.mock('../../lib/queryClient', () => ({ queryClient: { clear: queryClientClear } }))
 vi.mock('../../lib/rutaOfflineCache', () => ({ olvidarRuta: vi.fn(), olvidarTodasLasRutas }))
-vi.mock('../../lib/offlineDb', () => ({ limpiarCachesDeLectura }))
+vi.mock('../../lib/offlineDb', () => ({ limpiarCachesDeLectura, limpiarRastroDeSesion: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('../../contexts/SucursalContext', () => ({ SUCURSAL_STORAGE_KEY: 'distribuidora_sucursal_activa' }))
 
 import { AuthProvider, useAuth } from './useAuth'

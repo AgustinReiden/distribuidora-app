@@ -110,8 +110,10 @@ const ModalBase = memo(function ModalBase({
 
   // El boundary envuelve sólo el cuerpo (no el header), con o sin `bodyBare`:
   // si algo tira adentro, el modal sigue teniendo título y botón de cerrar.
+  // Su nombre es FIJO: el título lleva datos de la pantalla (el nombre de un
+  // cliente o de un empleado) y el nombre del boundary viaja como tag a Sentry.
   const cuerpo = (
-    <CompactErrorBoundary componentName={title || 'Modal'} onClose={onClose}>
+    <CompactErrorBoundary componentName="ModalBase" onClose={onClose}>
       {children}
     </CompactErrorBoundary>
   );

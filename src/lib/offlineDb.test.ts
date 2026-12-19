@@ -13,6 +13,7 @@ import {
   invalidateCache,
   clearAllData,
   limpiarCachesDeLectura,
+  limpiarRastroDeSesion,
   getDbStats,
   retryFailedOperation,
   retryAllFailedOperations,
@@ -192,6 +193,58 @@ describe('offlineDb', () => {
   })
 
   // ---------------------------------------------------------------------------
+  // limpiarRastroDeSesion: lo que se va con el usuario que cierra sesión
+  // ---------------------------------------------------------------------------
+
+  describe('limpiarRastroDeSesion', () => {
+    const payload = { clienteId: '9', total: 100 }
+
+    async function armar() {
+      const hechaA = await queueOperation('CREATE_PEDIDO', payload, 'user-A', 5, 1)
+      await markAsCompleted(hechaA)
+      const hechaB = await queueOperation('CREATE_PEDIDO', payload, 'user-B', 5, 1)
+      await markAsCompleted(hechaB)
+      const pendienteA = await queueOperation('CREATE_PEDIDO', payload, 'user-A', 5, 1)
+      const fallidaA = await queueOperation('CREATE_PEDIDO', payload, 'user-A', 5, 1)
+      await markAsFailed(fallidaA, 'rechazo', { terminal: true })
+      const procesandoA = await queueOperation('CREATE_PEDIDO', payload, 'user-A', 5, 1)
+      await markAsProcessing(procesandoA)
+      return { hechaA, hechaB, pendienteA, fallidaA, procesandoA }
+    }
+
+    it('borra las completadas del usuario que se va y el log de eventos', async () => {
+      const { hechaA, hechaB } = await armar()
+      expect(await db.syncEvents.count()).toBeGreaterThan(0)
+
+      await limpiarRastroDeSesion('user-A')
+
+      expect(await db.pendingOperations.get(hechaA)).toBeUndefined()
+      expect(await db.pendingOperations.get(hechaB)).toBeDefined()
+      expect(await db.syncEvents.count()).toBe(0)
+    })
+
+    it('NUNCA borra lo que todavía tiene que subir: pendiente, en proceso ni fallida', async () => {
+      const { pendienteA, fallidaA, procesandoA } = await armar()
+
+      await limpiarRastroDeSesion('user-A')
+      await limpiarRastroDeSesion(null)
+
+      expect((await db.pendingOperations.get(pendienteA))!.payload).toEqual(payload)
+      expect((await db.pendingOperations.get(fallidaA))!.status).toBe('failed')
+      expect((await db.pendingOperations.get(procesandoA))!.status).toBe('processing')
+    })
+
+    it('sin saber quién era, borra las completadas de todos', async () => {
+      const { hechaA, hechaB } = await armar()
+
+      await limpiarRastroDeSesion(null)
+
+      expect(await db.pendingOperations.get(hechaA)).toBeUndefined()
+      expect(await db.pendingOperations.get(hechaB)).toBeUndefined()
+    })
+  })
+
+  // ---------------------------------------------------------------------------
   // markAsCompleted
   // ---------------------------------------------------------------------------
 
@@ -202,6 +255,8 @@ describe('offlineDb', () => {
 
       const op = await db.pendingOperations.get(id!)
       expect(op!.status).toBe('completed')
+      // Ya subió: la fila no conserva lo que se cargó.
+      expect(op!.payload).toEqual({})
 
       // Should have a sync_completed event
       const events = await db.syncEvents
@@ -714,7 +769,8 @@ describe('offlineDb', () => {
         expect(await db.pendingOperations.get(heredada)).toBeUndefined()
         const rastro = await db.syncEvents.filter(e => e.type === 'operation_discarded').toArray()
         expect(rastro).toHaveLength(1)
-        expect(rastro[0].operacion?.payload).toMatchObject({ usuarioId: 'user-A' })
+        expect(rastro[0].operacion).toMatchObject({ id: heredada })
+        expect(rastro[0].operacion).not.toHaveProperty('payload')
       })
 
       it('el userId anotado manda sobre el del payload', async () => {
@@ -824,9 +880,8 @@ describe('offlineDb', () => {
       expect(await db.pendingOperations.get(deBotraSucursal)).toBeDefined()
     })
 
-    it('discardFailedOperations deja rastro de lo que borró: la operación entera y quién la borró', async () => {
-      // `syncEvents` no guardaba el payload: un pedido descartado por error no
-      // se podía reconstruir.
+    it('discardFailedOperations deja rastro de lo que borró (tipo, ids, fechas, motivo y quién), sin el payload', async () => {
+      // El rastro dura 90 días: lo que se cargó en pantalla no se guarda.
       const payload = { n: 'B', clienteId: '77', total: 1500, offlineUuid: 'uuid-descartada' }
       const deB = await fallida(payload, 'user-B', 1)
 
@@ -836,15 +891,20 @@ describe('offlineDb', () => {
       const descarte = rastro.find(e => e.type === 'operation_discarded')
       expect(descarte).toBeDefined()
       expect(descarte!.descartadaPor).toBe('user-B')
+      expect(descarte!.details).toContain('rechazo de B')
       expect(descarte!.operacion).toMatchObject({
         id: deB,
         type: 'CREATE_PEDIDO',
         status: 'failed',
         userId: 'user-B',
         sucursalId: 1,
-        lastError: 'rechazo de B',
-        payload,
+        offlineUuid: 'uuid-descartada',
       })
+      expect(descarte!.operacion!.createdAt).toBeInstanceOf(Date)
+      expect(descarte!.operacion).not.toHaveProperty('payload')
+      expect(descarte!.operacion).not.toHaveProperty('lastError')
+      expect(JSON.stringify(descarte)).not.toContain('1500')
+      expect(JSON.stringify(descarte)).not.toContain('"77"')
     })
   })
 

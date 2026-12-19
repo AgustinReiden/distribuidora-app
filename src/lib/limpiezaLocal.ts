@@ -10,8 +10,8 @@
  */
 import { queryClient } from './queryClient'
 import { olvidarRuta, olvidarTodasLasRutas } from './rutaOfflineCache'
-import { limpiarCachesDeLectura } from './offlineDb'
-import { SUCURSAL_STORAGE_KEY } from './sucursalStorageKey'
+import { limpiarCachesDeLectura, limpiarRastroDeSesion } from './offlineDb'
+import { SUCURSAL_STORAGE_KEY, SUCURSALES_CACHEADAS_STORAGE_KEY } from './sucursalStorageKey'
 import { olvidarRequestIdsDe } from '../utils/requestIdPersistente'
 import { olvidarNotificacionesGuardadas } from '../utils/notificacionesGuardadas'
 import { logger } from '../utils/logger'
@@ -46,11 +46,18 @@ export interface OpcionesDeLimpieza {
  * reintento de sus cobros (salvo en un cierre forzado, ver
  * `conservarClavesDeReintento`) y las notificaciones que hubieran quedado guardadas.
  *
+ * Las sucursales cacheadas para arrancar sin red (`SUCURSALES_CACHEADAS_STORAGE_KEY`) se
+ * borran con el cierre por cuenta propia o el cambio de usuario; un cierre forzado las
+ * conserva, porque casi siempre el mismo usuario vuelve a entrar con mala señal.
+ * Las operaciones ya sincronizadas del usuario que se va y el log de eventos de la
+ * cola también se borran (`limpiarRastroDeSesion`).
+ *
  * `usuarioId` puede ser null (el `ErrorBoundary` no sabe quién era): se barren
  * igual las rutas de todos y las notificaciones, y se limpia el caché.
  *
- * NO toca `pendingOperations` (la cola offline): FE-1 decidió que sobrevive
- * al logout y se oculta por usuario en la UI, no se descarta acá.
+ * NO toca las operaciones de `pendingOperations` que todavía tienen que subir
+ * (pendientes, en proceso, fallidas): FE-1 decidió que sobreviven al logout y se
+ * ocultan por usuario en la UI, no se descartan acá.
  */
 export function limpiarDatosSensiblesLocales(
   usuarioId: string | null,
@@ -68,6 +75,11 @@ export function limpiarDatosSensiblesLocales(
   // sólo cuando sale por su cuenta o entra otro (INF-3).
   if (!conservarClavesDeReintento) {
     olvidarRequestIdsDe(usuarioId)
+    try {
+      localStorage.removeItem(SUCURSALES_CACHEADAS_STORAGE_KEY)
+    } catch {
+      // Sin storage no hay nada que olvidar.
+    }
   }
 
   // Las notificaciones guardadas llevan montos y nombres de clientes (INF-5).
@@ -75,5 +87,9 @@ export function limpiarDatosSensiblesLocales(
 
   limpiarCachesDeLectura().catch(err => {
     logger.warn('[useAuth] No se pudo limpiar el cache offline:', err)
+  })
+
+  limpiarRastroDeSesion(usuarioId).catch(err => {
+    logger.warn('[useAuth] No se pudo limpiar el rastro de la cola offline:', err)
   })
 }
