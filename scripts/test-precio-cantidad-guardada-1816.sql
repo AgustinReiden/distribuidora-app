@@ -477,6 +477,9 @@ BEGIN
                                             'es_bonificacion', true, 'origen_precio', 'bonificacion')
     INTO v_fila
     FROM public.pedido_items pi WHERE pi.pedido_id = v_ped AND pi.producto_id = v ORDER BY pi.id LIMIT 1;
+  -- Lo diferido de las ediciones de arriba corre ahora: con eventos pendientes no se puede
+  -- apagar los triggers (Q12 es el último caso, y el ensayo termina en un RAISE).
+  SET CONSTRAINTS ALL IMMEDIATE;
   ALTER TABLE public.pedido_items DISABLE TRIGGER USER;
   EXECUTE format('INSERT INTO public.pedido_items (%1$s) SELECT %1$s FROM jsonb_populate_record(NULL::public.pedido_items, $1)',
                  v_cols) USING v_fila;
