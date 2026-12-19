@@ -1,5 +1,5 @@
 -- =========================================================================
--- NNN · EL GUARD DE DUPLICADOS CON ROLES Y TOPE, Y EL PRECIO GUARDADO HASTA SU CANTIDAD (#1816)
+-- 603 · EL GUARD DE DUPLICADOS CON ROLES Y TOPE, Y EL PRECIO GUARDADO HASTA SU CANTIDAD (#1816)
 --
 -- Ensayos: scripts/test-duplicado-roles-tope-1816.sql y
 -- scripts/test-precio-cantidad-guardada-1816.sql (fallan sin esta migración en los casos [F]).
