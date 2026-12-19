@@ -4,7 +4,8 @@
 -- Ensayos: scripts/test-duplicado-roles-tope-1816.sql y
 -- scripts/test-precio-cantidad-guardada-1816.sql (fallan sin esta migración en los casos [F]).
 -- También cambian, por la decisión de abajo, D1, D2, D4 y D7 de
--- scripts/test-rpcs-sucursal-1799.sql. Se aplica en LF. Ninguna firma de la API cambia.
+-- scripts/test-rpcs-sucursal-1799.sql y V1, E3 y E8 de
+-- scripts/test-venta-cobros-gastos-tanda6-1603.sql. Se aplica en LF. Ninguna firma de la API cambia.
 --
 -- Decisiones del dueño del 19/12:
 -- 1 · verificar_duplicado_cliente («Roles + tope por hora»).
@@ -13,17 +14,20 @@
 --        El resto recibe 42501. El front sólo la llama desde el alta y la edición de un cliente,
 --        que ya muestra sólo a esos roles.
 --     b) Un no-admin (el encargado incluido) tiene un tope de 60 llamadas por hora corrida, y
---        cuentan todas. Pasado el tope la respuesta es {bloquea: true, motivo: 'tope', mensaje},
---        sin distancia ni cliente, y no un error: así la llamada queda registrada. Las llamadas
---        quedan en verificar_duplicado_consultas, sólo de server (RLS sin policies y sin
---        privilegios para authenticated ni anon), y la misma RPC borra lo de más de 7 días.
+--        cuentan todas las que contestaron, encuentren o no un vecino (las rechazadas por el
+--        tope no cuentan: pasada la hora vuelve a andar). Pasado el tope la respuesta es
+--        {bloquea: true, motivo: 'tope', mensaje}, sin distancia ni cliente, y no un error: así
+--        la llamada queda registrada. Las llamadas quedan en verificar_duplicado_consultas, sólo
+--        de server (RLS sin policies y sin privilegios para authenticated ni anon); las
+--        rechazadas, hasta 2 × tope filas por hora, y la misma RPC borra lo de más de 7 días.
 --     c) El aviso a administración sale para todo no-admin que toca un cliente que no puede
 --        operar (el encargado opera todos), y se deduplica por quien llama, el cliente y el día
 --        argentino (antes, por cliente y 24 horas). El aviso lleva quien llamó en `usuario_id`
 --        (y en `preventista_id`, como antes).
 -- 2 · precio_fuera_de_politica («Hasta la cantidad guardada»). En la edición, el precio guardado
 --     que hoy queda por debajo del piso vale sólo para las unidades que el pedido ya tenía a ese
---     precio o a uno menor, contadas por producto y por unidad. Las de más cumplen el piso de hoy,
+--     precio o a uno menor, contadas por producto y por unidad (sueltas y en combo juntas, sin
+--     los regalos). Las de más cumplen el piso de hoy,
 --     o lo edita un admin (la edición del admin no pasa por acá). Con la misma cantidad o menos no
 --     cambia nada. Sigue valiendo la regla de antes: si un grupo del producto se achica, el precio
 --     guardado no se conserva. Queda afuera, como punto abierto: el grupo desactivado que conserva
@@ -164,6 +168,7 @@ DECLARE
   v_es_admin  boolean;
   v_aviso     boolean := false;
   v_consultas integer;
+  v_filas     integer;
   v_quien     text;
 BEGIN
   IF v_uid IS NULL OR v_sucursal IS NULL THEN
@@ -180,18 +185,22 @@ BEGIN
 
   v_es_admin := COALESCE(public.es_admin(), false);
 
-  -- #1816 (b): el tope por hora de un no-admin. Cuentan todas las llamadas, encuentren o no un
-  -- vecino. La pasada de tope no es un error, para que quede registrada: el front la muestra
-  -- con su mensaje y no deja guardar. Lo de más de 7 días se borra acá (la tabla no crece).
+  -- #1816 (b): el tope por hora de un no-admin. Cuentan las llamadas que contestaron,
+  -- encuentren o no un vecino; las rechazadas por el tope no cuentan, así quien reintenta se
+  -- destraba cuando pasa la hora. La pasada de tope no es un error, para que quede registrada:
+  -- el front la muestra con su mensaje y no deja guardar. Las rechazadas se anotan hasta
+  -- 2 × tope filas por hora (insistir no hace crecer la tabla), y lo de más de 7 días se borra acá.
   IF NOT v_es_admin THEN
     PERFORM pg_advisory_xact_lock(hashtextextended('verificar_duplicado_cliente:' || v_uid::text, 0));
     DELETE FROM verificar_duplicado_consultas WHERE created_at < now() - interval '7 days';
-    SELECT count(*) INTO v_consultas
+    SELECT count(*) FILTER (WHERE NOT rechazada), count(*) INTO v_consultas, v_filas
       FROM verificar_duplicado_consultas
      WHERE usuario_id = v_uid AND created_at > now() - interval '1 hour';
     IF v_consultas >= c_tope_hora THEN
-      INSERT INTO verificar_duplicado_consultas (usuario_id, sucursal_id, rechazada)
-      VALUES (v_uid, v_sucursal, true);
+      IF v_filas < 2 * c_tope_hora THEN
+        INSERT INTO verificar_duplicado_consultas (usuario_id, sucursal_id, rechazada)
+        VALUES (v_uid, v_sucursal, true);
+      END IF;
       RETURN jsonb_build_object(
         'bloquea', true, 'avisa', false, 'motivo', 'tope',
         'mensaje', format('Llegaste al tope de %s verificaciones de clientes por hora. '
@@ -402,7 +411,10 @@ $a$        -- #1816 (decisión del dueño del 19/12, «Hasta la cantidad guardad
         -- guardado que queda bajo el piso de hoy vale sólo para las unidades que el pedido ya
         -- tenía a ese precio o a uno menor. Se cuenta por producto y por unidad: para cada
         -- precio p bajo el piso, las unidades nuevas a p o menos no pasan de las guardadas a p
-        -- o menos. Las de más cumplen el piso de hoy, o las carga un admin.
+        -- o menos. Las de más cumplen el piso de hoy, o las carga un admin. Los precios a
+        -- mirar son los de este grupo (suelto o combo excluyente, cada uno con su piso), pero
+        -- las unidades nuevas se cuentan en todo el producto, como las guardadas: si no, el
+        -- mismo cupo guardado alcanzaba una vez por grupo. El regalo no cuenta de ningún lado.
         SELECT n.precio INTO v_sin_cubrir
           FROM (SELECT DISTINCT NULLIF(e->>'precio_unitario', '')::numeric AS precio
                   FROM jsonb_array_elements(v_items) e
@@ -414,7 +426,6 @@ $a$        -- #1816 (decisión del dueño del 19/12, «Hasta la cantidad guardad
                   FROM jsonb_array_elements(v_items) e
                  WHERE NOT COALESCE((e->>'es_bonificacion')::boolean, false)
                    AND NULLIF(e->>'producto_id', '')::bigint = r.producto
-                   AND COALESCE((e->>'_sin_escala')::boolean, false) = r.sin_escala
                    AND NULLIF(e->>'precio_unitario', '')::numeric <= n.precio)
              > (SELECT COALESCE(SUM(pi.cantidad), 0)
                   FROM pedido_items pi

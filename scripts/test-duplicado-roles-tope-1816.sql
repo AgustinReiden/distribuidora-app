@@ -5,13 +5,15 @@
 --   (a) La usa sólo quien puede dar de alta o editar clientes: es_preventista() (preventista,
 --       encargado y admin; la policy de alta y la de edición de clientes piden lo mismo). El resto
 --       (chofer, depósito) recibe 42501.
---   (b) Un no-admin tiene un tope de 60 consultas por hora (ventana corrida de 60 minutos), y
---       cuentan TODAS sus llamadas, encuentren o no un vecino. Pasado el tope, la llamada no
+--   (b) Un no-admin (el encargado incluido) tiene un tope de 60 consultas por hora (ventana
+--       corrida de 60 minutos), y cuentan todas las que contestaron, encuentren o no un vecino;
+--       las rechazadas por el tope no cuentan (pasada la hora vuelve a andar). Pasado el tope, la llamada no
 --       contesta nada del vecino: vuelve {bloquea: true, motivo: 'tope', mensaje: '…hora…'} sin
 --       distancia ni cliente (no es un error, para que quede registrada: un RAISE la desharía).
 --       Cada llamada queda en `verificar_duplicado_consultas` (usuario_id, sucursal_id,
 --       created_at, rechazada), tabla sólo de server: RLS, sin privilegios para authenticated ni
---       anon. Lo de más de 7 días se borra solo (en la misma RPC o en purgar_retencion()).
+--       anon; las rechazadas, hasta 2 × tope filas por hora. Lo de más de 7 días se borra solo
+--       (en la misma RPC o en purgar_retencion()).
 --   (c) El aviso a administración sale para todo no-admin que toca un cliente que no puede operar,
 --       y se deduplica por quien llama + cliente + día argentino (antes, por cliente y 24 horas:
 --       el segundo preventista que chocaba con el mismo cliente no quedaba anotado).
@@ -39,7 +41,13 @@
 -- Tope (b). La sonda va a un punto sin clientes (vuelve temprano: igual cuenta).
 --   T1 · [F] P5 hace 60 llamadas: todas contestan normal; la 61 vuelve bloquea, motivo 'tope' y un
 --        mensaje que dice «hora», sin distancia ni cliente.
+--   T1e · [F] lo mismo con E2, un encargado: el tope le rige igual (no lo exime ser encargado).
 --   T2 · [F] queda registrado: P5 tiene 61 filas en verificar_duplicado_consultas y una rechazada.
+--   T2b · [F] P5 insiste 100 veces más: todas vuelven por tope y sus filas de la hora no pasan de
+--        120 (2 × tope), 60 de ellas rechazadas.
+--   T6 · [F] pasada la hora vuelve a andar aunque haya rechazadas en el medio: las 60 que
+--        contestaron se corren a hace 61 minutos y quedan las 60 rechazadas de la hora; la
+--        llamada siguiente contesta normal.
 --   T3 · [R] el admin hace 61 llamadas: todas contestan normal (sin tope).
 --   T4 · [F] la tabla es de server: RLS activa, sin SELECT/INSERT/UPDATE/DELETE para authenticated
 --        ni anon.
@@ -69,6 +77,7 @@ DECLARE
   v_p4     uuid := gen_random_uuid();   -- preventista con un aviso de ayer
   v_p5     uuid := gen_random_uuid();   -- preventista del tope
   v_ad     uuid := gen_random_uuid();   -- admin de la 1
+  v_e2     uuid := gen_random_uuid();   -- encargado del tope
   v_k      bigint;
   v_txt    text;
   v_j      jsonb;
@@ -92,7 +101,8 @@ BEGIN
          jsonb_build_object('nombre', v_tag || ' ' || u.que), now(), now()
     FROM (VALUES (v_e1, 'encargado', 'E1'), (v_t1, 'transportista', 'T1'), (v_dp, 'deposito', 'DP'),
                  (v_p1, 'preventista', 'P1'), (v_p2, 'preventista', 'P2'), (v_p3, 'preventista', 'P3'),
-                 (v_p4, 'preventista', 'P4'), (v_p5, 'preventista', 'P5'), (v_ad, 'admin', 'AD')) AS u(id, rol, que);
+                 (v_p4, 'preventista', 'P4'), (v_p5, 'preventista', 'P5'), (v_ad, 'admin', 'AD'),
+                 (v_e2, 'encargado', 'E2')) AS u(id, rol, que);
 
   -- ------------------------------------------------------------- cliente K ---
   INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id, latitud, longitud)
@@ -231,6 +241,23 @@ BEGIN
     END IF;
   END IF;
 
+  -- ------------------------------------------------------------------ T1e ---
+  v_malas := '{}';
+  FOR v_i IN 1..60 LOOP
+    v_txt := pg_temp.dup(v_e2, v_lejos, v_lng);
+    IF NOT pg_temp.normal(v_txt) THEN
+      v_malas := v_malas || format('#%s %s', v_i, left(v_txt, 120));
+    END IF;
+  END LOOP;
+  IF cardinality(v_malas) > 0 THEN
+    v_fallas := v_fallas || ('T1e · E2 dentro del tope: ' || array_to_string(v_malas[1:3], ' / '));
+  END IF;
+  v_txt := pg_temp.dup(v_e2, v_lejos, v_lng);
+  IF (CASE WHEN v_txt IS NULL OR v_txt ~ '^ERR ' THEN true
+           ELSE (v_txt::jsonb->>'bloquea')::boolean IS NOT TRUE OR v_txt::jsonb->>'motivo' IS DISTINCT FROM 'tope' END) THEN
+    v_fallas := v_fallas || ('T1e · la llamada 61 del encargado no es el rechazo por tope: ' || v_txt);
+  END IF;
+
   -- ------------------------------------------------------------------- T2 ---
   v_tabla := to_regclass('public.verificar_duplicado_consultas');
   IF v_tabla IS NULL THEN
@@ -241,6 +268,39 @@ BEGIN
     IF v_n <> 61 OR v_m <> 1 THEN
       v_fallas := v_fallas || format('T2 · P5 tiene %s consultas registradas y %s rechazadas (se esperaban 61 y 1)', v_n, v_m);
     END IF;
+  END IF;
+
+  -- ------------------------------------------------------------------ T2b ---
+  v_malas := '{}';
+  FOR v_i IN 1..100 LOOP
+    v_txt := pg_temp.dup(v_p5, v_lejos, v_lng);
+    IF (CASE WHEN v_txt IS NULL OR v_txt ~ '^ERR ' THEN true
+             ELSE v_txt::jsonb->>'motivo' IS DISTINCT FROM 'tope' END) THEN
+      v_malas := v_malas || format('#%s %s', v_i, left(v_txt, 120));
+    END IF;
+  END LOOP;
+  IF cardinality(v_malas) > 0 THEN
+    v_fallas := v_fallas || ('T2b · P5 insistiendo no vuelve por tope: ' || array_to_string(v_malas[1:3], ' / '));
+  END IF;
+  IF v_tabla IS NOT NULL THEN
+    EXECUTE 'SELECT count(*), count(*) FILTER (WHERE rechazada) FROM public.verificar_duplicado_consultas
+              WHERE usuario_id = $1 AND created_at > now() - interval ''1 hour'''
+      INTO v_n, v_m USING v_p5;
+    IF v_n <> 120 OR v_m <> 60 THEN
+      v_fallas := v_fallas || format('T2b · P5 tiene %s filas en la hora y %s rechazadas (se esperaban 120 y 60)', v_n, v_m);
+    END IF;
+  END IF;
+
+  -- ------------------------------------------------------------------- T6 ---
+  IF v_tabla IS NOT NULL THEN
+    EXECUTE 'UPDATE public.verificar_duplicado_consultas SET created_at = now() - interval ''61 minutes''
+              WHERE usuario_id = $1 AND NOT rechazada' USING v_p5;
+    v_txt := pg_temp.dup(v_p5, v_lejos, v_lng);
+    IF NOT pg_temp.normal(v_txt) THEN
+      v_fallas := v_fallas || ('T6 · pasada la hora, con 60 rechazadas en el medio, P5 sigue trabado: ' || v_txt);
+    END IF;
+  ELSE
+    v_fallas := v_fallas || 'T6 · sin tabla que mirar'::text;
   END IF;
 
   -- ------------------------------------------------------------------- T3 ---
@@ -297,7 +357,7 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = 'ENSAYO FALLÓ · ' || array_to_string(v_fallas, ' | ');
   END IF;
   RAISE EXCEPTION USING ERRCODE = 'ZZ0OK',
-    MESSAGE = format('ENSAYO OK · G1 G2 G3 G4 V1 V2 V3 V4 V5 V6 T1 T2 T3 T4 T5 (hoy %s)', v_hoy);
+    MESSAGE = format('ENSAYO OK · G1 G2 G3 G4 V1 V2 V3 V4 V5 V6 T1 T1e T2 T2b T6 T3 T4 T5 (hoy %s)', v_hoy);
  END;
 END
 $ensayo$;
