@@ -130,6 +130,21 @@ describe('clasificarDuplicado — unidades de la misma puerta (1596-b7)', () => 
     expect(mensajeDuplicado({ ...v, distancia_m: 5.2 }).mensaje).toContain('a 5,2 m')
   })
 
+  it('pasado el tope de verificaciones por hora (#1816) dice eso, con el texto del server', () => {
+    const v = {
+      bloquea: true, avisa: false, motivo: 'tope' as const, distancia_m: null, cliente_visible: null,
+      aviso_admin: false,
+      mensaje: 'Llegaste al tope de 60 verificaciones de clientes por hora. Probá de nuevo en un rato.',
+    }
+    const { titulo, mensaje } = mensajeDuplicado(v)
+    expect(titulo).toBe('Llegaste al tope de verificaciones')
+    expect(mensaje).toBe(v.mensaje)
+    // Sin el texto del server, uno propio que dice lo mismo; nunca un mensaje vacío.
+    const sinTexto = mensajeDuplicado({ ...v, mensaje: null }).mensaje
+    expect(sinTexto).toContain('por hora')
+    expect(sinTexto).not.toContain('No está en tu cartera')
+  })
+
   it('cambiar sólo la unidad cambia la identidad que mira el guard', () => {
     expect(cambiaIdentidadDuplicado({ direccion: 'Calle 777, Local 1' }, { direccion: 'Calle 777, Local 2' })).toBe(true)
     expect(cambiaIdentidadDuplicado({ direccion: 'Calle 777, Local 1' }, { direccion: 'Calle 777, Loc. 1, Tucumán' })).toBe(false)
