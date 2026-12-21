@@ -110,8 +110,10 @@ export interface SyncEvent {
   /**
    * #1264: rastro de una operación borrada a mano desde el banner (sólo en
    * `operation_discarded`). La operación entera, payload incluido, para poder
-   * reconstruir el pedido si se borró por error. No están indexados: no
-   * cambian el esquema.
+   * reconstruir el pedido si se borró por error en el día. Lleva lo que se cargó
+   * en pantalla, así que dura lo que dura la sesión: se borra al cerrar sesión
+   * (`limpiarRastroDeSesion`) y cuando entra otro usuario
+   * (`olvidarRastroDeOtrosUsuarios`). No están indexados: no cambian el esquema.
    */
   operacion?: PendingOperation
   /** Quién la borró (el usuario activo, que puede no ser el dueño). */
@@ -361,9 +363,13 @@ export async function markAsProcessing(id: number): Promise<void> {
  */
 export async function markAsCompleted(id: number): Promise<void> {
   const now = new Date()
+  // Ya subió: la fila queda sólo como marca (para que otra pestaña no la
+  // reintente), sin lo que se cargó en pantalla ni el último error.
   await db.pendingOperations.update(id, {
     status: 'completed',
-    updatedAt: now
+    updatedAt: now,
+    payload: {},
+    lastError: undefined
   })
 
   await db.syncEvents.add({
@@ -737,15 +743,48 @@ export async function clearAllData(): Promise<void> {
  * Limpia los caches de LECTURA (datos de productos/clientes cacheados y
  * rutas guardadas). Para logout: a diferencia de `clearAllData`, NO toca
  * `pendingOperations` -- la cola offline sobrevive al logout (decisión FE-1)
- * y se oculta por usuario en la UI, no se descarta acá -- ni `syncEvents`,
- * que guarda el rastro de lo borrado a mano (#1264) y se poda solo
- * (`cleanupOldSyncEvents`).
+ * y se oculta por usuario en la UI, no se descarta acá. Lo que ya subió y el
+ * rastro de eventos (con las copias de lo descartado) se borran aparte
+ * (`limpiarRastroDeSesion`).
  */
 export async function limpiarCachesDeLectura(): Promise<void> {
   await db.transaction('rw', [db.offlineCache, db.savedRoutes], async () => {
     await db.offlineCache.clear()
     await db.savedRoutes.clear()
   })
+}
+
+/**
+ * Lo que una sesión que se cierra no tiene que dejar: las operaciones ya
+ * sincronizadas (`completed`) del usuario que se va y el log de eventos de
+ * sincronización (`syncEvents`, con el rastro de lo descartado a mano).
+ *
+ * NUNCA toca una operación `pending`, `processing` o `failed`: es una venta que
+ * todavía no subió. `usuarioId` null (el ErrorBoundary no sabe quién era) barre
+ * las completadas de todos: no llevan nada que mandar. Una completada sin
+ * `userId` (de antes de que se anotara) también.
+ */
+export async function limpiarRastroDeSesion(usuarioId: string | null): Promise<void> {
+  await db.transaction('rw', [db.pendingOperations, db.syncEvents], async () => {
+    const completadas = await db.pendingOperations
+      .where('status')
+      .equals('completed')
+      .filter(op => usuarioId == null || op.userId == null || op.userId === usuarioId)
+      .primaryKeys()
+    await db.pendingOperations.bulkDelete(completadas)
+    await db.syncEvents.clear()
+  })
+}
+
+/**
+ * Al entrar un usuario, se borra todo rastro de descarte que no sea suyo
+ * (lleva el payload de lo que otro cargó). Nunca toca `pendingOperations`.
+ */
+export async function olvidarRastroDeOtrosUsuarios(usuarioId: string): Promise<void> {
+  const ajenos = await db.syncEvents
+    .filter(e => e.operacion !== undefined && e.descartadaPor !== usuarioId)
+    .primaryKeys()
+  await db.syncEvents.bulkDelete(ajenos)
 }
 
 /**
@@ -940,7 +979,8 @@ export async function retryAllFailedOperations(
  * El alcance es obligatorio (#1264): sin él, "Eliminar" de B borraba para
  * siempre los pedidos fallidos de A. Cada operación borrada deja su rastro en
  * `syncEvents` (`operation_discarded`, con la operación entera y quién la
- * borró): un pedido descartado por error se puede reconstruir.
+ * borró): un pedido descartado por error se puede reconstruir mientras siga la
+ * sesión. El rastro se borra al cerrar sesión y cuando entra otro usuario.
  */
 export async function discardFailedOperations(
   userId: string,

@@ -133,6 +133,8 @@ describe('SucursalContext', () => {
 
     await waitFor(() => expect(result.current.loading).toBe(false))
     expect(result.current.sucursales).toHaveLength(0)
+    // Y lo del otro usuario no queda guardado en el teléfono.
+    expect(localStorage.getItem('distribuidora:ultimas-sucursales')).toBeNull()
   })
 
   it('si el servidor contesta que no hay sucursales, no las inventa desde el caché', async () => {
