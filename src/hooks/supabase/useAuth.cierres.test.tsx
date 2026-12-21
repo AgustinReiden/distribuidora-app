@@ -23,7 +23,7 @@ const { mockSupabase, queryClientClear, olvidarTodasLasRutas, limpiarCachesDeLec
 vi.mock('./base', () => ({ supabase: mockSupabase }))
 vi.mock('../../lib/queryClient', () => ({ queryClient: { clear: queryClientClear } }))
 vi.mock('../../lib/rutaOfflineCache', () => ({ olvidarRuta: vi.fn(), olvidarTodasLasRutas }))
-vi.mock('../../lib/offlineDb', () => ({ limpiarCachesDeLectura }))
+vi.mock('../../lib/offlineDb', () => ({ limpiarCachesDeLectura, limpiarRastroDeSesion: vi.fn().mockResolvedValue(undefined), olvidarRastroDeOtrosUsuarios: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('../../contexts/SucursalContext', () => ({ SUCURSAL_STORAGE_KEY: 'distribuidora_sucursal_activa' }))
 
 import { AuthProvider, useAuth } from './useAuth'
@@ -150,9 +150,12 @@ describe('L1: un cierre forzado conserva las claves de reintento del usuario', (
       await new Promise(r => setTimeout(r, 30))
     })
     await waitFor(() => expect(result.current.user).toBeNull())
-    // El SIGNED_OUT que dispara el signOut local tampoco.
+    // El SIGNED_OUT que dispara el signOut local tampoco. Se espera a que el
+    // `scheduleAuthStateChange` (setTimeout 0 + cadena de promesas) lo procese: sin
+    // esperar, el test pasaba sin que el handler hubiera corrido.
     await act(async () => {
       emitir?.('SIGNED_OUT', null)
+      await new Promise(r => setTimeout(r, 30))
     })
     expect(localStorage.getItem(ALTA)).not.toBeNull()
     expect(localStorage.getItem(COBROS)).not.toBeNull()
@@ -166,5 +169,47 @@ describe('L1: un cierre forzado conserva las claves de reintento del usuario', (
     })
     expect(localStorage.getItem(ALTA)).toBeNull()
     expect(localStorage.getItem(COBROS)).toBeNull()
+  })
+})
+
+/**
+ * Las sucursales cacheadas para arrancar sin red: el logout explícito las borra y el cierre
+ * forzado las conserva, también después del SIGNED_OUT que dispara su `signOut` local (que
+ * llega con el usuario ya en null).
+ */
+describe('sucursales cacheadas al cerrar sesión', () => {
+  const CLAVE = 'distribuidora:ultimas-sucursales'
+  const sembrar = () => localStorage.setItem(CLAVE, JSON.stringify({ userId: 'user-A', sucursales: [] }))
+
+  beforeEach(preparar)
+
+  it('un cierre forzado las conserva, también tras el SIGNED_OUT que dispara', async () => {
+    const { result } = await sesionDeA()
+    sembrar()
+    hayPerfil = false
+    await act(async () => {
+      emitir?.('USER_UPDATED', { user: A })
+      await new Promise(r => setTimeout(r, 30))
+    })
+    await waitFor(() => expect(result.current.user).toBeNull())
+    await act(async () => {
+      emitir?.('SIGNED_OUT', null)
+      await new Promise(r => setTimeout(r, 30))
+    })
+    expect(localStorage.getItem(CLAVE)).not.toBeNull()
+  })
+
+  it('el logout que elige el usuario las borra, y el SIGNED_OUT que sigue no las vuelve a poner', async () => {
+    const { result } = await sesionDeA()
+    sembrar()
+    await act(async () => {
+      await result.current.logout()
+    })
+    expect(localStorage.getItem(CLAVE)).toBeNull()
+    await act(async () => {
+      emitir?.('SIGNED_OUT', null)
+      await new Promise(r => setTimeout(r, 30))
+    })
+    expect(localStorage.getItem(CLAVE)).toBeNull()
   })
 })

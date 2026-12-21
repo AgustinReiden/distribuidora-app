@@ -4,6 +4,7 @@ import { useBorradorCompra } from './useBorradorCompra'
 import { compraReducer, initialState } from '../components/modals/ModalCompra.reducer'
 import type { CompraState } from '../components/modals/ModalCompra.reducer'
 import { serializarBorrador, leerBorrador } from '../utils/borradorCompra'
+import { fijarUsuarioActivoDeBorradores, olvidarBorradoresDeOtrosUsuarios } from '../utils/borradorCompraClaves'
 
 const CLAVE = 'compra-borrador:1:u1'
 const DEMORA = 500
@@ -26,6 +27,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers()
+  fijarUsuarioActivoDeBorradores(null)
 })
 
 describe('useBorradorCompra', () => {
@@ -137,5 +139,24 @@ describe('useBorradorCompra', () => {
       window.dispatchEvent(new StorageEvent('storage', { key: CLAVE, newValue: null }))
     })
     expect(result.current.pendiente.tipo).toBe('ninguno')
+  })
+})
+
+describe('useBorradorCompra: otro usuario entra con el modal abierto', () => {
+  it('el modal de A que se desmonta cuando entra B no vuelve a escribir el borrador de A', () => {
+    const { rerender, unmount } = montar(CLAVE, initialState)
+    rerender({ s: conNumero('0005-00001234') })
+    // Entra B (la limpieza de otros usuarios corre) antes de que venza el debounce.
+    olvidarBorradoresDeOtrosUsuarios('u2')
+    unmount()
+    expect(window.localStorage.getItem(CLAVE)).toBeNull()
+  })
+
+  it('el del propio usuario sí se escribe al desmontar', () => {
+    olvidarBorradoresDeOtrosUsuarios('u1')
+    const { rerender, unmount } = montar(CLAVE, initialState)
+    rerender({ s: conNumero('0005-00001234') })
+    unmount()
+    expect(guardado()).toBe('0005-00001234')
   })
 })

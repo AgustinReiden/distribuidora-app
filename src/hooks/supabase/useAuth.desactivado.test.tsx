@@ -20,7 +20,7 @@ const { mockSupabase } = vi.hoisted(() => ({
 vi.mock('./base', () => ({ supabase: mockSupabase }))
 vi.mock('../../lib/queryClient', () => ({ queryClient: { clear: vi.fn() } }))
 vi.mock('../../lib/rutaOfflineCache', () => ({ olvidarRuta: vi.fn(), olvidarTodasLasRutas: vi.fn() }))
-vi.mock('../../lib/offlineDb', () => ({ limpiarCachesDeLectura: vi.fn().mockResolvedValue(undefined) }))
+vi.mock('../../lib/offlineDb', () => ({ limpiarCachesDeLectura: vi.fn().mockResolvedValue(undefined), limpiarRastroDeSesion: vi.fn().mockResolvedValue(undefined), olvidarRastroDeOtrosUsuarios: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('../../contexts/SucursalContext', () => ({ SUCURSAL_STORAGE_KEY: 'distribuidora_sucursal_activa' }))
 
 import { AuthProvider, useAuth } from './useAuth'

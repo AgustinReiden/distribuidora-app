@@ -141,8 +141,10 @@ export function SyncStatusBanner({
     }
   }
 
-  // Borra de verdad, así que deja rastro: `discardFailedOperations` guarda cada
-  // operación entera en `syncEvents` antes de borrarla.
+  // Borra de verdad, así que deja rastro: `discardFailedOperations` guarda la
+  // operación entera en `syncEvents` antes de borrarla, para reconstruir un
+  // «Eliminar» equivocado en el día. Esa copia se borra al cerrar sesión y
+  // cuando entra otro usuario.
   const handleDiscardAll = async () => {
     setConfirmandoEliminar(false)
     if (!userId) return

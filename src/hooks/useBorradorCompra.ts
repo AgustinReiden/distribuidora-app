@@ -27,6 +27,7 @@ import {
   leerStorage, escribirStorage, borrarStorage,
 } from '../utils/borradorCompra'
 import type { LecturaBorrador } from '../utils/borradorCompra'
+import { claveEsDelUsuarioActivo } from '../utils/borradorCompraClaves'
 
 /** Lo que pasó con el borrador en otra pestaña. */
 export type CambioEnOtraPestana = 'modificado' | 'borrado' | null
@@ -91,6 +92,8 @@ export function useBorradorCompra(
       }
       return
     }
+    // Un modal que sigue abierto cuando entra otro usuario no deja su borrador en el teléfono.
+    if (!claveEsDelUsuarioActivo(clave)) return
     const valor = serializarBorrador(s, new Date())
     if (escribirStorage(clave, valor)) escritoRef.current = valor
   }, [clave])

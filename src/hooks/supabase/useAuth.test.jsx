@@ -52,7 +52,8 @@ vi.mock('../../lib/rutaOfflineCache', () => ({
 }))
 
 vi.mock('../../lib/offlineDb', () => ({
-  limpiarCachesDeLectura: limpiarCachesDeLecturaMock
+  limpiarCachesDeLectura: limpiarCachesDeLecturaMock,
+  limpiarRastroDeSesion: vi.fn().mockResolvedValue(undefined), olvidarRastroDeOtrosUsuarios: vi.fn().mockResolvedValue(undefined)
 }))
 
 vi.mock('../../contexts/SucursalContext', () => ({
