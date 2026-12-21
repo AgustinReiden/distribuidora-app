@@ -16,6 +16,7 @@ import { asegurarConceptosDeCargos, cargosCatalogoKeys, guardarMedidasDeFicha } 
 import { escaneoKeys, guardarEquivalenciasDeCompra } from './useEscaneoQuery'
 import { lotesKeys } from './useLotesQuery'
 import type { CostoAnterior, FilaCostoAnterior, ReferenciaCostoAnterior } from '../../utils/costoAnterior'
+import type { EquivalenciaARegistrar } from '../../utils/matchEscaneo'
 import { alicuotaIvaCompra } from '../../utils/condicionIva'
 import { papelParaRPC } from '../../utils/renglonUnidadCompra'
 import type { PapelRPC, RazonCompra } from '../../utils/renglonUnidadCompra'
@@ -926,6 +927,10 @@ export interface ActualizarCompraItemsInput {
   bonificaciones?: number | null
   /** Unidades por medida que van a la ficha (mig 278). Después de guardar, sin bloquear. */
   medidasFicha?: Array<{ productoId: string; medidaId: string; unidadesPor: number }>
+  /** El proveedor de la compra (no se edita): de quién son las equivalencias. */
+  proveedorId?: string | number | null
+  /** #1775: lo marcado «Recordar para este proveedor». Después de guardar, sin bloquear. */
+  equivalenciasEscaneo?: EquivalenciaARegistrar[]
 }
 
 /**
@@ -1016,6 +1021,7 @@ async function actualizarCompraItems(
   warningLotes: string | null
   warningConceptos: string | null
   warningMedidas: string | null
+  warningEquivalencias: string | null
 }> {
   // Conceptos nuevos antes (para que la compra guarde el id), como al registrar.
   const conceptos = await asegurarConceptosDeCargos(input.cargos)
@@ -1046,6 +1052,9 @@ async function actualizarCompraItems(
   // de los vencimientos que sincronizó, lo que tuvo que recortar.
   const warningLotes = avisoDeRecorte(result.warning_clamp)
   const warningMedidas = await guardarMedidasDeFicha(input.medidasFicha)
+  const warningEquivalencias = await guardarEquivalenciasDeCompra(
+    input.proveedorId, input.equivalenciasEscaneo, 'La compra se actualizó',
+  )
 
   return {
     compraId: result.compra_id,
@@ -1056,6 +1065,7 @@ async function actualizarCompraItems(
     warningLotes,
     warningConceptos: conceptos.warning,
     warningMedidas,
+    warningEquivalencias,
   }
 }
 
@@ -1075,6 +1085,7 @@ export function useActualizarCompraMutation() {
       queryClient.invalidateQueries({ queryKey: ['productos'] })
       invalidarCatalogoCargos(queryClient, currentSucursalId)
       invalidarLotes(queryClient, currentSucursalId)
+      queryClient.invalidateQueries({ queryKey: escaneoKeys.all(currentSucursalId) })
     },
   })
 }

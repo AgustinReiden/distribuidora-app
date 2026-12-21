@@ -571,8 +571,8 @@ function useReferenciaMedidas(state: CompraState, dispatch: React.Dispatch<Compr
  * #1775: la unidad de la factura de los renglones. Las equivalencias del proveedor (las mismas que
  * usa el escaneo, `candidatos_escaneo`) y la ficha deciden con qué razón nace un renglón cargado a
  * mano (`razonInicial`, D2), y el contexto le da al renglón las opciones para cambiarla.
- * `conRecordar`: la casilla «Recordar para este proveedor» (decisión 3), sólo con un proveedor
- * existente al cargar.
+ * `conRecordar`: la casilla «Recordar para este proveedor» (decisión 3), con un proveedor
+ * existente, al cargar y al editar.
  */
 function useUnidadesDeCompra(
   proveedorId: string | null,
@@ -1788,8 +1788,10 @@ function ModalCompraEditar({
   }), [hidratada, compra.proveedor?.cuit])
 
   const puedeCambiarProveedor = Boolean(canCambiarProveedor && onCambiarProveedor && compra.estado !== 'cancelada')
-  // #1775: la unidad de la factura de los renglones. Al editar no se recuerda (la casilla es de la carga).
-  const unidadesEdicion = useUnidadesDeCompra(compra.proveedor_id ? String(compra.proveedor_id) : null, productos, dispatch, false)
+  // #1775: la unidad de la factura de los renglones. «Recordar» está también acá: una compra
+  // que se corrige a cajas o bolsas es donde se ve que el proveedor factura así.
+  const proveedorDeLaCompra = compra.proveedor_id ? String(compra.proveedor_id) : null
+  const unidadesEdicion = useUnidadesDeCompra(proveedorDeLaCompra, productos, dispatch, !!proveedorDeLaCompra)
 
   const handleGuardar = async () => {
     if (ilegibles.hay) return
@@ -1810,7 +1812,11 @@ function ModalCompraEditar({
     if (!onGuardarEdicion) return
     dispatch({ type: 'SET_GUARDANDO', payload: true })
     try {
-      await onGuardarEdicion(armarEdicionCompra({ compra, state, totales, usuarioId }))
+      await onGuardarEdicion({
+        ...armarEdicionCompra({ compra, state, totales, usuarioId }),
+        proveedorId: proveedorDeLaCompra,
+        equivalenciasEscaneo: equivalenciasParaRecordar(state.items, unidadesEdicion.equivalencias),
+      })
     } catch (err) {
       // Las RPCs devuelven sus rechazos como {success:false} con HTTP 200 y el
       // container los convierte en Error. El mensaje queda ACÁ, con el modal

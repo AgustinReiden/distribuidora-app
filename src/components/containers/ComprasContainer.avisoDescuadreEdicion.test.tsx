@@ -85,3 +85,13 @@ describe('editar una compra muestra el aviso de descuadre de la base', () => {
     expect(notifyWarning).not.toHaveBeenCalled()
   })
 })
+
+describe('editar una compra avisa si no se pudo guardar lo marcado «Recordar»', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('el aviso de las equivalencias se muestra', async () => {
+    actualizar.mockResolvedValue({ ...RESPUESTA, warningEquivalencias: 'La compra se actualizó, pero no se pudo guardar la unidad.' })
+    await editarYGuardar()
+    expect(notifyWarning).toHaveBeenCalledWith('La compra se actualizó, pero no se pudo guardar la unidad.', { persist: true })
+  })
+})

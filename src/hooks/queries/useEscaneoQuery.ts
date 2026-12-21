@@ -108,13 +108,15 @@ export async function registrarEquivalenciasProveedor(
 }
 
 /**
- * La versión que usa el alta de la compra: nunca tira. Devuelve el texto del
+ * La versión que usan el alta y la edición de la compra: nunca tira. Devuelve el texto del
  * aviso si falló — la compra ya está guardada y no se deshace por esto; lo
  * único que se pierde es que la próxima factura no lo reconozca sola.
  */
 export async function guardarEquivalenciasDeCompra(
   proveedorId: string | number | null | undefined,
   items: EquivalenciaARegistrar[] | undefined,
+  /** Lo que sí quedó hecho, para el aviso. */
+  hecho = 'La compra se registró',
 ): Promise<string | null> {
   if (!proveedorId || !items || items.length === 0) return null
   try {
@@ -123,7 +125,7 @@ export async function guardarEquivalenciasDeCompra(
   } catch (e) {
     // El error de PostgREST puede llegar como objeto plano, no como Error.
     const mensaje = (e as { message?: unknown } | null)?.message
-    return `La compra se registró, pero no se pudo guardar qué producto es cada línea de la factura: ${
+    return `${hecho}, pero no se pudo guardar qué producto es cada línea de la factura: ${
       typeof mensaje === 'string' && mensaje ? mensaje : 'error desconocido'
     }. La próxima factura de este proveedor no las va a reconocer solas.`
   }

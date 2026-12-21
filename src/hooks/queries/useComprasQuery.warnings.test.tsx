@@ -38,6 +38,7 @@ vi.mock('../../contexts/SucursalContext', () => ({
 
 import { useRegistrarCompraMutation, useActualizarCompraMutation, useAnularCompraMutation } from './useComprasQuery'
 import type { ActualizarCompraItemsInput } from './useComprasQuery'
+import { escaneoKeys } from './useEscaneoQuery'
 
 function makeWrapper(qc: QueryClient) {
   return function Wrapper({ children }: { children: React.ReactNode }) {
@@ -406,5 +407,52 @@ describe('lo que el escaner aprende va despues de la compra y no la bloquea (mig
 
     expect(rpc.mock.calls.map(c => c[0])).not.toContain('registrar_equivalencias_proveedor')
     expect(res.warningEquivalencias).toBeNull()
+  })
+})
+
+describe('lo que se marca «Recordar» al editar va despues de la edicion y no la bloquea', () => {
+  beforeEach(() => rpc.mockReset())
+
+  const equivalenciasEscaneo = [{ producto_id: '7', codigo_proveedor: null, descripcion: 'Codito', unidades_factura: 1, unidades_stock: 12, etiqueta: 'bolsa' }]
+  const conRecordar: ActualizarCompraItemsInput = { ...edicion, proveedorId: '3', equivalenciasEscaneo }
+
+  function conCache() {
+    const qc = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
+    qc.setQueryData(escaneoKeys.candidatos(1, '3'), { equivalencias: [], comprados: [] })
+    return { qc, ...renderHook(useActualizarCompraMutation, { wrapper: makeWrapper(qc) }) }
+  }
+  const respuestas = (edicionOk: boolean, equivalenciasOk = true) => (nombre: string) => Promise.resolve(
+    nombre === 'actualizar_compra_items'
+      ? { data: edicionOk ? { success: true, compra_id: '221' } : { success: false, error: 'Pasaron los 7 dias' }, error: null }
+      : equivalenciasOk ? { data: { insertadas: 1, actualizadas: 0 }, error: null } : { data: null, error: { message: 'boom' } })
+
+  it('las manda con el proveedor de la compra, despues de editarla, y refresca las del proveedor', async () => {
+    rpc.mockImplementation(respuestas(true))
+    const { qc, result } = conCache()
+
+    const res = await result.current.mutateAsync(conRecordar)
+
+    expect(rpc.mock.calls.map(c => c[0])).toEqual(['actualizar_compra_items', 'registrar_equivalencias_proveedor'])
+    expect(rpc).toHaveBeenLastCalledWith('registrar_equivalencias_proveedor', { p_proveedor_id: '3', p_items: equivalenciasEscaneo })
+    expect(res.warningEquivalencias).toBeNull()
+    await waitFor(() => expect(qc.getQueryState(escaneoKeys.candidatos(1, '3'))?.isInvalidated).toBe(true))
+  })
+
+  it('si fallan, la edicion queda y vuelve un aviso', async () => {
+    rpc.mockImplementation(respuestas(true, false))
+    const { result } = conCache()
+
+    const res = await result.current.mutateAsync(conRecordar)
+
+    expect(res.compraId).toBe('221')
+    expect(res.warningEquivalencias).toMatch(/La compra se actualizó.*boom/)
+  })
+
+  it('si la edicion se rechaza, no se guarda ninguna', async () => {
+    rpc.mockImplementation(respuestas(false))
+    const { result } = conCache()
+
+    await expect(result.current.mutateAsync(conRecordar)).rejects.toThrow('Pasaron los 7 dias')
+    expect(rpc.mock.calls.map(c => c[0])).not.toContain('registrar_equivalencias_proveedor')
   })
 })
