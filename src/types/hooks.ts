@@ -1025,6 +1025,8 @@ export interface PlantillaCargosProveedor {
 }
 
 export interface CompraFormInputExtended {
+  /** La clave del formulario (07-4): reintentar con ella devuelve la compra ya guardada. Ver `utils/claveCompra`. */
+  clave?: string;
   proveedorId?: string | null;
   proveedorNombre?: string | null;
   numeroFactura?: string | null;
@@ -1135,6 +1137,8 @@ export interface ResumenCompras {
 export interface RegistrarCompraResult {
   success: boolean;
   compraId: string;
+  /** La compra ya había entrado con un intento anterior de la misma clave: no se cargó de nuevo. */
+  replay?: boolean;
   /** El total calculado no coincide con el informado (umbral: 1 peso). */
   warningDescuadre?: string | null;
   /** La apertura del impuesto interno por alícuota no cuadra con el total, o declara una tasa que ninguna línea usa. */

@@ -1,0 +1,329 @@
+/**
+ * 07-4: la misma compra no se guarda dos veces. La compra viaja con la clave del formulario
+ * (`clave`), que depende de lo cargado y vive en el teléfono junto con el borrador: reintentar lo
+ * mismo —con el modal abierto, después de cerrarlo o después de recargar la página— lleva la misma
+ * clave, y el server devuelve la compra ya guardada. Otro contenido es otra compra, con otra clave.
+ *
+ * El `onSave` de acá hace de red: cuando «se corta», no se sabe si la compra entró.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, act, fireEvent, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import type { ProductoDB, ProveedorDBExtended } from '../../types'
+
+vi.mock('../../lib/supabase', () => ({
+  supabase: {
+    storage: { from: vi.fn() },
+    rpc: vi.fn(),
+    from: vi.fn(),
+    auth: {
+      getSession: vi.fn(() => Promise.resolve({ data: { session: null } })),
+      onAuthStateChange: vi.fn(() => ({ data: { subscription: { unsubscribe: vi.fn() } } })),
+    },
+  },
+  setSucursalHeader: vi.fn(),
+  getSucursalHeader: vi.fn(() => null),
+}))
+
+const mismaFactura = vi.fn((_criterio: { proveedorId: string | null; numeroFactura: string }) => ({ data: [] as unknown[] }))
+
+vi.mock('../../hooks/queries/useComprasQuery', () => ({
+  useCargosPlantillaProveedorQuery: () => ({ data: null, isLoading: false }),
+  useCostosAnterioresQuery: () => ({ data: undefined }),
+  useComprasMismaFacturaQuery: (criterio: { proveedorId: string | null; numeroFactura: string }) => mismaFactura(criterio),
+}))
+vi.mock('../../hooks/queries/useCargosCatalogoQuery', () => {
+  const conceptos: unknown[] = [], medidas: unknown[] = [], ficha = {}
+  return {
+    useCargoConceptosQuery: () => ({ data: conceptos }),
+    useCargoMedidasQuery: () => ({ data: medidas }),
+    useProductoMedidasQuery: () => ({ data: ficha }),
+  }
+})
+vi.mock('../../hooks/queries/useImpuestosInternosQuery', () => ({
+  useCatalogoIIQuery: () => ({ data: { encuadres: [], alicuotas: [] } }),
+}))
+vi.mock('./ModalProveedor', () => ({ default: () => null }))
+vi.mock('./ModalImportarCompra', () => ({ default: () => null }))
+vi.mock('../../hooks/queries/useEscaneoQuery', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../hooks/queries/useEscaneoQuery')>()),
+  useCandidatosEscaneoQuery: () => ({ data: undefined, isLoading: false }),
+}))
+
+import ModalCompra, { type ModalCompraProps } from './ModalCompra'
+import { claveBorradorCompra, serializarBorrador } from '../../utils/borradorCompra'
+import { compraReducer, initialState } from './ModalCompra.reducer'
+import { ErrorDeSupabase } from '../../utils/errorDeSupabase'
+
+const PRODUCTOS = [
+  { id: 'p1', nombre: 'Aceite Girasol 900ml', codigo: 'ACE900', stock: 12, costo_sin_iva: 100, impuestos_internos: 0, porcentaje_iva: 21, condicion_iva: 'gravado' },
+] as unknown as ProductoDB[]
+const PROVEEDORES = [{ id: 'prov-1', nombre: 'Proveedor Uno', cuit: '30-11111111-1' }] as unknown as ProveedorDBExtended[]
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const CORTE = 'Sin conexión: no se pudo confirmar el registro de la compra.'
+const SIN_SESION = 'Tu sesión venció: volvé a entrar.'
+const RECHAZO = 'El subtotal no coincide con la suma de los renglones.'
+const BORRADOR = claveBorradorCompra(1, 'u1')
+
+type OnSave = NonNullable<ModalCompraProps['onSave']>
+type User = ReturnType<typeof userEvent.setup>
+
+/** Las claves con las que viajó cada intento, en orden. */
+let claves: unknown[] = []
+/** Lo que había en el teléfono en el momento de cada envío: lo que queda si la página se cae ahí. */
+let telefonoAlEnviar: Array<Record<string, string>> = []
+
+function telefono(): Record<string, string> {
+  const ls = window.localStorage
+  return Object.fromEntries(Array.from({ length: ls.length }, (_, i) => ls.key(i) as string).map(k => [k, ls.getItem(k) as string]))
+}
+
+/** Abre el modal. `red` dice cómo termina cada intento, en orden; sin más, sale bien. */
+function abrir(...red: Array<'corte' | 'colgado' | 'rechazo' | 'sesion'>) {
+  const onSave = vi.fn<OnSave>((compra) => {
+    claves.push((compra as unknown as { clave?: unknown }).clave)
+    telefonoAlEnviar.push(telefono())
+    const como = red.shift()
+    if (como === 'corte') return Promise.reject(new ErrorDeSupabase(CORTE, null, true))
+    if (como === 'sesion') return Promise.reject(new ErrorDeSupabase(SIN_SESION, null, false))
+    if (como === 'rechazo') return Promise.reject(new Error(RECHAZO))
+    if (como === 'colgado') return new Promise<void>(() => {})
+    return Promise.resolve()
+  })
+  const onClose = vi.fn()
+  const utils = render(
+    <ModalCompra
+      productos={PRODUCTOS} proveedores={PROVEEDORES} onSave={onSave} onClose={onClose}
+      onCrearProveedor={vi.fn()} sucursalId={1} usuarioId="u1"
+    />,
+  )
+  return { ...utils, onSave, onClose, user: userEvent.setup({ advanceTimers: vi.advanceTimersByTime }) }
+}
+
+function ponerNumero(valor: string) {
+  const campo = screen.getByPlaceholderText('Ej: 0001-00012345')
+  fireEvent.change(campo, { target: { value: valor } })
+  fireEvent.blur(campo)
+  expect(campo).toHaveValue(valor)
+}
+const botonRegistrar = () => screen.getByRole('button', { name: /registrar compra/i })
+
+async function cargarCompra(user: User) {
+  await user.type(screen.getByRole('combobox', { name: 'Proveedor de la factura' }), 'uno{Enter}')
+  ponerNumero('0001-00001234')
+  await user.click(screen.getByPlaceholderText('Buscar producto por nombre o codigo...'))
+  await user.click(screen.getByRole('button', { name: /Aceite Girasol 900ml/ }))
+  // El borrador se guarda solo a los 800 ms.
+  act(() => { vi.advanceTimersByTime(1000) })
+}
+
+/** Aprieta Registrar y espera a que termine el intento cortado. */
+async function registrarYSeCorta(user: User) {
+  const antes = claves.length
+  await user.click(botonRegistrar())
+  await waitFor(() => expect(claves).toHaveLength(antes + 1))
+  await screen.findByText(CORTE)
+  await waitFor(() => expect(botonRegistrar()).toBeEnabled())
+}
+
+async function registrarBien(user: User, onClose: ReturnType<typeof vi.fn>) {
+  await user.click(botonRegistrar())
+  await waitFor(() => expect(onClose).toHaveBeenCalled())
+}
+
+const retomar = (user: User) => user.click(screen.getByRole('button', { name: /Retomar borrador/ }))
+
+beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  window.localStorage.clear()
+  claves = []
+  telefonoAlEnviar = []
+  mismaFactura.mockImplementation(() => ({ data: [] }))
+})
+afterEach(() => { vi.useRealTimers() })
+
+describe('la clave de la compra, con el modal abierto', () => {
+  it('la compra viaja con una clave', async () => {
+    const { user, onClose } = abrir()
+    await cargarCompra(user)
+    await registrarBien(user, onClose)
+    expect(claves).toEqual([expect.stringMatching(UUID)])
+  })
+
+  it('se corta y se reintenta lo mismo: la misma clave', async () => {
+    const { user, onClose } = abrir('corte')
+    await cargarCompra(user)
+    await registrarYSeCorta(user)
+    await registrarBien(user, onClose)
+    expect(claves).toEqual([expect.stringMatching(UUID), claves[0]])
+  })
+
+  it('se corta y se cambia algo de la compra: otra clave', async () => {
+    const { user, onClose } = abrir('corte')
+    await cargarCompra(user)
+    await registrarYSeCorta(user)
+    ponerNumero('0001-00001235')
+    await registrarBien(user, onClose)
+    expect(claves).toEqual([expect.stringMatching(UUID), expect.stringMatching(UUID)])
+    expect(claves[1]).not.toBe(claves[0])
+  })
+
+  it('se corta, se cambia algo y se vuelve a dejar como estaba: la clave del primer intento', async () => {
+    const { user, onClose } = abrir('corte')
+    await cargarCompra(user)
+    await registrarYSeCorta(user)
+    ponerNumero('0001-00001235')
+    ponerNumero('0001-00001234')
+    await registrarBien(user, onClose)
+    expect(claves).toEqual([expect.stringMatching(UUID), claves[0]])
+  })
+})
+
+describe('la clave vive con el borrador', () => {
+  it('la página se cae mientras se guarda: al volver y retomar, la misma clave', async () => {
+    const antes = abrir('colgado')
+    await cargarCompra(antes.user)
+    await antes.user.click(botonRegistrar())
+    await waitFor(() => expect(claves).toHaveLength(1))
+    antes.unmount()
+    // Vuelve a abrir la app: el teléfono tiene lo que había al apretar Registrar, nada de después.
+    window.localStorage.clear()
+    Object.entries(telefonoAlEnviar[0]).forEach(([k, v]) => window.localStorage.setItem(k, v))
+
+    const { user, onClose } = abrir()
+    await retomar(user)
+    await registrarBien(user, onClose)
+    expect(claves).toEqual([expect.stringMatching(UUID), claves[0]])
+  })
+
+  it('se corta, se cierra el modal y se retoma: la misma clave', async () => {
+    const antes = abrir('corte')
+    await cargarCompra(antes.user)
+    await registrarYSeCorta(antes.user)
+    antes.unmount()
+
+    const { user, onClose } = abrir()
+    await retomar(user)
+    await registrarBien(user, onClose)
+    expect(claves).toEqual([expect.stringMatching(UUID), claves[0]])
+  })
+
+  it('se retoma y se cambia algo: otra clave', async () => {
+    const antes = abrir('corte')
+    await cargarCompra(antes.user)
+    await registrarYSeCorta(antes.user)
+    antes.unmount()
+
+    const { user, onClose } = abrir()
+    await retomar(user)
+    ponerNumero('0001-00001235')
+    await registrarBien(user, onClose)
+    expect(claves).toEqual([expect.stringMatching(UUID), expect.stringMatching(UUID)])
+    expect(claves[1]).not.toBe(claves[0])
+  })
+
+  it('un borrador de la versión de hoy, sin clave, se retoma y se registra', async () => {
+    const estado = [
+      { type: 'SET_PROVEEDOR_ID', payload: 'prov-1' },
+      { type: 'SET_NUMERO_FACTURA', payload: '0001-00001234' },
+      { type: 'AGREGAR_ITEM', payload: PRODUCTOS[0] },
+    ].reduce((s, a) => compraReducer(s, a as Parameters<typeof compraReducer>[1]), initialState)
+    const guardado = JSON.parse(serializarBorrador(estado, new Date(2026, 9, 3, 14, 20))) as { version: number; estado: Record<string, unknown> }
+    // La versión va escrita acá: es la de los borradores que ya están en los teléfonos.
+    guardado.version = 3
+    window.localStorage.setItem(BORRADOR, JSON.stringify(guardado))
+
+    const { user, onSave, onClose } = abrir()
+    await retomar(user)
+    await registrarBien(user, onClose)
+    expect(onSave.mock.calls[0][0]).toMatchObject({ proveedorId: 'prov-1', numeroFactura: '0001-00001234', items: [{ productoId: 'p1' }] })
+  })
+})
+
+describe('dos compras iguales a propósito', () => {
+  it('la segunda lleva otra clave, avisa que el número ya está cargado y se registra igual', async () => {
+    const primera = abrir()
+    await cargarCompra(primera.user)
+    await registrarBien(primera.user, primera.onClose)
+    primera.unmount()
+
+    mismaFactura.mockImplementation(({ numeroFactura }) => ({
+      data: numeroFactura === '0001-00001234'
+        ? [{ id: '304', numeroFactura: '0001-00001234', fechaCompra: '2026-10-01', total: 121 }]
+        : [],
+    }))
+    const segunda = abrir()
+    await cargarCompra(segunda.user)
+    expect(screen.getByText(/Ya hay una compra con este número/)).toBeInTheDocument()
+    await registrarBien(segunda.user, segunda.onClose)
+
+    expect(claves).toEqual([expect.stringMatching(UUID), expect.stringMatching(UUID)])
+    expect(claves[1]).not.toBe(claves[0])
+  })
+})
+
+describe('mientras se guarda', () => {
+  it('Registrar queda apagado hasta que el intento termina', async () => {
+    const { user, onSave } = abrir('colgado')
+    await cargarCompra(user)
+    await user.click(botonRegistrar())
+    const boton = await screen.findByRole('button', { name: /registrando/i })
+    expect(boton).toBeDisabled()
+    await user.click(boton)
+    expect(onSave).toHaveBeenCalledTimes(1)
+  })
+})
+
+// Decisión del dueño (22/12): si se corta y se cambia algo antes de reintentar, avisa y no frena.
+describe('el aviso de que el intento anterior pudo haber entrado', () => {
+  const aviso = () => screen.queryByText(/El intento anterior pudo haber entrado/)
+
+  it('se corta y se cambia algo: avisa, no frena, y se va si se deja como estaba', async () => {
+    const { user, onClose } = abrir('corte')
+    await cargarCompra(user)
+    expect(aviso()).toBeNull()
+    await registrarYSeCorta(user)
+    expect(aviso()).toBeNull()
+    ponerNumero('0001-00001235')
+    expect(aviso()).toBeInTheDocument()
+    ponerNumero('0001-00001234')
+    expect(aviso()).toBeNull()
+    ponerNumero('0001-00001235')
+    await registrarBien(user, onClose)
+    expect(claves).toHaveLength(2)
+  })
+
+  it('la página se cae mientras guarda, se retoma y se cambia algo: avisa', async () => {
+    const antes = abrir('colgado')
+    await cargarCompra(antes.user)
+    await antes.user.click(botonRegistrar())
+    await waitFor(() => expect(claves).toHaveLength(1))
+    antes.unmount()
+
+    const { user } = abrir()
+    await retomar(user)
+    expect(aviso()).toBeNull()
+    ponerNumero('0001-00001235')
+    expect(aviso()).toBeInTheDocument()
+  })
+
+  it('se corta, y el reintento no llega a la compra (sesión vencida): sigue en duda, y avisa', async () => {
+    const { user } = abrir('corte', 'sesion')
+    await cargarCompra(user)
+    await registrarYSeCorta(user)
+    await user.click(botonRegistrar())
+    await screen.findByText(SIN_SESION)
+    ponerNumero('0001-00001235')
+    expect(aviso()).toBeInTheDocument()
+  })
+
+  it('la base la rechazó (no entró) y se corrige: no avisa', async () => {
+    const { user } = abrir('rechazo')
+    await cargarCompra(user)
+    await user.click(botonRegistrar())
+    await screen.findByText(RECHAZO)
+    ponerNumero('0001-00001235')
+    expect(aviso()).toBeNull()
+  })
+})

@@ -96,6 +96,7 @@ import type {
 import VencimientosLineaCompra from '../vencimientos/VencimientosLineaCompra'
 import { validarVencimientosLineas } from '../../utils/vencimientos'
 import { compraTieneCambios } from '../../utils/compraTieneCambios'
+import { diceQueNoEntro, huellaCompra } from '../../utils/claveCompra'
 import ModalBase from './ModalBase'
 import SelectorConAlta from '../productos/SelectorConAlta'
 import type { OpcionCatalogo } from '../productos/SelectorConAlta'
@@ -940,6 +941,72 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
     void registrar(ids)
   }
 
+  /** La compra como se manda, con esos cargos. */
+  const armarCompra = (cargosAGuardar: typeof state.cargos): CompraFormInputExtended => ({
+    proveedorId: state.usarProveedorNuevo ? null : (state.proveedorId || null),
+    proveedorNombre: state.usarProveedorNuevo || !state.proveedorId ? state.proveedorNombre : null,
+    numeroFactura: state.numeroFactura,
+    fechaCompra: state.fechaCompra,
+    subtotal,
+    iva,
+    impuestosInternos,
+    percepcionIva: state.tipoFactura === 'FC' ? state.percepcionIva : 0,
+    percepcionIibb: state.tipoFactura === 'FC' ? state.percepcionIibb : 0,
+    noGravado: state.tipoFactura === 'FC' ? state.noGravado : 0,
+    // mig 195. Ya viene en 0 en ZZ desde el motor; el `total` de arriba la
+    // tiene adentro, así que las dos puntas del cuadre dicen lo mismo.
+    bonificaciones: totales.bonificaciones,
+    otrosImpuestos: 0,
+    total,
+    formaPago: state.formaPago,
+    notas: state.notas,
+    tipoFactura: state.tipoFactura,
+    // mig 293. null en ZZ.
+    letraComprobante: letraActual,
+    // Los pesos viajan por ÍNDICE del array de items de abajo: los
+    // compra_items.id no existen todavía. `cargosParaRPC` traduce contra
+    // ESE mismo array, así que los dos tienen que salir de `state.items`.
+    cargos: cargosParaRPC(state.items, cargosAGuardar),
+    // En ZZ, B y C la RPC lo descarta igual; mandarlo ya filtrado deja a
+    // las dos puntas diciendo lo mismo.
+    iiDeclarado: iiDeclaradoParaMotor(state.iiDeclarado, tipoCosto),
+    // Las u/pallet con "guardar en la ficha" (mig 278): van DESPUÉS de la
+    // compra, sin bloquearla, como los vencimientos.
+    medidasFicha: medidasParaFicha(state.medidas, state.items.map(i => String(i.productoId))),
+    // Lo que esta factura le enseña al escáner (mig 292): cada línea
+    // escaneada contra el producto con el que quedó. Va después de la
+    // compra, sin bloquearla.
+    // #1775, decisión 3: y la unidad de los renglones marcados «Recordar para este proveedor».
+    equivalenciasEscaneo: [
+      ...equivalenciasParaRegistrar(state.items),
+      ...equivalenciasParaRecordar(state.items, unidades.equivalencias),
+    ],
+    items: state.items.map(item => {
+      return {
+        productoId: item.productoId,
+        cantidad: item.cantidad,
+        costoUnitario: item.costoUnitario || 0,
+        // #1775: con razón, la plata del papel (cantidad y precio de la factura), como STK-9.
+        subtotal: montoRenglon(item),
+        razon: item.razon ?? null,
+        ...(tieneRazon(item) ? { cantidadFactura: item.cantidadFactura, precioFactura: item.precioFactura } : {}),
+        bonificacion: item.bonificacion || 0,
+        porcentajeIva: alicuotaIvaCompra(item.condicionIva, item.porcentajeIva),
+        condicionIva: item.condicionIva ?? 'gravado',
+        impuestosInternos: item.impuestosInternos ?? 0,
+        // Viajan aparte de p_items: los manda `sincronizar_lotes_compra`
+        // una vez que la compra existe (mig 224).
+        vencimientos: item.vencimientos ?? []
+      }
+    })
+  })
+
+  // 07-4: un intento que no se sabe si entró, y lo cargado ya no es lo de ese intento: guardarlo es
+  // otra compra. Avisa y no frena (decisión del dueño).
+  const clavesEnDuda = borrador.claves.filter(c => c.enDuda)
+  const huboOtroEnDuda = clavesEnDuda.length > 0 && !state.guardando &&
+    clavesEnDuda.some(c => c.huella !== huellaCompra(armarCompra(state.cargos)))
+
   /**
    * `quitar`: ids de cargos que el usuario acaba de sacar (los de plantilla sin
    * monto). Se filtran acá porque el dispatch todavía no se aplicó. Un cargo de
@@ -1021,72 +1088,19 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
     }
 
     if (!onSave) return
+    const compra = armarCompra(cargosAGuardar)
+    const huella = huellaCompra(compra)
+    const yaEstabaEnDuda = clavesEnDuda.some(c => c.huella === huella)
     dispatch({ type: 'SET_GUARDANDO', payload: true })
     try {
-      await onSave({
-        proveedorId: state.usarProveedorNuevo ? null : (state.proveedorId || null),
-        proveedorNombre: state.usarProveedorNuevo || !state.proveedorId ? state.proveedorNombre : null,
-        numeroFactura: state.numeroFactura,
-        fechaCompra: state.fechaCompra,
-        subtotal,
-        iva,
-        impuestosInternos,
-        percepcionIva: state.tipoFactura === 'FC' ? state.percepcionIva : 0,
-        percepcionIibb: state.tipoFactura === 'FC' ? state.percepcionIibb : 0,
-        noGravado: state.tipoFactura === 'FC' ? state.noGravado : 0,
-        // mig 195. Ya viene en 0 en ZZ desde el motor; el `total` de arriba la
-        // tiene adentro, así que las dos puntas del cuadre dicen lo mismo.
-        bonificaciones: totales.bonificaciones,
-        otrosImpuestos: 0,
-        total,
-        formaPago: state.formaPago,
-        notas: state.notas,
-        tipoFactura: state.tipoFactura,
-        // mig 293. null en ZZ.
-        letraComprobante: letraActual,
-        // Los pesos viajan por ÍNDICE del array de items de abajo: los
-        // compra_items.id no existen todavía. `cargosParaRPC` traduce contra
-        // ESE mismo array, así que los dos tienen que salir de `state.items`.
-        cargos: cargosParaRPC(state.items, cargosAGuardar),
-        // En ZZ, B y C la RPC lo descarta igual; mandarlo ya filtrado deja a
-        // las dos puntas diciendo lo mismo.
-        iiDeclarado: iiDeclaradoParaMotor(state.iiDeclarado, tipoCosto),
-        // Las u/pallet con "guardar en la ficha" (mig 278): van DESPUÉS de la
-        // compra, sin bloquearla, como los vencimientos.
-        medidasFicha: medidasParaFicha(state.medidas, state.items.map(i => String(i.productoId))),
-        // Lo que esta factura le enseña al escáner (mig 292): cada línea
-        // escaneada contra el producto con el que quedó. Va después de la
-        // compra, sin bloquearla.
-        // #1775, decisión 3: y la unidad de los renglones marcados «Recordar para este proveedor».
-        equivalenciasEscaneo: [
-          ...equivalenciasParaRegistrar(state.items),
-          ...equivalenciasParaRecordar(state.items, unidades.equivalencias),
-        ],
-        items: state.items.map(item => {
-          return {
-            productoId: item.productoId,
-            cantidad: item.cantidad,
-            costoUnitario: item.costoUnitario || 0,
-            // #1775: con razón, la plata del papel (cantidad y precio de la factura), como STK-9.
-            subtotal: montoRenglon(item),
-            razon: item.razon ?? null,
-            ...(tieneRazon(item) ? { cantidadFactura: item.cantidadFactura, precioFactura: item.precioFactura } : {}),
-            bonificacion: item.bonificacion || 0,
-            porcentajeIva: alicuotaIvaCompra(item.condicionIva, item.porcentajeIva),
-            condicionIva: item.condicionIva ?? 'gravado',
-            impuestosInternos: item.impuestosInternos ?? 0,
-            // Viajan aparte de p_items: los manda `sincronizar_lotes_compra`
-            // una vez que la compra existe (mig 224).
-            vencimientos: item.vencimientos ?? []
-          }
-        })
-      })
+      await onSave({ ...compra, clave: borrador.prepararEnvio(huella) })
       // Antes de cerrar: si el debounce del borrador sobreviviera al guardado,
       // la compra registrada se volvería a ofrecer como borrador.
       borrador.finalizar()
       onClose()
     } catch (err) {
       const error = err as Error
+      if (diceQueNoEntro(err, yaEstabaEnDuda)) borrador.envioRechazado(huella)
       dispatch({ type: 'SET_ERROR', payload: error.message || 'Error al registrar la compra' })
     } finally {
       dispatch({ type: 'SET_GUARDANDO', payload: false })
@@ -1379,6 +1393,11 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
             <div className="p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg">
               <p className="text-sm text-red-600 dark:text-red-400">{state.error}</p>
             </div>
+          )}
+          {huboOtroEnDuda && (
+            <p role="status" className="p-3 rounded-lg border border-amber-300 bg-amber-50 text-sm text-amber-800 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-200">
+              El intento anterior pudo haber entrado: fijate en Compras antes de guardar con cambios.
+            </p>
           )}
           {pendientesRevision > 0 && (
             <p role="status" className="text-sm text-amber-800 dark:text-amber-200">

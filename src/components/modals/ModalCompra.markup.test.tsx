@@ -514,6 +514,8 @@ describe('ModalCompra — cargar y guardar una factura', () => {
     expect(Object.keys(payload).sort()).toEqual([
       'bonificaciones',
       'cargos',
+      // 07-4: la clave del formulario, para que un reintento no cargue la compra dos veces.
+      'clave',
       // mig 292: lo que el escáner aprende de la factura, después de la compra.
       'equivalenciasEscaneo',
       'fechaCompra',
