@@ -102,6 +102,8 @@ function lineaDistinta(a: CompraItemForm, b: CompraItemForm): boolean {
     (a.razon?.etiqueta ?? null) !== (b.razon?.etiqueta ?? null) ||
     (a.cantidadFactura ?? null) !== (b.cantidadFactura ?? null) ||
     (a.precioFactura ?? null) !== (b.precioFactura ?? null) ||
+    // «Recordar» marcado también se guarda con la edición.
+    !!a.recordarRazon !== !!b.recordarRazon ||
     vencimientosDistintos(a.vencimientos, b.vencimientos)
   )
 }

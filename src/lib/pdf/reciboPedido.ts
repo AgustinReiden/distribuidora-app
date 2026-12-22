@@ -478,6 +478,34 @@ function generarReciboA4(pedido: PedidoDB, verPrecios = true, nombresCombos?: Re
 const MARGEN_INFERIOR_COMANDA = 5
 /** Alto minimo del ticket, aunque el pedido sea corto. */
 const ALTO_MINIMO_COMANDA = 110
+/**
+ * Alto maximo de una hoja del ticket. La comandera imprime sobre un papel de hasta
+ * 297 mm y corta lo que sobra sin avisar (pedido 16244: 385 mm en una sola pagina,
+ * se perdieron 3 productos, el total y la firma). Un pedido mas largo sale en varias
+ * hojas y la comandera corta entre una y otra. Queda por debajo de 297 para no
+ * depender del margen del driver.
+ */
+const ALTO_MAXIMO_COMANDA = 290
+
+/**
+ * Un tramo del ticket que no se parte entre dos hojas: dibuja desde `y` y devuelve
+ * donde quedo (el ultimo texto). Su alto no depende de `y`, asi que se mide
+ * dibujandolo en seco: el alto sale del mismo dibujo, no de una estimacion aparte
+ * que un cambio pueda desincronizar (#937). Cada tramo fija su propio estilo,
+ * porque puede caer despues del encabezado de otra hoja.
+ */
+type Tramo = (doc: jsPDF, y: number) => number
+
+interface TramoComanda {
+  dibujar: Tramo
+  /** Un renglon de producto: si pasa a otra hoja, se repite la columna «PRODUCTO». */
+  esRenglon?: boolean
+}
+
+interface HojaComanda {
+  tramos: Tramo[]
+  alto: number
+}
 
 /**
  * Doc de medicion: una hoja de ticket alta de sobra donde se dibuja la comanda
@@ -487,209 +515,215 @@ function nuevoMedidorComanda(): jsPDF {
   return new jsPDF({ orientation: 'portrait', unit: 'mm', format: [TICKET.width, 2000] })
 }
 
-/**
- * Alto del ticket de una comanda, medido dibujandola en seco en `medidor` con
- * el MISMO dibujarComanda. El alto del ticket ES el formato de la pagina: lo
- * que quede por debajo no sale impreso. Antes se estimaba por secciones con
- * numeros a ojo, separados del dibujo, y un cambio en uno no se reflejaba en el
- * otro sin que nada lo detectara (#937).
- */
-function calcularAlturaComanda(medidor: jsPDF, pedido: PedidoDB, verPrecios = true, nombresCombos?: ReadonlyMap<string, string>): number {
-  const yFinal = dibujarComanda(medidor, pedido, verPrecios, nombresCombos)
-  return Math.max(Math.ceil(yFinal + MARGEN_INFERIOR_COMANDA), ALTO_MINIMO_COMANDA)
+/** «PRODUCTO    SUBT.», arriba de los renglones de cada hoja que los tenga. */
+function columnasComanda(verPrecios: boolean): Tramo {
+  const { width: ticketWidth, margin } = TICKET
+  return (doc, y) => {
+    setHeaderStyle(doc, 9)
+    doc.text('PRODUCTO', margin, y)
+    if (verPrecios) doc.text('SUBT.', ticketWidth - margin, y, { align: 'right' })
+    return y + 4
+  }
 }
 
-/**
- * Dibuja el contenido de una comanda en el documento jsPDF actual.
- * @returns La Y del ultimo texto dibujado (calcularAlturaComanda la usa para medir).
- */
-function dibujarComanda(doc: jsPDF, pedido: PedidoDB, verPrecios = true, nombresCombos?: ReadonlyMap<string, string>): number {
+/** Los tramos de la comanda de un pedido, en el orden en que se imprimen. */
+function tramosComanda(pedido: PedidoDB, verPrecios: boolean, nombresCombos?: ReadonlyMap<string, string>): TramoComanda[] {
   const { width: ticketWidth, margin, contentWidth } = TICKET
   const esVB = esValeBlanco(pedido)
-  let y = margin
+  const tramos: TramoComanda[] = []
 
-  // === HEADER ===
-  doc.setTextColor(0, 0, 0)
-  setHeaderStyle(doc, 14)
-  doc.text('CRECER', ticketWidth / 2, y + 5, { align: 'center' })
-  y += 7
-  doc.setFontSize(9)
-  doc.setFont('helvetica', 'normal')
-  doc.text('DISTRIBUCIONES', ticketWidth / 2, y + 2, { align: 'center' })
-  y += 6
+  // === HEADER Y CLIENTE ===
+  tramos.push({ dibujar: (doc, y) => {
+    doc.setTextColor(0, 0, 0)
+    setHeaderStyle(doc, 14)
+    doc.text('CRECER', ticketWidth / 2, y + 5, { align: 'center' })
+    y += 7
+    doc.setFontSize(9)
+    doc.setFont('helvetica', 'normal')
+    doc.text('DISTRIBUCIONES', ticketWidth / 2, y + 2, { align: 'center' })
+    y += 6
 
-  // Número de recibo y fecha
-  setHeaderStyle(doc, 11)
-  doc.text(`Recibo #${pedido.id}`, ticketWidth / 2, y, { align: 'center' })
-  y += 5
-  setNormalStyle(doc, 9)
-  // Igual que la hoja de ruta: la fecha es la de entrega, no la de carga.
-  doc.text(formatFecha(fechaDeEntrega(pedido)), ticketWidth / 2, y, { align: 'center' })
-  y += 4
-  if (esVB) {
-    y += 1
-    setHeaderStyle(doc, 10)
-    doc.splitTextToSize(LEYENDA_VALE_BLANCO, contentWidth).forEach((line: string) => {
-      doc.text(line, ticketWidth / 2, y, { align: 'center' })
-      y += 4
-    })
-    setNormalStyle(doc, 9)
-  }
-
-  drawDivider(doc, y, margin, ticketWidth - margin, 0.5)
-  y += 5
-
-  // === CLIENTE ===
-  setHeaderStyle(doc, 12)
-  const nombreLines = doc.splitTextToSize(pedido.cliente?.nombre_fantasia || 'Cliente', contentWidth)
-  nombreLines.forEach((line: string) => {
-    doc.text(line, margin, y)
-    y += 5
-  })
-  setNormalStyle(doc, 9)
-  if (pedido.cliente?.razon_social && pedido.cliente.razon_social !== pedido.cliente.nombre_fantasia) {
-    const razonLines = doc.splitTextToSize(pedido.cliente.razon_social, contentWidth)
-    razonLines.slice(0, 2).forEach((line: string) => {
-      doc.text(line, margin, y)
-      y += 4
-    })
-  }
-  if (pedido.cliente?.direccion) {
-    const dirLines = doc.splitTextToSize(pedido.cliente.direccion, contentWidth)
-    dirLines.slice(0, 2).forEach((line: string) => {
-      doc.text(line, margin, y)
-      y += 4
-    })
-  }
-  if (pedido.cliente?.telefono) {
-    doc.text(`Tel: ${pedido.cliente.telefono}`, margin, y)
-    y += 4
-  }
-  if (pedido.cliente?.horarios_atencion) {
-    const horLines = doc.splitTextToSize(`Hor: ${pedido.cliente.horarios_atencion}`, contentWidth)
-    horLines.slice(0, 2).forEach((line: string) => {
-      doc.text(line, margin, y)
-      y += 4
-    })
-  }
-  y += 1
-
-  drawDivider(doc, y, margin, ticketWidth - margin, 0.3)
-  y += 4
-
-  // === CAMBIO / DEVOLUCIÓN (parada canal='cambio'): banner + qué retirar/entregar ===
-  // Sin el detalle (pedido.cambio) no hay nada que imprimir: sin el embed
-  // cambio:recorrido_cambios (ej. la comanda individual desde PedidoCard) el
-  // cartel solo, sin qué retirar ni qué entregar, no le sirve al chofer.
-  const cambioDetalle = Array.isArray(pedido.cambio) ? pedido.cambio[0] : pedido.cambio
-  if (pedido.canal === 'cambio' && cambioDetalle) {
+    // Número de recibo y fecha
     setHeaderStyle(doc, 11)
-    doc.text('CAMBIO / DEVOLUCION', ticketWidth / 2, y, { align: 'center' })
+    doc.text(`Recibo #${pedido.id}`, ticketWidth / 2, y, { align: 'center' })
     y += 5
     setNormalStyle(doc, 9)
-    doc.splitTextToSize(`Retirar: ${cambioDetalle.cantidad_devuelta ?? '?'}x ${cambioDetalle.producto_devuelto_nombre || 'producto'}`, contentWidth)
-      .forEach((line: string) => { doc.text(line, margin, y); y += 4 })
-    doc.splitTextToSize(`Entregar: ${cambioDetalle.cantidad_entregada ?? '?'}x ${cambioDetalle.producto_entregado_nombre || 'producto'}`, contentWidth)
-      .forEach((line: string) => { doc.text(line, margin, y); y += 4 })
+    // Igual que la hoja de ruta: la fecha es la de entrega, no la de carga.
+    doc.text(formatFecha(fechaDeEntrega(pedido)), ticketWidth / 2, y, { align: 'center' })
+    y += 4
+    if (esVB) {
+      y += 1
+      setHeaderStyle(doc, 10)
+      doc.splitTextToSize(LEYENDA_VALE_BLANCO, contentWidth).forEach((line: string) => {
+        doc.text(line, ticketWidth / 2, y, { align: 'center' })
+        y += 4
+      })
+      setNormalStyle(doc, 9)
+    }
+
+    drawDivider(doc, y, margin, ticketWidth - margin, 0.5)
+    y += 5
+
+    // === CLIENTE ===
+    setHeaderStyle(doc, 12)
+    const nombreLines = doc.splitTextToSize(pedido.cliente?.nombre_fantasia || 'Cliente', contentWidth)
+    nombreLines.forEach((line: string) => {
+      doc.text(line, margin, y)
+      y += 5
+    })
+    setNormalStyle(doc, 9)
+    if (pedido.cliente?.razon_social && pedido.cliente.razon_social !== pedido.cliente.nombre_fantasia) {
+      const razonLines = doc.splitTextToSize(pedido.cliente.razon_social, contentWidth)
+      razonLines.slice(0, 2).forEach((line: string) => {
+        doc.text(line, margin, y)
+        y += 4
+      })
+    }
+    if (pedido.cliente?.direccion) {
+      const dirLines = doc.splitTextToSize(pedido.cliente.direccion, contentWidth)
+      dirLines.slice(0, 2).forEach((line: string) => {
+        doc.text(line, margin, y)
+        y += 4
+      })
+    }
+    if (pedido.cliente?.telefono) {
+      doc.text(`Tel: ${pedido.cliente.telefono}`, margin, y)
+      y += 4
+    }
+    if (pedido.cliente?.horarios_atencion) {
+      const horLines = doc.splitTextToSize(`Hor: ${pedido.cliente.horarios_atencion}`, contentWidth)
+      horLines.slice(0, 2).forEach((line: string) => {
+        doc.text(line, margin, y)
+        y += 4
+      })
+    }
     y += 1
-  }
+
+    drawDivider(doc, y, margin, ticketWidth - margin, 0.3)
+    y += 4
+
+    // === CAMBIO / DEVOLUCIÓN (parada canal='cambio'): banner + qué retirar/entregar ===
+    // Sin el detalle (pedido.cambio) no hay nada que imprimir: sin el embed
+    // cambio:recorrido_cambios (ej. la comanda individual desde PedidoCard) el
+    // cartel solo, sin qué retirar ni qué entregar, no le sirve al chofer.
+    const cambioDetalle = Array.isArray(pedido.cambio) ? pedido.cambio[0] : pedido.cambio
+    if (pedido.canal === 'cambio' && cambioDetalle) {
+      setHeaderStyle(doc, 11)
+      doc.text('CAMBIO / DEVOLUCION', ticketWidth / 2, y, { align: 'center' })
+      y += 5
+      setNormalStyle(doc, 9)
+      doc.splitTextToSize(`Retirar: ${cambioDetalle.cantidad_devuelta ?? '?'}x ${cambioDetalle.producto_devuelto_nombre || 'producto'}`, contentWidth)
+        .forEach((line: string) => { doc.text(line, margin, y); y += 4 })
+      doc.splitTextToSize(`Entregar: ${cambioDetalle.cantidad_entregada ?? '?'}x ${cambioDetalle.producto_entregado_nombre || 'producto'}`, contentWidth)
+        .forEach((line: string) => { doc.text(line, margin, y); y += 4 })
+      y += 1
+    }
+    return y
+  } })
 
   // === PRODUCTOS ===
   // Agrupamos bonificaciones repetidas: 3 filas de 2 unidades de la misma
   // promo -> una sola linea de 6 unidades.
   const items = agruparItemsParaImpresion(pedido.items)
-  setHeaderStyle(doc, 9)
-  doc.text('PRODUCTO', margin, y)
-  if (verPrecios) doc.text('SUBT.', ticketWidth - margin, y, { align: 'right' })
-  y += 4
+  const columnas = columnasComanda(verPrecios)
+  if (items.length === 0) tramos.push({ dibujar: columnas })
 
-  setNormalStyle(doc, 9)
-  items.forEach(item => {
-    const subtotal = item.subtotal || item.precio_unitario * item.cantidad
-    const esBonif = !!item.es_bonificacion
+  items.forEach((item, i) => {
+    const renglon: Tramo = (doc, y) => {
+      setNormalStyle(doc, 9)
+      const subtotal = item.subtotal || item.precio_unitario * item.cantidad
+      const esBonif = !!item.es_bonificacion
 
-    // La linea la arma lineaItemImpresion: mismo criterio que hojaRutaOptimizada
-    // y ordenPreparacion, con el factor congelado al crear la linea (mig 212)
-    // en vez del vivo de la promo (#591/#592).
-    const lineaProducto = lineaItemImpresion(item, { nombresCombos })
+      // La linea la arma lineaItemImpresion: mismo criterio que hojaRutaOptimizada
+      // y ordenPreparacion, con el factor congelado al crear la linea (mig 212)
+      // en vez del vivo de la promo (#591/#592).
+      const lineaProducto = lineaItemImpresion(item, { nombresCombos })
 
-    const nombreLines = doc.splitTextToSize(lineaProducto, verPrecios ? contentWidth - 26 : contentWidth)
-    nombreLines.forEach((line: string, idx: number) => {
-      doc.text(line, margin, y)
-      if (idx === 0 && verPrecios) {
-        doc.text(formatPrecio(subtotal), ticketWidth - margin, y, { align: 'right' })
+      const nombreLines = doc.splitTextToSize(lineaProducto, verPrecios ? contentWidth - 26 : contentWidth)
+      nombreLines.forEach((line: string, idx: number) => {
+        doc.text(line, margin, y)
+        if (idx === 0 && verPrecios) {
+          doc.text(formatPrecio(subtotal), ticketWidth - margin, y, { align: 'right' })
+        }
+        y += 4
+      })
+      // Detalle: para items comprados muestra "cantidad x precio_unit"; para regalos
+      // se omite (no aporta info — precio es 0 y la cantidad ya esta en el header).
+      if (!esBonif && verPrecios) {
+        doc.setFontSize(7)
+        doc.setTextColor(100, 100, 100)
+        doc.text(`${item.cantidad} x ${formatPrecio(item.precio_unitario)}`, margin + 3, y)
+        doc.setTextColor(0, 0, 0)
+        doc.setFontSize(9)
+        y += 3.5
+      } else if (esBonif || verPrecios) {
+        y += 1
       }
-      y += 4
-    })
-    // Detalle: para items comprados muestra "cantidad x precio_unit"; para regalos
-    // se omite (no aporta info — precio es 0 y la cantidad ya esta en el header).
-    if (!esBonif && verPrecios) {
-      doc.setFontSize(7)
-      doc.setTextColor(100, 100, 100)
-      doc.text(`${item.cantidad} x ${formatPrecio(item.precio_unitario)}`, margin + 3, y)
-      doc.setTextColor(0, 0, 0)
-      doc.setFontSize(9)
-      y += 3.5
-    } else if (esBonif || verPrecios) {
-      y += 1
+      return y
     }
+    // La columna va en el mismo tramo que el primer renglon: no queda sola al pie.
+    tramos.push({ dibujar: i === 0 ? (doc, y) => renglon(doc, columnas(doc, y)) : renglon, esRenglon: i > 0 })
   })
 
-  y += 1
-  drawDivider(doc, y, margin, ticketWidth - margin, 0.5)
-  y += 5
-
-  // === ENVÍO ===
-  const cargoEnvioComanda = esVB ? 0 : pedido.total - ventaDePedido(pedido)
-  if (cargoEnvioComanda > 0) {
-    setNormalStyle(doc, 10)
-    doc.text('Envío', margin, y)
-    doc.text(formatPrecio(cargoEnvioComanda), ticketWidth - margin, y, { align: 'right' })
+  // === ENVÍO, TOTAL Y ESTADO DE PAGO ===
+  tramos.push({ dibujar: (doc, y) => {
+    y += 1
+    drawDivider(doc, y, margin, ticketWidth - margin, 0.5)
     y += 5
-  }
 
-  // === TOTAL ===
-  setHeaderStyle(doc, 14)
-  doc.text(esVB ? 'A COSTO:' : 'TOTAL:', margin, y)
-  doc.text(formatPrecio(pedido.total), ticketWidth - margin, y, { align: 'right' })
-  y += 6
+    // === ENVÍO ===
+    const cargoEnvioComanda = esVB ? 0 : pedido.total - ventaDePedido(pedido)
+    if (cargoEnvioComanda > 0) {
+      setNormalStyle(doc, 10)
+      doc.text('Envío', margin, y)
+      doc.text(formatPrecio(cargoEnvioComanda), ticketWidth - margin, y, { align: 'right' })
+      y += 5
+    }
 
-  // Estado de pago. Un vale blanco no tiene forma ni estado de pago (N13).
-  if (!esVB) {
-  setNormalStyle(doc, 10)
-  const formaPagoLabel = FORMAS_PAGO_LABELS[pedido.forma_pago ?? ''] || pedido.forma_pago || 'Efectivo'
-  doc.text(`${formaPagoLabel}`, margin, y)
+    // === TOTAL ===
+    setHeaderStyle(doc, 14)
+    doc.text(esVB ? 'A COSTO:' : 'TOTAL:', margin, y)
+    doc.text(formatPrecio(pedido.total), ticketWidth - margin, y, { align: 'right' })
+    y += 6
 
-  const estadoPagoLabel = pedido.estado_pago === 'pagado' ? 'PAGADO' :
-    pedido.estado_pago === 'parcial' ? 'PARCIAL' : 'PENDIENTE'
-  setHeaderStyle(doc, 10)
-  doc.text(estadoPagoLabel, ticketWidth - margin, y, { align: 'right' })
-  y += 4
+    // Estado de pago. Un vale blanco no tiene forma ni estado de pago (N13).
+    if (!esVB) {
+      setNormalStyle(doc, 10)
+      const formaPagoLabel = FORMAS_PAGO_LABELS[pedido.forma_pago ?? ''] || pedido.forma_pago || 'Efectivo'
+      doc.text(`${formaPagoLabel}`, margin, y)
 
-  if (pedido.estado_pago === 'parcial') {
-    setNormalStyle(doc, 9)
-    const montoPagado = pedido.monto_pagado || 0
-    doc.text(`Pagado: ${formatPrecio(montoPagado)}`, margin, y)
-    doc.text(`Saldo: ${formatPrecio(pedido.total - montoPagado)}`, ticketWidth - margin, y, { align: 'right' })
-    y += 4
-  }
+      const estadoPagoLabel = pedido.estado_pago === 'pagado' ? 'PAGADO' :
+        pedido.estado_pago === 'parcial' ? 'PARCIAL' : 'PENDIENTE'
+      setHeaderStyle(doc, 10)
+      doc.text(estadoPagoLabel, ticketWidth - margin, y, { align: 'right' })
+      y += 4
 
-  // #1469: lo que la boleta absorbió del saldo a favor del cliente: el chofer no
-  // se lo cobra.
-  const textoSaldoFavorTicket = textoSaldoAFavorAplicado(saldoAFavorAplicado(pedido.pagos))
-  if (textoSaldoFavorTicket) {
-    setNormalStyle(doc, 9)
-    doc.text(textoSaldoFavorTicket, margin, y)
-    y += 4
-  }
-  // #1538 (B4): lo que trajo de una nota de crédito, con su rótulo.
-  const textoNotaCreditoTicket = textoNotaCreditoAplicada(notaCreditoAplicada(pedido.pagos))
-  if (textoNotaCreditoTicket) {
-    setNormalStyle(doc, 9)
-    doc.text(textoNotaCreditoTicket, margin, y)
-    y += 4
-  }
-  }
+      if (pedido.estado_pago === 'parcial') {
+        setNormalStyle(doc, 9)
+        const montoPagado = pedido.monto_pagado || 0
+        doc.text(`Pagado: ${formatPrecio(montoPagado)}`, margin, y)
+        doc.text(`Saldo: ${formatPrecio(pedido.total - montoPagado)}`, ticketWidth - margin, y, { align: 'right' })
+        y += 4
+      }
+
+      // #1469: lo que la boleta absorbió del saldo a favor del cliente: el chofer no
+      // se lo cobra.
+      const textoSaldoFavorTicket = textoSaldoAFavorAplicado(saldoAFavorAplicado(pedido.pagos))
+      if (textoSaldoFavorTicket) {
+        setNormalStyle(doc, 9)
+        doc.text(textoSaldoFavorTicket, margin, y)
+        y += 4
+      }
+      // #1538 (B4): lo que trajo de una nota de crédito, con su rótulo.
+      const textoNotaCreditoTicket = textoNotaCreditoAplicada(notaCreditoAplicada(pedido.pagos))
+      if (textoNotaCreditoTicket) {
+        setNormalStyle(doc, 9)
+        doc.text(textoNotaCreditoTicket, margin, y)
+        y += 4
+      }
+    }
+    return y
+  } })
 
   // === DEUDA ANTERIOR ===
   // Va despues del total del pedido y antes de las notas: primero lo que se
@@ -698,54 +732,160 @@ function dibujarComanda(doc: jsPDF, pedido: PedidoDB, verPrecios = true, nombres
   // Sale en las DOS copias, la del cliente incluida (decision explicita).
   const deuda = bloqueDeudaComanda(pedido.deuda_previa, pedido.deuda_previa_detalle)
   if (deuda) {
-    y += 2
-    drawDivider(doc, y, margin, ticketWidth - margin, 0.5)
-    y += 5
-    setHeaderStyle(doc, 11)
-    doc.text('DEUDA ANTERIOR:', margin, y)
-    doc.text(formatPrecio(deuda.total), ticketWidth - margin, y, { align: 'right' })
-    y += 5
-    setNormalStyle(doc, 9)
-    deuda.lineas.forEach(linea => {
-      doc.text(linea.etiqueta, margin + 3, y)
-      doc.text(formatPrecio(linea.monto), ticketWidth - margin, y, { align: 'right' })
-      y += 4
-    })
+    tramos.push({ dibujar: (doc, y) => {
+      y += 2
+      drawDivider(doc, y, margin, ticketWidth - margin, 0.5)
+      y += 5
+      setHeaderStyle(doc, 11)
+      doc.text('DEUDA ANTERIOR:', margin, y)
+      doc.text(formatPrecio(deuda.total), ticketWidth - margin, y, { align: 'right' })
+      y += 5
+      setNormalStyle(doc, 9)
+      deuda.lineas.forEach(linea => {
+        doc.text(linea.etiqueta, margin + 3, y)
+        doc.text(formatPrecio(linea.monto), ticketWidth - margin, y, { align: 'right' })
+        y += 4
+      })
+      return y
+    } })
   }
 
   // === NOTAS ===
-  if (pedido.notas) {
-    y += 2
-    drawDivider(doc, y, margin, ticketWidth - margin, 0.2)
-    y += 3
-    setItalicStyle(doc, 9)
-    const notasLines = doc.splitTextToSize(pedido.notas, contentWidth)
-    notasLines.slice(0, 3).forEach((line: string) => {
-      doc.text(line, margin, y)
-      y += 3.5
-    })
+  const notas = pedido.notas
+  if (notas) {
+    tramos.push({ dibujar: (doc, y) => {
+      y += 2
+      drawDivider(doc, y, margin, ticketWidth - margin, 0.2)
+      y += 3
+      setItalicStyle(doc, 9)
+      const notasLines = doc.splitTextToSize(notas, contentWidth)
+      notasLines.slice(0, 3).forEach((line: string) => {
+        doc.text(line, margin, y)
+        y += 3.5
+      })
+      return y
+    } })
   }
 
-  // === FIRMA ===
+  // === FIRMA Y PIE ===
   // La firma del cliente va en la comanda y no en la hoja de ruta: es el papel
   // que queda de la entrega. Espacio para firmar arriba de la linea.
-  y += 12
-  doc.setDrawColor(0, 0, 0)
-  doc.setLineWidth(0.3)
-  doc.line(margin + 8, y, ticketWidth - margin - 8, y)
-  y += 3.5
-  setNormalStyle(doc, 8)
-  doc.text(esVB ? FIRMA_VALE_BLANCO : 'Firma y aclaración', ticketWidth / 2, y, { align: 'center' })
+  tramos.push({ dibujar: (doc, y) => {
+    y += 12
+    doc.setDrawColor(0, 0, 0)
+    doc.setLineWidth(0.3)
+    doc.line(margin + 8, y, ticketWidth - margin - 8, y)
+    y += 3.5
+    setNormalStyle(doc, 8)
+    doc.text(esVB ? FIRMA_VALE_BLANCO : 'Firma y aclaración', ticketWidth / 2, y, { align: 'center' })
 
-  // === PIE ===
-  y += 3
-  drawDivider(doc, y, margin, ticketWidth - margin, 0.3)
-  y += 4
-  setItalicStyle(doc, 7)
-  doc.text('Crecer Distribuciones', ticketWidth / 2, y, { align: 'center' })
-  y += 3
-  doc.text('DOCUMENTO NO VALIDO COMO FACTURA', ticketWidth / 2, y, { align: 'center' })
-  return y
+    y += 3
+    drawDivider(doc, y, margin, ticketWidth - margin, 0.3)
+    y += 4
+    setItalicStyle(doc, 7)
+    doc.text('Crecer Distribuciones', ticketWidth / 2, y, { align: 'center' })
+    y += 3
+    doc.text('DOCUMENTO NO VALIDO COMO FACTURA', ticketWidth / 2, y, { align: 'center' })
+    return y
+  } })
+
+  return tramos
+}
+
+/** Al pie de una hoja que no es la ultima. */
+function avisoSigue(hojaSiguiente: number): Tramo {
+  const { width: ticketWidth, margin } = TICKET
+  return (doc, y) => {
+    y += 1
+    drawDivider(doc, y, margin, ticketWidth - margin, 0.3)
+    y += 4
+    setItalicStyle(doc, 8)
+    doc.text(`Sigue en la hoja ${hojaSiguiente}`, ticketWidth / 2, y, { align: 'center' })
+    return y
+  }
+}
+
+/**
+ * Arriba de cada hoja que sigue: la comandera la corta aparte, asi que dice de que
+ * pedido y cliente es. `total` se lee al dibujar, cuando ya se sabe.
+ */
+function encabezadoSigue(pedido: PedidoDB, hoja: number, total: { hojas: number }): Tramo {
+  const { width: ticketWidth, margin, contentWidth } = TICKET
+  return (doc, y) => {
+    doc.setTextColor(0, 0, 0)
+    setHeaderStyle(doc, 11)
+    doc.text(`Recibo #${pedido.id} (cont.)`, ticketWidth / 2, y + 4, { align: 'center' })
+    y += 9
+    setNormalStyle(doc, 9)
+    doc.text(`Hoja ${hoja} de ${total.hojas}`, ticketWidth / 2, y, { align: 'center' })
+    y += 5
+    if (esValeBlanco(pedido)) {
+      setHeaderStyle(doc, 10)
+      doc.splitTextToSize(LEYENDA_VALE_BLANCO, contentWidth).forEach((line: string) => {
+        doc.text(line, ticketWidth / 2, y, { align: 'center' })
+        y += 4
+      })
+    }
+    setHeaderStyle(doc, 12)
+    doc.splitTextToSize(pedido.cliente?.nombre_fantasia || 'Cliente', contentWidth).forEach((line: string) => {
+      doc.text(line, margin, y)
+      y += 5
+    })
+    drawDivider(doc, y, margin, ticketWidth - margin, 0.5)
+    return y + 4
+  }
+}
+
+/**
+ * Reparte la comanda en hojas de hasta ALTO_MAXIMO_COMANDA, midiendo cada tramo en
+ * seco en `medidor`. El alto de cada hoja ES el formato de su pagina: lo que quede
+ * por debajo no sale impreso.
+ */
+function repartirComanda(medidor: jsPDF, pedido: PedidoDB, verPrecios = true, nombresCombos?: ReadonlyMap<string, string>): HojaComanda[] {
+  const { margin } = TICKET
+  const limite = ALTO_MAXIMO_COMANDA - MARGEN_INFERIOR_COMANDA
+  const tramos = tramosComanda(pedido, verPrecios, nombresCombos)
+  const altoDe = (t: Tramo): number => t(medidor, 0)
+  const altos = tramos.map(t => altoDe(t.dibujar))
+  const altoAviso = altoDe(avisoSigue(2))
+  const total = { hojas: 1 }
+
+  const hojas: { tramos: Tramo[]; y: number }[] = [{ tramos: [], y: margin }]
+  const sumar = (t: Tramo, alto: number): void => {
+    const hoja = hojas[hojas.length - 1]
+    hoja.tramos.push(t)
+    hoja.y += alto
+  }
+
+  tramos.forEach((t, i) => {
+    const hoja = hojas[hojas.length - 1]
+    // Si todo lo que queda entra, no hace falta lugar para el aviso.
+    const resto = altos.slice(i).reduce((suma, a) => suma + a, 0)
+    const noEntra = hoja.y + resto > limite && hoja.y + altos[i] + altoAviso > limite
+    if (noEntra && hoja.tramos.length > 0) {
+      const siguiente = hojas.length + 1
+      sumar(avisoSigue(siguiente), altoAviso)
+      hojas.push({ tramos: [], y: margin })
+      const encabezado = encabezadoSigue(pedido, siguiente, total)
+      sumar(encabezado, altoDe(encabezado))
+      if (t.esRenglon) {
+        const columnas = columnasComanda(verPrecios)
+        sumar(columnas, altoDe(columnas))
+      }
+    }
+    sumar(t.dibujar, altos[i])
+  })
+  total.hojas = hojas.length
+
+  return hojas.map(h => ({
+    tramos: h.tramos,
+    alto: Math.max(Math.ceil(h.y + MARGEN_INFERIOR_COMANDA), ALTO_MINIMO_COMANDA),
+  }))
+}
+
+/** Dibuja una hoja en la pagina actual del documento. */
+function dibujarHojaComanda(doc: jsPDF, hoja: HojaComanda): void {
+  hoja.tramos.reduce<number>((y, tramo) => tramo(doc, y), TICKET.margin)
 }
 
 /**
@@ -753,16 +893,20 @@ function dibujarComanda(doc: jsPDF, pedido: PedidoDB, verPrecios = true, nombres
  */
 function generarReciboComanda(pedido: PedidoDB, verPrecios = true, nombresCombos?: ReadonlyMap<string, string>): void {
   const { width: ticketWidth } = TICKET
-  const height = calcularAlturaComanda(nuevoMedidorComanda(), pedido, verPrecios, nombresCombos)
+  const hojas = repartirComanda(nuevoMedidorComanda(), pedido, verPrecios, nombresCombos)
 
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: [ticketWidth, height] })
-  dibujarComanda(doc, pedido, verPrecios, nombresCombos)
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: [ticketWidth, hojas[0].alto] })
+  hojas.forEach((hoja, i) => {
+    if (i > 0) doc.addPage([ticketWidth, hoja.alto])
+    dibujarHojaComanda(doc, hoja)
+  })
   doc.save(generateFilename('recibo-comanda', pedido.id?.toString()))
 }
 
 /**
  * Genera multiples comandas para impresion en comandera con corte automatico.
- * Cada pedido se imprime por duplicado, cada copia en pagina separada.
+ * Cada pedido se imprime por duplicado, cada copia en pagina separada (un pedido
+ * largo ocupa varias, ver repartirComanda).
  * La impresora termica corta en cada salto de pagina.
  */
 export function generarComandasMultiples(pedidos: PedidoDB[], options: Pick<OpcionesRecibo, 'rol' | 'nombresCombos'> = {}): void {
@@ -776,7 +920,6 @@ export function generarComandasMultiples(pedidos: PedidoDB[], options: Pick<Opci
   })
 
   const { width: ticketWidth } = TICKET
-  let isFirstPage = true
   let doc: jsPDF | null = null
   // Un pedido anterior del mismo cliente impreso en esta misma tanda tiene su
   // propia comanda: no va también en la deuda anterior de otro (#936).
@@ -785,21 +928,20 @@ export function generarComandasMultiples(pedidos: PedidoDB[], options: Pick<Opci
   // Se mide todo antes de crear el doc de impresion, con un solo medidor.
   const medidor = nuevoMedidorComanda()
   // El precio por línea de un vale blanco se decide por pedido: la tanda puede mezclar VB y ZZ.
-  const verPrecios = tanda.map(p => puedeVerPreciosLineaPedido(options.rol, p.tipo_factura))
-  const alturas = tanda.map((p, i) => calcularAlturaComanda(medidor, p, verPrecios[i], options.nombresCombos))
+  const comandas = tanda.map(p =>
+    repartirComanda(medidor, p, puedeVerPreciosLineaPedido(options.rol, p.tipo_factura), options.nombresCombos))
 
-  for (const [i, pedido] of tanda.entries()) {
-    const height = alturas[i]
-
-    // Cada pedido se imprime 2 veces (duplicado)
+  for (const hojas of comandas) {
+    // Cada pedido se imprime 2 veces (duplicado), con sus hojas seguidas.
     for (let copia = 0; copia < 2; copia++) {
-      if (isFirstPage) {
-        doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: [ticketWidth, height] })
-        isFirstPage = false
-      } else {
-        doc!.addPage([ticketWidth, height])
+      for (const hoja of hojas) {
+        if (!doc) {
+          doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: [ticketWidth, hoja.alto] })
+        } else {
+          doc.addPage([ticketWidth, hoja.alto])
+        }
+        dibujarHojaComanda(doc, hoja)
       }
-      dibujarComanda(doc!, pedido, verPrecios[i], options.nombresCombos)
     }
   }
 
