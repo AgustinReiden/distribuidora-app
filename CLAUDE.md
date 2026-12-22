@@ -722,6 +722,14 @@ suelta en `sucursales`.
   aparece la plata, el admin lo deshace con motivo (`deshacer_no_entro_transferencia`): vuelve la
   transferencia entera (lo vivo más lo que recortaron las salvedades, nada más), con su linaje, y lo que
   sobra va por FIFO; anular después una salvedad no la repone otra vez y aplica lo suelto por FIFO. El aviso es a los `politicas_comerciales.dias_aviso_transferencia` días (reservado).
+  **Un «Entró» lo deshace sólo un admin, con motivo** (`deshacer_entro_transferencia`, decisión del dueño del
+  22/12): vuelve a «a verificar» sin mover plata y queda quién y por qué; el que vino de «Apareció la plata» no
+  se deshace, porque ya devolvió el cobro. Mientras está en «Entró», su pago (o un pedazo) no pasa a otra forma:
+  lo frena el trigger de `pagos`, por todo camino. Corregir un pago a transferencia lo pone a verificar aunque
+  venga de un saldo a favor; en el INSERT no, porque cada pedazo de un crédito sería otra transferencia. Varias
+  juntas se marcan con `marcar_transferencias_entro`, que llama a `marcar_transferencia` por cada una, por id: las
+  que no se pueden quedan como estaban y vuelven con su motivo. En la pantalla nada cambia de lugar al marcar
+  (`enSuLugar`): si los renglones suben, el toque siguiente cae en la de al lado.
 - **En el personal, el empleado se toma antes que la rendición y que el gasto** (GTO-E, ola 2 de
   #1603): los empleados por id, después la rendición, después la fila. Así lo hacen
   `registrar_movimiento_empleado`, `liquidar_empleado`, `resolver_rendicion`, `_guardar_gasto` y
