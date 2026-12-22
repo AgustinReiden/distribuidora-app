@@ -61,6 +61,7 @@ import {
 import { AbrirSeccionContext, RegistroIlegiblesContext, useRegistroIlegibles } from '../../hooks/useRegistroIlegibles';
 import { useSalirSinGuardar } from '../../hooks/useSalirSinGuardar';
 import { useCambiosDesdeApertura } from '../../hooks/useCambiosDesdeApertura';
+import { zonaSugeridaParaAlta } from '../../utils/zonasPreventista';
 
 // Alto del alta en el sheet. Un navegador sin `dvh` (Chrome < 108, Safari <
 // 15.4) descarta el valor inline entero y el sheet crecería más que la pantalla,
@@ -115,6 +116,8 @@ export interface NuevoClienteData {
   horariosAtencion?: string;
   /** Días que abre, bitmask Lunes→Domingo (mig 140). */
   dias_atencion?: string | null;
+  /** La zona del alta de un preventista con zonas (mig 359). */
+  zona_id?: string;
 }
 
 /** Advertencia de stock */
@@ -147,6 +150,11 @@ export interface ModalPedidoProps {
   onActualizarCantidad: (productoId: string, cantidad: number) => void;
   /** Callback al crear cliente */
   onCrearCliente: (cliente: Record<string, unknown>) => Promise<{ id: string | number }>;
+  /**
+   * Las zonas activas del preventista que da de alta. La base sólo acepta su alta en una de ellas
+   * (mig 359), así que el «+ Nuevo» la pide. Sin zonas (o admin y encargado) no se muestra.
+   */
+  zonasDelAlta?: Array<{ id: string; nombre: string }>;
   /**
    * Guard de duplicados (mig 250) para el alta rápida. Se llama ANTES de
    * `onCrearCliente`, igual que `onVerificarDuplicado` en `ModalCliente`, para
@@ -253,6 +261,7 @@ const ModalPedido = memo(function ModalPedido({
   onAgregarItem,
   onActualizarCantidad,
   onCrearCliente,
+  zonasDelAlta,
   onVerificarDuplicado,
   onGuardar,
   onGuardarEnCola,
@@ -316,6 +325,8 @@ const ModalPedido = memo(function ModalPedido({
   const [franjasAtencion, setFranjasAtencion] = useState<FranjaHoraria[]>([{ apertura: '', cierre: '' }]);
   // Días que abre (bitmask L→D). El ruteo lo usa para no visitar un local cerrado.
   const [diasAtencion, setDiasAtencion] = useState<string | null>(null);
+  // La zona del alta rápida que se eligió a mano; vacía, vale la propuesta (`zonaDelAlta`).
+  const [zonaElegida, setZonaElegida] = useState<string>('');
   const [guardandoCliente, setGuardandoCliente] = useState<boolean>(false);
   const [errorCliente, setErrorCliente] = useState<string>('');
   // Aviso de duplicado (mig 250) del alta rápida pendiente de confirmar. Guarda
@@ -480,6 +491,21 @@ const ModalPedido = memo(function ModalPedido({
       })
     : null;
 
+  // La zona del alta rápida: la elegida a mano; si no, la única que tiene o la más cercana a la
+  // ubicación del cliente. Sin ninguna de las dos queda vacía y hay que elegirla.
+  const zonasAlta = zonasDelAlta ?? [];
+  const idsZonasAlta = zonasAlta.map(z => String(z.id));
+  const zonaDelAlta = idsZonasAlta.includes(zonaElegida)
+    ? zonaElegida
+    : zonaSugeridaParaAlta(
+      idsZonasAlta,
+      nuevoCliente.latitud != null && nuevoCliente.longitud != null
+        ? { lat: nuevoCliente.latitud, lng: nuevoCliente.longitud }
+        : null,
+      clientes as Parameters<typeof zonaSugeridaParaAlta>[2],
+    ) ?? '';
+  const faltaZona = zonasAlta.length > 0 && !zonaDelAlta;
+
   const handleCapturarGps = async (): Promise<void> => {
     setGpsCapturando(true);
     setGpsError(null);
@@ -522,6 +548,8 @@ const ModalPedido = memo(function ModalPedido({
       const clienteData = {
         ...nuevoCliente,
         razonSocial: nuevoCliente.nombre?.trim(), // El "Nombre completo" es la razón social
+        telefono: nuevoCliente.telefono.trim(),
+        zona_id: zonaDelAlta || undefined,
         horariosAtencion: serializarFranjas(franjasAtencion),
         dias_atencion: diasAtencion,
         duplicadoConfirmado,
@@ -532,6 +560,7 @@ const ModalPedido = memo(function ModalPedido({
       setNuevoCliente({ nombre: '', nombreFantasia: '', direccion: '', telefono: '', latitud: null, longitud: null });
       setFranjasAtencion([{ apertura: '', cierre: '' }]);
       setDiasAtencion(null);
+      setZonaElegida('');
       setGpsAccuracy(null);
       setGpsError(null);
       setErrorCliente('');
@@ -554,8 +583,16 @@ const ModalPedido = memo(function ModalPedido({
     if (!nombreFantasia) camposFaltantes.push('Nombre fantasía');
     if (!nombre) camposFaltantes.push('Nombre completo');
     if (!direccion) camposFaltantes.push('Dirección');
+    if (faltaZona) camposFaltantes.push('Zona');
     if (camposFaltantes.length > 0) {
       setErrorCliente(`Completá: ${camposFaltantes.join(', ')}`);
+      setDuplicadoPendiente(null);
+      return;
+    }
+    // Opcional; si se carga, el mismo mínimo que el formulario de Clientes, o editarlo después trabaría.
+    const telefono = nuevoCliente.telefono.trim();
+    if (telefono && telefono.replace(/\D/g, '').length < 8) {
+      setErrorCliente('El teléfono debe tener al menos 8 dígitos');
       setDuplicadoPendiente(null);
       return;
     }
@@ -658,6 +695,7 @@ const ModalPedido = memo(function ModalPedido({
     Object.values(nuevoCliente).some(v => v !== '' && v != null)
     || franjasAtencion.some(f => f.apertura !== '' || f.cierre !== '')
     || diasAtencion !== null
+    || zonaElegida !== ''
   );
   const salida = useSalirSinGuardar({
     // Con el guardado en vuelo no se cierra ni se pregunta «no se guardó»: va a entrar (N3).
@@ -981,6 +1019,7 @@ const ModalPedido = memo(function ModalPedido({
               <div className="border rounded-lg p-3 space-y-3 bg-blue-50 dark:bg-gray-700 dark:border-gray-600">
                 <input type="text" value={nuevoCliente.nombreFantasia} onChange={e => setNuevoCliente(prev => ({ ...prev, nombreFantasia: e.target.value }))} className="w-full px-3 py-2 border rounded-lg bg-white dark:bg-gray-800 dark:border-gray-600 dark:text-white" placeholder="Nombre fantasia *" />
                 <input type="text" value={nuevoCliente.nombre} onChange={e => setNuevoCliente(prev => ({ ...prev, nombre: e.target.value }))} className="w-full px-3 py-2 border rounded-lg bg-white dark:bg-gray-800 dark:border-gray-600 dark:text-white" placeholder="Nombre completo *" />
+                <input type="tel" inputMode="tel" aria-label="Teléfono" value={nuevoCliente.telefono} onChange={e => setNuevoCliente(prev => ({ ...prev, telefono: e.target.value }))} className="w-full px-3 py-2 border rounded-lg bg-white dark:bg-gray-800 dark:border-gray-600 dark:text-white" placeholder="Teléfono (opcional)" />
                 <AddressAutocomplete
                   value={nuevoCliente.direccion}
                   onChange={(val: string) => setNuevoCliente(prev => ({ ...prev, direccion: val }))}
@@ -1053,6 +1092,26 @@ const ModalPedido = memo(function ModalPedido({
                     ) : (
                       <span>Ubicación guardada</span>
                     )}
+                  </div>
+                )}
+                {/* Va después de la dirección y el GPS: la zona que se propone sale de ahí. */}
+                {zonasAlta.length > 0 && (
+                  <div>
+                    <label htmlFor="alta-rapida-zona" className="block text-sm font-medium mb-1 dark:text-gray-200">Zona *</label>
+                    <select
+                      id="alta-rapida-zona"
+                      aria-label="Zona del cliente nuevo"
+                      aria-invalid={faltaZona && errorCliente ? 'true' : undefined}
+                      value={zonaDelAlta}
+                      onChange={e => setZonaElegida(e.target.value)}
+                      className={`w-full px-3 py-2 border rounded-lg bg-white dark:bg-gray-800 dark:text-white ${faltaZona && errorCliente ? 'border-red-500 dark:border-red-500' : 'dark:border-gray-600'}`}
+                    >
+                      {!zonaDelAlta && <option value="">Elegí una de tus zonas…</option>}
+                      {zonasAlta.map(z => <option key={z.id} value={String(z.id)}>{z.nombre}</option>)}
+                    </select>
+                    <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                      {zonasAlta.length === 1 ? 'Tu zona.' : 'Sólo tus zonas. Se propone la más cercana a la ubicación.'}
+                    </p>
                   </div>
                 )}
                 <FranjasHorariasEditor franjas={franjasAtencion} onChange={setFranjasAtencion} />

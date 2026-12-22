@@ -15,7 +15,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
-const { rpc, supabaseStub, notify, hoy, auth, crearCliente, productosQuery, refetchProductos } = vi.hoisted(() => {
+const { rpc, supabaseStub, notify, hoy, auth, crearCliente, productosQuery, refetchProductos, zonas } = vi.hoisted(() => {
   const rpcFn = vi.fn()
   return {
     rpc: rpcFn,
@@ -31,6 +31,7 @@ const { rpc, supabaseStub, notify, hoy, auth, crearCliente, productosQuery, refe
     crearCliente: vi.fn(),
     refetchProductos: vi.fn(),
     productosQuery: { dataUpdatedAt: 0 },
+    zonas: { lista: [] as Array<{ id: string; nombre: string }>, propias: [] as string[] },
     supabaseStub: {
       rpc: rpcFn,
       from: vi.fn(() => ({ select: vi.fn(() => ({ data: [], error: null })) })),
@@ -101,7 +102,8 @@ vi.mock('../../hooks/queries', async (importOriginal) => ({
   useDestinoCoords: () => ({ data: null }),
   useCrearPedidoCambioEnRutaMutation: () => emptyMutation,
   useCompletarCambioParadaMutation: () => emptyMutation,
-  useZonasEstandarizadasQuery: () => emptyQuery,
+  useZonasEstandarizadasQuery: () => ({ ...emptyQuery, data: zonas.lista }),
+  usePreventistaZonasQuery: (id?: string) => ({ ...emptyQuery, data: id ? zonas.propias : [] }),
 }))
 
 vi.mock('../../hooks/queries/useRecorridoActivoQuery', () => ({ useRecorridoActivoQuery: () => ({ data: null }) }))
@@ -158,10 +160,18 @@ vi.mock('../vistas/VistaPedidos', () => ({
 vi.mock('../modals/ModalPedido', () => ({
   default: (p: {
     nuevoPedido: { fecha: string }
+    zonasDelAlta?: Array<{ nombre: string }>
     onCrearCliente: (d: Record<string, unknown>) => Promise<unknown>
   }) => (
     <>
       <div data-testid="fecha-alta">{p.nuevoPedido.fecha}</div>
+      <div data-testid="zonas-alta">{(p.zonasDelAlta ?? []).map(z => z.nombre).join(', ')}</div>
+      <button
+        type="button"
+        onClick={() => { void p.onCrearCliente({ nombreFantasia: 'Kiosco Nuevo', direccion: 'Calle 1', zona_id: '10', telefono: '381 555-0000' }).catch(() => undefined) }}
+      >
+        Alta con zona y teléfono
+      </button>
       <button
         type="button"
         onClick={() => { void p.onCrearCliente({ nombreFantasia: 'Kiosco Nuevo', direccion: 'Calle 1' }).catch(() => undefined) }}
@@ -189,6 +199,8 @@ function montar() {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  zonas.lista = []
+  zonas.propias = []
   hoy.valor = '2026-11-23'
   productosQuery.dataUpdatedAt = 0
   auth.valor = {
@@ -280,5 +292,36 @@ describe('INF-1: abrir el alta o la edición relee un catálogo viejo', () => {
     await user.click(await screen.findByRole('button', { name: 'Nuevo pedido' }))
     await screen.findByTestId('fecha-alta')
     expect(refetchProductos).not.toHaveBeenCalled()
+  })
+})
+
+describe('11-1: la zona en el alta rápida', () => {
+  const abrir = async () => {
+    const user = userEvent.setup()
+    montar()
+    await user.click(await screen.findByRole('button', { name: 'Nuevo pedido' }))
+    return user
+  }
+
+  it('al preventista se le pasan sólo sus zonas', async () => {
+    zonas.lista = [{ id: '10', nombre: 'Zona Centro' }, { id: '20', nombre: 'Zona Otra' }]
+    zonas.propias = ['10']
+    await abrir()
+    await waitFor(() => expect(screen.getByTestId('zonas-alta')).toHaveTextContent(/^Zona Centro$/))
+  })
+
+  it.each([['admin', 'isAdmin'], ['encargado', 'isEncargado']])('a %s no se le pasa ninguna', async (rol, bandera) => {
+    zonas.lista = [{ id: '10', nombre: 'Zona Centro' }]
+    zonas.propias = ['10']
+    auth.valor = { ...auth.valor, [bandera]: true, isPreventista: false, perfil: { id: 'u-1', rol } }
+    await abrir()
+    expect(await screen.findByTestId('zonas-alta')).toHaveTextContent(/^$/)
+  })
+
+  it('la zona y el teléfono elegidos viajan en el alta', async () => {
+    const user = await abrir()
+    await user.click(await screen.findByRole('button', { name: 'Alta con zona y teléfono' }))
+    await waitFor(() => expect(crearCliente).toHaveBeenCalledTimes(1))
+    expect(crearCliente.mock.calls[0][0]).toMatchObject({ zona_id: '10', telefono: '381 555-0000', preventista_ids: ['prev-1'] })
   })
 })

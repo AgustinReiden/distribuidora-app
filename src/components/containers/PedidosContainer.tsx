@@ -104,6 +104,7 @@ import {
   useCrearPedidoCambioEnRutaMutation,
   useCompletarCambioParadaMutation,
   useZonasEstandarizadasQuery,
+  usePreventistaZonasQuery,
   type RegistrarCambioInput,
 } from '../../hooks/queries'
 import {
@@ -338,6 +339,9 @@ export default function PedidosContainer(): React.ReactElement {
   const { data: transportistas = [] } = useTransportistasQuery()
   // Zonas activas (para elegir zonas preferidas por chofer en el split)
   const { data: zonasRuta = [] } = useZonasEstandarizadasQuery()
+  // El «+ Nuevo» cliente del alta: la base sólo acepta el de un preventista con zonas en una de
+  // las suyas (mig 359), así que el modal la pide. A admin y encargado no.
+  const { data: zonasDelPreventista = [] } = usePreventistaZonasQuery(isPreventista ? user?.id : undefined)
   const { data: usuariosTodos = [] } = useUsuariosQuery()
   const usuarios = useMemo(
     () => (isAdmin ? usuariosTodos : []),
@@ -3214,6 +3218,7 @@ export default function PedidosContainer(): React.ReactElement {
             promosEliminadas={promosEliminadas}
             onEliminarPromoCreacion={handleEliminarPromoCreacion}
             onRestaurarPromoCreacion={handleRestaurarPromoCreacion}
+            zonasDelAlta={zonasRuta.filter(z => zonasDelPreventista.includes(String(z.id)))}
             onClose={cerrarAlta}
             onClienteChange={(id: string) => setNuevoPedido(prev => ({
               ...prev,
@@ -3267,6 +3272,7 @@ export default function PedidosContainer(): React.ReactElement {
                   nombre_fantasia: (clienteData.nombreFantasia as string) || (clienteData.nombre as string) || '',
                   direccion: (clienteData.direccion as string) || '',
                   telefono: (clienteData.telefono as string) || undefined,
+                  zona_id: (clienteData.zona_id as string | undefined) || undefined,
                   latitud: (clienteData.latitud as number | null) ?? null,
                   longitud: (clienteData.longitud as number | null) ?? null,
                   horarios_atencion: (clienteData.horariosAtencion as string) || undefined,
