@@ -12,6 +12,7 @@ import { Bell, Check, Loader2, CheckCheck } from 'lucide-react'
 import { formatDateTime } from '../../utils/formatters'
 import { Button } from '../ui/Button'
 import QueryErrorState from './QueryErrorState'
+import { useSucursal } from '../../contexts/SucursalContext'
 import {
   useNotificacionesQuery,
   useMarcarNotificacionLeidaMutation,
@@ -24,21 +25,39 @@ function rutaDeNotificacion(n: NotificacionDB): string | null {
   // Alta duplicada bloqueada (mig 217): el admin tiene que ir a ver el cliente
   // que chocó y decidir si se lo asigna al preventista que lo intentó.
   if (n.entidad_tipo === 'cliente') return '/clientes'
+  // El de un producto y el que agrupa varios llevan al mismo lugar: los que siguen sin precio.
+  if (n.tipo === 'producto_sin_precio') return '/productos?filtro=sin-precio'
+  if (n.entidad_tipo === 'pedido' && n.entidad_id != null) return `/pedidos?pedido=${n.entidad_id}`
   return null
 }
 
 const DbNotificationBell = memo(function DbNotificationBell() {
   const navigate = useNavigate()
   const [open, setOpen] = useState(false)
+  // El aviso cuya sucursal se está abriendo: el cambio tarda (refresca todo) y sin esto el
+  // toque no se notaba.
+  const [cambiandoPor, setCambiandoPor] = useState<number | null>(null)
+  const { sucursales, currentSucursalId, hasMultipleSucursales, switchSucursal } = useSucursal()
   const { data: notificaciones = [], isLoading, isError, refetch } = useNotificacionesQuery()
   const marcarLeida = useMarcarNotificacionLeidaMutation()
   const marcarTodas = useMarcarTodasNotificacionesLeidasMutation()
 
   const noLeidas = notificaciones.filter(n => !n.leida).length
 
-  const handleClick = (n: NotificacionDB) => {
+  const nombreSucursal = (id: number | null): string | null =>
+    (hasMultipleSucursales && id != null && sucursales.find(s => s.id === id)?.nombre) || null
+
+  const handleClick = async (n: NotificacionDB) => {
     if (!n.leida) marcarLeida.mutate(n.id)
     const ruta = rutaDeNotificacion(n)
+    // La pantalla muestra la sucursal activa: el aviso de otra abriría los productos o el
+    // pedido equivocados. Si no se pudo cambiar no se navega; el motivo lo dice SucursalContext.
+    if (ruta && n.sucursal_id != null && n.sucursal_id !== currentSucursalId) {
+      setCambiandoPor(n.id)
+      const resultado = await switchSucursal(n.sucursal_id)
+      setCambiandoPor(null)
+      if (resultado !== 'ok') return
+    }
     setOpen(false)
     if (ruta) navigate(ruta)
   }
@@ -86,24 +105,31 @@ const DbNotificationBell = memo(function DbNotificationBell() {
               ) : notificaciones.length === 0 ? (
                 <div className="text-center py-8 text-sm text-gray-500">Sin notificaciones</div>
               ) : (
-                notificaciones.map(n => (
-                  <button
-                    key={n.id}
-                    onClick={() => handleClick(n)}
-                    className={`w-full text-left px-4 py-3 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors ${
-                      n.leida ? '' : 'bg-blue-50/50 dark:bg-blue-900/10'
-                    }`}
-                  >
-                    <div className="flex items-start gap-2">
-                      {!n.leida && <span className="w-2 h-2 rounded-full bg-blue-500 mt-1.5 flex-shrink-0" />}
-                      <div className={`min-w-0 ${n.leida ? 'pl-4' : ''}`}>
-                        <p className="text-sm font-medium text-gray-900 dark:text-white">{n.titulo}</p>
-                        {n.mensaje && <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{n.mensaje}</p>}
-                        <p className="text-[11px] text-gray-400 mt-0.5">{n.created_at && formatDateTime(n.created_at)}</p>
+                notificaciones.map(n => {
+                  const sucursal = nombreSucursal(n.sucursal_id)
+                  return (
+                    <button
+                      key={n.id}
+                      onClick={() => { void handleClick(n) }}
+                      disabled={cambiandoPor !== null}
+                      className={`w-full text-left px-4 py-3 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors ${
+                        n.leida ? '' : 'bg-blue-50/50 dark:bg-blue-900/10'
+                      }`}
+                    >
+                      <div className="flex items-start gap-2">
+                        {!n.leida && <span className="w-2 h-2 rounded-full bg-blue-500 mt-1.5 flex-shrink-0" />}
+                        <div className={`min-w-0 ${n.leida ? 'pl-4' : ''}`}>
+                          <p className="text-sm font-medium text-gray-900 dark:text-white">{n.titulo}</p>
+                          {n.mensaje && <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{n.mensaje}</p>}
+                          <p className="text-[11px] text-gray-400 mt-0.5">
+                            {sucursal && <span className="font-medium text-gray-600 dark:text-gray-300">{sucursal} · </span>}
+                            {cambiandoPor === n.id ? 'Cambiando de sucursal…' : n.created_at && formatDateTime(n.created_at)}
+                          </p>
+                        </div>
                       </div>
-                    </div>
-                  </button>
-                ))
+                    </button>
+                  )
+                })
               )}
             </div>
           </div>

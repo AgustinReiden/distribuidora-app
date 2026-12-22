@@ -124,6 +124,16 @@ export default function ProductosContainer(): React.ReactElement {
       return params
     }, { replace: true })
   }, [setSearchParams])
+  // `?filtro=sin-precio`: lo abre el aviso «Producto sin precio» de la campanita.
+  const soloSinPrecio = searchParams.get('filtro') === 'sin-precio'
+  const handleSoloSinPrecioChange = useCallback((activo: boolean) => {
+    setSearchParams(prev => {
+      const params = new URLSearchParams(prev)
+      if (activo) params.set('filtro', 'sin-precio')
+      else params.delete('filtro')
+      return params
+    }, { replace: true })
+  }, [setSearchParams])
 
   // Queries
   // Depósito no lee productos por REST (la RLS lo excluye, #999): su lista sale
@@ -190,8 +200,9 @@ export default function ProductosContainer(): React.ReactElement {
     setProductoMerma(null)
     setConfirmConfig({ visible: false })
     // Las condiciones son por sucursal: quedarse en esa pestaña al cambiar
-    // mostraría las de la sucursal anterior hasta que refresque la query.
-    handleVistaChange('productos')
+    // mostraría las de la sucursal anterior hasta que refresque la query. Sólo si está en ellas:
+    // reescribir la dirección de más pisaba la pantalla que abre un aviso de otra sucursal.
+    if (vista === 'condiciones') handleVistaChange('productos')
   })
 
   // Categorías para FILTRAR en la actualización masiva de precios: une la tabla
@@ -547,6 +558,8 @@ export default function ProductosContainer(): React.ReactElement {
           error={isError}
           onRetry={refetch}
           isAdmin={isAdmin}
+          soloSinPrecio={soloSinPrecio}
+          onSoloSinPrecioChange={handleSoloSinPrecioChange}
           puedeControlarStock={puedeControlarStock}
           puedeVerCosto={puedeVerCosto}
           puedeVerPrecio={puedeVerPrecio}

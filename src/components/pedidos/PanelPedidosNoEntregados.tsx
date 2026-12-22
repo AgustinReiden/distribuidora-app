@@ -1,8 +1,8 @@
 /**
  * PanelPedidosNoEntregados
  *
- * Qué pedidos del preventista quedaron colgados: siguen vivos, sin entregar y
- * sin cancelar, así que en la lista de /pedidos se ven idénticos a uno recién
+ * Qué pedidos del preventista están atrasados: ya tendrían que haber salido y
+ * siguen sin entregar y sin cancelar, así que en la lista de /pedidos se ven idénticos a uno recién
  * cargado y nadie los mira. Va arriba de /pedidos porque es el lugar donde el
  * preventista ya está parado.
  *
@@ -38,11 +38,13 @@ export default function PanelPedidosNoEntregados() {
         <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold text-amber-800 dark:text-amber-200">
             {pedidos.length === 1
-              ? '1 pedido tuyo sigue sin resolver'
-              : `${pedidos.length} pedidos tuyos siguen sin resolver`}
+              ? '1 pedido tuyo está atrasado'
+              : `${pedidos.length} pedidos tuyos están atrasados`}
           </p>
           <p className="text-xs text-amber-700 dark:text-amber-300 mt-0.5">
-            No se entregaron ni se cancelaron. Revisalos antes de que envejezcan más.
+            {pedidos.length === 1
+              ? 'Ya tendría que estar entregado y sigue sin entregarse ni cancelarse.'
+              : 'Ya tendrían que estar entregados y siguen sin entregarse ni cancelarse.'}
           </p>
 
           <ul className="mt-2 space-y-1">

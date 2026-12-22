@@ -24,6 +24,13 @@ vi.mock('../../../hooks/queries/useNotificacionesQuery', () => ({
   useMarcarTodasNotificacionesLeidasMutation: () => ({ mutate: vi.fn() }),
 }));
 
+// El aviso dice de qué sucursal es cuando la persona tiene más de una.
+vi.mock('../../../contexts/SucursalContext', () => ({
+  useSucursal: () => ({
+    currentSucursalId: 1, sucursales: [{ id: 1, nombre: 'Centro' }], hasMultipleSucursales: false, switchSucursal: vi.fn(),
+  }),
+}));
+
 import DbNotificationBell from '../DbNotificationBell';
 
 describe('DbNotificationBell', () => {

@@ -92,6 +92,8 @@ export interface BadgeAntiguedadProps {
 
 export interface PedidoCardProps {
   pedido: PedidoDB;
+  /** Arranca con el detalle abierto (el pedido que se abrió por su número). */
+  abiertoAlEntrar?: boolean;
   isAdmin?: boolean;
   isPreventista?: boolean;
   isTransportista?: boolean;
@@ -403,6 +405,7 @@ function BadgeGeolocalizacion({ pedido, gps }: BadgeGeolocalizacionProps): React
 
 function PedidoCard({
   pedido,
+  abiertoAlEntrar = false,
   isAdmin,
   isPreventista,
   isTransportista,
@@ -423,7 +426,7 @@ function PedidoCard({
   saldoActualizadoAt,
   gps,
 }: PedidoCardProps): React.ReactElement {
-  const [expandido, setExpandido] = useState<boolean>(false);
+  const [expandido, setExpandido] = useState<boolean>(abiertoAlEntrar);
   // Una salvedad anulada deshace todo (las unidades vuelven al pedido): no cuenta
   // como faltante ni para el badge, ni para el tono, ni para marcar el ítem (#1180).
   const salvedadesVig = salvedadesVigentes(pedido.salvedades);

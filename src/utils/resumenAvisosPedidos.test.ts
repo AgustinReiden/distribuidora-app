@@ -22,17 +22,17 @@ describe('resumenAvisosPedidos', () => {
     })
   })
 
-  it('singular: un no entregado', () => {
+  it('singular: un atrasado', () => {
     expect(resumenAvisosPedidos({ trabados: 0, noEntregados: 1 })).toEqual({
       total: 1,
-      partes: ['1 no entregado'],
+      partes: ['1 atrasado'],
     })
   })
 
-  it('plural: varios no entregados', () => {
+  it('plural: varios atrasados', () => {
     expect(resumenAvisosPedidos({ trabados: 0, noEntregados: 3 })).toEqual({
       total: 1,
-      partes: ['3 no entregados'],
+      partes: ['3 atrasados'],
     })
   })
 
@@ -40,7 +40,7 @@ describe('resumenAvisosPedidos', () => {
   it('con los dos, total es la cantidad de avisos y los trabados van primero', () => {
     expect(resumenAvisosPedidos({ trabados: 1, noEntregados: 3 })).toEqual({
       total: 2,
-      partes: ['1 pedido trabado en asignado', '3 no entregados'],
+      partes: ['1 pedido trabado en asignado', '3 atrasados'],
     })
   })
 
