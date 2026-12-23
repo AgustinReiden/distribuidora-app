@@ -4,6 +4,11 @@ import { test, expect } from '@playwright/test'
  * Tests e2e para la funcionalidad de login
  */
 test.describe('Login', () => {
+  // El build del CI apunta a `placeholder.supabase.co`, y el `connect-src` de la CSP sólo deja
+  // salir al Supabase de producción: el navegador cortaba el pedido ANTES de `page.route`, así
+  // que el 400 simulado nunca llegaba a la app. La CSP la prueba `security.spec.js`.
+  test.use({ bypassCSP: true })
+
   test.beforeEach(async ({ page }) => {
     await page.goto('/')
     await page.waitForLoadState('networkidle')
@@ -38,9 +43,27 @@ test.describe('Login', () => {
     await page.locator('#email').fill('test@invalid.com')
     await page.locator('#password').fill('wrongpassword')
 
+    // Que el simulacro llegue de verdad: sin esto, un pedido cortado parece un error de la app.
+    const respuesta = page.waitForResponse('**/auth/v1/token**', { timeout: 5000 })
     await page.getByRole('button', { name: /ingresar/i }).click()
+    expect((await respuesta).status()).toBe(400)
 
     await expect(page.getByText('Email o contraseña incorrectos')).toBeVisible({ timeout: 5000 })
+  })
+
+  test('sin conexión dice que no se pudo conectar, no que la clave está mal', async ({ page, context }) => {
+    // El efecto del botón se baja después de dibujar el formulario. Cortar la red en el medio
+    // prueba otra cosa: si ese archivo falta, hoy se cae la pantalla entera.
+    await page.waitForFunction(() => performance.getEntriesByType('resource')
+      .some(r => r.name.includes('vidrio-carga') && r.responseEnd > 0))
+    await context.setOffline(true)
+
+    await page.locator('#email').fill('test@invalid.com')
+    await page.locator('#password').fill('wrongpassword')
+    await page.getByRole('button', { name: /ingresar/i }).click()
+
+    await expect(page.getByText('No se pudo conectar con el sistema')).toBeVisible({ timeout: 5000 })
+    await expect(page.getByText('Email o contraseña incorrectos')).toBeHidden()
   })
 
   test('debe validar campo de email vacío', async ({ page }) => {
