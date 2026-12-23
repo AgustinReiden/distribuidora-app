@@ -19,6 +19,8 @@ import {
 
 let red: Red
 let auth: AuthContextValue
+/** La pantalla de cada render: `pantallasDurante` mira una vez por segundo y se pierde un parpadeo. */
+let renders: Pantalla[] = []
 
 beforeEach(() => {
   vi.resetModules()
@@ -70,6 +72,7 @@ async function abrirLaApp(): Promise<void> {
   const { useAuth, AuthProvider } = await import('./useAuth')
   const Ver = (): null => {
     auth = useAuth()
+    renders.push(pantalla())
     return null
   }
   render(<AuthProvider><Ver /></AuthProvider>)
@@ -395,6 +398,83 @@ describe('lo que hoy anda y tiene que seguir', () => {
 
     await saleAnaYEntraBeto()
 
+    expect(await pantallasDurante(90)).toEqual(['APP de beto'])
+    expect(sesionGuardada()?.usuario).toBe('beto')
+  })
+})
+
+describe('lo que encontró la revisión del PR', () => {
+  it('sesión vigente, sin fila de perfil y la renovación rechazada por el servidor: pide ingresar', async () => {
+    dejarSesionEnElTelefono('ana', 1800)
+    red.respuestas.perfiles = () => ok([])
+    red.rechazaLaSesion = true
+
+    await abrirLaApp()
+    await pasar(10)
+
+    expect(pantalla()).toBe('INGRESO')
+    expect(sesionGuardada()).toBeNull()
+  })
+
+  it('sesión vigente, sin fila de perfil y el servicio de sesiones caído: sigue con lo guardado', async () => {
+    dejarSesionEnElTelefono('ana', 1800)
+    red.respuestas.perfiles = () => ok([])
+    red.caeLaSesion = true
+
+    await abrirLaApp()
+    await pasar(45)
+
+    expect(pantalla()).toBe('APP de ana')
+    expect(sesionGuardada()?.usuario).toBe('ana')
+  })
+
+  it('con la relectura del perfil de Ana colgada, sale Ana y entra Beto: Beto no pasa por el ingreso', async () => {
+    dejarSesionEnElTelefono('ana', -3600)
+    quedarSinSenal()
+    await abrirLaApp()
+    await pasar(45)
+    expect(pantalla()).toBe('APP de ana')
+    red.respuestas.perfiles = async () => {
+      const quien = red.de('perfiles').slice(-1)[0].quien
+      if (quien === 'ana') return new Promise(() => {})
+      await esperar(500)
+      return ok([perfilDe(quien)])
+    }
+    // Sin el evento `online`: la relectura que se cuelga es la de la sesión renovada.
+    red.senal = true
+    for (let i = 0; i < 90 && !sesionGuardada()?.vigente; i++) await pasar(1)
+    expect(sesionGuardada()).toEqual({ usuario: 'ana', vigente: true })
+    await pasar(1)
+
+    await saleAnaYEntraBeto()
+    renders = ['APP de beto']
+    await pasar(40, 0.1)
+
+    expect([...new Set(renders)]).toEqual(['APP de beto'])
+    expect(sesionGuardada()?.usuario).toBe('beto')
+  })
+
+  it('sale Ana con la renovación a medias y Beto escribe mal la clave una vez: después entra y queda', async () => {
+    dejarSesionEnElTelefono('ana', -3600)
+    red.senal = false
+    await abrirLaApp()
+    await pasar(3)
+    await act(async () => {
+      void auth.logout()
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    await pasar(3)
+    red.senal = true
+    red.ingreso = () => ({ status: 400, body: { code: 'invalid_credentials', msg: 'Invalid login credentials' } })
+    let motivo: unknown
+    await act(async () => { await auth.login('beto@ejemplo.test', 'mal').catch((e: unknown) => { motivo = e }) })
+    expect(String(motivo)).toContain('Invalid login credentials')
+    red.ingreso = null
+
+    await act(async () => { void auth.login('beto@ejemplo.test', 'x').catch(() => {}) })
+    await pasar(1)
+
+    expect(pantalla()).toBe('APP de beto')
     expect(await pantallasDurante(90)).toEqual(['APP de beto'])
     expect(sesionGuardada()?.usuario).toBe('beto')
   })

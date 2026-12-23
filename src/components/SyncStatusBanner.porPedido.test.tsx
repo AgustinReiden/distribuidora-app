@@ -141,3 +141,31 @@ describe('lo que hoy anda y tiene que seguir', () => {
     expect(within(combo).queryByRole('button', { name: 'Sincronizar sin el regalo' })).toBeNull()
   })
 })
+
+describe('lo que encontró la revisión del PR', () => {
+  async function confirmacionDeEliminar(motivo: string): Promise<HTMLElement> {
+    const user = await verDetalles()
+    await user.click(within(renglon(motivo)).getByRole('button', { name: /eliminar/i }))
+    return screen.findByRole('dialog')
+  }
+
+  it('con dos del mismo cliente, la confirmación de eliminar dice el total del que se borra', async () => {
+    await rechazado(pedidoDelKiosco, MOTIVO_KIOSCO)
+    await rechazado({ ...pedidoDelAlmacen, clienteNombre: 'Kiosco Rosa' }, MOTIVO_ALMACEN)
+
+    const dialogo = await confirmacionDeEliminar(MOTIVO_ALMACEN)
+
+    expect(dialogo).toHaveTextContent('Kiosco Rosa')
+    expect(dialogo).toHaveTextContent(/\$\s*12\.500/)
+    expect(dialogo).not.toHaveTextContent(/8\.000/)
+  })
+
+  it('la de un vale blanco dice que es un vale blanco, no un importe', async () => {
+    await rechazado({ ...pedidoDelKiosco, total: 0, tipoFactura: 'VB' }, MOTIVO_KIOSCO)
+
+    const dialogo = await confirmacionDeEliminar(MOTIVO_KIOSCO)
+
+    expect(dialogo).toHaveTextContent(/vale blanco/i)
+    expect(dialogo).not.toHaveTextContent(/\$/)
+  })
+})

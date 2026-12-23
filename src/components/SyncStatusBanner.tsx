@@ -26,7 +26,7 @@ import {
 } from '../lib/offlineDb'
 import { useSucursal } from '../contexts/SucursalContext'
 import { logger } from '../utils/logger'
-import { nombreDeOperacion } from '../utils/nombreDeOperacion'
+import { importeDePedido, nombreDeOperacion, type PedidoEncolado } from '../utils/nombreDeOperacion'
 import { Button } from './ui/Button'
 import { OperacionRechazada } from './OperacionRechazada'
 import { getNoticeRoot } from './ui/noticeRoot'
@@ -275,7 +275,10 @@ export function SyncStatusBanner({
           titulo: porEliminar.type === 'CREATE_PEDIDO'
             ? `¿Eliminar el pedido de ${nombreDeOperacion(porEliminar)}?`
             : `¿Eliminar «${nombreDeOperacion(porEliminar)}»?`,
-          mensaje: `Se borra de este teléfono y no se va a sincronizar.${porEliminar.type === 'CREATE_PEDIDO' ? ' El pedido no va a llegar al sistema.' : ''}`,
+          // Con el importe: dos rechazados del mismo cliente se distinguen por eso.
+          mensaje: porEliminar.type === 'CREATE_PEDIDO'
+            ? `Total: ${importeDePedido(porEliminar.payload as PedidoEncolado)}. Se borra de este teléfono y no se va a sincronizar. El pedido no va a llegar al sistema.`
+            : 'Se borra de este teléfono y no se va a sincronizar.',
           onConfirm: () => { void handleEliminar(porEliminar.id) },
         } : porEliminar ? {
           visible: true,

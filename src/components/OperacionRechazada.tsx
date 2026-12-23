@@ -1,8 +1,6 @@
 import type { ReactElement } from 'react'
 import type { PendingOperation } from '../lib/offlineDb'
-import { formatPrecio } from '../utils/formatters'
-import { esTipoVB } from '../utils/valeBlanco'
-import { nombreDeOperacion, type PedidoEncolado } from '../utils/nombreDeOperacion'
+import { importeDePedido, nombreDeOperacion, type PedidoEncolado } from '../utils/nombreDeOperacion'
 import { Button } from './ui/Button'
 
 interface OperacionRechazadaProps {
@@ -27,7 +25,7 @@ export function OperacionRechazada({ op, onReintentar, onEliminar, onSinRegalo, 
         <span className="font-medium break-words min-w-0">{nombre}</span>
         {pedido && (
           <span className="font-medium text-right">
-            {esTipoVB(pedido.tipoFactura) ? 'Vale blanco (a costo al sincronizar)' : formatPrecio(pedido.total ?? 0)}
+            {importeDePedido(pedido)}
           </span>
         )}
       </div>

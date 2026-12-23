@@ -1,6 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
 import { useState, useEffect, useLayoutEffect, createContext, useContext, useRef, useCallback, ReactNode } from 'react'
-import { Session, User } from '@supabase/supabase-js'
+import { isAuthRetryableFetchError, Session, User } from '@supabase/supabase-js'
 import { supabase } from './base'
 import { logger } from '../../utils/logger'
 import { beginAuthTrace, logAuthEvent, logAuthTiming, resetAuthTrace } from '../../utils/authPerformance'
@@ -10,7 +10,7 @@ import { fijarUsuarioNotificaciones } from '../../utils/notificacionesGuardadas'
 import { olvidarBorradoresDeOtrosUsuarios } from '../../utils/borradorCompraClaves'
 import { limpiarDatosSensiblesLocales } from '../../lib/limpiezaLocal'
 import { olvidarRastroDeOtrosUsuarios } from '../../lib/offlineDb'
-import { leerSesionGuardada, olvidarSesionPorRenovar } from '../../lib/sesionGuardada'
+import { EVENTO_SESION_RENOVADA, leerSesionGuardada, olvidarSesionPorRenovar } from '../../lib/sesionGuardada'
 import { queryClient } from '../../lib/queryClient'
 import { guardarAvisoDeCierre } from '../../utils/avisoDeCierreDeSesion'
 import { EVENTO_REVALIDAR_PERFIL } from '../../utils/revalidarPerfil'
@@ -39,6 +39,11 @@ const INACTIVITY_SALTO_MAX_MS = INACTIVITY_TICK_MS * 3
 const REVALIDACION_PERFIL_MS = 7 * 60 * 1000
 /** Mínimo entre dos revalidaciones por foco, visibilidad o intervalo. */
 const REVALIDACION_MIN_MS = 60 * 1000
+/**
+ * Mínimo entre dos recuperaciones por renovación de la sesión. Con el reloj del teléfono adelantado,
+ * cada pedido renueva la sesión: sin esto, dos consultas que siguen fallando se despiertan una a la otra.
+ */
+const RECUPERACION_MIN_MS = 30 * 1000
 const AUTH_REQUEST_TIMEOUT_MS = 15000
 const AUTH_BOOTSTRAP_FAILSAFE_TIMEOUT_MS = AUTH_REQUEST_TIMEOUT_MS + 3000
 
@@ -167,10 +172,11 @@ function leerPerfilCacheado(userId: string): Perfil | null {
  * Con la sesión vencida, `signOut` espera la renovación en curso (hasta 30 s sin señal) y recién
  * ahí borra la sesión que haya en ese momento: en un teléfono compartido, si mientras tanto
  * entró otro, lo sacaba a él. Por eso la vencida se borra ya, y al terminar la espera sólo se
- * llama a `signOut` (que avisa a las otras pestañas) si nadie entró.
+ * llama a `signOut` (que avisa a las otras pestañas) si nadie entró. Sin sesión guardada es igual:
+ * la espera puede ser la del que salió antes (el que entra escribió mal la clave).
  */
 async function cerrarSesionDeSupabase(): Promise<void> {
-  if (olvidarSesionPorRenovar()) {
+  if (olvidarSesionPorRenovar() || !leerSesionGuardada()) {
     await supabase.auth.initialize()
     if (leerSesionGuardada()) return
   }
@@ -204,6 +210,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const perfilRequestsRef = useRef<Map<string, Promise<ResultadoPerfil>>>(new Map())
   /** El perfil que se está mostrando salió del caché y hay que rehidratarlo. */
   const perfilDesdeCacheRef = useRef(false)
+  const ultimaRecuperacionRef = useRef(-Infinity)
   const signOutPromiseRef = useRef<Promise<void> | null>(null)
   const authEventTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set())
   const authEventChainRef = useRef<Promise<void>>(Promise.resolve())
@@ -378,8 +385,11 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
   /**
    * La sesión no se pudo renovar, pero el servidor no la rechazó: se sigue con el usuario y el
-   * perfil guardados. false si no hay con qué (sin sesión guardada, que es como la deja un
-   * rechazo del servidor, o sin perfil de ese mismo usuario).
+   * perfil guardados. false si no hay con qué (sin sesión guardada o sin perfil de ese mismo
+   * usuario).
+   *
+   * Que haya sesión guardada no prueba que no la rechazaron: la librería borra la rechazada sólo
+   * si además está vencida. Quien llama con una vigente mira antes por qué falló la renovación.
    *
    * El token dura una hora: sin esto, abrir la app pasado ese rato con mala señal terminaba en
    * el ingreso, sin señal para volver a entrar. Cuando la librería logra renovarla llega
@@ -453,7 +463,9 @@ export function AuthProvider({ children }: AuthProviderProps) {
     logAuthTiming('refreshSession', now() - refreshStartedAt, { source })
 
     if (refreshError || !refreshData.session?.user) {
-      if (seguirConLoGuardado(`${source}:sin-renovar`)) {
+      // Sólo si no hubo servidor. Un rechazo es una respuesta: esta sesión no sirve.
+      const sinServidor = isAuthRetryableFetchError(refreshError) || esFalloDeRed(refreshError)
+      if (sinServidor && seguirConLoGuardado(`${source}:sin-renovar`)) {
         return { perfil: perfilRef.current, huboServidor: false }
       }
       logger.warn('[useAuth] Session refresh failed, clearing auth state')
@@ -463,6 +475,21 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
     return hydrateAuthenticatedUser(refreshData.session.user, `${source}:refresh`)
   }, [clearLocalAuthState, cerrarPorDesactivado, hydrateAuthenticatedUser, seguirConLoGuardado, setPerfil, signOutLocal])
+
+  /**
+   * Se abrió con el perfil guardado: el de verdad puede tener otro rol, o estar desactivado. Si ya
+   * había una lectura en curso era de antes de renovar: se repite.
+   *
+   * No se espera dentro de la fila de avisos de sesión: colgada, el `SIGNED_OUT` del que sale se
+   * procesaba tarde, con otro ya adentro, y lo sacaba a él.
+   */
+  const releerPerfilTrasRenovar = useCallback(async (userId: string): Promise<void> => {
+    let resultado = await fetchPerfil(userId)
+    if (!resultado.huboServidor && userIdRef.current === userId) resultado = await fetchPerfil(userId)
+    if (resultado.desactivado && mountedRef.current && userIdRef.current === userId) {
+      await cerrarPorDesactivado('TOKEN_REFRESHED')
+    }
+  }, [cerrarPorDesactivado, fetchPerfil])
 
   const handleAuthStateChange = useCallback(async (event: string, session: Session | null) => {
     if (!mountedRef.current || event === 'INITIAL_SESSION') {
@@ -500,17 +527,17 @@ export function AuthProvider({ children }: AuthProviderProps) {
       if (event === 'TOKEN_REFRESHED') {
         // Lo que se pidió mientras la sesión no se podía renovar quedó en error, y nada lo volvía
         // a pedir. Sólo lo que está en error: esto llega también en cada renovación horaria.
-        void queryClient.refetchQueries({
-          type: 'active',
-          predicate: consulta => consulta.state.status === 'error',
-        })
-        if (perfilDesdeCacheRef.current) {
-          // Se abrió con el perfil guardado: el de verdad puede tener otro rol, o estar
-          // desactivado. Si ya había una lectura en curso era de antes de renovar: se repite.
-          let resultado = await fetchPerfil(nextUser.id)
-          if (!resultado.huboServidor) resultado = await fetchPerfil(nextUser.id)
-          if (resultado.desactivado && userIdRef.current === nextUser.id) await cerrarPorDesactivado(event)
+        // La que ya se está pidiendo no se corta: una con datos viejos sigue en `error` hasta que
+        // llega la respuesta.
+        if (Date.now() - ultimaRecuperacionRef.current >= RECUPERACION_MIN_MS) {
+          ultimaRecuperacionRef.current = Date.now()
+          void queryClient.refetchQueries({
+            type: 'active',
+            predicate: consulta => consulta.state.status === 'error' && consulta.state.fetchStatus !== 'fetching',
+          })
+          window.dispatchEvent(new Event(EVENTO_SESION_RENOVADA))
         }
+        if (perfilDesdeCacheRef.current) void releerPerfilTrasRenovar(nextUser.id)
       }
       return
     }
@@ -554,7 +581,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
         setAuthTransitionLoading(false)
       }
     }
-  }, [cerrarPorDesactivado, clearLocalAuthState, fetchPerfil, handleSessionResolved, signOutLocal])
+  }, [clearLocalAuthState, handleSessionResolved, releerPerfilTrasRenovar, signOutLocal])
 
   const scheduleAuthStateChange = useCallback((event: string, session: Session | null) => {
     const timerId = setTimeout(() => {

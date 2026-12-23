@@ -314,3 +314,50 @@ describe('lo que hoy anda y tiene que seguir', () => {
     expect(screen.queryByText('Pantalla de cobros')).toBeNull()
   })
 })
+
+describe('lo que encontró la revisión del PR', () => {
+  it('«Reintentar» no descarta la respuesta que estaba por llegar', async () => {
+    red.respuestas.usuario_sucursales = tarda(7000, MI_SUCURSAL)
+    await abrirLaApp()
+    await pasar(5)
+
+    fireEvent.click(boton(/reintentar/i))
+    await pasar(2.5)
+
+    expect(pantallaDePedidos()).not.toBeNull()
+    // Y cuando llega la segunda, no pasa nada: cada lista se pidió una vez.
+    await pasar(8)
+    expect(red.de('productos').map(p => p.sucursal)).toEqual(['2'])
+  })
+
+  it('si la primera falla después de tocar «Reintentar», se espera la segunda sin el cartel de sin sucursal', async () => {
+    red.respuestas.usuario_sucursales = tarda(6000, FALLA_PASAJERA)
+    await abrirLaApp()
+    await pasar(5)
+    red.respuestas.usuario_sucursales = tarda(3000, MI_SUCURSAL)
+
+    fireEvent.click(boton(/reintentar/i))
+    await pasar(2)
+    expect(cartelSinSucursal()).toBeNull()
+    await pasar(2)
+
+    expect(pantallaDePedidos()).not.toBeNull()
+  })
+
+  it('abierta sin señal con la copia, al renovarse la sesión vuelve a preguntar la sucursal y los roles extra', async () => {
+    dejarSesionEnElTelefono('ana', -3600)
+    guardarCopiaDeSucursales()
+    red.senal = false
+    await abrirLaApp()
+    await pasar(40)
+    fireEvent.change(pantallaDePedidos() as HTMLElement, { target: { value: 'dejar en la puerta' } })
+    red.respuestas.perfil_roles = () => ok([{ sucursal_id: 2, rol: 'transportista' }])
+
+    // La señal vuelve sin que el teléfono avise (`online`): sólo se entera la sesión.
+    red.senal = true
+    await pasar(90)
+
+    expect(localStorage.getItem(CLAVE_SUCURSALES)).toContain('transportista')
+    expect(pantallaDePedidos()).toHaveValue('dejar en la puerta')
+  })
+})

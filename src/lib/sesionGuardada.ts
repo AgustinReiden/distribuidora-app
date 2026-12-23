@@ -10,6 +10,12 @@ import type { User } from '@supabase/supabase-js'
 /** `storageKey` del cliente (ver `lib/supabase.ts`). */
 export const CLAVE_SESION = 'distribuidora_v2'
 
+/**
+ * `useAuth` lo dispara en `window` cuando la sesión se renueva: lo que se resolvió sin servidor
+ * mientras tanto (las sucursales) vuelve a preguntar.
+ */
+export const EVENTO_SESION_RENOVADA = 'sesion:renovada'
+
 /** Con menos que esto por delante, la librería la renueva antes de usarla (su `EXPIRY_MARGIN_MS`). */
 const MARGEN_DE_RENOVACION_MS = 90_000
 

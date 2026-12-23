@@ -85,8 +85,12 @@ export interface Red {
   demoraRenovacion: number
   /** Lo que tarda en contestar el cierre de sesión, en ms. */
   demoraSalida: number
+  /** Cuánto adelanta el reloj del teléfono respecto del servidor, en segundos. */
+  adelantoDelReloj: number
   /** true: el servidor contesta que esa sesión ya no vale. */
   rechazaLaSesion: boolean
+  /** true: el servicio de sesiones contesta 503 (el gateway llega, la renovación no). */
+  caeLaSesion: boolean
   perfiles: Record<string, PerfilFalso>
   /** Respuestas por recurso; lo que no está contesta una lista vacía. */
   respuestas: Record<string, () => Respuesta | Promise<Respuesta>>
@@ -133,7 +137,9 @@ export function instalarRed(): Red {
     senalDeSesion: true,
     demoraRenovacion: 0,
     demoraSalida: 0,
+    adelantoDelReloj: 0,
     rechazaLaSesion: false,
+    caeLaSesion: false,
     perfiles: {},
     respuestas: {},
     ingreso: null,
@@ -166,10 +172,11 @@ export function instalarRed(): Red {
     if (url.includes('grant_type=password')) {
       const { email } = JSON.parse(String(init?.body)) as { email: string }
       if (red.ingreso) return respuestaHttp(await red.ingreso(email))
-      return respuestaHttp(ok(sesionDe(email.split('@')[0], 3600, ++vuelta)))
+      return respuestaHttp(ok(sesionDe(email.split('@')[0], 3600 - red.adelantoDelReloj, ++vuelta)))
     }
     if (recurso === 'auth/token') {
       if (red.demoraRenovacion > 0) await esperar(red.demoraRenovacion)
+      if (red.caeLaSesion) return respuestaHttp({ status: 503, body: { msg: 'upstream connect error' } })
       if (red.rechazaLaSesion) {
         return respuestaHttp({
           status: 400,
@@ -181,7 +188,7 @@ export function instalarRed(): Red {
         })
       }
       const { refresh_token } = JSON.parse(String(init?.body)) as { refresh_token: string }
-      return respuestaHttp(ok(sesionDe(refresh_token.split('-')[1], 3600, ++vuelta)))
+      return respuestaHttp(ok(sesionDe(refresh_token.split('-')[1], 3600 - red.adelantoDelReloj, ++vuelta)))
     }
     if (recurso === 'auth/logout' && red.demoraSalida > 0) await esperar(red.demoraSalida)
     if (esDeSesion) return new Response(null, { status: 204 })

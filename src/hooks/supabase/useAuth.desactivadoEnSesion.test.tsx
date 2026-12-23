@@ -12,7 +12,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 const { mockSupabase, resetQueries } = vi.hoisted(() => ({
   resetQueries: vi.fn(),
   mockSupabase: {
-    auth: { getSession: vi.fn(), signInWithPassword: vi.fn(), signOut: vi.fn(), refreshSession: vi.fn(), onAuthStateChange: vi.fn() },
+    auth: { getSession: vi.fn(), signInWithPassword: vi.fn(), signOut: vi.fn(), initialize: vi.fn(), refreshSession: vi.fn(), onAuthStateChange: vi.fn() },
     from: vi.fn(),
   },
 }))

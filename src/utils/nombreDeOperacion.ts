@@ -1,4 +1,6 @@
 import type { PendingOperation } from '../lib/offlineDb'
+import { formatPrecio } from './formatters'
+import { esTipoVB } from './valeBlanco'
 
 const ETIQUETAS: Record<string, string> = {
   CREATE_PEDIDO: 'Crear pedido',
@@ -24,4 +26,9 @@ export function nombreDeOperacion(op: PendingOperation): string {
   if (op.type !== 'CREATE_PEDIDO') return ETIQUETAS[op.type] ?? op.type
   const { clienteId, clienteNombre } = op.payload as PedidoEncolado
   return clienteNombre || (clienteId != null ? `Cliente #${clienteId}` : 'Cliente desconocido')
+}
+
+/** El importe del pedido. El de un vale blanco lo pone el servidor, a costo: acá no se sabe. */
+export function importeDePedido({ total, tipoFactura }: PedidoEncolado): string {
+  return esTipoVB(tipoFactura) ? 'Vale blanco (a costo al sincronizar)' : formatPrecio(total ?? 0)
 }

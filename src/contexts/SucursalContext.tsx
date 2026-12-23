@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, ReactNode } from 'react'
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef, ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { supabase, setSucursalHeader } from '../lib/supabase'
 import type { UsuarioSucursalDB, RolUsuario } from '../types'
@@ -6,6 +6,7 @@ import { notifyError } from '../hooks/supabase/base'
 import { esMotivoDeUsuarioDesactivado, pedirRevalidacionDelPerfil } from '../utils/revalidarPerfil'
 import { logger } from '../utils/logger'
 import { esFalloDeRed } from '../utils/falloDeRed'
+import { EVENTO_SESION_RENOVADA } from '../lib/sesionGuardada'
 import { SUCURSAL_STORAGE_KEY, SUCURSALES_CACHEADAS_STORAGE_KEY } from '../lib/sucursalStorageKey'
 
 /** Exportada para que `useAuth` pueda leer la sucursal activa al hacer logout. */
@@ -43,7 +44,7 @@ export interface SucursalContextValue {
    * copia guardada. No es «no tiene ninguna»: eso lo contesta el servidor.
    */
   sinRespuesta: boolean
-  /** Vuelve a preguntar las sucursales. */
+  /** Vuelve a preguntar las sucursales, sin descartar la respuesta que esté por llegar. */
   reintentar: () => void
   hasMultipleSucursales: boolean
   /**
@@ -137,7 +138,10 @@ export function SucursalProvider({ children, userId, globalRol }: SucursalProvid
   const [currentSucursalId, setCurrentSucursalId] = useState<number | null>(null)
   const [loading, setLoading] = useState(true)
   const [sinRespuesta, setSinRespuesta] = useState(false)
-  const [intento, setIntento] = useState(0)
+  /** `preguntar` del efecto de abajo, para «Reintentar». */
+  const preguntarRef = useRef<((aPedido: boolean) => void) | null>(null)
+  /** La sucursal activa de ESTA pestaña y de quién es: la del storage la puede cambiar otra. */
+  const activaRef = useRef<{ userId: string; id: number } | null>(null)
   const queryClient = useQueryClient()
 
   // Load usuario_sucursales when userId changes
@@ -146,33 +150,46 @@ export function SucursalProvider({ children, userId, globalRol }: SucursalProvid
       setSucursales([])
       setCurrentSucursalId(null)
       setSucursalHeader(null)
+      activaRef.current = null
       setSinRespuesta(false)
       setLoading(false)
       return
     }
 
+    // Cambió el usuario o el rol (o se desmontó): nada de lo que se preguntó sirve ya.
     let cancelled = false
+    /** Número de la última consulta que salió, y de la última cuya respuesta se usó. */
+    let ultima = 0
+    let aplicada = 0
+    /** El servidor contestó las dos consultas: no hace falta volver a preguntar. */
+    let confirmado = false
+    /** La última consulta salió hace menos de `ESPERA_MAXIMA_MS` y no contestó. */
+    let esperando = false
+    let tope: ReturnType<typeof setTimeout> | undefined
 
     /** Elige la sucursal activa de una lista ya resuelta y setea el header. */
     const activar = (lista: SucursalInfo[], idPorDefecto?: number) => {
       setSinRespuesta(false)
       setSucursales(lista)
       const storedId = localStorage.getItem(SUCURSAL_STORAGE_KEY)
-      const storedNum = storedId ? parseInt(storedId, 10) : null
+      const deEstaPestana = activaRef.current?.userId === userId ? activaRef.current.id : null
+      const storedNum = deEstaPestana ?? (storedId ? parseInt(storedId, 10) : null)
       const activeId = storedNum && lista.some(s => s.id === storedNum)
         ? storedNum
         : (idPorDefecto ?? lista[0].id)
       setCurrentSucursalId(activeId)
       setSucursalHeader(activeId)
+      activaRef.current = { userId, id: activeId }
       localStorage.setItem(SUCURSAL_STORAGE_KEY, String(activeId))
     }
 
     /**
      * No se pudo saber: se sigue con las sucursales que el servidor confirmó la
      * última vez, y sin copia se ofrece reintentar. Un error pasajero de la base
-     * tampoco es «no tiene sucursales».
+     * tampoco es «no tiene sucursales». Si ya hay una respuesta en uso, se queda.
      */
     const seguirSinRespuesta = () => {
+      if (aplicada > 0) return
       const cacheadas = leerSucursalesCacheadas(userId)
       if (!cacheadas) {
         setSinRespuesta(true)
@@ -184,12 +201,31 @@ export function SucursalProvider({ children, userId, globalRol }: SucursalProvid
       setLoading(false)
     }
 
-    // La consulta sigue: si contesta después del tope, vale lo que contesta.
-    const tope = setTimeout(seguirSinRespuesta, ESPERA_MAXIMA_MS)
-
-    const loadSucursales = async () => {
-      setLoading(true)
-      setSinRespuesta(false)
+    /**
+     * Cada pregunta es una consulta nueva y no anula las anteriores: vale la primera que conteste,
+     * salvo que ya haya contestado una que salió después. `aPedido`: la espera el usuario.
+     */
+    const preguntar = async (aPedido: boolean): Promise<void> => {
+      const numero = ++ultima
+      /** Mientras haya una más nueva en curso, el fallo de ésta no dice nada. */
+      const fallar = () => {
+        if (cancelled || numero !== ultima) return
+        esperando = false
+        clearTimeout(tope)
+        seguirSinRespuesta()
+        setLoading(false)
+      }
+      esperando = true
+      clearTimeout(tope)
+      // La consulta sigue: si contesta después del tope, vale lo que contesta.
+      tope = setTimeout(() => {
+        esperando = false
+        seguirSinRespuesta()
+      }, ESPERA_MAXIMA_MS)
+      if (aPedido) {
+        setLoading(true)
+        setSinRespuesta(false)
+      }
       try {
         // Los roles extra se piden SIN filtrar por sucursal: la policy
         // perfil_roles_select_propio no depende del header X-Sucursal-ID, que
@@ -207,6 +243,22 @@ export function SucursalProvider({ children, userId, globalRol }: SucursalProvid
             .eq('usuario_id', userId),
         ])
 
+        // Antes de tocar la copia guardada: puede ser ya la de otro usuario.
+        if (cancelled || numero < aplicada) return
+
+        if (error) {
+          logger.error('[SucursalContext] Error loading sucursales:', error)
+          fallar()
+          return
+        }
+
+        aplicada = numero
+        confirmado = !rolesExtraRes.error
+        if (numero === ultima) {
+          esperando = false
+          clearTimeout(tope)
+        }
+
         const rolesExtraPorSucursal = new Map<number, RolUsuario[]>()
         // Tolerante a fallo a proposito: este contexto bloquea el arranque de
         // la app. Se usan los de la copia guardada, y así tampoco se la pisa con
@@ -223,25 +275,16 @@ export function SucursalProvider({ children, userId, globalRol }: SucursalProvid
           rolesExtraPorSucursal.set(fila.sucursal_id, acumulado)
         }
 
-        if (error) {
-          logger.error('[SucursalContext] Error loading sucursales:', error)
-          if (!cancelled) seguirSinRespuesta()
-          return
-        }
-
         if (!data || data.length === 0) {
           logger.warn('[SucursalContext] Usuario sin sucursales asignadas')
-          if (!cancelled) {
-            setSinRespuesta(false)
-            setSucursales([])
-            setCurrentSucursalId(null)
-            setSucursalHeader(null)
-            setLoading(false)
-          }
+          setSinRespuesta(false)
+          setSucursales([])
+          setCurrentSucursalId(null)
+          setSucursalHeader(null)
+          activaRef.current = null
+          setLoading(false)
           return
         }
-
-        if (cancelled) return
 
         const mapped: SucursalInfo[] = (data as unknown as UsuarioSucursalDB[]).map(us => {
           const sucNombre = (us.sucursal as unknown as { id: number; nombre: string })?.nombre ?? `Sucursal ${us.sucursal_id}`
@@ -258,24 +301,34 @@ export function SucursalProvider({ children, userId, globalRol }: SucursalProvid
         // Determine active sucursal: check localStorage first, then es_default, then first
         const defaultEntry = (data as unknown as UsuarioSucursalDB[]).find(us => us.es_default)
         activar(mapped, defaultEntry?.sucursal_id)
+        setLoading(false)
       } catch (err) {
         logger.error('[SucursalContext] Exception loading sucursales:', err)
-        if (!cancelled) seguirSinRespuesta()
-      } finally {
-        clearTimeout(tope)
-        if (!cancelled) setLoading(false)
+        fallar()
       }
     }
 
-    void loadSucursales()
+    // Se está trabajando con la copia, o sin saber los roles extra: al volver la red o renovarse la
+    // sesión se pregunta de nuevo, sin tocar la pantalla. Si falla, se sigue con lo que hay.
+    const alRecuperar = () => {
+      if (!confirmado && !esperando) void preguntar(false)
+    }
+
+    preguntarRef.current = aPedido => { void preguntar(aPedido) }
+    void preguntar(true)
+    window.addEventListener('online', alRecuperar)
+    window.addEventListener(EVENTO_SESION_RENOVADA, alRecuperar)
 
     return () => {
       cancelled = true
+      preguntarRef.current = null
       clearTimeout(tope)
+      window.removeEventListener('online', alRecuperar)
+      window.removeEventListener(EVENTO_SESION_RENOVADA, alRecuperar)
     }
-  }, [userId, globalRol, intento])
+  }, [userId, globalRol])
 
-  const reintentar = useCallback(() => setIntento(n => n + 1), [])
+  const reintentar = useCallback(() => preguntarRef.current?.(true), [])
 
   const switchSucursal = useCallback(async (sucursalId: number): Promise<ResultadoCambioSucursal> => {
     if (sucursalId === currentSucursalId) return 'ok'
@@ -304,6 +357,7 @@ export function SucursalProvider({ children, userId, globalRol }: SucursalProvid
 
       setCurrentSucursalId(sucursalId)
       setSucursalHeader(sucursalId)
+      activaRef.current = { userId, id: sucursalId }
       localStorage.setItem(SUCURSAL_STORAGE_KEY, String(sucursalId))
 
       // Invalidate ALL queries so data refetches for new sucursal
