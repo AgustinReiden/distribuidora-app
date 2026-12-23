@@ -154,7 +154,8 @@ export function usePedidosSinResolverQuery(enabled = true) {
 /**
  * Cuántos pedidos del período se cancelaron por un motivo de reparto (03-9): es como se registra
  * casi siempre lo que no se entrega. El criterio es el de la tasa de entrega del Dashboard
- * (`tasaEntrega.ts`), y el período, la fecha del pedido, igual que allá.
+ * (`tasaEntrega.ts`), y el período, la fecha del pedido, igual que allá: no es el día de reparto de las marcas, y el
+ * panel lo aclara en su texto.
  */
 export function useCanceladosEnRepartoQuery(desde: string, hasta: string, enabled = true) {
   const { currentSucursalId } = useSucursal()

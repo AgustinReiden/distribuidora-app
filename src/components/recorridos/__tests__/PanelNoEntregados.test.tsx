@@ -52,7 +52,7 @@ describe('PanelNoEntregados — sin marcas (03-9)', () => {
     }
     montar()
     expect(await screen.findByText(/Nadie marcó no entregados/)).toBeInTheDocument()
-    expect(await screen.findByText(/2 pedidos del período se cancelaron por un motivo de reparto/)).toBeInTheDocument()
+    expect(await screen.findByText(/2 pedidos tomados en esas fechas se cancelaron por un motivo de reparto/)).toBeInTheDocument()
     expect(screen.queryByText(/Todo lo que salió se entregó/)).not.toBeInTheDocument()
     expect(filtros).toEqual(expect.arrayContaining([
       ['pedidos', 'eq', 'estado', 'cancelado'],
@@ -64,18 +64,18 @@ describe('PanelNoEntregados — sin marcas (03-9)', () => {
   it('uno solo, en singular', async () => {
     respuestas.pedidos = { data: [cancelado('cerrado')], error: null }
     montar()
-    expect(await screen.findByText(/1 pedido del período se canceló por un motivo de reparto/)).toBeInTheDocument()
+    expect(await screen.findByText(/1 pedido tomado en esas fechas se canceló por un motivo de reparto/)).toBeInTheDocument()
   })
 
   it('ninguno cancelado', async () => {
     montar()
-    expect(await screen.findByText(/Ningún pedido del período se canceló por un motivo de reparto/)).toBeInTheDocument()
+    expect(await screen.findByText(/Ningún pedido tomado en esas fechas se canceló por un motivo de reparto/)).toBeInTheDocument()
   })
 
   it('si no se pudieron contar los cancelados, no dice que no hubo', async () => {
     respuestas.pedidos = { data: null, error: { message: 'x', details: '', hint: '', code: 'P0001' } }
     montar()
-    expect(await screen.findByText(/No se pudo contar los pedidos cancelados/)).toBeInTheDocument()
+    expect(await screen.findByText(/No se pudieron contar los pedidos cancelados/)).toBeInTheDocument()
     expect(screen.queryByText(/Ningún pedido/)).not.toBeInTheDocument()
   })
 

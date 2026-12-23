@@ -31,11 +31,12 @@ function labelMotivo(m: string): string {
   return m === 'sin_motivo' ? 'Sin motivo cargado' : (LABEL_MOTIVO[m] ?? m)
 }
 
+// El panel va por día de reparto y esto por la fecha del pedido: el texto lo dice.
 function textoCancelados(n: number): string {
-  if (n === 0) return 'Ningún pedido del período se canceló por un motivo de reparto.'
+  if (n === 0) return 'Ningún pedido tomado en esas fechas se canceló por un motivo de reparto.'
   return n === 1
-    ? '1 pedido del período se canceló por un motivo de reparto.'
-    : `${n} pedidos del período se cancelaron por un motivo de reparto.`
+    ? '1 pedido tomado en esas fechas se canceló por un motivo de reparto.'
+    : `${n} pedidos tomados en esas fechas se cancelaron por un motivo de reparto.`
 }
 
 export default function PanelNoEntregados({ desde, hasta }: PanelNoEntregadosProps) {
@@ -66,7 +67,7 @@ export default function PanelNoEntregados({ desde, hasta }: PanelNoEntregadosPro
         <p className="text-sm text-stone-600 dark:text-gray-300 mt-1">
           {data ? 'Nadie marcó no entregados.' : 'No se pudieron cargar los no entregados.'}
           {data && cancelados.data !== undefined && ` ${textoCancelados(cancelados.data)}`}
-          {data && cancelados.isError && ' No se pudo contar los pedidos cancelados.'}
+          {data && cancelados.isError && ' No se pudieron contar los pedidos cancelados.'}
         </p>
       </div>
     )
