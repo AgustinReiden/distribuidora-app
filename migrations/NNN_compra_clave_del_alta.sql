@@ -9,7 +9,12 @@
 --     es un reintento: devuelve la compra ya guardada, con `replay: true`, y no toca nada. La
 --     misma clave con otra cosa, de otra operación, de otra persona o de otra sucursal se
 --     rechaza con el motivo; y si la compra del primer intento se anuló, no se carga de nuevo
---     (decisión del dueño, 22/12). Dos intentos a la vez esperan en la PK de altas_por_clave.
+--     (decisión del dueño, 22/12). Si está cancelada porque le cambiaron el proveedor, la mercadería
+--     sigue en la que la reemplazó: el motivo dice cuál es. El reintento dice además si la compra ya
+--     tiene vencimientos (`con_lotes`), para que la app no pise los que se corrigieron en el medio.
+--     Un rechazo de una compra que sí entró (otro contenido, otro proveedor, o no se encuentra)
+--     lleva `ya_entro: true`: la app no la da por no cargada. La anulada no lo lleva.
+--     Dos intentos a la vez esperan en la PK de altas_por_clave.
 --     Un intento rechazado no gasta la clave: corregido, entra con la misma.
 --     El cuerpo del alta no se toca: pasa a llamarse _registrar_compra_completa (sólo del
 --     server) y la que llama la app es un envoltorio, como guardar_gasto y _guardar_gasto.
@@ -26,9 +31,12 @@
 -- Ensayo: scripts/test-compras-clave-del-alta.sql. Concurrencia:
 -- scripts/concurrencia/compra-clave-doble-toque.sh.
 --
--- Revertir (con el front de antes ya publicado): DROP FUNCTION de la de 22 parámetros,
--- ALTER FUNCTION _registrar_compra_completa RENAME TO registrar_compra_completa, GRANT EXECUTE a
--- authenticated, y el ancla de abajo al revés.
+-- Revertir: alcanza con republicar el front de antes. No manda la clave y la función de 22
+-- parámetros la acepta sin ella, así que la base puede quedar como está. Deshacer la base es
+-- aparte y después, cuando no queden celulares con el front nuevo (manda `p_clave`, y sin esta
+-- función no podría registrar compras), y todo en una sola transacción: DROP FUNCTION de la de 22
+-- parámetros, ALTER FUNCTION _registrar_compra_completa RENAME TO registrar_compra_completa, GRANT
+-- EXECUTE a authenticated, y el ancla de abajo al revés.
 -- =========================================================================
 
 BEGIN;
@@ -143,6 +151,9 @@ DECLARE
   v_contenido text;
   v_previa    public.altas_por_clave%ROWTYPE;
   v_estado    text;
+  v_notas     text;
+  v_compra    bigint;
+  v_sigue     bigint;
   v_r         jsonb;
 BEGIN
   -- Sin clave (un PWA de antes), como siempre. Quien no puede cargar compras tampoco usa la
@@ -166,7 +177,8 @@ BEGIN
     ON CONFLICT (clave) DO NOTHING;
 
     IF NOT FOUND THEN
-      -- Los rechazos van como los del alta: {success: false, error}.
+      -- Los rechazos van como los del alta: {success: false, error}. `ya_entro` dice que la compra
+      -- está cargada, o pudo estarlo: la app no la da por no cargada.
       SELECT * INTO v_previa FROM altas_por_clave WHERE clave = p_clave;
       IF v_previa.operacion IS DISTINCT FROM 'compra' OR v_previa.usuario_id IS DISTINCT FROM auth.uid()
          OR v_previa.sucursal_id IS DISTINCT FROM v_suc THEN
@@ -174,20 +186,38 @@ BEGIN
           'Esta clave de alta ya se usó para otra operación: recargá la página e intentá de nuevo.');
       END IF;
       IF v_previa.contenido <> v_contenido THEN
-        RETURN jsonb_build_object('success', false, 'error',
+        RETURN jsonb_build_object('success', false, 'ya_entro', true, 'error',
           'Esta compra ya se cargó con el intento anterior y lo que mandaste ahora es distinto: cerrá esta ventana y corregila desde Compras.');
       END IF;
-      SELECT estado INTO v_estado FROM compras WHERE id = v_previa.entidad_id AND sucursal_id = v_suc;
+      v_compra := v_previa.entidad_id;
+      SELECT estado, notas INTO v_estado, v_notas FROM compras WHERE id = v_compra AND sucursal_id = v_suc;
       IF v_estado IS NULL THEN
-        RETURN jsonb_build_object('success', false, 'error',
+        RETURN jsonb_build_object('success', false, 'ya_entro', true, 'error',
           'Esta compra ya se había cargado con el intento anterior y no se encuentra: revisá Compras antes de cargarla de nuevo.');
       END IF;
+      -- cambiar_proveedor_compra cancela la compra y la clona; cuál la reemplaza queda sólo en las
+      -- notas. Se sigue hasta la última: la nueva siempre tiene un id mayor, así que termina.
+      WHILE v_estado = 'cancelada' LOOP
+        v_sigue := substring(v_notas FROM ' -> reemplazada por compra #([0-9]{1,18}) \(')::bigint;
+        EXIT WHEN v_sigue IS NULL OR v_sigue <= v_compra
+               OR NOT EXISTS (SELECT 1 FROM compras WHERE id = v_sigue AND sucursal_id = v_suc);
+        v_compra := v_sigue;
+        SELECT estado, notas INTO v_estado, v_notas FROM compras WHERE id = v_compra AND sucursal_id = v_suc;
+      END LOOP;
       IF v_estado = 'cancelada' THEN
         RETURN jsonb_build_object('success', false, 'error', format(
           'Esta compra ya había quedado cargada (la #%s) y después se anuló: no se carga de nuevo. Si hay que cargarla igual, descartá este borrador y hacé una compra nueva.',
-          v_previa.entidad_id));
+          v_compra));
       END IF;
-      RETURN jsonb_build_object('success', true, 'compra_id', v_previa.entidad_id, 'replay', true);
+      IF v_compra <> v_previa.entidad_id THEN
+        RETURN jsonb_build_object('success', false, 'ya_entro', true, 'error', format(
+          'Esta compra ya había quedado cargada y después se le cambió el proveedor: ahora es la #%s. No la cargues de nuevo: descartá este borrador.',
+          v_compra));
+      END IF;
+      RETURN jsonb_build_object('success', true, 'compra_id', v_compra, 'replay', true,
+        -- Los que quedaron sólo para la traza no son vencimientos de la compra (mig 338).
+        'con_lotes', EXISTS (SELECT 1 FROM producto_lotes l
+                              WHERE l.compra_id = v_compra AND l.sucursal_id = v_suc AND NOT l.solo_traza));
     END IF;
   END IF;
 

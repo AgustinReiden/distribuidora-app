@@ -27,9 +27,12 @@ vi.mock('../../lib/supabase', () => ({
 
 const mismaFactura = vi.fn((_criterio: { proveedorId: string | null; numeroFactura: string }) => ({ data: [] as unknown[] }))
 
+/** La compra anterior de cada producto: `undefined` mientras la consulta no contesta (o si falló). */
+let costosAnteriores: Map<string, unknown> | undefined
+
 vi.mock('../../hooks/queries/useComprasQuery', () => ({
   useCargosPlantillaProveedorQuery: () => ({ data: null, isLoading: false }),
-  useCostosAnterioresQuery: () => ({ data: undefined }),
+  useCostosAnterioresQuery: () => ({ data: costosAnteriores }),
   useComprasMismaFacturaQuery: (criterio: { proveedorId: string | null; numeroFactura: string }) => mismaFactura(criterio),
 }))
 vi.mock('../../hooks/queries/useCargosCatalogoQuery', () => {
@@ -54,6 +57,7 @@ import ModalCompra, { type ModalCompraProps } from './ModalCompra'
 import { claveBorradorCompra, serializarBorrador } from '../../utils/borradorCompra'
 import { compraReducer, initialState } from './ModalCompra.reducer'
 import { ErrorDeSupabase } from '../../utils/errorDeSupabase'
+import { ErrorCompraYaEntro } from '../../utils/claveCompra'
 
 const PRODUCTOS = [
   { id: 'p1', nombre: 'Aceite Girasol 900ml', codigo: 'ACE900', stock: 12, costo_sin_iva: 100, impuestos_internos: 0, porcentaje_iva: 21, condicion_iva: 'gravado' },
@@ -63,6 +67,7 @@ const PROVEEDORES = [{ id: 'prov-1', nombre: 'Proveedor Uno', cuit: '30-11111111
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const CORTE = 'Sin conexión: no se pudo confirmar el registro de la compra.'
 const SIN_SESION = 'Tu sesión venció: volvé a entrar.'
+const YA_ENTRO = 'Esta compra ya había quedado cargada: ahora es la #300.'
 const RECHAZO = 'El subtotal no coincide con la suma de los renglones.'
 const BORRADOR = claveBorradorCompra(1, 'u1')
 
@@ -80,13 +85,14 @@ function telefono(): Record<string, string> {
 }
 
 /** Abre el modal. `red` dice cómo termina cada intento, en orden; sin más, sale bien. */
-function abrir(...red: Array<'corte' | 'colgado' | 'rechazo' | 'sesion'>) {
+function abrir(...red: Array<'corte' | 'colgado' | 'rechazo' | 'sesion' | 'yaEntro'>) {
   const onSave = vi.fn<OnSave>((compra) => {
     claves.push((compra as unknown as { clave?: unknown }).clave)
     telefonoAlEnviar.push(telefono())
     const como = red.shift()
     if (como === 'corte') return Promise.reject(new ErrorDeSupabase(CORTE, null, true))
     if (como === 'sesion') return Promise.reject(new ErrorDeSupabase(SIN_SESION, null, false))
+    if (como === 'yaEntro') return Promise.reject(new ErrorCompraYaEntro(YA_ENTRO))
     if (como === 'rechazo') return Promise.reject(new Error(RECHAZO))
     if (como === 'colgado') return new Promise<void>(() => {})
     return Promise.resolve()
@@ -140,6 +146,7 @@ beforeEach(() => {
   claves = []
   telefonoAlEnviar = []
   mismaFactura.mockImplementation(() => ({ data: [] }))
+  costosAnteriores = undefined
 })
 afterEach(() => { vi.useRealTimers() })
 
@@ -318,6 +325,16 @@ describe('el aviso de que el intento anterior pudo haber entrado', () => {
     expect(aviso()).toBeInTheDocument()
   })
 
+  it('la base dice que ya había entrado (con otro proveedor) y se cambia algo: avisa', async () => {
+    const { user } = abrir('corte', 'yaEntro')
+    await cargarCompra(user)
+    await registrarYSeCorta(user)
+    await user.click(botonRegistrar())
+    await screen.findByText(YA_ENTRO)
+    ponerNumero('0001-00001235')
+    expect(aviso()).toBeInTheDocument()
+  })
+
   it('la base la rechazó (no entró) y se corrige: no avisa', async () => {
     const { user } = abrir('rechazo')
     await cargarCompra(user)
@@ -325,5 +342,87 @@ describe('el aviso de que el intento anterior pudo haber entrado', () => {
     await screen.findByText(RECHAZO)
     ponerNumero('0001-00001235')
     expect(aviso()).toBeNull()
+  })
+})
+
+// La compra anterior del producto tenía el 10 % de bonificación: el renglón, que nació en 100 sin
+// bonificar, pasa a 111,11 con el 10 % cuando la consulta contesta. Es el mismo costo y otra huella.
+describe('la bonificación de la compra anterior, que llega tarde', () => {
+  const llega = () => {
+    costosAnteriores = new Map([['p1', {
+      compraId: '90', fechaCompra: '2026-09-01', costoRealUnitario: 100, tipoFactura: 'FC', costoUnitario: 111.11, bonificacion: 10,
+    }]])
+  }
+  const renglon = (onSave: ReturnType<typeof abrir>['onSave'], intento: number) => {
+    const { costoUnitario, bonificacion } = onSave.mock.calls[intento][0].items[0]
+    return { costoUnitario, bonificacion }
+  }
+  /** Vuelve a dibujar el modal, como cuando contesta una consulta, sin que cambie lo cargado. */
+  const redibujar = () => {
+    ponerNumero('0001-00001235')
+    ponerNumero('0001-00001234')
+  }
+
+  it('sin ningún intento, se aplica', async () => {
+    const { user, onSave, onClose } = abrir()
+    await cargarCompra(user)
+    llega()
+    redibujar()
+    await registrarBien(user, onClose)
+    expect(renglon(onSave, 0)).toEqual({ costoUnitario: 111.11, bonificacion: 10 })
+  })
+
+  it('después de un corte no cambia el renglón: el reintento lleva la misma clave', async () => {
+    const { user, onSave, onClose } = abrir('corte')
+    await cargarCompra(user)
+    await registrarYSeCorta(user)
+    llega()
+    redibujar()
+    await registrarBien(user, onClose)
+    expect(renglon(onSave, 1)).toEqual({ costoUnitario: 100, bonificacion: 0 })
+    expect(claves).toEqual([expect.stringMatching(UUID), claves[0]])
+  })
+
+  it('al retomar el borrador de un intento cortado, tampoco: la misma clave', async () => {
+    const antes = abrir('corte')
+    await cargarCompra(antes.user)
+    await registrarYSeCorta(antes.user)
+    antes.unmount()
+
+    const { user, onSave, onClose } = abrir()
+    await retomar(user)
+    llega()
+    redibujar()
+    await registrarBien(user, onClose)
+    expect(renglon(onSave, 0)).toEqual({ costoUnitario: 100, bonificacion: 0 })
+    expect(claves).toEqual([expect.stringMatching(UUID), claves[0]])
+  })
+
+  it('llega mientras se guarda y el intento se rechaza: recién ahí se aplica', async () => {
+    const { user, onSave, onClose } = abrir('rechazo')
+    await cargarCompra(user)
+    llega()
+    await user.click(botonRegistrar())
+    await screen.findByText(RECHAZO)
+    await registrarBien(user, onClose)
+    expect(renglon(onSave, 1)).toEqual({ costoUnitario: 111.11, bonificacion: 10 })
+  })
+})
+
+describe('Cancelar mientras se guarda', () => {
+  it('queda apagado mientras no se sabe cómo terminó', async () => {
+    const { user } = abrir('colgado')
+    await cargarCompra(user)
+    expect(screen.getByRole('button', { name: 'Cancelar' })).toBeEnabled()
+    await user.click(botonRegistrar())
+    await waitFor(() => expect(claves).toHaveLength(1))
+    expect(screen.getByRole('button', { name: 'Cancelar' })).toBeDisabled()
+  })
+
+  it('si el intento se cortó, Cancelar vuelve', async () => {
+    const { user } = abrir('corte')
+    await cargarCompra(user)
+    await registrarYSeCorta(user)
+    expect(screen.getByRole('button', { name: 'Cancelar' })).toBeEnabled()
   })
 })

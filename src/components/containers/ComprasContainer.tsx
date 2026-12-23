@@ -272,8 +272,11 @@ export default function ComprasContainer(): React.ReactElement {
   const handleGuardarCompra = useCallback(async (data: CompraFormInputExtended) => {
     try {
       const res = await registrarCompra.mutateAsync({ ...data, usuarioId: user?.id ?? null })
-      // 07-4: el reintento de una que ya había entrado no carga otra.
-      notify.success(res.replay ? 'La compra ya estaba guardada: no se cargó de nuevo' : 'Compra registrada')
+      // 07-4: el reintento de una que ya había entrado no carga otra. Los avisos del primer intento
+      // (descuadre, costo de reposición) se perdieron con la respuesta: que mire el detalle.
+      notify.success(res.replay
+        ? 'La compra ya estaba guardada: no se cargó de nuevo. Revisá el detalle en Compras.'
+        : 'Compra registrada')
       // Los avisos de la RPC, que hasta acá se descartaban. Son blandos: la
       // compra YA está registrada, por eso van como warning y no como error, y
       // persisten en el centro de notificaciones — el toast del éxito los tapa

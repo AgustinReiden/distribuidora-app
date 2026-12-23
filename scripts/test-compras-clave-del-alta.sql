@@ -30,6 +30,19 @@
 --   LOT-1   [P] repetir los vencimientos de la compra, con parte ya vendida, no cambia los lotes ni el stock.
 --   LOT-2   [F] el encargado repite los mismos vencimientos: no da error ni cambia nada.
 --   LOT-3   [P] el encargado sigue sin poder cambiar los vencimientos ya cargados.
+--   CLO-1   [F] el reintento de una compra sin vencimientos lo dice (`con_lotes: false`): la app los manda.
+--   CLO-2   [F] si después del primer intento se le cargaron vencimientos, el reintento lo dice (`con_lotes: true`),
+--               para que la app no los pise, y no los toca.
+--   CLO-3   [F] un lote que quedó sólo para la traza no es un vencimiento de la compra: `con_lotes: false`.
+--   PRO-1   [F] a la compra le cambiaron el proveedor (quedó cancelada y la reemplaza otra): el reintento no carga
+--               nada y dice cuál es ahora, no que se anuló.
+--   PRO-2   [F] se lo cambiaron dos veces: dice la última.
+--   PRO-3   [F] se lo cambiaron y después se anuló la que quedó: dice que se anuló.
+--   YAE-1   [F] otro contenido con la misma clave: el rechazo dice que la compra ya entró (`ya_entro`), para que
+--               la app no la dé por no cargada.
+--   YAE-2   [F] a la compra le cambiaron el proveedor: también.
+--   YAE-3   [F] la compra del primer intento no se encuentra: también, y no carga nada.
+--   YAE-4   [P] anulada, de otra operación o rechazada por el alta: no lo dicen.
 --   EQU-1   [P] repetir lo que aprendió el escáner deja una sola equivalencia, igual.
 --   MED-1   [P] repetir las unidades por pallet deja una sola medida, igual.
 --
@@ -323,6 +336,91 @@ BEGIN
   PERFORM pg_temp.anota('LOT-3', v_b->>'error' ~ 'eso lo hace un admin' AND pg_temp.foto(v_p) = v_f1,
                         format('con 7 en vez de 8: %s', COALESCE(v_b->>'error', 'sin error')));
 
+  -- -------------------------------------------------------------------- CLO -
+  -- La compra entra sin vencimientos porque se corta la respuesta; el admin se los carga desde Compras (6 y 4)
+  -- y después retoma el borrador, que tenía las 10 u. en otra fecha.
+  v_p := pg_temp.producto(1, 0, 0);
+  v_k := gen_random_uuid();
+  v_a := pg_temp.alta(v_adm, 1, v_k, pg_temp.zz(v_p, 10));
+  v_b := pg_temp.alta(v_adm, 1, v_k, pg_temp.zz(v_p, 10));
+  PERFORM pg_temp.anota('CLO-1', v_b->>'compra_id' = v_a->>'compra_id' AND v_b->>'con_lotes' = 'false',
+                        format('%s, con_lotes %s', pg_temp.corto(v_b), COALESCE(v_b->>'con_lotes', 'no viene')));
+  v_j := pg_temp.como(v_adm, 1, format('SELECT public.sincronizar_lotes_compra(%s, %L::jsonb)', v_a->>'compra_id', jsonb_build_array(
+           jsonb_build_object('producto_id', v_p, 'fecha_vencimiento', v_hoy + 60, 'cantidad', 6),
+           jsonb_build_object('producto_id', v_p, 'fecha_vencimiento', v_hoy + 90, 'cantidad', 4))));
+  v_f1 := pg_temp.foto(v_p);
+  IF v_j ? 'error' OR jsonb_array_length(v_f1->'lotes') <> 2 THEN
+    RAISE EXCEPTION 'CLO-2: los lotes de partida no quedaron como se esperaba: % %', v_j, v_f1;
+  END IF;
+  v_b := pg_temp.alta(v_adm, 1, v_k, pg_temp.zz(v_p, 10));
+  PERFORM pg_temp.anota('CLO-2', v_b->>'compra_id' = v_a->>'compra_id' AND v_b->>'con_lotes' = 'true' AND pg_temp.foto(v_p) = v_f1,
+                        format('%s, con_lotes %s', pg_temp.corto(v_b), COALESCE(v_b->>'con_lotes', 'no viene')));
+  UPDATE public.producto_lotes SET cantidad_restante = 0, solo_traza = true WHERE compra_id = (v_a->>'compra_id')::bigint;
+  v_b := pg_temp.alta(v_adm, 1, v_k, pg_temp.zz(v_p, 10));
+  PERFORM pg_temp.anota('CLO-3', v_b->>'compra_id' = v_a->>'compra_id' AND v_b->>'con_lotes' = 'false',
+                        format('%s, con_lotes %s', pg_temp.corto(v_b), COALESCE(v_b->>'con_lotes', 'no viene')));
+
+  -- -------------------------------------------------------------------- PRO -
+  v_p := pg_temp.producto(1, 0, 0);
+  v_k := gen_random_uuid();
+  v_a := pg_temp.alta(v_adm, 1, v_k, pg_temp.zz(v_p));
+  v_j := pg_temp.como(v_adm, 1, format('SELECT public.cambiar_proveedor_compra(%s, %L::uuid, %s)', v_a->>'compra_id', v_adm, v_prov));
+  IF NOT COALESCE((v_j->>'success')::boolean, false) THEN RAISE EXCEPTION 'PRO-1: no se pudo cambiar el proveedor: %', v_j; END IF;
+  v_id := (v_j->>'nueva_compra_id')::bigint;
+  v_f1 := pg_temp.foto(v_p);
+  v_b := pg_temp.alta(v_adm, 1, v_k, pg_temp.zz(v_p));
+  PERFORM pg_temp.anota('PRO-1', NOT (v_b->>'success')::boolean AND v_b->>'error' ~ ('ahora es la #' || v_id || '\M') AND v_b->>'error' !~* 'anul'
+                                 AND pg_temp.foto(v_p) = v_f1,
+                        format('la %s pasó a ser la %s: %s', v_a->>'compra_id', v_id, pg_temp.corto(v_b)));
+
+  v_j := pg_temp.como(v_adm, 1, format('SELECT public.cambiar_proveedor_compra(%s, %L::uuid, NULL, %L)', v_id, v_adm, 'CC otro a mano'));
+  IF NOT COALESCE((v_j->>'success')::boolean, false) THEN RAISE EXCEPTION 'PRO-2: no se pudo cambiar el proveedor: %', v_j; END IF;
+  v_id := (v_j->>'nueva_compra_id')::bigint;
+  v_f1 := pg_temp.foto(v_p);
+  v_b := pg_temp.alta(v_adm, 1, v_k, pg_temp.zz(v_p));
+  PERFORM pg_temp.anota('PRO-2', NOT (v_b->>'success')::boolean AND v_b->>'error' ~ ('ahora es la #' || v_id || '\M') AND pg_temp.foto(v_p) = v_f1,
+                        format('la última es la %s: %s', v_id, pg_temp.corto(v_b)));
+
+  v_j := pg_temp.como(v_adm, 1, format('SELECT public.anular_compra_atomica(%s, %L::uuid)', v_id, v_adm));
+  IF NOT COALESCE((v_j->>'success')::boolean, false) THEN RAISE EXCEPTION 'PRO-3: no se pudo anular: %', v_j; END IF;
+  v_f1 := pg_temp.foto(v_p);
+  v_b := pg_temp.alta(v_adm, 1, v_k, pg_temp.zz(v_p));
+  PERFORM pg_temp.anota('PRO-3', NOT (v_b->>'success')::boolean AND v_b->>'error' ~ ('#' || v_id || '\M.*anul') AND pg_temp.foto(v_p) = v_f1,
+                        format('la %s se anuló: %s', v_id, pg_temp.corto(v_b)));
+
+  -- -------------------------------------------------------------------- YAE -
+  v_p := pg_temp.producto(1, 0, 0);
+  v_k := gen_random_uuid();
+  v_a := pg_temp.alta(v_adm, 1, v_k, pg_temp.zz(v_p));
+  v_b := pg_temp.alta(v_adm, 1, v_k, pg_temp.zz(v_p, 15));
+  PERFORM pg_temp.anota('YAE-1', NOT (v_b->>'success')::boolean AND v_b->>'ya_entro' = 'true',
+                        format('%s, ya_entro %s', pg_temp.corto(v_b), COALESCE(v_b->>'ya_entro', 'no viene')));
+
+  v_j := pg_temp.como(v_adm, 1, format('SELECT public.cambiar_proveedor_compra(%s, %L::uuid, %s)', v_a->>'compra_id', v_adm, v_prov));
+  IF NOT COALESCE((v_j->>'success')::boolean, false) THEN RAISE EXCEPTION 'YAE-2: no se pudo cambiar el proveedor: %', v_j; END IF;
+  v_b := pg_temp.alta(v_adm, 1, v_k, pg_temp.zz(v_p));
+  PERFORM pg_temp.anota('YAE-2', NOT (v_b->>'success')::boolean AND v_b->>'ya_entro' = 'true',
+                        format('%s, ya_entro %s', pg_temp.corto(v_b), COALESCE(v_b->>'ya_entro', 'no viene')));
+
+  v_j := pg_temp.como(v_adm, 1, format('SELECT public.anular_compra_atomica(%s, %L::uuid)', v_j->>'nueva_compra_id', v_adm));
+  IF NOT COALESCE((v_j->>'success')::boolean, false) THEN RAISE EXCEPTION 'YAE-4: no se pudo anular: %', v_j; END IF;
+  v_b := pg_temp.alta(v_adm, 1, v_k, pg_temp.zz(v_p));
+  v_f2 := pg_temp.alta(v_enc, 1, v_k, pg_temp.zz(v_p));
+  v_j := pg_temp.alta(v_adm, 1, gen_random_uuid(), pg_temp.zz(v_p) || '{"subtotal": 900, "total": 900}');
+  PERFORM pg_temp.anota('YAE-4', NOT ((v_b->>'success')::boolean OR (v_f2->>'success')::boolean OR (v_j->>'success')::boolean)
+                                 AND NOT (v_b ? 'ya_entro' OR v_f2 ? 'ya_entro' OR v_j ? 'ya_entro'),
+                        format('anulada: %s · de otra persona: %s · rechazada: %s', pg_temp.corto(v_b), pg_temp.corto(v_f2), pg_temp.corto(v_j)));
+
+  v_p := pg_temp.producto(1, 0, 0);
+  v_k := gen_random_uuid();
+  v_a := pg_temp.alta(v_adm, 1, v_k, pg_temp.zz(v_p));
+  UPDATE public.altas_por_clave SET entidad_id = 999999999999 WHERE clave = v_k;
+  v_f1 := pg_temp.foto(v_p);
+  v_b := pg_temp.alta(v_adm, 1, v_k, pg_temp.zz(v_p));
+  PERFORM pg_temp.anota('YAE-3', NOT (v_b->>'success')::boolean AND v_b->>'error' ~ 'no se encuentra' AND v_b->>'ya_entro' = 'true'
+                                 AND pg_temp.foto(v_p) = v_f1,
+                        format('%s, ya_entro %s', pg_temp.corto(v_b), COALESCE(v_b->>'ya_entro', 'no viene')));
+
   -- -------------------------------------------------------------- EQU y MED -
   v_p := pg_temp.producto(1, 0, 0);
   v_t := format('SELECT public.registrar_equivalencias_proveedor(%s, %L::jsonb)', v_prov, jsonb_build_array(jsonb_build_object(
@@ -356,12 +454,12 @@ BEGIN
     RAISE NOTICE '% % · %', CASE WHEN (v_a->>1)::boolean THEN 'PASA ' ELSE 'FALLA' END, rpad(v_a->>0, 7), v_a->>2;
   END LOOP;
   SELECT count(*), string_agg(value->>0, ', ') INTO v_n, v_t FROM jsonb_array_elements(v_j) WHERE NOT (value->>1)::boolean;
-  IF jsonb_array_length(v_j) <> 21 THEN
-    RAISE EXCEPTION 'ENSAYO FALLÓ: corrieron % pruebas y son 21', jsonb_array_length(v_j);
+  IF jsonb_array_length(v_j) <> 31 THEN
+    RAISE EXCEPTION 'ENSAYO FALLÓ: corrieron % pruebas y son 31', jsonb_array_length(v_j);
   END IF;
   IF v_n > 0 THEN
-    RAISE EXCEPTION 'ENSAYO FALLÓ: % de 21 pruebas (%)', v_n, v_t;
+    RAISE EXCEPTION 'ENSAYO FALLÓ: % de 31 pruebas (%)', v_n, v_t;
   END IF;
-  RAISE EXCEPTION 'ENSAYO OK: 21 pruebas; todo se deshizo';
+  RAISE EXCEPTION 'ENSAYO OK: 31 pruebas; todo se deshizo';
 END
 $ensayo$;

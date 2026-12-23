@@ -40,6 +40,7 @@ vi.mock('../supabase/base', () => ({
 vi.mock('../../contexts/SucursalContext', () => ({ useSucursal: () => ({ currentSucursalId: 1 }) }))
 
 import { useRegistrarCompraMutation, useComprasQuery, useComprasMismaFacturaQuery } from './useComprasQuery'
+import { diceQueNoEntro } from '../../utils/claveCompra'
 import type { CompraFormInputExtended } from '../../types'
 
 const CLAVE = '3f0c2a52-7f0b-4a59-9d0c-2b8f0f5a1c11'
@@ -157,6 +158,46 @@ describe('se corta la red al guardar', () => {
   })
 })
 
+describe('un corte con un texto que no se reconoce', () => {
+  it('muestra el mensaje de sin conexión, refresca y deja el intento en duda', async () => {
+    rpc.mockImplementation((fn: string) => {
+      if (fn !== 'registrar_compra_completa') return Promise.resolve({ data: null, error: null })
+      enLaBase = [GUARDADA]
+      return Promise.resolve({ data: null, error: { message: 'TypeError: network error', details: '', hint: '', code: '' } })
+    })
+    const p = await pantalla()
+    let error: unknown
+    await act(async () => { error = await p.current.registrar.mutateAsync(COMPRA).catch((e: unknown) => e) })
+    expect((error as Error).message).toMatch(/Sin conexión.*no se carga dos veces/i)
+    expect(diceQueNoEntro(error, false)).toBe(false)
+    expect(lecturas).toEqual({ lista: 2, mismaFactura: 2 })
+  })
+})
+
+describe('el server rechaza porque la compra ya había entrado', () => {
+  const rechaza = (r: Record<string, unknown>) => rpc.mockImplementation((fn: string) =>
+    Promise.resolve({ data: fn === 'registrar_compra_completa' ? { success: false, ...r } : null, error: null }))
+
+  it('con ya_entro, muestra el motivo, deja el intento en duda y refresca la lista', async () => {
+    rechaza({ error: 'Ahora es la #300.', ya_entro: true })
+    const p = await pantalla()
+    let error: unknown
+    await act(async () => { error = await p.current.registrar.mutateAsync(COMPRA).catch((e: unknown) => e) })
+    expect((error as Error).message).toBe('Ahora es la #300.')
+    expect(diceQueNoEntro(error, false)).toBe(false)
+    expect(lecturas).toEqual({ lista: 2, mismaFactura: 2 })
+  })
+
+  it('sin ya_entro es un rechazo común: no entró, y no refresca', async () => {
+    rechaza({ error: 'El subtotal no coincide.' })
+    const p = await pantalla()
+    let error: unknown
+    await act(async () => { error = await p.current.registrar.mutateAsync(COMPRA).catch((e: unknown) => e) })
+    expect(diceQueNoEntro(error, true)).toBe(true)
+    expect(lecturas).toEqual({ lista: 1, mismaFactura: 1 })
+  })
+})
+
 describe('el reintento de una compra que ya había entrado', () => {
   it('devuelve la compra guardada y avisa que es un reintento', async () => {
     responde({ replay: true })
@@ -175,5 +216,30 @@ describe('el reintento de una compra que ya había entrado', () => {
     ])
     expect(llamadas('guardar_producto_medidas')).toHaveLength(1)
     expect(llamadas('registrar_equivalencias_proveedor')).toEqual([expect.objectContaining({ p_proveedor_id: '3' })])
+  })
+
+  it('si la compra ya tiene vencimientos, no los pisa y avisa que quedaron como están', async () => {
+    responde({ replay: true, con_lotes: true })
+    const p = await pantalla()
+    let r: { warningLotes?: string | null } = {}
+    await act(async () => { r = await p.current.registrar.mutateAsync(COMPRA) })
+    expect(llamadas('sincronizar_lotes_compra')).toEqual([])
+    expect(r.warningLotes).toMatch(/vencimientos.*quedaron como están en Compras/i)
+    expect(llamadas('guardar_producto_medidas')).toHaveLength(1)
+  })
+
+  it('si la compra ya tiene vencimientos y el formulario no traía ninguno, no avisa', async () => {
+    responde({ replay: true, con_lotes: true })
+    const p = await pantalla()
+    let r: { warningLotes?: string | null } = {}
+    await act(async () => { r = await p.current.registrar.mutateAsync({ ...COMPRA, items: COMPRA.items.map(i => ({ ...i, vencimientos: [] })) }) })
+    expect(r.warningLotes).toBeNull()
+  })
+
+  it('si la compra no tiene vencimientos, los manda', async () => {
+    responde({ replay: true, con_lotes: false })
+    const p = await pantalla()
+    await act(async () => { await p.current.registrar.mutateAsync(COMPRA) })
+    expect(llamadas('sincronizar_lotes_compra')).toHaveLength(1)
   })
 })

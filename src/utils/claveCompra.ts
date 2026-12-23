@@ -15,7 +15,7 @@ export interface ClaveDeCompra {
   enDuda: boolean;
 }
 
-/** Las últimas que se guardan: una por contenido intentado. */
+/** Las que se guardan: una por contenido intentado. */
 const MAX_CLAVES = 5
 
 /**
@@ -33,20 +33,43 @@ export function huellaCompra(compra: CompraFormInputExtended): string {
   })
 }
 
-/** La clave para mandar este contenido (la que ya tenía, o una nueva), y la lista con ella en duda. */
+/**
+ * La clave para mandar este contenido (la que ya tenía, o una nueva), y la lista con ella en duda.
+ * Al pasar del tope se va la rechazada más vieja: perder una en duda es poder cargar la compra dos
+ * veces. Sólo si todas están en duda se va la más vieja.
+ */
 export function claveParaEnviar(claves: readonly ClaveDeCompra[], huella: string): { id: string; claves: ClaveDeCompra[] } {
   const id = claves.find(c => c.huella === huella)?.id ?? nuevoRequestId()
-  const otras = claves.filter(c => c.huella !== huella)
-  return { id, claves: [...otras, { id, huella, enDuda: true }].slice(-MAX_CLAVES) }
+  const lista = [...claves.filter(c => c.huella !== huella), { id, huella, enDuda: true }]
+  while (lista.length > MAX_CLAVES) lista.splice(Math.max(lista.findIndex(c => !c.enDuda), 0), 1)
+  return { id, claves: lista }
+}
+
+/** El server rechazó el reintento porque la compra ya había entrado con esa clave (`ya_entro`). */
+export class ErrorCompraYaEntro extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'ErrorCompraYaEntro'
+  }
 }
 
 /**
- * ¿Este fallo dice que la compra no entró? Un corte no lo dice. El rechazo del alta (`{success: false}`,
+ * ¿La compra entró, o pudo haber entrado, aunque el intento falló? Además de lo que ya mira un
+ * cobro, un error de la base sin `code`: nadie contestó, aunque el texto no sea uno conocido.
+ */
+export function compraPudoHaberEntrado(error: unknown): boolean {
+  if (error instanceof ErrorCompraYaEntro || cobroPudoHaberEntrado(error)) return true
+  return error instanceof ErrorDeSupabase && (error.code == null || error.code === '')
+}
+
+/**
+ * ¿Este fallo dice que la compra no entró? Un corte no lo dice, ni el rechazo que avisa que ya
+ * había entrado. El rechazo del alta (`{success: false}`,
  * un Error común) sí, y de todos los intentos con esa clave. Uno que no llegó al alta (la sesión
  * vencida, un permiso) habla sólo de este intento: si había otro en duda, sigue en duda.
  */
 export function diceQueNoEntro(error: unknown, yaEstabaEnDuda: boolean): boolean {
-  if (cobroPudoHaberEntrado(error)) return false
+  if (compraPudoHaberEntrado(error)) return false
   return !yaEstabaEnDuda || !(error instanceof ErrorDeSupabase)
 }
 

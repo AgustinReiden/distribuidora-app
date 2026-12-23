@@ -542,16 +542,20 @@ const FICHA_VACIA: MedidasPorProducto<number> = {}
  * bonificado. Cuando llega la compra anterior del producto, si esa factura
  * tenía bonificación, la línea pasa a su neto de lista + el porcentaje: el
  * mismo costo final, pero espejando la factura (utils/precargaCostoCompra).
+ *
+ * `enEspera`: mientras se guarda, o con un intento que no se sabe si entró, el renglón no cambia
+ * solo (07-4): sería otra compra, con otra clave, y el reintento la cargaría dos veces.
  */
 function usePrecargaBonificacion(
   costosAnteriores: Map<string, CostoAnterior> | undefined,
   dispatch: React.Dispatch<CompraActionType>,
+  enEspera = false,
 ) {
   useEffect(() => {
-    if (costosAnteriores && costosAnteriores.size > 0) {
+    if (!enEspera && costosAnteriores && costosAnteriores.size > 0) {
       dispatch({ type: 'APLICAR_PRECARGA_BONIFICACION', payload: costosAnteriores })
     }
-  }, [costosAnteriores, dispatch])
+  }, [costosAnteriores, dispatch, enEspera])
 }
 
 function useReferenciaMedidas(state: CompraState, dispatch: React.Dispatch<CompraActionType>) {
@@ -760,7 +764,7 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
     state.items.map(i => String(i.productoId)),
     { compraId: null, fechaCompra: state.fechaCompra, numeroFactura: state.numeroFactura },
   )
-  usePrecargaBonificacion(costosAnteriores, dispatch)
+  usePrecargaBonificacion(costosAnteriores, dispatch, state.guardando || borrador.claves.some(c => c.enDuda))
 
   // Un proveedor nuevo del escaneo todavía no tiene id: no hay a quién
   // vincular el producto hasta que se registre la compra.
@@ -1114,7 +1118,8 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
   const modalAnidadoAbierto = modalProveedorOpen || modalImportarOpen
 
   // La X, Escape y el «atrás» del teléfono preguntan «Salir sin guardar» si hay algo que perder (ver
-  // `compraTieneCambios`; decisión 4 del dueño, #1603). "Cancelar" cierra siempre.
+  // `compraTieneCambios`; decisión 4 del dueño, #1603). "Cancelar" cierra sin preguntar;
+  // mientras se guarda está apagado, como en la edición.
   //
   // Radix escucha Escape en el `document` en fase de CAPTURA: le llega antes
   // que al `onKeyDown` de cualquier input, y ningún `stopPropagation` de adentro
@@ -1410,6 +1415,7 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
             <Button
               type="button"
               onClick={onClose}
+              disabled={state.guardando}
               variant="secondary"
               size="md"
               className="flex-1"

@@ -75,4 +75,10 @@ describe('lo que dice la pantalla al registrar una compra', () => {
     await registrarUna()
     expect(exito).toHaveBeenCalledWith(expect.stringMatching(/ya estaba guardada/i))
   })
+
+  it('y manda a revisar el detalle, porque los avisos del primer intento no se vieron', async () => {
+    registrar.mockResolvedValue({ success: true, compraId: 226, replay: true })
+    await registrarUna()
+    expect(exito).toHaveBeenCalledWith(expect.stringMatching(/revisá el detalle en Compras/i))
+  })
 })

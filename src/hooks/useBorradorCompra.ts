@@ -79,6 +79,7 @@ export function useBorradorCompra(
   const clavesRef = useRef(claves)
   /** Compra registrada: no se escribe nunca más. */
   const finalizadoRef = useRef(false)
+  const desmontadoRef = useRef(false)
 
   useEffect(() => {
     estadoRef.current = state
@@ -125,8 +126,16 @@ export function useBorradorCompra(
 
   const envioRechazado = useCallback((huella: string) => {
     fijarClaves(sinDuda(clavesRef.current, huella))
+    // Con el modal ya cerrado, sólo si lo guardado sigue siendo lo suyo: pudo descartarse, o ser de
+    // otra compra que se está cargando.
+    if (desmontadoRef.current && clave && leerStorage(clave) !== escritoRef.current) return
     escribirAhora()
-  }, [fijarClaves, escribirAhora])
+  }, [clave, fijarClaves, escribirAhora])
+
+  useEffect(() => {
+    desmontadoRef.current = false
+    return () => { desmontadoRef.current = true }
+  }, [])
 
   // Autosave con debounce.
   useEffect(() => {
