@@ -7,7 +7,7 @@ Supabase (Postgres + Auth + RLS) en el back, edge functions en Deno.
 
 En un worktree, `npm ci` primero (ver Trampas). Antes de dar algo por terminado corré las
 cuatro: `typecheck`, `lint`, `test:run`, `build`.
-El pre-commit ya corre `check-secrets.sh`, `lint-staged` y los tests relacionados con lo que cambió (`npm run test:commit`, `scripts/tests-del-commit.sh`: `vitest related` más los tests que leen el árbol desde el disco). La suite entera corre en el CI (`ci.yml`, job `test`); el pre-commit sólo la corre si cambia la config, el setup de los tests o una dependencia.
+El pre-commit ya corre `check-secrets.sh`, `lint-staged` y los tests relacionados con lo que cambió (`npm run test:commit`, `scripts/tests-del-commit.sh`: `vitest related` más los tests que leen el árbol desde el disco). Lo que no termina bien se repite solo **una** vez, y si pasa el commit sigue y queda anotado en `<git común>/tests-repetidos.log` (decisión del dueño del 23/12: con la máquina cargada se caía por tiempo un test distinto en cada commit); el CI no repite. La suite entera corre en el CI (`ci.yml`, job `test`); el pre-commit sólo la corre si cambia la config, el setup de los tests o una dependencia.
 
 E2E: `npm run test:e2e` (Playwright, chromium).
 
@@ -776,7 +776,19 @@ suelta en `sucursales`.
   baja, el viejo más caro). El check **PRECIO-A** de `auditoria_integridad()` se pone rojo si
   una función nueva inserta `pedido_items` sin llamarlo, y el piso tiene espejo con gate
   (`pisoPrecio.espejo.json`); el techo no, porque no depende de las escalas. El regalo va a
-  precio 0 por CHECK (`pedido_items_regalo_a_precio_cero`).
+  precio 0 por CHECK (`pedido_items_regalo_a_precio_cero`). Al editar, la línea de venta que
+  vuelve con el mismo producto, combo y precio conserva `origen_precio`, `precio_lista_al_crear`,
+  `descuento_pct` y la escala con que se vendió; la que cambia de precio los toma de hoy, salvo la
+  suelta que queda en la lista del día de la venta, que conserva esa lista (origen 'lista').
+- **Editar un pedido no le cambia el precio, en silencio, a lo que ya estaba vendido** (decisión del dueño
+  del 23/12: «el problema no es la regla, el problema es el cambio silencioso»). El renglón que ya estaba
+  conserva el precio con que se vendió, haya subido o bajado la lista; pasar a los de hoy es el botón
+  «Actualizar a precios de hoy». Lo que ya estaba se cotiza con la lista del día de la venta
+  (`pedido_items.precio_lista_al_crear`) y lo nuevo con la de hoy. Lo que la edición sí mueve (gana o pierde
+  el precio por cantidad, entra o sale de un combo, o el server no le acepta el precio viejo a quien no es
+  admin) lo dice el renglón antes de guardar: `cambiosDePrecio` compara lo vendido con lo que se va a guardar,
+  no con cómo se calculó. La regla vive en `src/utils/precioVendido.ts`. Una pantalla nueva que vuelva a
+  cotizar algo ya vendido hace lo mismo, o muestra el antes y el después (como `ModalCambiarCliente`).
 - **El IVA de una venta sale de `condicion_iva`, nunca de `COALESCE(porcentaje_iva, 21)`**
   (#1258). La regla es `_alicuota_iva_venta(condicion, porcentaje)` —exento o no gravado → 0;
   gravado → su porcentaje, 21 si no tiene— y su espejo en el front, `alicuotaIvaVenta`. Un
