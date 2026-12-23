@@ -173,3 +173,21 @@ it('con el reloj adelantado, dos consultas que siguen fallando no se despiertan 
 
   expect(red.de('auth/token').length - antes).toBeLessThan(8)
 }, 60_000)
+
+it('con el reloj adelantado y el perfil en 502, la relectura del perfil no renueva la sesión en bucle', async () => {
+  red.respuestas.perfiles = async () => {
+    await esperar(50)
+    return { status: 502, body: null }
+  }
+  await abrirConElRelojAdelantado(['zonas'])
+  await pasar(60)
+  const antes = red.de('auth/token').length
+
+  await pasar(60)
+
+  expect(red.de('auth/token').length - antes).toBeLessThan(12)
+  // No es que dejó de intentar: cuando el servidor contesta, el perfil se lee.
+  const lecturas = red.de('perfiles').length
+  await pasar(60)
+  expect(red.de('perfiles').length).toBeGreaterThan(lecturas)
+}, 60_000)

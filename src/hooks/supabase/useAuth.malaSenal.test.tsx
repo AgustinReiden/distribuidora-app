@@ -13,8 +13,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, cleanup, render } from '@testing-library/react'
 import type { AuthContextValue } from './useAuth'
 import {
-  CLAVE_SUCURSALES, dejarSesionEnElTelefono, esperar, instalarRed, limpiarRed, ok, perfilDe,
-  ponerNavegador, sesionGuardada, type Red,
+  CLAVE_SESION, CLAVE_SUCURSALES, dejarSesionEnElTelefono, esperar, instalarRed, limpiarRed, ok, perfilDe,
+  ponerNavegador, sesionDe, sesionGuardada, type Red, type Respuesta,
 } from '../../test/redDeSupabase'
 
 let red: Red
@@ -477,5 +477,70 @@ describe('lo que encontró la revisión del PR', () => {
     expect(pantalla()).toBe('APP de beto')
     expect(await pantallasDurante(90)).toEqual(['APP de beto'])
     expect(sesionGuardada()?.usuario).toBe('beto')
+  })
+})
+
+describe('la renovación falla, pero el servidor no rechazó la sesión', () => {
+  /** La otra pestaña renovó primero y dejó su sesión en el teléfono. */
+  const otraPestanaRenueva = () => localStorage.setItem(CLAVE_SESION, JSON.stringify(sesionDe('ana', 3600, 99)))
+  const tokenGuardado = () =>
+    (JSON.parse(localStorage.getItem(CLAVE_SESION) ?? 'null') as { refresh_token: string } | null)?.refresh_token
+  const yaUsado: Respuesta = {
+    status: 400,
+    body: {
+      code: 'refresh_token_already_used',
+      error_code: 'refresh_token_already_used',
+      msg: 'Invalid Refresh Token: Already Used',
+    },
+  }
+
+  async function abrirConLaSesionVigenteYSinFilaDePerfil(alRenovar: () => Respuesta | void): Promise<void> {
+    dejarSesionEnElTelefono('ana', 1800)
+    red.respuestas.perfiles = () => ok([])
+    red.alRenovar = alRenovar
+    await abrirLaApp()
+    await pasar(10)
+    expect(red.de('auth/token').length).toBeGreaterThan(0)
+  }
+
+  it('demasiados pedidos (429): sigue con lo guardado', async () => {
+    await abrirConLaSesionVigenteYSinFilaDePerfil(() => ({
+      status: 429,
+      body: { code: 'over_request_rate_limit', error_code: 'over_request_rate_limit', msg: 'Request rate limit reached' },
+    }))
+
+    expect(pantalla()).toBe('APP de ana')
+    expect(tokenGuardado()).toBe('renovar-ana-0')
+  })
+
+  it('otra pestaña guardó una sesión nueva y la librería descarta ésta: sigue, con la de la otra', async () => {
+    await abrirConLaSesionVigenteYSinFilaDePerfil(otraPestanaRenueva)
+
+    expect(pantalla()).toBe('APP de ana')
+    expect(tokenGuardado()).toBe('renovar-ana-99')
+  })
+
+  it('otra pestaña ya renovó y el servidor contesta «ya usada»: sigue, con la de la otra', async () => {
+    await abrirConLaSesionVigenteYSinFilaDePerfil(() => {
+      otraPestanaRenueva()
+      return yaUsado
+    })
+
+    expect(pantalla()).toBe('APP de ana')
+    expect(tokenGuardado()).toBe('renovar-ana-99')
+  })
+
+  it('«ya usada» y en el teléfono sigue la misma: es un rechazo, pide ingresar', async () => {
+    await abrirConLaSesionVigenteYSinFilaDePerfil(() => yaUsado)
+
+    expect(pantalla()).toBe('INGRESO')
+    expect(sesionGuardada()).toBeNull()
+  })
+
+  it('otra pestaña cerró la sesión mientras ésta renovaba: pide ingresar', async () => {
+    await abrirConLaSesionVigenteYSinFilaDePerfil(() => localStorage.removeItem(CLAVE_SESION))
+
+    expect(pantalla()).toBe('INGRESO')
+    expect(sesionGuardada()).toBeNull()
   })
 })

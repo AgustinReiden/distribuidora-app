@@ -16,6 +16,9 @@
 #     pensó en testear. Se buscan con grep, no hay lista que se pudra.
 #  3. La suite ENTERA si el cambio mueve a todos los tests: una versión de package.json (una
 #     dependencia), el lockfile, la config de vite/vitest/ts o el setup de los tests.
+#
+# Si algún archivo no termina bien, se repite solo UNA vez (tests-con-repeticion.mjs): si pasa, el
+# commit sigue y queda anotado; si vuelve a fallar, corta.
 set -e
 
 # Todo lo que cambia el índice, bajas incluidas: un commit que sólo borra archivos también corre los tests que leen el árbol
@@ -37,7 +40,7 @@ if echo "$CAMBIADOS" | grep -qx 'package.json' && git diff --cached -U0 package.
 fi
 if [ "$SUITE_ENTERA" = 1 ]; then
   echo "Tests del commit: cambió la config, el setup de los tests o una dependencia -> suite entera."
-  exec npm run test:run
+  exec node scripts/tests-con-repeticion.mjs run
 fi
 
 # Tests que leen archivos del repo desde el disco (fs, import.meta.glob, ?raw).
@@ -56,4 +59,4 @@ done <<< "$LECTORES"
 
 echo "Tests del commit: los relacionados con $(echo "$CAMBIADOS" | wc -l | tr -d ' ') archivo(s) del índice + $(echo "$LECTORES" | grep -c . || true) que leen el árbol. La suite entera corre en el CI."
 
-npx vitest related --run --passWithNoTests "${ARGS[@]}"
+node scripts/tests-con-repeticion.mjs related --run --passWithNoTests "${ARGS[@]}"

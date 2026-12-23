@@ -1,6 +1,7 @@
 /**
- * Editar un pedido tiene que re-cotizar lo que se cotizó solo, y dejar quieto
- * lo que puso una persona.
+ * Editar un pedido tiene que recalcular el precio por cantidad de lo que se cotizó solo, y
+ * dejar quieto lo que puso una persona. (Que la lista haya cambiado desde la venta NO recalcula
+ * nada: ver ModalEditarPedido.precioVendido.test.tsx.)
  *
  * EL HUECO
  * --------

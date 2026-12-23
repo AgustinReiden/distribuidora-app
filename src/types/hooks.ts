@@ -218,6 +218,8 @@ export interface PedidoItemDB {
   combo_id?: string | null;
   /** Lo que valdría la unidad sin el combo (#1191). */
   precio_sin_combo_unitario?: number | null;
+  /** La lista del día de la venta: con ella se cotiza la edición de lo que ya estaba (`precioVendido.ts`). */
+  precio_lista_al_crear?: number | null;
   /**
    * Unidades que salieron de este combo porque el cliente rechazó parte de él
    * (#1192): van a su precio sin combo.
