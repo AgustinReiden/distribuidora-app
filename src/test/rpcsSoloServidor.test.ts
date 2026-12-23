@@ -106,7 +106,7 @@ const RPCS_SIN_EXECUTE_PARA_AUTHENTICATED: Record<string, string> = {
   _rendicion_clave: 'mig 413_gastos_3',
   _rendicion_bloquear: 'mig 413_gastos_3',
   // 07-4: el cuerpo de registrar_compra_completa, que ahora es el envoltorio con la clave.
-  _registrar_compra_completa: 'mig NNN_compra_clave_del_alta',
+  _registrar_compra_completa: 'mig 604_compra_clave_del_alta',
   // gastos_4 (gastos 3/5): quién ve a un empleado, su forma en JSON y la
   // conciliación de su cuenta, que sólo llaman las RPCs de Personal y los dos
   // triggers; y esos triggers, que no tienen EXECUTE para nadie.

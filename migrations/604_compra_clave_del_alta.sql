@@ -1,5 +1,5 @@
 -- =========================================================================
--- NNN · LA MISMA COMPRA NO SE GUARDA DOS VECES (07-4)
+-- 604 · LA MISMA COMPRA NO SE GUARDA DOS VECES (07-4)
 --
 -- Si se perdía la respuesta de registrar_compra_completa (corte de red, doble toque), el
 -- reintento cargaba la compra otra vez: el doble de stock, de plata y otro promedio. Ahora el
@@ -64,16 +64,16 @@ BEGIN
     ('public.sincronizar_lotes_compra(bigint,jsonb)', 'b998975ddf3aff9038150fc583d0acdf')
   ) AS t(f, h) LOOP
     IF to_regprocedure(r.f) IS NULL THEN
-      RAISE EXCEPTION 'mig NNN · % no existe: rehacer sobre lo vigente', r.f;
+      RAISE EXCEPTION 'mig 604 · % no existe: rehacer sobre lo vigente', r.f;
     END IF;
     SELECT md5(prosrc) INTO v FROM pg_proc WHERE oid = r.f::regprocedure;
     IF v IS DISTINCT FROM r.h THEN
-      RAISE EXCEPTION 'mig NNN · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
+      RAISE EXCEPTION 'mig 604 · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
     END IF;
   END LOOP;
   IF (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace
          AND proname IN ('registrar_compra_completa', '_registrar_compra_completa')) <> 1 THEN
-    RAISE EXCEPTION 'mig NNN · se esperaba una sola registrar_compra_completa';
+    RAISE EXCEPTION 'mig 604 · se esperaba una sola registrar_compra_completa';
   END IF;
 END
 $premisas$;
@@ -91,7 +91,7 @@ BEGIN
   SELECT array_agg(m[1] ORDER BY n) INTO v_ops
     FROM regexp_matches(v_def, '''([^'']+)''::text', 'g') WITH ORDINALITY AS x(m, n);
   IF v_ops IS NULL THEN
-    RAISE EXCEPTION 'mig NNN · no se pudo leer el CHECK de operaciones de altas_por_clave: %', v_def;
+    RAISE EXCEPTION 'mig 604 · no se pudo leer el CHECK de operaciones de altas_por_clave: %', v_def;
   END IF;
   IF 'compra' = ANY (v_ops) THEN
     RETURN;
@@ -261,7 +261,7 @@ DECLARE
   v_ancla text := $a$                  WHERE l.compra_id = p_compra_id AND l.sucursal_id = v_sucursal) THEN
     RAISE EXCEPTION 'La compra % ya tiene vencimientos: cambiarlos es editar la compra, y eso lo hace un admin.', p_compra_id;$a$;
   v_nuevo text := $n$                  WHERE l.compra_id = p_compra_id AND l.sucursal_id = v_sucursal) THEN
-    -- mig NNN (07-4): los mismos que ya tiene (producto, fecha y cantidad) son el reintento
+    -- mig 604 (07-4): los mismos que ya tiene (producto, fecha y cantidad) son el reintento
     -- de su alta: no hay nada que cambiar.
     IF (SELECT jsonb_object_agg(x.k, x.c)
           FROM (SELECT COALESCE((e->>'producto_id')::bigint || '|' || (e->>'fecha_vencimiento')::date, '') AS k,
@@ -278,11 +278,11 @@ DECLARE
     RAISE EXCEPTION 'La compra % ya tiene vencimientos: cambiarlos es editar la compra, y eso lo hace un admin.', p_compra_id;$n$;
 BEGIN
   IF (length(v_def) - length(replace(v_def, v_ancla, ''))) / length(v_ancla) <> 1 THEN
-    RAISE EXCEPTION 'mig NNN · sincronizar_lotes_compra: el ancla no aparece una sola vez';
+    RAISE EXCEPTION 'mig 604 · sincronizar_lotes_compra: el ancla no aparece una sola vez';
   END IF;
   -- 531 (B15): el CREATE OR REPLACE lleva la cláusula SET; sin ella la borraría.
   IF position(E' SET search_path TO ''public'', ''pg_temp''\n' IN v_def) = 0 THEN
-    RAISE EXCEPTION 'mig NNN · sincronizar_lotes_compra: no encuentro su search_path';
+    RAISE EXCEPTION 'mig 604 · sincronizar_lotes_compra: no encuentro su search_path';
   END IF;
   EXECUTE replace(v_def, v_ancla, v_nuevo);
 END
@@ -299,15 +299,15 @@ BEGIN
   SELECT oid INTO STRICT v_alta FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname = 'registrar_compra_completa';
   SELECT oid INTO STRICT v_impl FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname = '_registrar_compra_completa';
   IF (SELECT md5(prosrc) FROM pg_proc WHERE oid = v_impl) <> '3c30b8b8f6fb6135ee6c5704a85eb82a' THEN
-    RAISE EXCEPTION 'mig NNN · el cuerpo del alta cambió';
+    RAISE EXCEPTION 'mig 604 · el cuerpo del alta cambió';
   END IF;
   IF NOT has_function_privilege('authenticated', v_alta, 'EXECUTE') OR has_function_privilege('anon', v_alta, 'EXECUTE')
      OR has_function_privilege('authenticated', v_impl, 'EXECUTE') OR has_function_privilege('anon', v_impl, 'EXECUTE') THEN
-    RAISE EXCEPTION 'mig NNN · los permisos del alta no quedaron como se esperaba';
+    RAISE EXCEPTION 'mig 604 · los permisos del alta no quedaron como se esperaba';
   END IF;
   IF NOT has_function_privilege('authenticated', 'public.sincronizar_lotes_compra(bigint,jsonb)', 'EXECUTE')
      OR has_function_privilege('anon', 'public.sincronizar_lotes_compra(bigint,jsonb)', 'EXECUTE') THEN
-    RAISE EXCEPTION 'mig NNN · los permisos de sincronizar_lotes_compra cambiaron';
+    RAISE EXCEPTION 'mig 604 · los permisos de sincronizar_lotes_compra cambiaron';
   END IF;
 END
 $verificar$;
