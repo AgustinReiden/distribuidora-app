@@ -96,6 +96,7 @@ import type {
 import VencimientosLineaCompra from '../vencimientos/VencimientosLineaCompra'
 import { validarVencimientosLineas } from '../../utils/vencimientos'
 import { compraTieneCambios } from '../../utils/compraTieneCambios'
+import { diceQueNoEntro, huellaCompra } from '../../utils/claveCompra'
 import ModalBase from './ModalBase'
 import SelectorConAlta from '../productos/SelectorConAlta'
 import type { OpcionCatalogo } from '../productos/SelectorConAlta'
@@ -545,15 +546,16 @@ const FICHA_VACIA: MedidasPorProducto<number> = {}
 function usePrecargaBonificacion(
   costosAnteriores: Map<string, CostoAnterior> | undefined,
   dispatch: React.Dispatch<CompraActionType>,
+  enEspera = false,
 ) {
   useEffect(() => {
-    if (costosAnteriores && costosAnteriores.size > 0) {
+    if (!enEspera && costosAnteriores && costosAnteriores.size > 0) {
       dispatch({ type: 'APLICAR_PRECARGA_BONIFICACION', payload: costosAnteriores })
     }
-  }, [costosAnteriores, dispatch])
+  }, [costosAnteriores, dispatch, enEspera])
 }
 
-function useReferenciaMedidas(state: CompraState, dispatch: React.Dispatch<CompraActionType>) {
+function useReferenciaMedidas(state: CompraState, dispatch: React.Dispatch<CompraActionType>, enEspera = false) {
   const { data: catalogo } = useCargoMedidasQuery()
   const { data: ficha } = useProductoMedidasQuery()
   const bases = useMemo(
@@ -562,9 +564,9 @@ function useReferenciaMedidas(state: CompraState, dispatch: React.Dispatch<Compr
   )
   const fichaEstable = ficha ?? FICHA_VACIA
   useEffect(() => {
-    if (state.medidas.bases === bases && state.medidas.ficha === fichaEstable) return
+    if (enEspera || (state.medidas.bases === bases && state.medidas.ficha === fichaEstable)) return
     dispatch({ type: 'SET_MEDIDAS_REFERENCIA', payload: { bases, ficha: fichaEstable } })
-  }, [bases, fichaEstable, state.medidas.bases, state.medidas.ficha, dispatch])
+  }, [bases, fichaEstable, state.medidas.bases, state.medidas.ficha, dispatch, enEspera])
 }
 
 /**
@@ -630,6 +632,10 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
       : null
   )
   const borrador = useBorradorCompra(claveBorrador, state)
+  // 07-4: mientras se guarda, o con un intento que no se sabe si entró, lo que llega de una consulta
+  // no cambia lo cargado (la ficha de medidas, los cargos del proveedor, la bonificación anterior):
+  // sería otra compra, con otra clave, y el reintento la cargaría dos veces.
+  const enEspera = state.guardando || borrador.claves.some(c => c.enDuda)
   // Las líneas que vinieron del borrador: sólo ésas se contrastan contra el
   // catálogo. Una línea recién agregada con el alta rápida todavía no está en
   // `productos` (llega con el refetch) y no es un problema.
@@ -710,7 +716,7 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
   )
 
   // ── Catálogo de cargos y medidas (mig 278) ─────────────────────────────────
-  useReferenciaMedidas(state, dispatch)
+  useReferenciaMedidas(state, dispatch, enEspera)
   const { data: conceptosCatalogo } = useCargoConceptosQuery()
 
   // Plantilla del proveedor AUTOMÁTICA: al elegir el proveedor se precargan los
@@ -723,14 +729,14 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
   const proveedorParaPlantilla = state.usarProveedorNuevo ? '' : String(state.proveedorId || '')
   useEffect(() => {
     if (!proveedorParaPlantilla || proveedorParaPlantilla === state.plantillaProveedorId) return
-    if (!plantillaCargos.isSuccess) return
+    if (enEspera || !plantillaCargos.isSuccess) return
     // Una compra anterior a la mig 278 no trae concepto_id: se resuelve por el
     // nombre contra el catálogo, con la misma normalización.
     const cargos = (plantillaCargos.data?.cargos ?? []).map(c =>
       c.conceptoId ? c : { ...c, conceptoId: conceptoPorNombre(conceptosCatalogo ?? [], c.concepto)?.id ?? null }
     )
     dispatch({ type: 'APLICAR_PLANTILLA_PROVEEDOR', payload: { proveedorId: proveedorParaPlantilla, cargos } })
-  }, [proveedorParaPlantilla, state.plantillaProveedorId, plantillaCargos.isSuccess, plantillaCargos.data, conceptosCatalogo])
+  }, [proveedorParaPlantilla, state.plantillaProveedorId, plantillaCargos.isSuccess, plantillaCargos.data, conceptosCatalogo, enEspera])
 
   // #908 · La bonificación que el proveedor no descontó de la base del II. Se
   // corrobora contra el gravado o el total que se hayan tipeado del papel.
@@ -759,7 +765,7 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
     state.items.map(i => String(i.productoId)),
     { compraId: null, fechaCompra: state.fechaCompra, numeroFactura: state.numeroFactura },
   )
-  usePrecargaBonificacion(costosAnteriores, dispatch)
+  usePrecargaBonificacion(costosAnteriores, dispatch, enEspera)
 
   // Un proveedor nuevo del escaneo todavía no tiene id: no hay a quién
   // vincular el producto hasta que se registre la compra.
@@ -940,6 +946,72 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
     void registrar(ids)
   }
 
+  /** La compra como se manda, con esos cargos. */
+  const armarCompra = (cargosAGuardar: typeof state.cargos): CompraFormInputExtended => ({
+    proveedorId: state.usarProveedorNuevo ? null : (state.proveedorId || null),
+    proveedorNombre: state.usarProveedorNuevo || !state.proveedorId ? state.proveedorNombre : null,
+    numeroFactura: state.numeroFactura,
+    fechaCompra: state.fechaCompra,
+    subtotal,
+    iva,
+    impuestosInternos,
+    percepcionIva: state.tipoFactura === 'FC' ? state.percepcionIva : 0,
+    percepcionIibb: state.tipoFactura === 'FC' ? state.percepcionIibb : 0,
+    noGravado: state.tipoFactura === 'FC' ? state.noGravado : 0,
+    // mig 195. Ya viene en 0 en ZZ desde el motor; el `total` de arriba la
+    // tiene adentro, así que las dos puntas del cuadre dicen lo mismo.
+    bonificaciones: totales.bonificaciones,
+    otrosImpuestos: 0,
+    total,
+    formaPago: state.formaPago,
+    notas: state.notas,
+    tipoFactura: state.tipoFactura,
+    // mig 293. null en ZZ.
+    letraComprobante: letraActual,
+    // Los pesos viajan por ÍNDICE del array de items de abajo: los
+    // compra_items.id no existen todavía. `cargosParaRPC` traduce contra
+    // ESE mismo array, así que los dos tienen que salir de `state.items`.
+    cargos: cargosParaRPC(state.items, cargosAGuardar),
+    // En ZZ, B y C la RPC lo descarta igual; mandarlo ya filtrado deja a
+    // las dos puntas diciendo lo mismo.
+    iiDeclarado: iiDeclaradoParaMotor(state.iiDeclarado, tipoCosto),
+    // Las u/pallet con "guardar en la ficha" (mig 278): van DESPUÉS de la
+    // compra, sin bloquearla, como los vencimientos.
+    medidasFicha: medidasParaFicha(state.medidas, state.items.map(i => String(i.productoId))),
+    // Lo que esta factura le enseña al escáner (mig 292): cada línea
+    // escaneada contra el producto con el que quedó. Va después de la
+    // compra, sin bloquearla.
+    // #1775, decisión 3: y la unidad de los renglones marcados «Recordar para este proveedor».
+    equivalenciasEscaneo: [
+      ...equivalenciasParaRegistrar(state.items),
+      ...equivalenciasParaRecordar(state.items, unidades.equivalencias),
+    ],
+    items: state.items.map(item => {
+      return {
+        productoId: item.productoId,
+        cantidad: item.cantidad,
+        costoUnitario: item.costoUnitario || 0,
+        // #1775: con razón, la plata del papel (cantidad y precio de la factura), como STK-9.
+        subtotal: montoRenglon(item),
+        razon: item.razon ?? null,
+        ...(tieneRazon(item) ? { cantidadFactura: item.cantidadFactura, precioFactura: item.precioFactura } : {}),
+        bonificacion: item.bonificacion || 0,
+        porcentajeIva: alicuotaIvaCompra(item.condicionIva, item.porcentajeIva),
+        condicionIva: item.condicionIva ?? 'gravado',
+        impuestosInternos: item.impuestosInternos ?? 0,
+        // Viajan aparte de p_items: los manda `sincronizar_lotes_compra`
+        // una vez que la compra existe (mig 224).
+        vencimientos: item.vencimientos ?? []
+      }
+    })
+  })
+
+  // 07-4: un intento que no se sabe si entró, y lo cargado ya no es lo de ese intento: guardarlo es
+  // otra compra. Avisa y no frena (decisión del dueño).
+  const clavesEnDuda = borrador.claves.filter(c => c.enDuda)
+  const huboOtroEnDuda = clavesEnDuda.length > 0 && !state.guardando &&
+    clavesEnDuda.some(c => c.huella !== huellaCompra(armarCompra(state.cargos)))
+
   /**
    * `quitar`: ids de cargos que el usuario acaba de sacar (los de plantilla sin
    * monto). Se filtran acá porque el dispatch todavía no se aplicó. Un cargo de
@@ -1021,72 +1093,19 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
     }
 
     if (!onSave) return
+    const compra = armarCompra(cargosAGuardar)
+    const huella = huellaCompra(compra)
+    const yaEstabaEnDuda = clavesEnDuda.some(c => c.huella === huella)
     dispatch({ type: 'SET_GUARDANDO', payload: true })
     try {
-      await onSave({
-        proveedorId: state.usarProveedorNuevo ? null : (state.proveedorId || null),
-        proveedorNombre: state.usarProveedorNuevo || !state.proveedorId ? state.proveedorNombre : null,
-        numeroFactura: state.numeroFactura,
-        fechaCompra: state.fechaCompra,
-        subtotal,
-        iva,
-        impuestosInternos,
-        percepcionIva: state.tipoFactura === 'FC' ? state.percepcionIva : 0,
-        percepcionIibb: state.tipoFactura === 'FC' ? state.percepcionIibb : 0,
-        noGravado: state.tipoFactura === 'FC' ? state.noGravado : 0,
-        // mig 195. Ya viene en 0 en ZZ desde el motor; el `total` de arriba la
-        // tiene adentro, así que las dos puntas del cuadre dicen lo mismo.
-        bonificaciones: totales.bonificaciones,
-        otrosImpuestos: 0,
-        total,
-        formaPago: state.formaPago,
-        notas: state.notas,
-        tipoFactura: state.tipoFactura,
-        // mig 293. null en ZZ.
-        letraComprobante: letraActual,
-        // Los pesos viajan por ÍNDICE del array de items de abajo: los
-        // compra_items.id no existen todavía. `cargosParaRPC` traduce contra
-        // ESE mismo array, así que los dos tienen que salir de `state.items`.
-        cargos: cargosParaRPC(state.items, cargosAGuardar),
-        // En ZZ, B y C la RPC lo descarta igual; mandarlo ya filtrado deja a
-        // las dos puntas diciendo lo mismo.
-        iiDeclarado: iiDeclaradoParaMotor(state.iiDeclarado, tipoCosto),
-        // Las u/pallet con "guardar en la ficha" (mig 278): van DESPUÉS de la
-        // compra, sin bloquearla, como los vencimientos.
-        medidasFicha: medidasParaFicha(state.medidas, state.items.map(i => String(i.productoId))),
-        // Lo que esta factura le enseña al escáner (mig 292): cada línea
-        // escaneada contra el producto con el que quedó. Va después de la
-        // compra, sin bloquearla.
-        // #1775, decisión 3: y la unidad de los renglones marcados «Recordar para este proveedor».
-        equivalenciasEscaneo: [
-          ...equivalenciasParaRegistrar(state.items),
-          ...equivalenciasParaRecordar(state.items, unidades.equivalencias),
-        ],
-        items: state.items.map(item => {
-          return {
-            productoId: item.productoId,
-            cantidad: item.cantidad,
-            costoUnitario: item.costoUnitario || 0,
-            // #1775: con razón, la plata del papel (cantidad y precio de la factura), como STK-9.
-            subtotal: montoRenglon(item),
-            razon: item.razon ?? null,
-            ...(tieneRazon(item) ? { cantidadFactura: item.cantidadFactura, precioFactura: item.precioFactura } : {}),
-            bonificacion: item.bonificacion || 0,
-            porcentajeIva: alicuotaIvaCompra(item.condicionIva, item.porcentajeIva),
-            condicionIva: item.condicionIva ?? 'gravado',
-            impuestosInternos: item.impuestosInternos ?? 0,
-            // Viajan aparte de p_items: los manda `sincronizar_lotes_compra`
-            // una vez que la compra existe (mig 224).
-            vencimientos: item.vencimientos ?? []
-          }
-        })
-      })
+      await onSave({ ...compra, clave: borrador.prepararEnvio(huella) })
       // Antes de cerrar: si el debounce del borrador sobreviviera al guardado,
       // la compra registrada se volvería a ofrecer como borrador.
       borrador.finalizar()
       onClose()
     } catch (err) {
       const error = err as Error
+      if (diceQueNoEntro(err, yaEstabaEnDuda)) borrador.envioRechazado(huella)
       dispatch({ type: 'SET_ERROR', payload: error.message || 'Error al registrar la compra' })
     } finally {
       dispatch({ type: 'SET_GUARDANDO', payload: false })
@@ -1100,7 +1119,8 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
   const modalAnidadoAbierto = modalProveedorOpen || modalImportarOpen
 
   // La X, Escape y el «atrás» del teléfono preguntan «Salir sin guardar» si hay algo que perder (ver
-  // `compraTieneCambios`; decisión 4 del dueño, #1603). "Cancelar" cierra siempre.
+  // `compraTieneCambios`; decisión 4 del dueño, #1603). "Cancelar" cierra sin preguntar;
+  // mientras se guarda está apagado, como en la edición.
   //
   // Radix escucha Escape en el `document` en fase de CAPTURA: le llega antes
   // que al `onKeyDown` de cualquier input, y ningún `stopPropagation` de adentro
@@ -1380,6 +1400,11 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
               <p className="text-sm text-red-600 dark:text-red-400">{state.error}</p>
             </div>
           )}
+          {huboOtroEnDuda && (
+            <p role="status" className="p-3 rounded-lg border border-amber-300 bg-amber-50 text-sm text-amber-800 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-200">
+              El intento anterior pudo haber entrado: fijate en Compras antes de guardar con cambios.
+            </p>
+          )}
           {pendientesRevision > 0 && (
             <p role="status" className="text-sm text-amber-800 dark:text-amber-200">
               {textoPendientesRevision(pendientesRevision)}
@@ -1391,6 +1416,7 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
             <Button
               type="button"
               onClick={onClose}
+              disabled={state.guardando}
               variant="secondary"
               size="md"
               className="flex-1"

@@ -18,6 +18,9 @@
  *  4. Otra pestaña con la misma clave avisa (evento `storage`): dos pestañas
  *     cargando la misma compra se pisan el borrador, y si la otra la registró,
  *     registrar ésta la duplica.
+ *  5. La clave con la que se manda la compra se escribe ANTES de mandarla
+ *     (07-4): si la página se cae ahí, retomar el borrador reintenta con la
+ *     misma y la compra no se carga dos veces.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CompraState } from '../components/modals/ModalCompra.reducer'
@@ -28,6 +31,8 @@ import {
 } from '../utils/borradorCompra'
 import type { LecturaBorrador } from '../utils/borradorCompra'
 import { claveEsDelUsuarioActivo } from '../utils/borradorCompraClaves'
+import { claveParaEnviar, sinDuda } from '../utils/claveCompra'
+import type { ClaveDeCompra } from '../utils/claveCompra'
 
 /** Lo que pasó con el borrador en otra pestaña. */
 export type CambioEnOtraPestana = 'modificado' | 'borrado' | null
@@ -41,6 +46,12 @@ export interface BorradorCompraApi {
   descartarPendiente: () => void;
   /** Llamar después de registrar la compra: corta el autosave y borra el borrador. */
   finalizar: () => void;
+  /** Las claves con las que ya se intentó registrar esta compra. */
+  claves: ClaveDeCompra[];
+  /** La clave para mandar este contenido; queda guardada, en duda, antes de volver. */
+  prepararEnvio: (huella: string) => string;
+  /** El server la rechazó: ese intento no entró. */
+  envioRechazado: (huella: string) => void;
   otraPestana: CambioEnOtraPestana;
   cerrarAvisoOtraPestana: () => void;
 }
@@ -64,8 +75,11 @@ export function useBorradorCompra(
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   /** Lo último que ESTA pestaña escribió (para no avisarse a sí misma y saber qué es propio). */
   const escritoRef = useRef<string | null>(null)
+  const [claves, setClaves] = useState<ClaveDeCompra[]>([])
+  const clavesRef = useRef(claves)
   /** Compra registrada: no se escribe nunca más. */
   const finalizadoRef = useRef(false)
+  const desmontadoRef = useRef(false)
 
   useEffect(() => {
     estadoRef.current = state
@@ -94,9 +108,34 @@ export function useBorradorCompra(
     }
     // Un modal que sigue abierto cuando entra otro usuario no deja su borrador en el teléfono.
     if (!claveEsDelUsuarioActivo(clave)) return
-    const valor = serializarBorrador(s, new Date())
+    const valor = serializarBorrador(s, new Date(), clavesRef.current)
     if (escribirStorage(clave, valor)) escritoRef.current = valor
   }, [clave])
+
+  const fijarClaves = useCallback((nuevas: ClaveDeCompra[]) => {
+    clavesRef.current = nuevas
+    setClaves(nuevas)
+  }, [])
+
+  const prepararEnvio = useCallback((huella: string): string => {
+    const envio = claveParaEnviar(clavesRef.current, huella)
+    fijarClaves(envio.claves)
+    escribirAhora()
+    return envio.id
+  }, [fijarClaves, escribirAhora])
+
+  const envioRechazado = useCallback((huella: string) => {
+    fijarClaves(sinDuda(clavesRef.current, huella))
+    // Con el modal ya cerrado, sólo si lo guardado sigue siendo lo suyo: pudo descartarse, o ser de
+    // otra compra que se está cargando.
+    if (desmontadoRef.current && clave && leerStorage(clave) !== escritoRef.current) return
+    escribirAhora()
+  }, [clave, fijarClaves, escribirAhora])
+
+  useEffect(() => {
+    desmontadoRef.current = false
+    return () => { desmontadoRef.current = true }
+  }, [])
 
   // Autosave con debounce.
   useEffect(() => {
@@ -137,9 +176,10 @@ export function useBorradorCompra(
     if (pendiente.tipo !== 'ok') return null
     // Lo retomado pasa a ser propio: si después se vacía la compra, se borra.
     escritoRef.current = clave ? leerStorage(clave) : null
+    fijarClaves(pendiente.borrador.claves ?? [])
     setPendiente({ tipo: 'ninguno' })
     return estadoDesdeBorrador(pendiente.borrador)
-  }, [pendiente, clave])
+  }, [pendiente, clave, fijarClaves])
 
   const descartarPendiente = useCallback(() => {
     if (clave) borrarStorage(clave)
@@ -156,5 +196,8 @@ export function useBorradorCompra(
 
   const cerrarAvisoOtraPestana = useCallback(() => setOtraPestana(null), [])
 
-  return { pendiente, retomar, descartarPendiente, finalizar, otraPestana, cerrarAvisoOtraPestana }
+  return {
+    pendiente, retomar, descartarPendiente, finalizar, otraPestana, cerrarAvisoOtraPestana,
+    claves, prepararEnvio, envioRechazado,
+  }
 }

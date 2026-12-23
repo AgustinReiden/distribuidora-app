@@ -19,6 +19,8 @@
 import { initialState } from '../components/modals/ModalCompra.reducer'
 import type { CompraState, CompraItemForm } from '../components/modals/ModalCompra.reducer'
 import type { ProductoDB } from '../types'
+import { leerClaves } from './claveCompra'
+import type { ClaveDeCompra } from './claveCompra'
 
 /**
  * Subila si cambia la forma de `CompraState` (un campo nuevo, renombrado o con
@@ -41,6 +43,11 @@ export interface BorradorCompra {
   /** ISO, de cuándo se escribió. */
   guardadoEn: string;
   estado: EstadoBorradorCompra;
+  /**
+   * Las claves con las que se intentó registrar (07-4). Van al lado del estado y no adentro, y
+   * sin subir la versión: un borrador de antes no las trae y se retoma igual.
+   */
+  claves?: ClaveDeCompra[];
 }
 
 export type LecturaBorrador =
@@ -64,11 +71,12 @@ export function estadoParaBorrador(state: CompraState): EstadoBorradorCompra {
   return persistible
 }
 
-export function serializarBorrador(state: CompraState, ahora: Date): string {
+export function serializarBorrador(state: CompraState, ahora: Date, claves: ClaveDeCompra[] = []): string {
   const borrador: BorradorCompra = {
     version: VERSION_BORRADOR_COMPRA,
     guardadoEn: ahora.toISOString(),
     estado: estadoParaBorrador(state),
+    ...(claves.length > 0 ? { claves } : {}),
   }
   return JSON.stringify(borrador)
 }
@@ -106,7 +114,14 @@ export function leerBorrador(crudo: string | null): LecturaBorrador {
   ) {
     return { tipo: 'ilegible', crudo }
   }
-  return { tipo: 'ok', borrador: { version, guardadoEn, estado: estado as unknown as EstadoBorradorCompra } }
+  const claves = leerClaves(datos.claves)
+  return {
+    tipo: 'ok',
+    borrador: {
+      version, guardadoEn, estado: estado as unknown as EstadoBorradorCompra,
+      ...(claves.length > 0 ? { claves } : {}),
+    },
+  }
 }
 
 /**

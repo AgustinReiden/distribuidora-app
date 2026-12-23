@@ -160,3 +160,39 @@ describe('useBorradorCompra: otro usuario entra con el modal abierto', () => {
     expect(guardado()).toBe('0005-00001234')
   })
 })
+
+describe('el rechazo que llega con la ventana ya cerrada (07-4)', () => {
+  const enDuda = () => {
+    const l = leerBorrador(window.localStorage.getItem(CLAVE))
+    return l.tipo === 'ok' ? (l.borrador.claves ?? []).map(c => c.enDuda) : l.tipo
+  }
+  const mandarYCerrar = () => {
+    const { result, unmount } = montar(CLAVE, conNumero('0005-00001234'))
+    act(() => { result.current.prepararEnvio('h1') })
+    expect(enDuda()).toEqual([true])
+    const api = result.current
+    unmount()
+    return api
+  }
+
+  it('si lo guardado sigue siendo lo suyo, anota que ese intento no entró', () => {
+    const api = mandarYCerrar()
+    act(() => { api.envioRechazado('h1') })
+    expect(guardado()).toBe('0005-00001234')
+    expect(enDuda()).toEqual([false])
+  })
+
+  it('si ya hay otro borrador, no lo pisa', () => {
+    const api = mandarYCerrar()
+    window.localStorage.setItem(CLAVE, serializarBorrador(conNumero('OTRA-9999'), new Date()))
+    act(() => { api.envioRechazado('h1') })
+    expect(guardado()).toBe('OTRA-9999')
+  })
+
+  it('si el borrador se descartó, no vuelve', () => {
+    const api = mandarYCerrar()
+    window.localStorage.removeItem(CLAVE)
+    act(() => { api.envioRechazado('h1') })
+    expect(window.localStorage.getItem(CLAVE)).toBeNull()
+  })
+})
