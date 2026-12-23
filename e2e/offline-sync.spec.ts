@@ -148,7 +148,8 @@ test.describe('Offline Sync - Chaos Tests', () => {
       // El registro es asíncrono desde el arranque de la app; darle margen.
       for (let intento = 0; intento < 20; intento++) {
         const reg = await navigator.serviceWorker.getRegistration()
-        if (reg) return { scope: reg.scope, activo: Boolean(reg.active || reg.installing || reg.waiting) }
+        // El registro aparece unos milisegundos antes que su worker: se espera al worker.
+        if (reg && (reg.active || reg.installing || reg.waiting)) return { scope: reg.scope, activo: true }
         await new Promise(resolve => setTimeout(resolve, 250))
       }
       return null
@@ -156,6 +157,31 @@ test.describe('Offline Sync - Chaos Tests', () => {
 
     expect(registration).not.toBeNull()
     expect(registration?.activo).toBe(true)
+  })
+
+  test('3b. La app abre sin señal, también en una pantalla que nunca se abrió', async ({
+    page,
+    context
+  }) => {
+    // El registro del test 3 no alcanza: del 01/12 al 22/12 de 2026 el service
+    // worker se registraba igual, pero guardaba sólo íconos y sin señal la app
+    // no abría (ver src/utils/swPrecache.ts).
+    // Bajar el precache entero tarda en una máquina cargada: el tope de siempre queda justo.
+    test.setTimeout(120000)
+    await page.goto('/')
+    // `ready` espera a que termine de instalarse, o sea a que baje el precache.
+    await page.evaluate(async () => { await navigator.serviceWorker.ready })
+    // Recién la carga siguiente queda controlada por el service worker (clientsClaim: false).
+    await page.reload()
+    await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true)
+
+    await context.setOffline(true)
+    try {
+      await page.goto('/clientes')
+      await expect(page.getByRole('heading', { name: /crecer distribuciones/i })).toBeVisible({ timeout: 30000 })
+    } finally {
+      await context.setOffline(false)
+    }
   })
 
   test('4. IndexedDB persiste después de cerrar pestaña', async ({

@@ -7,6 +7,7 @@ import process from 'node:process'
 import { execSync } from 'node:child_process'
 import { fileURLToPath } from 'url'
 import { respaldoNavegacionSinRed, respaldoRecursoSinRed } from './src/utils/swRespaldos'
+import { exigirPrecacheCompleto } from './src/utils/swPrecache'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -183,6 +184,27 @@ function preambuloReactSinInlinePlugin() {
   }
 }
 
+// Los archivos que emitió este build, para comparar contra lo que guarda el
+// service worker (ver `manifestTransforms` más abajo).
+const archivosDelBuild = new Set()
+
+function anotarArchivosDelBuildPlugin() {
+  return {
+    name: 'anotar-archivos-del-build',
+    apply: 'build',
+    // Con `--watch` cada vuelta es un build nuevo: sin esto se compararía contra los nombres de la anterior.
+    buildStart() {
+      archivosDelBuild.clear()
+    },
+    generateBundle: {
+      order: 'post',
+      handler(_opciones, bundle) {
+        for (const archivo of Object.keys(bundle)) archivosDelBuild.add(archivo)
+      },
+    },
+  }
+}
+
 export default defineConfig({
   define: {
     __APP_BUILD_ID__: JSON.stringify(BUILD_ID),
@@ -193,6 +215,7 @@ export default defineConfig({
     cspConnectSrcPlugin(),
     preambuloReactSinInlinePlugin(),
     versionJsonPlugin(),
+    anotarArchivosDelBuildPlugin(),
     react(),
     VitePWA({
       // El registro lo hace la app a mano, en `src/utils/serviceWorker.ts`:
@@ -362,6 +385,14 @@ export default defineConfig({
         ],
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
         globIgnores: ['**/*.map'],
+        // Corta el build si al precache le falta algo de la app: el porqué, en
+        // src/utils/swPrecache.ts.
+        manifestTransforms: [
+          (manifest) => {
+            exigirPrecacheCompleto(manifest.map(entrada => entrada.url), archivosDelBuild)
+            return { manifest, warnings: [] }
+          },
+        ],
         cleanupOutdatedCaches: true,
         // Sin navigateFallback a propósito: workbox lo registra ANTES que
         // runtimeCaching y se comería la ruta network-first de arriba, que es
