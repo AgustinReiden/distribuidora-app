@@ -3,7 +3,8 @@
 --
 -- La regla: el renglón que vuelve de la edición con el mismo producto, el mismo combo y el mismo
 -- precio conserva su origen_precio, su precio_lista_al_crear, su descuento_pct y su
--- grupo_precio_escala_id. Uno nuevo, o con otro precio, los toma de hoy, como siempre.
+-- grupo_precio_escala_id. Uno nuevo, o con otro precio, los toma de hoy, como siempre; salvo el
+-- suelto que queda justo en la lista del día de la venta, que conserva esa lista.
 --
 -- Cada edición va seguida de registrar_origen_precio_items, como hace la pantalla, y las líneas se
 -- miran antes y después de esa llamada.
@@ -26,6 +27,12 @@
 --   C11 · [F] dos líneas con la misma clave: vale la foto de la más vieja.
 --   C12 · [R] el costo congelado se recalcula como siempre, y el stock y el total son los mismos.
 --   C13 · [R] un regalo no conserva nada: 'bonificacion' con la lista de hoy.
+--   C14 · la línea con escala (12 × 80, lista 100) que baja a 9 con la lista de hoy en 120:
+--         [F] a 100, la lista de la venta: 'lista', lista 100, descuento 0 y sin escala;
+--         [R] a 120, la lista de hoy: 'lista' con la lista 120;
+--         [R] a 95, ninguna de las dos: 'manual' con la lista 120.
+--   C15 · [F] un producto que estaba sólo en un combo y queda suelto a la lista de la venta: 'lista' 100;
+--         [R] otro producto, nuevo, a ese mismo precio: la lista suya de hoy.
 --
 -- Corre sobre la base de CI con la semilla (scripts/ci/semilla-ensayos.sql). Datos inventados. Cada
 -- caso en un subbloque revertido, y todo termina en un RAISE: no deja rastro. Veredicto en el
@@ -223,6 +230,33 @@ RETURNS text[] LANGUAGE sql AS $fn$
     format('%s: el total no es %s sino %s', p_que, p_total, (SELECT p.total FROM public.pedidos p WHERE p.id = p_ped)));
 $fn$;
 
+-- Un combo excluyente de A + W a 150, y sus dos líneas a 75.
+CREATE OR REPLACE FUNCTION pg_temp.oc_combo(p_user uuid, p_a bigint, p_w bigint)
+RETURNS bigint LANGUAGE plpgsql AS $fn$
+DECLARE
+  v_j jsonb;
+BEGIN
+  PERFORM pg_temp.oc_como(p_user);
+  v_j := public.guardar_combo(jsonb_build_object(
+           'nombre', 'ZZ ensayo origen combo', 'precio', 150, 'fecha_inicio', public._tablero_hoy() - 1,
+           'combina_escalas', false,
+           'componentes', jsonb_build_array(jsonb_build_object('cantidad', 1, 'productos', jsonb_build_array(p_a)),
+                                            jsonb_build_object('cantidad', 1, 'productos', jsonb_build_array(p_w)))));
+  PERFORM pg_temp.oc_reset();
+  IF NOT pg_temp.oc_ok(v_j) THEN
+    RAISE EXCEPTION 'el combo no se creó: %', v_j;
+  END IF;
+  RETURN (v_j->>'id')::bigint;
+END
+$fn$;
+
+CREATE OR REPLACE FUNCTION pg_temp.oc_en_combo(p_combo bigint, p_a bigint, p_w bigint)
+RETURNS jsonb LANGUAGE sql AS $fn$
+  SELECT jsonb_build_array(
+    pg_temp.oc_v(p_a, 1, 75) || jsonb_build_object('combo_id', p_combo, 'precio_sin_combo_unitario', 100),
+    pg_temp.oc_v(p_w, 1, 75) || jsonb_build_object('combo_id', p_combo, 'precio_sin_combo_unitario', 100));
+$fn$;
+
 -- ===========================================================================
 -- CASOS
 -- ===========================================================================
@@ -333,22 +367,10 @@ RETURNS text[] LANGUAGE plpgsql AS $fn$
 DECLARE
   f text[] := '{}'; u uuid := (c->>'adm')::uuid;
   a bigint := pg_temp.oc_prod(c, 'a'); w bigint := pg_temp.oc_prod(c, 'w'); b bigint := pg_temp.oc_prod(c, 'b', 50);
-  v_combo bigint; v_j jsonb; v_ped bigint; r jsonb; v_base jsonb;
+  v_combo bigint; v_ped bigint; r jsonb; v_base jsonb;
 BEGIN
-  PERFORM pg_temp.oc_como(u);
-  v_j := public.guardar_combo(jsonb_build_object(
-           'nombre', 'ZZ ensayo origen combo', 'precio', 150, 'fecha_inicio', public._tablero_hoy() - 1,
-           'combina_escalas', false,
-           'componentes', jsonb_build_array(jsonb_build_object('cantidad', 1, 'productos', jsonb_build_array(a)),
-                                            jsonb_build_object('cantidad', 1, 'productos', jsonb_build_array(w)))));
-  PERFORM pg_temp.oc_reset();
-  IF NOT pg_temp.oc_ok(v_j) THEN
-    RAISE EXCEPTION 'el combo no se creó: %', v_j;
-  END IF;
-  v_combo := (v_j->>'id')::bigint;
-  v_base := jsonb_build_array(
-    pg_temp.oc_v(a, 1, 75) || jsonb_build_object('combo_id', v_combo, 'precio_sin_combo_unitario', 100),
-    pg_temp.oc_v(w, 1, 75) || jsonb_build_object('combo_id', v_combo, 'precio_sin_combo_unitario', 100));
+  v_combo := pg_temp.oc_combo(u, a, w);
+  v_base := pg_temp.oc_en_combo(v_combo, a, w);
   v_ped := pg_temp.oc_nuevo((c->>'cli')::bigint, u, v_base || jsonb_build_array(pg_temp.oc_v(a, 2)));
   f := pg_temp.oc_es(f, 'el alta (combo)', pg_temp.oc_lineas(v_ped), pg_temp.oc_k(a, 1, 75, 'C'), 'combo', 100, 25);
   f := pg_temp.oc_es(f, 'el alta (suelta)', pg_temp.oc_lineas(v_ped), pg_temp.oc_k(a, 2, 100), 'lista', 100, 0);
@@ -461,6 +483,49 @@ BEGIN
 END
 $fn$;
 
+CREATE OR REPLACE FUNCTION pg_temp.oc_caso_c14(c jsonb)
+RETURNS text[] LANGUAGE plpgsql AS $fn$
+DECLARE
+  f text[] := '{}'; u uuid := (c->>'adm')::uuid; s bigint := (c->>'suc')::bigint;
+  a bigint; v_ped bigint; r jsonb; v_g bigint; v_e bigint; v_precio numeric;
+BEGIN
+  FOREACH v_precio IN ARRAY ARRAY[100, 120, 95]::numeric[] LOOP
+    a := pg_temp.oc_prod(c, 'a ' || v_precio);
+    v_g := pg_temp.oc_grupo(s, ARRAY[a], '[{"min": 12, "precio": 80}]');
+    SELECT id INTO v_e FROM public.grupo_precio_escalas WHERE grupo_precio_id = v_g;
+    v_ped := pg_temp.oc_nuevo((c->>'cli')::bigint, u, jsonb_build_array(pg_temp.oc_v(a, 12, 80)));
+    f := pg_temp.oc_es(f, 'el alta', pg_temp.oc_lineas(v_ped), pg_temp.oc_k(a, 12, 80), 'mayorista', 100, 20, v_e);
+    PERFORM pg_temp.oc_lista(a, 120);
+    r := pg_temp.oc_editar(v_ped, u, jsonb_build_array(pg_temp.oc_v(a, 9, v_precio)));
+    IF v_precio = 100 THEN
+      f := pg_temp.oc_conserva(f, 'a la lista de la venta', r, pg_temp.oc_k(a, 9, 100), 'lista', 100, 0);
+    ELSIF v_precio = 120 THEN
+      f := pg_temp.oc_conserva(f, 'a la lista de hoy', r, pg_temp.oc_k(a, 9, 120), 'lista', 120, 0);
+    ELSE
+      f := pg_temp.oc_es(f, 'a un precio a mano', r->'despues', pg_temp.oc_k(a, 9, 95), 'manual', 120, 20.83);
+    END IF;
+    f := pg_temp.oc_total_es(f, 'sin la escala', v_ped, 9 * v_precio);
+  END LOOP;
+  RETURN f;
+END
+$fn$;
+
+CREATE OR REPLACE FUNCTION pg_temp.oc_caso_c15(c jsonb)
+RETURNS text[] LANGUAGE plpgsql AS $fn$
+DECLARE
+  f text[] := '{}'; u uuid := (c->>'adm')::uuid;
+  a bigint := pg_temp.oc_prod(c, 'a'); w bigint := pg_temp.oc_prod(c, 'w'); b bigint := pg_temp.oc_prod(c, 'b', 125);
+  v_combo bigint; v_ped bigint; r jsonb;
+BEGIN
+  v_combo := pg_temp.oc_combo(u, a, w);
+  v_ped := pg_temp.oc_nuevo((c->>'cli')::bigint, u, pg_temp.oc_en_combo(v_combo, a, w));
+  PERFORM pg_temp.oc_lista(a, 120);
+  r := pg_temp.oc_editar(v_ped, u, jsonb_build_array(pg_temp.oc_v(a, 1, 100), pg_temp.oc_v(b, 1, 100)));
+  f := pg_temp.oc_conserva(f, 'la que salió del combo', r, pg_temp.oc_k(a, 1, 100), 'lista', 100, 0);
+  RETURN pg_temp.oc_es(f, 'otro producto a ese precio', r->'despues', pg_temp.oc_k(b, 1, 100), 'manual', 125, 20);
+END
+$fn$;
+
 DO $ensayo$
 DECLARE
   v_suc bigint; v_admin uuid; v_prev uuid; v_cli bigint; v_ctx jsonb; v_caso text; v_pasada text; v_out text[];
@@ -493,7 +558,7 @@ BEGIN
   PERFORM set_config('app.omitir_minimo_pedido', '1', true);
   PERFORM set_config('app.omitir_minimo_venta', '1', true);
 
-  FOREACH v_caso IN ARRAY ARRAY['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8', 'c9', 'c10', 'c11', 'c12', 'c13'] LOOP
+  FOREACH v_caso IN ARRAY ARRAY['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8', 'c9', 'c10', 'c11', 'c12', 'c13', 'c14', 'c15'] LOOP
     -- C1 y C2 también con el preventista (el corte de las 15:30, en 24:00): el precio pasa por la política.
     FOREACH v_pasada IN ARRAY CASE WHEN v_caso IN ('c1', 'c2') THEN ARRAY['', '/prev'] ELSE ARRAY[''] END LOOP
       v_out := NULL;
@@ -516,6 +581,6 @@ BEGIN
   IF cardinality(v_fallas) > 0 THEN
     RAISE EXCEPTION E'ENSAYO FALLÓ (% fallas):\n- %', cardinality(v_fallas), array_to_string(v_fallas, E'\n- ');
   END IF;
-  RAISE EXCEPTION 'ENSAYO OK · C1 a C13';
+  RAISE EXCEPTION 'ENSAYO OK · C1 a C15';
 END
 $ensayo$;

@@ -15,6 +15,11 @@
 -- descuento_pct y grupo_precio_escala_id, con clave producto + combo + precio, y la línea que vuelve
 -- con la misma clave los repone. Una línea nueva, o con otro precio, sigue como siempre: NULL, y la
 -- completa el trigger. Los regalos no cambian.
+--   · La que cambia de precio y queda justo en la lista del día de la venta (perdió la escala y la
+--     pantalla la cotiza con esa lista) conserva sólo precio_lista_al_crear: el trigger le pone
+--     'lista' y descuento 0. Con la lista de hoy quedaba 'manual'. Vale para una línea suelta, contra
+--     la lista de la línea más vieja de ese producto (suelta o de un combo). A cualquier otro precio,
+--     también el de la lista de hoy («Actualizar a precios de hoy»), va la lista de hoy.
 --   · Dos líneas con la misma clave: vale la más vieja, como en la foto de IVA de #1470 (la pantalla
 --     ya las manda juntas en un renglón).
 --   · Una línea sin precio_lista_al_crear, o en 0, no tiene foto que conservar: como siempre.
@@ -93,6 +98,8 @@ $a$  v_iva_fotos JSONB;
   -- por "producto:combo:precio".
   v_origen_fotos JSONB;
   v_origen_foto  JSONB;
+  -- Y la lista del día de la venta de cada producto que ya estaba.
+  v_listas_venta JSONB;
 $a$,
     1, 'actualizar_pedido_items (variables)');
 
@@ -123,6 +130,16 @@ $a$           ORDER BY pi.producto_id, pi.combo_id, pi.id) x;
              AND pi.producto_id IS NOT NULL AND pi.precio_lista_al_crear > 0
            ORDER BY pi.producto_id, pi.combo_id, pi.precio_unitario, pi.id) x;
 
+  -- La lista del día de la venta, por producto: la de su línea más vieja.
+  SELECT COALESCE(jsonb_object_agg(x.producto_id::text, x.lista), '{}'::jsonb)
+    INTO v_listas_venta
+    FROM (SELECT DISTINCT ON (pi.producto_id) pi.producto_id, pi.precio_lista_al_crear AS lista
+            FROM pedido_items pi
+           WHERE pi.pedido_id = p_pedido_id AND pi.sucursal_id = v_sucursal
+             AND NOT COALESCE(pi.es_bonificacion, false)
+             AND pi.producto_id IS NOT NULL AND pi.precio_lista_al_crear > 0
+           ORDER BY pi.producto_id, pi.id) x;
+
   -- #1559 (CAT-3): cuanto tenia el pedido de cada producto (lineas de venta),
 $a$,
     1, 'actualizar_pedido_items (la foto)');
@@ -138,6 +155,12 @@ $a$    -- El origen conservado: NULL en un regalo, en una línea nueva y en la q
     v_origen_foto := CASE WHEN NOT v_es_bonificacion THEN
       v_origen_fotos -> (v_producto_id || ':' || COALESCE(NULLIF(v_item_nuevo->>'combo_id', ''), '')
                          || ':' || v_precio_unitario::NUMERIC(10,2)) END;
+    -- La suelta que cambió de precio y quedó en la lista del día de la venta (perdió
+    -- la escala) conserva esa lista, y sólo eso: el trigger le pone 'lista'.
+    IF v_origen_foto IS NULL AND NOT v_es_bonificacion AND NULLIF(v_item_nuevo->>'combo_id', '') IS NULL
+       AND v_precio_unitario = (v_listas_venta->>(v_producto_id::text))::NUMERIC THEN
+      v_origen_foto := jsonb_build_object('lista', v_precio_unitario);
+    END IF;
     INSERT INTO pedido_items (
       pedido_id, producto_id, cantidad, precio_unitario, subtotal,
       es_bonificacion, promocion_id,
@@ -187,7 +210,7 @@ BEGIN
   SELECT md5(prosrc) AS h, proacl::text AS a, prosecdef AS def, proconfig::text AS cfg INTO x
     FROM pg_proc
    WHERE oid = 'public.actualizar_pedido_items(bigint,jsonb,uuid,text,timestamp with time zone)'::regprocedure;
-  IF x.h IS DISTINCT FROM 'efe64f37298e11a19a55e3127eace190'
+  IF x.h IS DISTINCT FROM 'e8851f7790d7e179a05461bd81009af3'
      OR x.a IS DISTINCT FROM '{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}'
      OR NOT x.def OR x.cfg IS DISTINCT FROM '{"search_path=public, pg_temp"}' THEN
     RAISE EXCEPTION 'mig NNN · actualizar_pedido_items no quedó como en el repo (md5 %, acl %, definer %, config %)',
