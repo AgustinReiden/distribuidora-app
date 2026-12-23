@@ -43,6 +43,7 @@ import type { ClienteDB, TipoComprobanteVenta } from '../../types';
 import { RegistroIlegiblesContext, useRegistroIlegibles } from '../../hooks/useRegistroIlegibles';
 import { AvisoCamposEnRojo } from '../ui/AvisoCamposEnRojo';
 import { useClavesDeRenglones } from '../../hooks/useClavesDeRenglones';
+import { useCambiosDesdeApertura } from '../../hooks/useCambiosDesdeApertura';
 
 // Schema CO-LOCADO a propósito (no en lib/schemas.ts): si viviera en ese chunk
 // compartido, un deploy podía dejar la versión vieja cacheada en el PWA y
@@ -536,7 +537,7 @@ const ModalCliente = memo(function ModalCliente({ cliente, onSave, onVerificarDu
           return !duenio || duenio === user?.id;
         })
       : zonas;
-  const zonaElegidaAMano = useRef(false);
+  const [zonaElegidaAMano, setZonaElegidaAMano] = useState(false);
   const zonaSugerida = useMemo(() => {
     if (!restringirZonas) return null;
     const lat = Number(form.latitud);
@@ -551,10 +552,21 @@ const ModalCliente = memo(function ModalCliente({ cliente, onSave, onVerificarDu
     );
   }, [restringirZonas, zonasPropias, form.latitud, form.longitud, clientesDeLaSucursal]);
   useEffect(() => {
-    if (!restringirZonas || zonaElegidaAMano.current) return;
+    if (!restringirZonas || zonaElegidaAMano) return;
     const objetivo = zonaSugerida ?? (zonasPropias.includes(form.zona_id) ? form.zona_id : '');
     if (objetivo !== form.zona_id) setForm(prev => ({ ...prev, zona_id: objetivo }));
-  }, [restringirZonas, zonaSugerida, zonasPropias, form.zona_id]);
+  }, [restringirZonas, zonaElegidaAMano, zonaSugerida, zonasPropias, form.zona_id]);
+  // 11-6: la base no deja al preventista con zonas dar de alta sin una (mig 359).
+  const faltaZona = restringirZonas && !form.zona_id;
+  const errorZona = intentoGuardar && faltaZona;
+
+  // 15-5: con algo cargado, la X, Escape y el «atrás» preguntan antes de cerrar. La zona que se le
+  // pone sola al preventista no cuenta: llega con sus zonas, que pueden cargar después de la foto.
+  const hayCambios = useCambiosDesdeApertura({
+    form: esAltaDePreventista && !zonaElegidaAMano ? { ...form, zona_id: '' } : form,
+    franjasAtencion,
+    diasAtencion,
+  });
 
   const duenioZonaElegida = form.zona_id ? dueniosZonas?.get(String(form.zona_id)) : undefined;
   const nombreDuenioZona = duenioZonaElegida
@@ -562,7 +574,7 @@ const ModalCliente = memo(function ModalCliente({ cliente, onSave, onVerificarDu
     : undefined;
 
   const handleZonaChange = (zonaId: string): void => {
-    zonaElegidaAMano.current = true;
+    setZonaElegidaAMano(true);
     if (!isAdmin) {
       handleFieldChange('zona_id', zonaId);
       return;
@@ -636,7 +648,7 @@ const ModalCliente = memo(function ModalCliente({ cliente, onSave, onVerificarDu
       }
     }
 
-    if (!result.success) {
+    if (!result.success || faltaZona) {
       // Scroll al primer error
       setTimeout(() => {
         const primerError = formRef.current?.querySelector('.border-red-500');
@@ -719,7 +731,19 @@ const ModalCliente = memo(function ModalCliente({ cliente, onSave, onVerificarDu
       }
     }
 
-    onSave(datos);
+    await entregar(datos);
+  };
+
+  /**
+   * `onSave` se espera: si la base rechaza, quien guarda ya avisó el motivo y relanza para que el
+   * formulario no se cierre. Acá se atrapa para que no quede como un error suelto.
+   */
+  const entregar = async (datos: ClienteSaveData): Promise<void> => {
+    try {
+      await onSave(datos);
+    } catch {
+      // El motivo ya se mostró (ClientesContainer); queda todo cargado para corregir.
+    }
   };
 
   /** El usuario confirmó el aviso: se guarda con la marca puesta. */
@@ -727,7 +751,7 @@ const ModalCliente = memo(function ModalCliente({ cliente, onSave, onVerificarDu
     if (!confirmacionDuplicado) return;
     const { datos } = confirmacionDuplicado;
     setConfirmacionDuplicado(null);
-    onSave({ ...datos, duplicadoConfirmado: true });
+    void entregar({ ...datos, duplicadoConfirmado: true });
   };
 
   /** El admin dejó la asignación como estaba, a sabiendas. */
@@ -779,7 +803,12 @@ const ModalCliente = memo(function ModalCliente({ cliente, onSave, onVerificarDu
 
   return (
 <RegistroIlegiblesContext.Provider value={ilegibles.registro}>
-    <ModalBase title={cliente ? 'Editar Cliente' : 'Nuevo Cliente'} onClose={onClose}>
+    <ModalBase
+      title={cliente ? 'Editar Cliente' : 'Nuevo Cliente'}
+      onClose={onClose}
+      hayCambios={hayCambios}
+      guardando={guardando || verificandoDuplicado}
+    >
       <div ref={formRef} className="p-4 space-y-4 max-h-[70vh] overflow-y-auto">
         {bloqueoDuplicado && (
           <div
@@ -1039,8 +1068,10 @@ const ModalCliente = memo(function ModalCliente({ cliente, onSave, onVerificarDu
               value={form.zona_id}
               onChange={e => handleZonaChange(e.target.value)}
               aria-label="Zona"
+              aria-invalid={errorZona ? 'true' : undefined}
+              aria-describedby={errorZona ? 'error-zona' : undefined}
               disabled={edicionRestringida}
-              className="w-full px-3 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600 dark:text-white disabled:opacity-60 disabled:cursor-not-allowed"
+              className={`w-full px-3 py-2 border rounded-lg dark:bg-gray-700 dark:text-white disabled:opacity-60 disabled:cursor-not-allowed ${errorZona ? 'border-red-500 dark:border-red-500 bg-red-50 dark:bg-red-900/20' : 'dark:border-gray-600'}`}
             >
               {!restringirZonas && <option value="">(Sin zona)</option>}
               {restringirZonas && !form.zona_id && <option value="">Elegí una de tus zonas…</option>}
@@ -1050,6 +1081,11 @@ const ModalCliente = memo(function ModalCliente({ cliente, onSave, onVerificarDu
                 </option>
               ))}
             </select>
+            {errorZona && (
+              <p id="error-zona" role="alert" className="text-red-500 text-xs mt-1">
+                Elegí una de tus zonas: el cliente nuevo tiene que quedar en una.
+              </p>
+            )}
             {isAdmin && nombreDuenioZona && !form.reservado_admin && (
               <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
                 Zona de {nombreDuenioZona}: el cliente queda asignado a {nombreDuenioZona}.

@@ -782,8 +782,11 @@ export function usePedidosPaginatedQuery(
     // parpadeo); cambiar de SUCURSAL no (1600-b3): la clave empieza `['pedidos', sucursalId,
     // ...]`, y con `keepPreviousData` a secas se veían unos segundos los pedidos de la
     // sucursal anterior, con sus botones habilitados, hasta que llegaba la lista nueva.
+    // Tampoco al abrir un pedido puntual ni al volver de él: es otra pantalla, no otra página.
     placeholderData: (previousData, previousQuery) =>
-      previousQuery?.queryKey[1] === currentSucursalId ? previousData : undefined,
+      previousQuery?.queryKey[1] === currentSucursalId
+        && (previousQuery.queryKey[5] as Partial<FiltrosPedidosState> | undefined)?.pedidoId === filters?.pedidoId
+        ? previousData : undefined,
     enabled,
   })
 }
@@ -1070,7 +1073,7 @@ export async function fetchPedidosParaEntregaYPago(sucursalId: number | null): P
   const data = (await traerTodo<Record<string, unknown>>(construirQuery, { etiqueta: 'los pedidos para entrega y pago' }))
     .filter(pedido => pedido.canal !== 'cambio')
 
-  // Esta pantalla no muestra el chofer de cada pedido: no se lo pide a `perfiles` (H2 de la revisión de
+  // El nombre del chofer lo pone la ventana con su lista (04-2): no se lo pide a `perfiles` (H2 de la revisión de
   // C7: un fallo de esa consulta no tiene por qué tirar la lista de lo que hay que cobrar o entregar).
   return data as unknown as PedidoDB[]
 }

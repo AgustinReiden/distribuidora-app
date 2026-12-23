@@ -77,11 +77,11 @@ describe('AvisosPedidos', () => {
     renderAvisos()
 
     const resumen = screen.getByRole('button', {
-      name: '2 avisos: 4 pedidos trabados en asignado · 1 no entregado',
+      name: '2 avisos: 4 pedidos trabados en asignado · 1 atrasado',
     })
     expect(resumen).toHaveAttribute('aria-expanded', 'false')
     expect(screen.queryByText(/pedidos quedaron trabados/)).not.toBeInTheDocument()
-    expect(screen.queryByText(/sigue sin resolver/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/pedido tuyo está atrasado/)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /volver a pendiente/i })).not.toBeInTheDocument()
   })
 
@@ -96,12 +96,12 @@ describe('AvisosPedidos', () => {
     expect(resumen).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByText(/4 pedidos quedaron trabados/)).toBeInTheDocument()
     expect(screen.getByText(/no aparecen al armar la ruta/i)).toBeInTheDocument()
-    expect(screen.getByText(/1 pedido tuyo sigue sin resolver/)).toBeInTheDocument()
+    expect(screen.getByText(/1 pedido tuyo está atrasado/)).toBeInTheDocument()
 
     // aria-controls apunta al bloque que contiene los paneles.
     const bloque = document.getElementById(resumen.getAttribute('aria-controls') ?? '')
     expect(bloque).toContainElement(screen.getByText(/4 pedidos quedaron trabados/))
-    expect(bloque).toContainElement(screen.getByText(/1 pedido tuyo sigue sin resolver/))
+    expect(bloque).toContainElement(screen.getByText(/1 pedido tuyo está atrasado/))
 
     await userEvent.click(resumen)
     expect(resumen).toHaveAttribute('aria-expanded', 'false')
@@ -118,8 +118,8 @@ describe('AvisosPedidos', () => {
     await userEvent.click(screen.getAllByRole('button', { name: /volver a pendiente/i })[0])
 
     expect(onVolverAPendiente).toHaveBeenCalledWith({ id: '3001', transportista_id: 'chofer-1' })
-    // Con la lista de no entregados vacía, su panel no deja cabecera.
-    expect(screen.queryByText(/sin resolver/)).not.toBeInTheDocument()
+    // Con la lista de atrasados vacía, su panel no deja cabecera.
+    expect(screen.queryByText(/atrasado/)).not.toBeInTheDocument()
   })
 
   it('con enabled=false los trabados no cuentan aunque la query tenga datos', async () => {
@@ -128,11 +128,11 @@ describe('AvisosPedidos', () => {
 
     renderAvisos({ enabled: false })
 
-    const resumen = screen.getByRole('button', { name: '1 aviso: 1 no entregado' })
+    const resumen = screen.getByRole('button', { name: '1 aviso: 1 atrasado' })
     expect(screen.queryByText(/trabado/)).not.toBeInTheDocument()
 
     await userEvent.click(resumen)
-    expect(screen.getByText(/1 pedido tuyo sigue sin resolver/)).toBeInTheDocument()
+    expect(screen.getByText(/1 pedido tuyo está atrasado/)).toBeInTheDocument()
     expect(screen.queryByText(/quedaron trabados/)).not.toBeInTheDocument()
   })
 

@@ -4,18 +4,18 @@
  * `PanelPedidosNoEntregados` y `PanelPedidosTrabados` ocupaban varias líneas
  * cada vez que tenían datos, antes incluso del título de la vista. Ahora se
  * pliegan detrás de una sola línea ("2 avisos: 1 pedido trabado en asignado ·
- * 3 no entregados") que los despliega tal cual son.
+ * 3 atrasados") que los despliega tal cual son.
  *
  * `total` cuenta AVISOS, no pedidos: cada panel con algo para mostrar es un
  * aviso, y el detalle de cuántos pedidos hay en cada uno va en las partes. Es
- * la lectura del ejemplo del issue, donde 1 trabado + 3 no entregados son
+ * la lectura del ejemplo del issue, donde 1 trabado + 3 atrasados son
  * "2 avisos".
  */
 
 export interface ConteoAvisosPedidos {
   /** Pedidos trabados en `asignado` que ve quien puede rescatarlos. */
   trabados: number
-  /** Pedidos del preventista que siguen sin entregar ni cancelar. */
+  /** Pedidos del preventista atrasados: ya tendrían que haber salido y siguen sin entregar ni cancelar. */
   noEntregados: number
 }
 
@@ -39,7 +39,7 @@ export function resumenAvisosPedidos({
     )
   }
   if (noEntregados > 0) {
-    partes.push(noEntregados === 1 ? '1 no entregado' : `${noEntregados} no entregados`)
+    partes.push(noEntregados === 1 ? '1 atrasado' : `${noEntregados} atrasados`)
   }
 
   if (partes.length === 0) return null

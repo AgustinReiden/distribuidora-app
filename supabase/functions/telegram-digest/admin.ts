@@ -78,8 +78,9 @@ function bloqueVentas(m: Fila, dia: Dia): string | null {
   }
 
   const renglones: string[] = [];
-  // ventas_dia son los pedidos TOMADOS (cargados, entregados o no); la venta
-  // es lo ENTREGADO (mig 241). Nunca se llama "ventas" a lo tomado.
+  // ventas_dia son los pedidos TOMADOS (cargados, entregados o no) y entregado_dia, lo que se
+  // ENTREGÓ ese día aunque se haya pedido antes (09-3). Ninguno se llama "venta": la de los
+  // reportes es lo entregado, pero por la fecha del pedido.
   if (pedidosTomados > 0) {
     let comparacion = "";
     const prom = num(promedio?.total_dia_avg);
@@ -97,10 +98,10 @@ function bloqueVentas(m: Fila, dia: Dia): string | null {
   if (entregado) {
     renglones.push(
       pedidosEntregados > 0
-        ? `• Entregado (venta): ${formatCurrency(entregado.total as number)} en ${
+        ? `• Entregado ${dia.en}: ${formatCurrency(entregado.total as number)} en ${
           plural(pedidosEntregados, "pedido", "pedidos")
         }`
-        : "• Entregado: nada.",
+        : `• Entregado ${dia.en}: nada.`,
     );
   }
   return `📊 Pedidos ${dia.de}\n${renglones.join("\n")}`;

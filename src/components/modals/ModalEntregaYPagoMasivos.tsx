@@ -18,6 +18,7 @@ import { filtrarPedidosMasivos, TIPO_FECHA_MASIVAS_POR_DEFECTO, type FiltroMasiv
 import { toneDeEstadoPedido, toneDeEstadoPago } from '../../lib/estadoTones'
 import { FORMAS_PAGO_SELECCIONABLES } from '../../constants/formasPago'
 import { errorDeFechaEntrega, rangoFechaEntrega } from '../../utils/fechaEntrega'
+import { avisosCambioDeChofer, nombreDelChofer } from '../../utils/cambioDeChofer'
 import type { PerfilDB } from '../../types'
 
 export interface ModalEntregaYPagoMasivosProps {
@@ -166,11 +167,16 @@ const ModalEntregaYPagoMasivos = memo(function ModalEntregaYPagoMasivos({
       )
     }
     partes.push(`cobrar ${formatPrecio(totalACobrar)}`)
+    // 04-2: las que se entregan pasan al chofer elegido. Se avisa de quién eran; no frena.
+    // El vale blanco no cuenta: la RPC masiva lo saltea y sigue siendo de su chofer.
+    const aEntregar = new Set(idsEntregar)
+    const cambios = avisosCambioDeChofer(
+      pedidos.filter(p => aEntregar.has(p.id) && p.tipo_factura !== 'VB'), selectedTransportista, transportistas)
     setConfirmConfig({
       visible: true,
       tipo: 'warning',
       titulo: `Confirmar ${selectedIds.size} ${selectedIds.size === 1 ? 'boleta' : 'boletas'}`,
-      mensaje: `Se va a ${partes.join(' y ')}, con fecha ${fecha}. Esta acción no se puede deshacer en bloque.`,
+      mensaje: `Se va a ${partes.join(' y ')}, con fecha ${fecha}. ${cambios.map(c => `${c}. `).join('')}Esta acción no se puede deshacer en bloque.`,
       onConfirm: () => {
         setConfirmConfig(null)
         void onConfirm(selectedTransportista, selectedFormaPago, { idsEntregar, idsCobrar }, fecha)
@@ -346,6 +352,10 @@ const ModalEntregaYPagoMasivos = memo(function ModalEntregaYPagoMasivos({
                     </p>
                     <p className="text-xs text-gray-500 truncate">
                       {pedido.cliente?.direccion}
+                    </p>
+                    <p className="text-xs text-gray-600 dark:text-gray-300 flex items-center gap-1">
+                      <Truck className="w-3 h-3" aria-hidden="true" />
+                      {nombreDelChofer(pedido.transportista_id, transportistas)}
                     </p>
                   </div>
                   <div className="text-right ml-3 flex-shrink-0">

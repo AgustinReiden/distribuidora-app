@@ -45,8 +45,8 @@ export default function PedidosViewHeader({
 
   return (
     <PageHeader
-      titulo={verbo}
-      periodo={periodo}
+      titulo={filtros.pedidoId ? 'Pedido' : verbo}
+      periodo={filtros.pedidoId ? `#${filtros.pedidoId}` : periodo}
       crumbs={['Operaciones', formatDiaLargo(now), resultados]}
       acciones={actions}
       loading={loading}
