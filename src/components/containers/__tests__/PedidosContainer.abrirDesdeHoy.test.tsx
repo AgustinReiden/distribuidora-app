@@ -152,7 +152,7 @@ vi.mock('../../../hooks/useResetOnSucursalChange', () => ({
   useResetOnSucursalChange: (reset: () => void) => { hoyMocks.resetSucursal.current = reset },
 }))
 vi.mock('../../../hooks/useOptimizarRuta', () => ({
-  useOptimizarRuta: () => ({ optimizar: vi.fn(), optimizando: false }),
+  useOptimizarRuta: () => ({ optimizar: vi.fn(), optimizando: false, limpiarRuta: vi.fn() }),
   horarioParaRutear: () => null,
 }))
 vi.mock('../../../hooks/useRegistrarGeolocalizacionPedido', () => ({

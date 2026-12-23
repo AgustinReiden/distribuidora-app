@@ -74,6 +74,7 @@ import {
 import { verificarClaveDeAlta } from '../../hooks/queries/usePedidosQuery'
 import { avisoEntregaConPagoFallido } from '../../utils/avisoEntregaConPagoFallido'
 import { errorDeSupabase, ErrorDeSupabase } from '../../utils/errorDeSupabase'
+import { esGatewayCaido } from '../../utils/falloDeRed'
 import { useQueryClient } from '@tanstack/react-query'
 import { Loader2 } from 'lucide-react'
 import {
@@ -120,7 +121,7 @@ import { useAuthData } from '../../contexts/AuthDataContext'
 import { useOfflineSync } from '../../hooks/useOfflineSync'
 import { avisoAltaQueYaHabiaEntrado, montoCobroDelAlta } from '../../utils/totalDelAlta'
 import { useNotification } from '../../contexts/NotificationContext'
-import { useOptimizarRuta, horarioParaRutear, type RepartidorParam } from '../../hooks/useOptimizarRuta'
+import { useOptimizarRuta, horarioParaRutear, type RepartidorParam, type RutaOptimizadaResponse } from '../../hooks/useOptimizarRuta'
 import { barridasEfectivas, clasificarBarrida, intercalarSinCoordenadas, type Barrida } from '../../utils/barridas'
 import { repartirPedidosSinRuta } from '../../utils/repartoRutaMulti'
 import { avisoRutaFallida, barridasDe, barridasSinMarcar, rutasFallidas } from '../../utils/rutasGuardado'
@@ -191,6 +192,26 @@ const VENTANA_DEFAULT_DIAS = 30
 // lo entregó el chofer con el modal abierto), lo dado de baja y los canjes.
 /** El server reconoció la clave del cobro y devolvió el de un intento anterior (#1410). */
 const COBRO_YA_HABIA_ENTRADO = 'Ese cobro ya había entrado en tu intento anterior: no se cobró dos veces.'
+
+/** Lo que se le manda a `aplicar_ordenes_rutas` para la ruta de un chofer. */
+interface OrdenAGuardar {
+  ordenOptimizado: Array<{ pedido_id: string; orden: number; barrida?: Barrida | null }>
+  transportistaId: string
+  distancia: number | null
+  duracion: number | null
+  polylines: string[] | null
+  fecha: string
+}
+
+/** Una ruta ya calculada que no se pudo guardar (03-2). */
+interface RutaSinGuardar {
+  mensaje: string
+  orden: OrdenAGuardar
+  resultado: RutaOptimizadaResponse
+}
+
+/** El servidor contestó y dejó afuera la ruta de ese chofer (`fallidas`): el aviso ya lo dice entero. */
+class RutaRechazada extends Error {}
 
 function avisoNoEntregados(n: number): string {
   return `${n} pedido${n !== 1 ? 's' : ''} no se entregaron: ya estaban entregados, dados de baja o son canjes (esos se entregan desde el pedido). Revisá la lista.`
@@ -546,6 +567,11 @@ export default function PedidosContainer(): React.ReactElement {
   const [cambioEnRutaOpen, setCambioEnRutaOpen] = useState(false)
   // Resultado del split multi-repartidor (vista de resultado del modal de rutas)
   const [rutaMultiResultado, setRutaMultiResultado] = useState<RutaMultiResultadoUI | null>(null)
+  // 03-2: una ruta ya calculada que no se pudo guardar. Queda con su orden para «Guardar de nuevo».
+  const [rutaSinGuardar, setRutaSinGuardar] = useState<RutaSinGuardar | null>(null)
+  // Sube con cada armado y al cerrar la ventana: el guardado que termina después de eso avisa con
+  // el cartel, pero no pone su resultado en una ventana que ya es de otra ruta.
+  const armadoRef = useRef(0)
   const [pedidoPago, setPedidoPago] = useState<PedidoDB | null>(null)
   const [pagosPreviosPedido, setPagosPreviosPedido] = useState<PagoDBWithUsuario[]>([])
 
@@ -671,6 +697,9 @@ export default function PedidosContainer(): React.ReactElement {
     setModalOptimizarRutaOpen(false)
     setCambioEnRutaOpen(false)
     setRutaMultiResultado(null)
+    armadoRef.current++
+    setRutaSinGuardar(null)
+    limpiarRuta()
     setModalEntregaSalvedadOpen(false)
     setModalEntregasMasivasOpen(false)
     setModalCancelarOpen(false)
@@ -2600,9 +2629,9 @@ export default function PedidosContainer(): React.ReactElement {
   // vigente por transportista por día.
   // Las polylines se pasan por argumento (no se leen de rutaOptimizada del
   // closure) para evitar usar un valor viejo cuando se encadena optimizar→aplicar.
-  const aplicarOrden = useCallback(async (data: { ordenOptimizado: Array<{ pedido_id: string; orden: number; barrida?: Barrida }>; transportistaId: string; distancia: number | null; duracion: number | null; polylines: string[] | null; fecha: string }): Promise<boolean> => {
+  const aplicarOrden = useCallback(async (data: OrdenAGuardar): Promise<{ ok: true } | { ok: false; mensaje: string }> => {
     setGuardando(true)
-    let ok = false
+    let resultado: { ok: true } | { ok: false; mensaje: string }
     try {
       const { data: res, error } = await supabase.rpc('aplicar_ordenes_rutas', {
         p_rutas: [{
@@ -2627,52 +2656,84 @@ export default function PedidosContainer(): React.ReactElement {
       // `fallidas` y no deja nada guardado (D1 del dueño).
       const [fallida] = rutasFallidas(res)
       if (fallida) {
-        throw new Error(avisoRutaFallida(fallida, transportistas.find(t => t.id === data.transportistaId)?.nombre))
+        throw new RutaRechazada(avisoRutaFallida(fallida, transportistas.find(t => t.id === data.transportistaId)?.nombre))
       }
       if (barridasSinMarcar(res)) console.error('[rutas] la ruta se guardó pero no se pudieron marcar las barridas')
-
+      // No cerramos el modal: queda en la vista de resultado (confirmación +
+      // export PDF). El admin cierra con "Cerrar" (que limpia la ruta).
+      notify.success('Ruta del día armada y guardada')
+      resultado = { ok: true }
+    } catch (e) {
+      const motivo = (e as Error).message
+      notify.error('Error al guardar la ruta: ' + motivo)
+      resultado = {
+        ok: false,
+        // `esFalloDeRed` no: con el navegador sin señal da true también para lo que el servidor rechazó.
+        mensaje: (e instanceof ErrorDeSupabase && e.sinServidor) || esGatewayCaido(e)
+          ? 'Se cortó la conexión y no se pudo confirmar: la ruta puede haber quedado guardada. Guardarla de nuevo no la duplica.'
+          : e instanceof RutaRechazada ? motivo : `La ruta no se guardó: ${motivo}`,
+      }
+    } finally {
       // Refresca lista paginada + pool rutable (prefijo 'pedidos'), recorridos,
       // la ruta del transportista, la ruta existente (para re-editar) y el
-      // resumen para re-descargar la hoja de ruta.
+      // resumen para re-descargar la hoja de ruta. También si falló: con la
+      // respuesta perdida la ruta puede haber quedado guardada (03-2).
       queryClient.invalidateQueries({ queryKey: ['pedidos'] })
       queryClient.invalidateQueries({ queryKey: ['recorrido-activo'] })
       queryClient.invalidateQueries({ queryKey: ['recorrido-existente'] })
       queryClient.invalidateQueries({ queryKey: ['recorridos-hoja-ruta'] })
-      // No cerramos el modal: queda en la vista de resultado (confirmación +
-      // export PDF). El admin cierra con "Cerrar" (que limpia la ruta).
-      notify.success('Ruta del día armada y guardada')
-      ok = true
-    } catch (e) { notify.error('Error al guardar la ruta: ' + (e as Error).message) }
+    }
     setGuardando(false)
-    return ok
+    return resultado
   }, [notify, queryClient, transportistas])
 
-  const handleAplicarOrden = useCallback(async (data: { ordenOptimizado: Array<{ pedido_id: string; orden: number; barrida?: Barrida }>; transportistaId: string; distancia: number | null; duracion: number | null; polylines: string[] | null; fecha: string }): Promise<boolean> => {
-    if (!data.ordenOptimizado?.length || !data.transportistaId) return false
-    // Sin confirm de reemplazo: si ya hay una ruta para ese transportista+fecha,
-    // el modal la cargó pre-tildada y el RPC (mig 088) la edita in-place (no
-    // duplica). Armar = guardar las modificaciones sobre esa misma ruta.
-    return await aplicarOrden(data)
-  }, [aplicarOrden])
+  // Guarda la ruta y, recién si se guardó, la publica como resultado: el modal prende «Ruta
+  // guardada» y los botones de imprimir con `rutaOptimizada` (03-2). Si no, queda en
+  // `rutaSinGuardar` con el mismo orden, para «Guardar de nuevo» sin optimizar otra vez.
+  // Sin confirm de reemplazo: si ya hay una ruta para ese transportista+fecha, el modal la cargó
+  // pre-tildada y el RPC (mig 088) la edita in-place (no duplica).
+  const guardarRuta = useCallback(async (armado: number, orden: OrdenAGuardar, resultado: RutaOptimizadaResponse) => {
+    const guardado = await aplicarOrden(orden)
+    if (armado !== armadoRef.current) return
+    if (guardado.ok) {
+      setRutaSinGuardar(null)
+      setRutaOptimizada(resultado)
+    } else {
+      setRutaSinGuardar({ mensaje: guardado.mensaje, orden, resultado })
+    }
+  }, [aplicarOrden, setRutaOptimizada])
 
-  // Armar ruta del día: optimiza los pedidos seleccionados y los guarda en un
-  // solo paso (sin botón "optimizar" separado). Las polylines del resultado se
-  // pasan explícitamente a aplicar (no se leen del estado, que aún no se
-  // actualizó en este tick).
-  const handleArmarRutaDelDia = useCallback(async (transportistaId: string, pedidosSeleccionados: PedidoDB[], fecha: string, horaInicio: string, horaFin: string) => {
-    if (!transportistaId || pedidosSeleccionados.length === 0) return
-    const ruta = await optimizarRutaConDeposito(transportistaId, pedidosSeleccionados, fecha, horaInicio, horaFin)
-    // ruta es null solo si la optimización falló de verdad (error de red/servicio):
-    // optimizarRuta ya mostró el mensaje y no armamos nada.
-    if (!ruta) return
+  const handleReintentarGuardado = useCallback(() => {
+    if (rutaSinGuardar) void guardarRuta(armadoRef.current, rutaSinGuardar.orden, rutaSinGuardar.resultado)
+  }, [rutaSinGuardar, guardarRuta])
 
+  // La identidad de lo que quedó sin guardar: el modal ofrece «Guardar de nuevo» sólo si la
+  // selección en pantalla sigue siendo esa.
+  const guardadoFallido = useMemo(() => rutaSinGuardar && {
+    mensaje: rutaSinGuardar.mensaje,
+    transportistaId: rutaSinGuardar.orden.transportistaId,
+    fecha: rutaSinGuardar.orden.fecha,
+    pedidoIds: rutaSinGuardar.orden.ordenOptimizado.map(o => String(o.pedido_id)),
+  }, [rutaSinGuardar])
+
+  // Un armado nuevo, o cerrar la ventana, saca lo del anterior: el resultado y los errores.
+  const descartarArmado = useCallback((): number => {
+    limpiarRuta()
+    setRutaSinGuardar(null)
+    return ++armadoRef.current
+  }, [limpiarRuta])
+
+  // El orden final de la ruta con lo que contestó el optimizador, y su guardado. Sin `ruta`
+  // (guardar sin optimizar, 03-5) ninguna parada viene ordenada: van todas por el camino de los
+  // clientes sin ubicación, por franja horaria y en el orden de la lista, sin hora estimada.
+  const ordenarYGuardar = useCallback(async (armado: number, transportistaId: string, pedidosSeleccionados: PedidoDB[], fecha: string, ruta: RutaOptimizadaResponse | null) => {
     type ParadaPlan = { pedido_id: string; barrida?: Barrida; hora_estimada?: string }
     // La barrida de cada parada es la EFECTIVA (vecinos adelantados, ver
     // absorberVecinos): la misma que viajo al optimizador y la que imprime la
     // hoja. Se fija aca y no se confia en el eco, para que las etiquetas que se
     // guardan y el bloque donde se intercalan las sin coordenadas no difieran.
     const efectivas = barridasEfectivas(pedidosSeleccionados, p => horarioParaRutear(p.cliente))
-    const optimizados = ((ruta.orden_optimizado ?? []) as Array<ParadaPlan & { orden: number }>)
+    const optimizados = ((ruta?.orden_optimizado ?? []) as Array<ParadaPlan & { orden: number }>)
       .map(o => ({ ...o, barrida: efectivas.get(String(o.pedido_id)) ?? o.barrida }))
     // Los pedidos sin coordenadas NO los devuelve el optimizador (Google necesita
     // el punto), pero igual son entregables y deben formar parte de la ruta. Van
@@ -2683,7 +2744,7 @@ export default function PedidosContainer(): React.ReactElement {
       .filter(p => !idsOptimizados.has(String(p.id)))
       .map((p): ParadaPlan & { barrida: Barrida } => ({
         pedido_id: p.id,
-        barrida: clasificarBarrida(horarioParaRutear(p.cliente)).barrida,
+        barrida: efectivas.get(String(p.id)) ?? clasificarBarrida(horarioParaRutear(p.cliente)).barrida,
         // Sin coordenadas el optimizador no las planifica: no hay hora estimada.
         hora_estimada: undefined,
       }))
@@ -2691,35 +2752,46 @@ export default function PedidosContainer(): React.ReactElement {
     const ordenFinal = intercalarSinCoordenadas(optimizados, sinCoordenadas)
     if (ordenFinal.length === 0) return
 
-    const armado = await handleAplicarOrden({
+    await guardarRuta(armado, {
       ordenOptimizado: ordenFinal,
       transportistaId,
-      distancia: ruta.distancia_total ?? null,
-      duracion: ruta.duracion_total ?? null,
-      polylines: ruta.polylines ?? null,
+      distancia: ruta?.distancia_total ?? null,
+      duracion: ruta?.duracion_total ?? null,
+      polylines: ruta?.polylines ?? null,
       fecha,
+    }, {
+      // La ruta REALMENTE armada (optimizadas + sin coordenadas), con la distancia y la
+      // duración de la respuesta del optimizador.
+      ...(ruta ?? { sin_optimizar: true }),
+      success: true,
+      total_pedidos: ordenFinal.length,
+      orden_optimizado: ordenFinal.map(o => ({
+        pedido_id: o.pedido_id,
+        orden: o.orden,
+        // El horario que planificó el optimizador: el modal lo contrasta contra
+        // el del cliente para avisar qué paradas caen fuera de hora.
+        hora_estimada: o.hora_estimada,
+      })),
     })
+  }, [guardarRuta])
 
-    // Reflejar en el resultado la ruta REALMENTE armada (optimizadas + sin
-    // coordenadas). El optimizador no devuelve las paradas sin coordenadas, así
-    // que sin esto el modal no cambiaba a la vista de resultado (ni mostraba los
-    // botones de hoja de ruta / comandas) cuando la ruta tenía pocas o ninguna
-    // parada geolocalizada.
-    if (armado) {
-      setRutaOptimizada(prev => ({
-        ...(prev ?? {}),
-        success: true,
-        total_pedidos: ordenFinal.length,
-        orden_optimizado: ordenFinal.map(o => ({
-          pedido_id: o.pedido_id,
-          orden: o.orden,
-          // El horario que planificó el optimizador: el modal lo contrasta contra
-          // el del cliente para avisar qué paradas caen fuera de hora.
-          hora_estimada: o.hora_estimada,
-        })),
-      }))
-    }
-  }, [optimizarRutaConDeposito, handleAplicarOrden, setRutaOptimizada])
+  // Armar ruta del día: optimiza los pedidos seleccionados y los guarda en un
+  // solo paso (sin botón "optimizar" separado).
+  const handleArmarRutaDelDia = useCallback(async (transportistaId: string, pedidosSeleccionados: PedidoDB[], fecha: string, horaInicio: string, horaFin: string) => {
+    if (!transportistaId || pedidosSeleccionados.length === 0) return
+    const armado = descartarArmado()
+    const ruta = await optimizarRutaConDeposito(transportistaId, pedidosSeleccionados, fecha, horaInicio, horaFin)
+    // ruta es null solo si la optimización falló de verdad (error de red/servicio):
+    // optimizarRuta ya dejó el mensaje, y el modal ofrece guardar sin optimizar.
+    if (!ruta) return
+    await ordenarYGuardar(armado, transportistaId, pedidosSeleccionados, fecha, ruta)
+  }, [optimizarRutaConDeposito, ordenarYGuardar, descartarArmado])
+
+  // La salida cuando el optimizador falla o no contesta (03-5).
+  const handleGuardarSinOptimizar = useCallback(async (transportistaId: string, pedidosSeleccionados: PedidoDB[], fecha: string) => {
+    if (!transportistaId || pedidosSeleccionados.length === 0) return
+    await ordenarYGuardar(descartarArmado(), transportistaId, pedidosSeleccionados, fecha, null)
+  }, [ordenarYGuardar, descartarArmado])
 
   // Split multi-repartidor: optimiza dividiendo los pedidos entre N choferes y
   // persiste un recorrido por chofer, todos en una llamada (aplicar_ordenes_rutas, #1677).
@@ -3529,12 +3601,15 @@ export default function PedidosContainer(): React.ReactElement {
             zonas={zonasRuta}
             onCrearCambio={handleCrearCambioEnRuta}
             onArmarRuta={handleArmarRutaDelDia as Parameters<typeof ModalGestionRutas>[0]['onArmarRuta']}
+            onGuardarSinOptimizar={handleGuardarSinOptimizar as Parameters<typeof ModalGestionRutas>[0]['onGuardarSinOptimizar']}
+            guardadoFallido={guardadoFallido}
+            onReintentarGuardado={handleReintentarGuardado}
             onArmarRutaMulti={handleArmarRutaMulti as Parameters<typeof ModalGestionRutas>[0]['onArmarRutaMulti']}
             onExportarPDF={handleExportarHojaRutaOptimizada as Parameters<typeof ModalGestionRutas>[0]['onExportarPDF']}
             onImprimirComandas={handleImprimirComandas as Parameters<typeof ModalGestionRutas>[0]['onImprimirComandas']}
             onExportarManifiesto={handleExportarManifiestoOptimizado as Parameters<typeof ModalGestionRutas>[0]['onExportarManifiesto']}
             onExportarHojaRutaYManifiesto={handleExportarHojaRutaYManifiestoOptimizado as Parameters<typeof ModalGestionRutas>[0]['onExportarHojaRutaYManifiesto']}
-            onClose={() => { setModalOptimizarRutaOpen(false); limpiarRuta(); setRutaMultiResultado(null) }}
+            onClose={() => { setModalOptimizarRutaOpen(false); descartarArmado(); setRutaMultiResultado(null) }}
             loading={loadingOptimizacion || loadingPedidosRuta}
             guardando={guardando}
             rutaOptimizada={rutaOptimizada as Parameters<typeof ModalGestionRutas>[0]['rutaOptimizada']}

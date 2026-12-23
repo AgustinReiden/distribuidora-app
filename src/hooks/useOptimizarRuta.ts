@@ -3,6 +3,7 @@ import type { Dispatch, SetStateAction } from 'react';
 import { supabase } from './supabase/base';
 import { parsearFranjas } from '../utils/horariosCliente';
 import { barridasEfectivas, clasificarBarrida, type Barrida } from '../utils/barridas';
+import { mensajeErrorFuncion } from '../utils/mensajeErrorFuncion';
 import type { PedidoDB, ClienteDB } from '../types';
 
 // ============================================================================
@@ -42,6 +43,11 @@ export interface RutaOptimizadaResponse {
   orden_optimizado?: OrdenOptimizadoItem[];
   distancia_total?: number;
   duracion_total?: number;
+  /** Lo mismo, ya escrito para mostrar: lo arma la edge function. */
+  distancia_formato?: string;
+  duracion_formato?: string;
+  /** Se guardó en el orden de la lista, sin pasar por el optimizador (03-5). */
+  sin_optimizar?: boolean;
   /**
    * Polylines codificadas (Google encoded polyline, una por tramo) de la ruta
    * real sobre las calles. El front las decodifica y dibuja. Se persisten en
@@ -182,9 +188,10 @@ export interface UseOptimizarRutaReturn {
   optimizarRuta: (transportistaId: string, pedidos?: PedidoDB[], deposito?: DepositoCoords, destino?: DepositoCoords | null, opts?: OptsTiempo) => Promise<RutaOptimizadaResponse | null>;
   /** Split multi-repartidor: divide los pedidos en N recorridos optimizados. */
   optimizarRutaMulti: (repartidores: RepartidorParam[], pedidos?: PedidoDB[], deposito?: DepositoCoords, destino?: DepositoCoords | null, opts?: OptsTiempo) => Promise<RutaMultiVehiculoResponse | null>;
-  /** Permite al caller reflejar la ruta realmente armada (p.ej. agregando las
-   *  paradas sin coordenadas que el optimizador no devuelve) para que el modal
-   *  muestre el resultado y los botones de hoja de ruta / comandas. */
+  /** La ruta que se muestra como guardada la publica quien la guarda, cuando el
+   *  guardado terminó bien (03-2): el modal prende «Ruta guardada» y los botones de
+   *  imprimir con ella, y el optimizador contesta antes de que se guarde nada.
+   *  Lleva además las paradas sin coordenadas, que el optimizador no devuelve. */
   setRutaOptimizada: Dispatch<SetStateAction<RutaOptimizadaResponse | null>>;
   limpiarRuta: () => void;
 }
@@ -197,6 +204,19 @@ export interface UseOptimizarRutaReturn {
 const DEPOSITO_DEFAULT: DepositoCoords = {
   lat: -26.8241,
   lng: -65.2226
+};
+
+/**
+ * Tope de espera del navegador, por encima de los 150 s en que la plataforma corta la función:
+ * no le corta la ruta a nadie, y si la respuesta no llega nunca (la señal se cayó a mitad de
+ * camino) la pantalla no queda en «Optimizando…» para siempre. El límite que importa es el de
+ * cada llamada a Google, en la función (`optimizar-ruta/plazos.ts`).
+ */
+const ESPERA_MAXIMA_MS = 160_000;
+
+const TEXTOS_ERROR = {
+  sinRespuesta: 'No hubo respuesta del optimizador de rutas. Revisá la conexión y probá de nuevo.',
+  generico: 'No se pudo optimizar la ruta. Probá de nuevo en un minuto.',
 };
 
 // Clave para localStorage
@@ -254,7 +274,8 @@ export function useOptimizarRuta(): UseOptimizarRutaReturn {
    * Optimiza la ruta de entregas para un transportista
    * @param transportistaId - UUID del transportista
    * @param pedidos - Array de pedidos con datos del cliente (incluyendo coordenadas)
-   * @returns Datos de la ruta optimizada o null si hay error
+   * @returns Datos de la ruta optimizada o null si hay error. No la publica en
+   *   `rutaOptimizada`: todavía no está guardada (03-2).
    */
   const optimizarRuta = useCallback(async (
     transportistaId: string,
@@ -293,13 +314,11 @@ export function useOptimizarRuta(): UseOptimizarRutaReturn {
     const { ventanas, barridas } = derivarVentanasYBarridas(pedidos);
 
     if (pedidosConCoordenadas.length === 0) {
-      const emptyResult: RutaOptimizadaResponse = {
+      return {
         success: true,
         total_pedidos: 0,
         mensaje: 'No hay pedidos con coordenadas para optimizar'
       };
-      setRutaOptimizada(emptyResult);
-      return emptyResult;
     }
 
     setLoading(true);
@@ -327,55 +346,35 @@ export function useOptimizarRuta(): UseOptimizarRutaReturn {
     try {
       // Camino principal: Edge Function `optimizar-ruta`. La API key de
       // Google es secret del servidor y la plataforma valida el JWT.
-      let data: RutaOptimizadaResponse | null = null;
       const { data: fnData, error: fnError } = await supabase.functions.invoke(
         'optimizar-ruta',
-        { body: requestBody }
+        { body: requestBody, timeout: ESPERA_MAXIMA_MS }
       );
-      const fnResult = !fnError && fnData ? (fnData as RutaOptimizadaResponse) : null;
-
-      if (fnResult) {
-        // Si trae error de negocio lo resuelve el manejo de abajo (data.error).
-        data = fnResult;
-      } else {
-        throw new Error(
-          fnError?.message || 'No se pudo contactar el servicio de optimización de rutas'
-        );
+      if (fnError || !fnData) {
+        setError(await mensajeErrorFuncion(fnError, TEXTOS_ERROR));
+        return null;
       }
+      const data = fnData as RutaOptimizadaResponse;
 
       // Verificar si la respuesta indica error de negocio
       if (data.error) {
-        throw new Error(data.mensaje || data.error);
+        setError(data.mensaje || data.error);
+        return null;
       }
 
       // Verificar si no hay pedidos
       if (data.total_pedidos === 0 || !data.orden_optimizado) {
-        const noOrdersResult: RutaOptimizadaResponse = {
+        return {
           success: true,
           total_pedidos: 0,
           mensaje: 'No hay pedidos asignados a este transportista'
         };
-        setRutaOptimizada(noOrdersResult);
-        return noOrdersResult;
       }
 
-      // Respuesta exitosa con ruta optimizada
-      setRutaOptimizada(data);
       return data;
 
     } catch (err) {
-      const error = err as Error;
-      // Determinar mensaje de error descriptivo
-      let errorMessage = error.message || 'Error al optimizar la ruta';
-
-      // Detectar errores específicos
-      if (error.name === 'TypeError' && error.message === 'Failed to fetch') {
-        errorMessage = 'Error de conexión: No se pudo conectar con el servidor. Verifica tu conexión a internet o intenta más tarde.';
-      } else if (error.message.includes('CORS') || error.message.includes('cross-origin')) {
-        errorMessage = 'Error de CORS: El servidor no permite esta solicitud desde el navegador.';
-      }
-
-      setError(errorMessage);
+      setError(await mensajeErrorFuncion(err, TEXTOS_ERROR));
       return null;
     } finally {
       setLoading(false);
@@ -448,18 +447,20 @@ export function useOptimizarRuta(): UseOptimizarRutaReturn {
     try {
       const { data: fnData, error: fnError } = await supabase.functions.invoke(
         'optimizar-ruta',
-        { body }
+        { body, timeout: ESPERA_MAXIMA_MS }
       );
       if (fnError) {
-        throw new Error(fnError.message || 'No se pudo contactar el servicio de optimización');
+        setError(await mensajeErrorFuncion(fnError, TEXTOS_ERROR));
+        return null;
       }
       const data = fnData as RutaMultiVehiculoResponse;
       if (data?.error) {
-        throw new Error(data.mensaje || data.error);
+        setError(data.mensaje || data.error);
+        return null;
       }
       return data;
     } catch (err) {
-      setError((err as Error).message || 'Error al dividir la ruta');
+      setError(await mensajeErrorFuncion(err, TEXTOS_ERROR));
       return null;
     } finally {
       setLoading(false);
