@@ -20,6 +20,7 @@ import {
   construirFiltrosPedidos,
   aplicarFiltroConSalvedad,
   EMBED_CON_SALVEDAD,
+  conSalvedadVigente,
   EMBED_SIN_SALVEDAD,
   sinEmbedSalvedad,
 } from '../../utils/construirFiltrosPedidos'
@@ -335,7 +336,7 @@ async function fetchPedidosPaginated(
   // Use !inner join when searching so PostgREST filters parent rows by client fields
   const selectStr = hasSearch ? PEDIDO_SELECT_CLIENTE_INNER : PEDIDO_SELECT
   // 1598-b4: el filtro con/sin salvedad es un embed (ver aplicarFiltroConSalvedad).
-  const conSalvedad = filters?.conSalvedad
+  const conSalvedad = conSalvedadVigente(filters, search)
 
   // `created_at` solo no es único (un alta masiva o el replay de la cola comparten
   // timestamp): sin desempate, `range()` puede repetir un pedido entre dos páginas

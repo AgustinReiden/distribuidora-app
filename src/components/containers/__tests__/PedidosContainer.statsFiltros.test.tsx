@@ -141,6 +141,8 @@ vi.mock('../../../contexts/SucursalContext', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   useSucursal: () => ({ currentSucursalId: 1, sucursales: [], loading: false }),
 }))
+// La exportación la carga antes de consultar: en frío, la librería entera no entraba en la espera del test.
+vi.mock('../../../utils/excel', () => ({ createMultiSheetExcel: vi.fn(() => Promise.resolve()) }))
 vi.mock('../../../hooks/useOfflineSync', () => ({ useOfflineSync: () => ({ isOnline: true, pendingCount: 0 }) }))
 vi.mock('../../../hooks/useResetOnSucursalChange', () => ({ useResetOnSucursalChange: () => undefined }))
 vi.mock('../../../hooks/useOptimizarRuta', () => ({
@@ -170,14 +172,18 @@ vi.mock('../../vistas/VistaPedidos', async () => {
     '../../pedidos/PedidoStats',
   )
   return {
-    default: ({ filtros, onFiltrosChange, isEncargado, isDeposito, gpsPorPedido }: {
+    default: ({ filtros, onFiltrosChange, onBusquedaChange, onExportarExcel, isEncargado, isDeposito, gpsPorPedido, buscando }: {
       filtros: FiltrosPedidosState
       onFiltrosChange: (cambios: Partial<FiltrosPedidosState>) => void
+      onBusquedaChange: (busqueda: string) => void
+      onExportarExcel: (modo: 'pagina' | 'filtro') => void
       isEncargado?: boolean
       isDeposito?: boolean
       gpsPorPedido?: ReadonlyMap<string, { gps_status: string }>
+      buscando?: boolean
     }) => (
       <>
+        <p>{buscando ? 'Buscando' : 'Lista al día'}</p>
         <p data-testid="gps-vista">
           {gpsPorPedido ? [...gpsPorPedido].map(([id, g]) => `${id}:${g.gps_status}`).join(',') : 'sin-gps'}
         </p>
@@ -191,6 +197,9 @@ vi.mock('../../vistas/VistaPedidos', async () => {
         <button type="button" onClick={() => onFiltrosChange({ estado: 'cancelado' })}>
           Elegir estado cancelado
         </button>
+        <button type="button" onClick={() => onFiltrosChange({ conSalvedad: 'con_salvedad' })}>Con salvedad</button>
+        <input aria-label="Buscar pedido" onChange={(e) => onBusquedaChange(e.target.value)} />
+        <button type="button" onClick={() => onExportarExcel('filtro')}>Exportar el filtro</button>
       </>
     ),
   }
@@ -297,6 +306,65 @@ describe('PedidosContainer — el GPS del check-in sale de pedido_gps, sólo par
     await screen.findByRole('button', { name: /^Pendientes/ })
     expect(supabaseStub.from).not.toHaveBeenCalledWith('pedido_gps')
     expect(screen.getByTestId('gps-vista')).toHaveTextContent('sin-gps')
+  })
+})
+
+// 01-5: buscar «#n» pide ese pedido, tenga lo que tenga. La lista y las tarjetas ya sueltan «Con salvedad»;
+// la exportación arma su consulta acá, y con el filtro puesto el Excel salía vacío.
+describe('PedidosContainer — exportar lo buscado por número (01-5)', () => {
+  const fromOriginal = supabaseStub.from.getMockImplementation()
+  /** Lo que pidió la exportación: es la única que trae los pagos con su forma. */
+  let selects: string[] = []
+
+  beforeEach(() => {
+    const propios: string[] = selects = []
+    supabaseStub.from.mockImplementation(((tabla: string) => {
+      const consulta: Record<string, unknown> = {
+        then: (listo: (r: unknown) => unknown) => Promise.resolve({ data: [], count: 0, error: null }).then(listo),
+      }
+      for (const m of ['order', 'eq', 'neq', 'is', 'in', 'or', 'gte', 'lte', 'gt', 'range', 'limit']) consulta[m] = () => consulta
+      consulta.select = (columnas: string) => { if (tabla === 'pedidos' && columnas.includes('pagos(forma_pago')) propios.push(columnas); return consulta }
+      return consulta
+    }) as never)
+  })
+  afterEach(() => { if (fromOriginal) supabaseStub.from.mockImplementation(fromOriginal) })
+
+  it.each([
+    ['#16244', false],
+    ['Kiosco', true],
+  ])('«%s» con «Con salvedad» puesto: el filtro rige = %s', async (busqueda, rige) => {
+    const user = userEvent.setup()
+    renderContainer()
+    await user.click(await screen.findByRole('button', { name: 'Con salvedad' }))
+    await user.type(screen.getByRole('textbox', { name: 'Buscar pedido' }), busqueda)
+    await waitFor(() => expect(usePedidosPaginatedQuery.mock.lastCall?.[3]).toBe(busqueda), { timeout: 5000 })
+
+    await user.click(screen.getByRole('button', { name: 'Exportar el filtro' }))
+
+    await waitFor(() => expect(selects.length).toBeGreaterThan(0), { timeout: 5000 })
+    expect(selects.every(s => s.includes('salvedades_items') === rige)).toBe(true)
+  })
+})
+
+describe('PedidosContainer — avisa mientras la lista es la de la búsqueda anterior (01-5)', () => {
+  const paginadaOriginal = usePedidosPaginatedQuery.getMockImplementation()
+  afterEach(() => { if (paginadaOriginal) usePedidosPaginatedQuery.mockImplementation(paginadaOriginal) })
+
+  it('desde que se escribe hasta que llega la lista de eso', async () => {
+    const user = userEvent.setup()
+    usePedidosPaginatedQuery.mockImplementation((...args: unknown[]) => ({
+      data: { pedidos: [], total: 0, totalPages: 1 }, isLoading: false, isFetching: false, isPlaceholderData: args[3] === 'Kiosco',
+    }) as never)
+    renderContainer()
+    expect(await screen.findByText('Lista al día')).toBeInTheDocument()
+
+    await user.type(screen.getByRole('textbox', { name: 'Buscar pedido' }), 'Kiosco')
+    expect(screen.getByText('Buscando')).toBeInTheDocument()
+    await waitFor(() => expect(usePedidosPaginatedQuery.mock.lastCall?.[3]).toBe('Kiosco'), { timeout: 5000 })
+    expect(screen.getByText('Buscando')).toBeInTheDocument()
+
+    await user.type(screen.getByRole('textbox', { name: 'Buscar pedido' }), 's')
+    await waitFor(() => expect(screen.getByText('Lista al día')).toBeInTheDocument(), { timeout: 5000 })
   })
 })
 

@@ -29,6 +29,7 @@ import type {
 } from '../../types';
 import type { PedidoStatsSummary } from '../../hooks/queries';
 import { rotuloPeriodo } from '../../utils/periodoMesEnCurso';
+import { numeroDePedidoBuscado } from '../../utils/construirFiltrosPedidos';
 
 // =============================================================================
 // INTERFACES DE PROPS
@@ -82,6 +83,8 @@ export interface VistaPedidosProps {
   transportistas?: PerfilDB[];
   usuarios?: PerfilDB[];
   loading: boolean;
+  /** Lo que se ve es todavía la lista de la búsqueda anterior: lo escrito no llegó a la consulta o no volvió. */
+  buscando?: boolean;
   /** La query de pedidos falló tras agotar los reintentos (isError). */
   error?: boolean;
   onRetry?: () => void;
@@ -170,6 +173,7 @@ export default function VistaPedidos({
   transportistas = [],
   usuarios = [],
   loading,
+  buscando,
   error,
   onRetry,
   exportando,
@@ -209,6 +213,9 @@ export default function VistaPedidos({
   onSalirDeRuta,
   paradasPendientes,
 }: VistaPedidosProps) {
+  // Lo escrito es un número de pedido: se pide ése y los filtros de arriba no rigen.
+  const numeroBuscado = filtros.pedidoId ? null : numeroDePedidoBuscado(busqueda);
+
   // Transportista puro: el mapa es su pantalla unica, sin toolbar ni lista.
   // La condicion vive en utils/rutaActiva.ts (#823): la comparten
   // PedidosContainer y TopNavigation.
@@ -313,17 +320,25 @@ export default function VistaPedidos({
         <CargandoContenido><SkeletonPedidosList /></CargandoContenido>
       ) : error ? (
         <QueryErrorState onRetry={onRetry} />
+      ) : numeroBuscado !== null && buscando ? (
+        // Ni «no lo encontramos» ni la lista de antes con ese título: todavía no se sabe.
+        <p role="status" className="text-center py-12 text-gray-500 dark:text-gray-400">Buscando el pedido #{numeroBuscado}…</p>
       ) : pedidos.length === 0 ? (
         <div className="text-center py-12 text-gray-500">
           <ShoppingCart className="w-12 h-12 mx-auto mb-3 opacity-50" />
           <p>
             {filtros.pedidoId
               ? `No encontramos el pedido #${filtros.pedidoId}. Puede ser de otra sucursal, o que no tengas permiso para verlo.`
-              : 'No hay pedidos'}
+              : numeroBuscado !== null
+                ? `No encontramos el pedido #${numeroBuscado}. Puede ser de otra sucursal, o que no tengas permiso para verlo. Para buscar una dirección, escribí también la calle.`
+                : 'No hay pedidos'}
           </p>
         </div>
       ) : (
         <>
+          {numeroBuscado !== null && (
+            <p className="text-sm text-gray-500 dark:text-gray-400">Pedido #{numeroBuscado}, tenga la fecha y el estado que tenga.</p>
+          )}
           <div className="space-y-3">
             {pedidos.map((pedido) => (
               <div

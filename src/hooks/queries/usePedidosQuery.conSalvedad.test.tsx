@@ -55,8 +55,8 @@ function envolver() {
 const montarLista = (conSalvedad: ValorSalvedad, busqueda?: string) =>
   renderHook(() => usePedidosPaginatedQuery(1, 15, { conSalvedad }, busqueda), { wrapper: envolver() })
 
-const montarTarjetas = (conSalvedad: ValorSalvedad) =>
-  renderHook(() => usePedidoStatsQuery({ conSalvedad }), { wrapper: envolver() })
+const montarTarjetas = (conSalvedad: ValorSalvedad, busqueda?: string) =>
+  renderHook(() => usePedidoStatsQuery({ conSalvedad }, busqueda), { wrapper: envolver() })
 
 const sobrePedidos = (metodo: string) => llamadas.filter(l => l.tabla === 'pedidos' && l.metodo === metodo)
 
@@ -144,5 +144,29 @@ describe('tarjetas de totales: el mismo filtro (1598-b4)', () => {
 
     expect(sobrePedidos('select')[0].args[0]).toBe(SELECT_TARJETAS + SIN)
     expect(sobrePedidos('is')).toContainEqual(ANTIJOIN)
+  })
+})
+
+describe('buscar por número con el filtro de salvedad puesto', () => {
+  const PEDIDO = { tabla: 'pedidos', metodo: 'eq', args: ['id', 16244] }
+
+  it.each(['con_salvedad', 'sin_salvedad'] as const)('la lista con «%s» pide el pedido sin embed ni filtro', async (valor) => {
+    const { result } = montarLista(valor, '#16244')
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+
+    expect(String(sobrePedidos('select')[0].args[0])).not.toContain('salvedades_items')
+    expect(sobrePedidos('eq')).toContainEqual(PEDIDO)
+    expect(sobrePedidos('neq')).not.toContainEqual(VIGENTES)
+    expect(sobrePedidos('is')).not.toContainEqual(ANTIJOIN)
+  })
+
+  it.each(['con_salvedad', 'sin_salvedad'] as const)('las tarjetas con «%s», igual', async (valor) => {
+    const { result } = montarTarjetas(valor, '16244')
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+
+    expect(String(sobrePedidos('select')[0].args[0])).not.toContain('salvedades_items')
+    expect(sobrePedidos('eq')).toContainEqual(PEDIDO)
+    expect(sobrePedidos('neq')).not.toContainEqual(VIGENTES)
+    expect(sobrePedidos('is')).not.toContainEqual(ANTIJOIN)
   })
 })

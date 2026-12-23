@@ -1,6 +1,7 @@
 import { useMemo, useState, memo } from 'react';
-import { Search, X, Loader2, ArrowRight, AlertCircle, Gift, RefreshCw } from 'lucide-react';
+import { X, Loader2, ArrowRight, AlertCircle, Gift, RefreshCw } from 'lucide-react';
 import ModalBase from './ModalBase';
+import BuscadorClientePedido from './BuscadorClientePedido';
 import { Button } from '../ui/Button';
 import { formatPrecio } from '../../utils/formatters';
 import { alicuotaIvaVenta } from '../../utils/alicuotaIvaVenta';
@@ -75,7 +76,6 @@ const ModalCambiarCliente = memo(function ModalCambiarCliente({
   onClose,
   guardando,
 }: ModalCambiarClienteProps) {
-  const [busquedaCliente, setBusquedaCliente] = useState<string>('');
   const [nuevoClienteId, setNuevoClienteId] = useState<string>('');
 
   const tipoFactura = pedido.tipo_factura ?? 'ZZ';
@@ -94,23 +94,11 @@ const ModalCambiarCliente = memo(function ModalCambiarCliente({
     [clientes, nuevoClienteId],
   );
 
-  // Buscador de cliente (réplica del de ModalPedido), excluyendo el cliente actual.
-  const clientesFiltrados = useMemo(() => {
-    if (busquedaCliente.length < 2) return [];
-    const busquedaNorm = busquedaCliente.replace(/\s+/g, ' ').trim().toLowerCase();
-    if (!busquedaNorm) return [];
-    const norm = (s: string | null | undefined) => s?.replace(/\s+/g, ' ').trim().toLowerCase() ?? '';
-    return clientes
-      .filter(c => String(c.id) !== String(pedido.cliente_id))
-      .filter(c =>
-        norm(c.nombre_fantasia).includes(busquedaNorm) ||
-        norm(c.razon_social).includes(busquedaNorm) ||
-        norm(c.direccion).includes(busquedaNorm) ||
-        c.cuit?.includes(busquedaCliente.replace(/[-\s]/g, '')) ||
-        (c.codigo != null && String(c.codigo).includes(busquedaCliente.trim())),
-      )
-      .slice(0, 8);
-  }, [clientes, busquedaCliente, pedido.cliente_id]);
+  // El cliente actual no se ofrece. El buscador es el del alta de pedido.
+  const otrosClientes = useMemo(
+    () => clientes.filter(c => String(c.id) !== String(pedido.cliente_id)),
+    [clientes, pedido.cliente_id],
+  );
 
   // Items de venta del pedido viejo -> base para recalcular. Las bonificaciones
   // van aparte (son las del pedido, ver regalosDelPedido) y se parte del precio
@@ -318,7 +306,7 @@ const ModalCambiarCliente = memo(function ModalCambiarCliente({
               </div>
               <button
                 type="button"
-                onClick={() => { setNuevoClienteId(''); setBusquedaCliente(''); }}
+                onClick={() => setNuevoClienteId('')}
                 className="text-red-500 p-1 flex-shrink-0"
                 aria-label="Quitar cliente seleccionado"
               >
@@ -326,39 +314,7 @@ const ModalCambiarCliente = memo(function ModalCambiarCliente({
               </button>
             </div>
           ) : (
-            <div>
-              <div className="relative w-full">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5 pointer-events-none" />
-                <input
-                  type="text"
-                  value={busquedaCliente}
-                  onChange={e => setBusquedaCliente(e.target.value)}
-                  autoComplete="off"
-                  className="block w-full pl-10 pr-3 py-3 min-h-11 text-base border rounded-lg dark:bg-gray-700 dark:border-gray-600 dark:text-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                  placeholder="Buscar por nombre, razón social o CUIT..."
-                />
-              </div>
-              {clientesFiltrados.length > 0 && (
-                <div role="listbox" aria-label="Resultados de clientes" className="border dark:border-gray-600 rounded-lg max-h-40 overflow-y-auto mt-2">
-                  {clientesFiltrados.map(c => (
-                    <button
-                      type="button"
-                      role="option"
-                      aria-selected={false}
-                      key={c.id}
-                      className="w-full text-left p-3 hover:bg-blue-50 dark:hover:bg-blue-900/30 border-b dark:border-gray-600 focus:outline-none focus:bg-blue-100 dark:focus:bg-blue-900/50"
-                      onClick={() => { setNuevoClienteId(c.id.toString()); setBusquedaCliente(''); }}
-                    >
-                      <p className="font-medium dark:text-white">{c.nombre_fantasia}</p>
-                      {c.razon_social && c.razon_social !== c.nombre_fantasia && (
-                        <p className="text-xs text-gray-400">{c.razon_social}</p>
-                      )}
-                      <p className="text-sm text-gray-500 dark:text-gray-400">{c.direccion}</p>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+            <BuscadorClientePedido clientes={otrosClientes} onElegir={setNuevoClienteId} excluido={clienteActual} />
           )}
         </div>
 
