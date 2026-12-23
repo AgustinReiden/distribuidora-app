@@ -7,6 +7,7 @@
 
 import type { LatLng, OrdenOptimizadoItem, PedidoRuta, RutaUnida } from "./tramos.ts";
 import { getAccessToken, type ServiceAccountKey } from "./sa-auth.ts";
+import { plazoOptimizeTours, plazoRestante } from "./plazos.ts";
 
 interface OptimizeToursVisit {
   shipmentLabel?: string;
@@ -250,6 +251,8 @@ export interface OptimizeToursOpts {
    * barridas: si se recalculara por bloque, cada uno correría el fin más tarde.
    */
   horaFinJornada?: string | null;
+  /** Hora límite (ms) de todas las llamadas juntas: cada una recibe a lo sumo lo que queda (plazos.ts). */
+  hasta?: number;
 }
 
 /**
@@ -396,6 +399,7 @@ export async function optimizeTours(
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(plazoRestante(plazoOptimizeTours(pedidos.length), opts.hasta)),
     },
   );
   const data = (await res.json()) as OptimizeToursResponse;
@@ -724,6 +728,7 @@ export async function optimizeToursMulti(
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(plazoRestante(plazoOptimizeTours(pedidos.length), opts.hasta)),
     },
   );
   const data = (await res.json()) as OptimizeToursResponse;

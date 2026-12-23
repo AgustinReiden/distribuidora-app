@@ -44,6 +44,7 @@ describe('ModalSalvedadItem — la cantidad fuera de su límite (B23)', () => {
     const { onSave, user } = abrir()
     await user.click(screen.getByText('Cliente Rechaza'))
 
+    await user.click(screen.getByRole('button', { name: 'Todo (5)' }))
     await user.clear(cantidad())
     if (texto) await user.type(cantidad(), texto)
     await user.click(registrar())
@@ -71,6 +72,7 @@ describe('ModalSalvedadItem — la cantidad fuera de su límite (B23)', () => {
     const { onSave, user } = abrir()
     await user.click(screen.getByText('Cliente Rechaza'))
 
+    await user.click(screen.getByRole('button', { name: 'Todo (5)' }))
     await user.click(screen.getByRole('button', { name: 'Restar uno' }))
     expect(cantidad()).toHaveValue('4')
     await user.click(registrar())

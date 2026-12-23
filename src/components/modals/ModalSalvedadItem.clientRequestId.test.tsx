@@ -45,6 +45,7 @@ describe('ModalSalvedadItem — clientRequestId', () => {
       <ModalSalvedadItem pedidoId="pedido-1" item={ITEM} onSave={onSave} onClose={vi.fn()} />,
     )
 
+    fireEvent.click(screen.getByRole('button', { name: /^Todo/ }))
     fireEvent.click(screen.getByText('Cliente Rechaza'))
     fireEvent.click(screen.getByRole('button', { name: /registrar salvedad/i }))
 
@@ -70,12 +71,13 @@ describe('ModalSalvedadItem — clientRequestId', () => {
       <ModalSalvedadItem pedidoId="pedido-1" item={ITEM} onSave={onSave} onClose={vi.fn()} />,
     )
 
+    fireEvent.click(screen.getByRole('button', { name: /^Todo/ }))
     fireEvent.click(screen.getByText('Cliente Rechaza'))
     fireEvent.click(screen.getByRole('button', { name: /registrar salvedad/i }))
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
     const primerId = onSave.mock.calls[0][0].clientRequestId as string
 
-    // La cantidad arranca en item.cantidad (tope del spinner): restar una
+    // Con «Todo» la cantidad es item.cantidad (tope del spinner): restar una
     // unidad cambia la huella, es otra salvedad, no un reintento.
     fireEvent.click(screen.getByRole('button', { name: /restar uno/i }))
     fireEvent.click(screen.getByRole('button', { name: /registrar salvedad/i }))
@@ -94,6 +96,7 @@ describe('ModalSalvedadItem — clientRequestId', () => {
     const primero = render(
       <ModalSalvedadItem pedidoId="pedido-1" item={ITEM} onSave={onSave} onClose={vi.fn()} />,
     )
+    fireEvent.click(screen.getByRole('button', { name: /^Todo/ }))
     fireEvent.click(screen.getByText('Cliente Rechaza'))
     fireEvent.click(screen.getByRole('button', { name: /registrar salvedad/i }))
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
@@ -101,6 +104,7 @@ describe('ModalSalvedadItem — clientRequestId', () => {
     primero.unmount()
 
     render(<ModalSalvedadItem pedidoId="pedido-1" item={ITEM} onSave={onSave} onClose={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: /^Todo/ }))
     fireEvent.click(screen.getByText('Cliente Rechaza'))
     fireEvent.click(screen.getByRole('button', { name: /registrar salvedad/i }))
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(2))
@@ -122,6 +126,7 @@ describe('ModalSalvedadItem — clientRequestId', () => {
       .mockResolvedValueOnce({ success: true })
 
     render(<ModalSalvedadItem pedidoId="pedido-1" item={ITEM} onSave={onSave} onClose={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: /^Todo/ }))
     fireEvent.click(screen.getByText('Cliente Rechaza'))
     fireEvent.click(screen.getByRole('button', { name: /registrar salvedad/i }))
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
@@ -142,6 +147,7 @@ describe('ModalSalvedadItem — clientRequestId', () => {
     const primero = render(
       <ModalSalvedadItem pedidoId="pedido-1" item={ITEM} onSave={onSave} onClose={vi.fn()} />,
     )
+    fireEvent.click(screen.getByRole('button', { name: /^Todo/ }))
     fireEvent.click(screen.getByText('Cliente Rechaza'))
     fireEvent.click(screen.getByRole('button', { name: /registrar salvedad/i }))
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
@@ -149,6 +155,7 @@ describe('ModalSalvedadItem — clientRequestId', () => {
     primero.unmount()
 
     render(<ModalSalvedadItem pedidoId="pedido-1" item={ITEM} onSave={onSave} onClose={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: /^Todo/ }))
     fireEvent.click(screen.getByText('Cliente Rechaza'))
     fireEvent.click(screen.getByRole('button', { name: /registrar salvedad/i }))
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(2))

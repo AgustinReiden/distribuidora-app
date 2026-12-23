@@ -13,7 +13,7 @@ import {
  * que hoja termino un bloque. El alto de la A4 ES el papel: lo que se dibuje
  * despues del pie sin haber pedido una hoja nueva no se imprime nunca.
  */
-const capturado = vi.hoisted(() => ({ pages: [[] as string[]], currentPage: 0, alto: 0, maxY: 0 }))
+const capturado = vi.hoisted(() => ({ pages: [[] as string[]], currentPage: 0, alto: 0, maxY: 0, guardados: [] as string[] }))
 
 vi.mock('jspdf', () => ({
   jsPDF: class {
@@ -38,7 +38,7 @@ vi.mock('jspdf', () => ({
     line() {}
     rect() {}
     roundedRect() {}
-    save() {}
+    save(nombre: string) { capturado.guardados.push(nombre) }
     autoPrint() {}
     output() { return 'blob:comandas' }
     getTextWidth(texto: string) { return String(texto).length * 2 }
@@ -304,6 +304,21 @@ describe('generarComandasMultiples — deuda anterior dentro de la tanda (#936)'
     expect(texto).toContain('#10 20/09')
     expect(texto).not.toContain('#15 05/10')
     expect(texto.filter((t) => t.includes('50.000'))).toHaveLength(0)
+    vi.unstubAllGlobals()
+  })
+})
+
+describe('generarComandasMultiples — la ventana de impresión (03-3)', () => {
+  it.each([
+    ['si el navegador bloquea la ventana, descarga el archivo', null, 1],
+    ['si la ventana se abre, no descarga nada', {}, 0],
+  ])('%s', async (_caso, ventana, descargas) => {
+    vi.stubGlobal('open', vi.fn(() => ventana))
+    capturado.guardados = []
+    const { generarComandasMultiples } = await import('../reciboPedido')
+    generarComandasMultiples([pedido([itemVenta()], { id: 15 }), pedido([itemVenta()], { id: 16 })])
+    expect(capturado.guardados).toHaveLength(descargas)
+    for (const nombre of capturado.guardados) expect(nombre).toMatch(/^comandas.*\.pdf$/)
     vi.unstubAllGlobals()
   })
 })

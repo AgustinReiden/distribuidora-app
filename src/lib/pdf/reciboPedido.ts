@@ -947,7 +947,10 @@ export function generarComandasMultiples(pedidos: PedidoDB[], options: Pick<Opci
 
   if (doc) {
     doc.autoPrint()
-    window.open(doc.output('bloburl'), '_blank')
+    // El navegador puede bloquear la ventana: sin esto las comandas no salían y nada lo decía (03-3).
+    if (window.open(doc.output('bloburl'), '_blank') === null) {
+      doc.save(generateFilename('comandas'))
+    }
   }
 }
 

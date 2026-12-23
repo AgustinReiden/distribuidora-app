@@ -1,5 +1,5 @@
 import { useState, useMemo, memo, useEffect, useRef } from 'react';
-import type { ChangeEvent } from 'react';
+import type { ChangeEvent, ReactNode } from 'react';
 import {
   Loader2, AlertTriangle, Check, Truck, MapPin, Route, Clock, Navigation,
   Settings, Save, FileText, ChevronDown, ChevronUp, Phone,
@@ -26,6 +26,7 @@ import { CampoNumero } from '../ui/CampoNumero'
 import { numeroEditable } from '../../utils/calculations';
 import { leerDecimalSinMiles, leerEntero } from '../../utils/normalizarNumero';
 import EtiquetaRefechado from '../pedidos/EtiquetaRefechado';
+import { esperarPintado } from '../../utils/esperarPintado';
 import { ubicacionesSospechosas, type UbicacionSospechosa } from '../../utils/ubicacionSospechosa';
 
 /** Una coordenada tipeada (B20, D17): sin miles, con menos; la tecla del punto es la coma. */
@@ -66,6 +67,23 @@ export interface RutaOptimizadaResult {
   distancia_formato?: string;
   duracion_formato?: string;
   total_pedidos?: number;
+  /** Se guardó en el orden de la lista, sin pasar por el optimizador: no hay horas ni distancia. */
+  sin_optimizar?: boolean;
+  /** De quién es, para qué día y con qué pedidos: lo que se ve y se imprime sale de acá (03-2). */
+  transportista_id: string;
+  fecha: string;
+  pedidos: PedidoDB[];
+}
+
+/** Una ruta que no se pudo guardar: el motivo y de qué selección era. */
+export interface GuardadoFallido {
+  mensaje: string;
+  transportistaId: string;
+  fecha: string;
+  pedidoIds: string[];
+  /** Con qué horario se calculó. Sin esto se guardaba sin optimizar: no depende de la hora. */
+  horaInicio?: string;
+  horaFin?: string;
 }
 
 /** Datos para aplicar el orden optimizado */
@@ -126,6 +144,15 @@ export interface ModalGestionRutasProps {
    */
   onArmarRuta: (transportistaId: string, pedidos: PedidoDB[], fecha: string, horaInicio: string, horaFin: string) => void;
   /**
+   * La salida si el optimizador falla (03-5): guarda la selección por franja horaria, en el orden
+   * de la lista y sin horas estimadas.
+   */
+  onGuardarSinOptimizar?: (transportistaId: string, pedidos: PedidoDB[], fecha: string) => void;
+  /** La última ruta calculada que no se pudo guardar (03-2). Mientras está, no hay `rutaOptimizada`. */
+  guardadoFallido?: GuardadoFallido | null;
+  /** Guarda otra vez la de `guardadoFallido`, con el orden ya calculado. */
+  onReintentarGuardado?: () => void;
+  /**
    * Divide los pedidos seleccionados entre varios repartidores (N recorridos).
    * Cada repartidor puede traer máx paradas y zonas preferidas.
    */
@@ -136,11 +163,12 @@ export interface ModalGestionRutasProps {
   /** Hoja de ruta + manifiesto de carga en un solo PDF (la tercera opcion, ademas de las dos separadas). */
   onExportarHojaRutaYManifiesto?: (transportista: PerfilDB | undefined, pedidos: PedidoOrdenado[], infoRuta: { fecha: string; distancia_formato?: string; duracion_formato?: string }) => void;
   /** Imprime las comandas (duplicado por pedido) de la ruta recién armada. */
-  onImprimirComandas?: (pedidos: PedidoOrdenado[]) => void;
+  onImprimirComandas?: (pedidos: PedidoOrdenado[]) => void | Promise<void>;
   onClose: () => void;
   /** true mientras se optimiza/guarda la ruta del día */
   loading: boolean;
   guardando: boolean;
+  /** La ruta YA GUARDADA: prende «Ruta guardada» y los botones de imprimir. */
   rutaOptimizada: RutaOptimizadaResult | null;
   /** Resultado del split multi-repartidor (vista de resultado). */
   rutaMulti?: RutaMultiResultadoUI | null;
@@ -161,6 +189,19 @@ interface Totales {
   total: number;
   pendienteCobro: number;
   items: number;
+}
+
+/** Lo que salió mal, en el pie del modal: el motivo y, abajo, cómo seguir. */
+function AvisoDelPie({ mensaje, children }: { mensaje: string; children?: ReactNode }) {
+  return (
+    <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 space-y-2 dark:border-red-800/50 dark:bg-red-900/20">
+      <p className="flex items-start gap-2 text-sm font-medium text-red-800 dark:text-red-200">
+        <AlertTriangle className="w-5 h-5 shrink-0" aria-hidden="true" />
+        <span>{mensaje}</span>
+      </p>
+      {children}
+    </div>
+  );
 }
 
 // Componente para mostrar cada pedido en la lista de ruta
@@ -296,6 +337,9 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
   productos = [],
   onCrearCambio,
   onArmarRuta,
+  onGuardarSinOptimizar,
+  guardadoFallido = null,
+  onReintentarGuardado,
   onArmarRutaMulti,
   onExportarPDF,
   onExportarManifiesto,
@@ -614,31 +658,23 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
     setSeleccionados(todosSeleccionados ? new Set() : new Set(seleccionables.map(p => p.id)));
   };
 
-  // Pedidos ordenados segun la optimizacion (resuelve desde paradas existentes +
-  // pool, que cubre la transición post-armado antes del refetch).
+  // Las paradas de la ruta guardada, en su orden: ésas y ninguna más. Los pedidos los trae la
+  // propia ruta, porque al guardarse salen del pool y `paradasExistentes` es del chofer elegido
+  // ahora, que puede ser otro (03-2). Si están ahí, gana esa copia, que es más nueva.
   const pedidosOrdenados = useMemo((): PedidoOrdenado[] => {
     if (!rutaOptimizada?.orden_optimizado) return [];
-    const map = new Map<string, PedidoDB>();
+    const map = new Map<string, PedidoDB>(rutaOptimizada.pedidos.map(p => [p.id, p]));
     for (const p of paradasExistentes) map.set(p.id, p);
     for (const p of pedidos) map.set(p.id, p);
     const result: PedidoOrdenado[] = [];
-    const incluidos = new Set<string>();
     for (const item of rutaOptimizada.orden_optimizado) {
       const pedido = map.get(item.pedido_id);
       if (pedido) {
         result.push({ ...pedido, orden_optimizado: item.orden, hora_estimada: item.hora_estimada });
-        incluidos.add(pedido.id);
       }
     }
-    // Pedidos seleccionados sin coordenadas: el optimizador no los ordena, pero
-    // forman parte de la ruta armada. Se muestran al final, sin orden geográfico,
-    // para que el conteo, la hoja de ruta y las comandas coincidan con lo seleccionado.
-    let orden = result.length;
-    for (const p of pedidosSeleccionados) {
-      if (!incluidos.has(p.id)) { result.push({ ...p, orden_optimizado: ++orden }); incluidos.add(p.id); }
-    }
     return result;
-  }, [rutaOptimizada, paradasExistentes, pedidos, pedidosSeleccionados]);
+  }, [rutaOptimizada, paradasExistentes, pedidos]);
 
   // Verificar si hay pedidos seleccionados sin coordenadas
   const pedidosSinCoordenadas = useMemo((): PedidoDB[] => {
@@ -709,6 +745,23 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
       items: lista.reduce((sum, p) => sum + (p.items?.length || 0), 0)
     };
   }, [vistaActiva, pedidosOrdenados, pedidosSeleccionados]);
+
+  const sePuedeArmar = !!transportistaSeleccionado && !loading && !guardando
+    && pedidosSeleccionados.length > 0 && !rutaExistenteDesconocida;
+
+  // «Guardar de nuevo» guarda la ruta que se calculó, así que sólo vale si lo que se ve es esa.
+  const fallidoEsLaSeleccion = guardadoFallido != null
+    && guardadoFallido.transportistaId === transportistaSeleccionado
+    && guardadoFallido.fecha === fechaEntrega
+    && (guardadoFallido.horaInicio ?? horaInicio) === horaInicio
+    && (guardadoFallido.horaFin ?? horaFin) === horaFin
+    && guardadoFallido.pedidoIds.length === pedidosSeleccionados.length
+    && pedidosSeleccionados.every(p => guardadoFallido.pedidoIds.includes(String(p.id)));
+
+  const handleGuardarSinOptimizar = (): void => {
+    if (!sePuedeArmar) return;
+    onGuardarSinOptimizar?.(transportistaSeleccionado, pedidosSeleccionados, fechaEntrega);
+  };
 
   const handleArmar = (): void => {
     if (rutaExistenteDesconocida) return;
@@ -829,35 +882,31 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
     });
   };
 
-  const handleExportarPDF = (): void => {
-    const transportista = transportistas.find(t => t.id === transportistaSeleccionado);
-    onExportarPDF(transportista, pedidosOrdenados, {
-      fecha: fechaEntrega,
-      distancia_formato: rutaOptimizada?.distancia_formato,
-      duracion_formato: rutaOptimizada?.duracion_formato,
+  // El chofer y el día de la ruta guardada, no los que estén elegidos ahora.
+  const choferDeLaRuta = transportistas.find(t => t.id === rutaOptimizada?.transportista_id);
+  const exportarRuta = (exportar: ModalGestionRutasProps['onExportarPDF'] | undefined): void => {
+    if (!rutaOptimizada) return;
+    exportar?.(choferDeLaRuta, pedidosOrdenados, {
+      fecha: rutaOptimizada.fecha,
+      distancia_formato: rutaOptimizada.distancia_formato,
+      duracion_formato: rutaOptimizada.duracion_formato,
     });
   };
 
-  const handleExportarManifiesto = (): void => {
-    const transportista = transportistas.find(t => t.id === transportistaSeleccionado);
-    onExportarManifiesto?.(transportista, pedidosOrdenados, {
-      fecha: fechaEntrega,
-      distancia_formato: rutaOptimizada?.distancia_formato,
-      duracion_formato: rutaOptimizada?.duracion_formato,
-    });
-  };
-
-  const handleExportarHojaRutaYManifiesto = (): void => {
-    const transportista = transportistas.find(t => t.id === transportistaSeleccionado);
-    onExportarHojaRutaYManifiesto?.(transportista, pedidosOrdenados, {
-      fecha: fechaEntrega,
-      distancia_formato: rutaOptimizada?.distancia_formato,
-      duracion_formato: rutaOptimizada?.duracion_formato,
-    });
-  };
-
-  const handleImprimirComandas = (): void => {
-    onImprimirComandas?.(pedidosOrdenados);
+  // El ref frena el segundo toque que llega antes de que el botón se redibuje apagado.
+  const armandoComandasRef = useRef<boolean>(false);
+  const [armandoComandas, setArmandoComandas] = useState<boolean>(false);
+  const handleImprimirComandas = async (): Promise<void> => {
+    if (armandoComandasRef.current) return;
+    armandoComandasRef.current = true;
+    setArmandoComandas(true);
+    try {
+      await esperarPintado();
+      await onImprimirComandas?.(pedidosOrdenados);
+    } finally {
+      armandoComandasRef.current = false;
+      setArmandoComandas(false);
+    }
   };
 
   const handleVolverOptimizar = (): void => {
@@ -909,7 +958,9 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
         {/* Contenido principal */}
         <div className="flex-1 overflow-y-auto p-4">
           {vistaActiva === 'optimizar' ? (
-            <div className="space-y-4">
+            /* Mientras optimiza o guarda no se toca nada de lo que define la ruta: si no, se guarda
+               una y la pantalla muestra otra (03-2). El fieldset apaga todo lo de adentro. */
+            <fieldset disabled={loading || guardando} className="space-y-4 min-w-0 disabled:opacity-60">
               {/* Fecha de entrega de la ruta (default: mañana; de hoy en adelante) */}
               <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
                 <label className="block text-sm font-medium mb-2 flex items-center gap-1.5 text-blue-900">
@@ -1513,9 +1564,10 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
                       <div className="flex items-start space-x-3">
                         <AlertTriangle className="w-5 h-5 text-yellow-600 mt-0.5" />
                         <div>
-                          <p className="font-medium text-yellow-800">Pedidos sin coordenadas</p>
+                          <p className="font-medium text-yellow-800">Clientes sin ubicación</p>
                           <p className="text-sm text-yellow-700 mt-1">
-                            Los siguientes clientes no tienen coordenadas y no seran incluidos en la optimizacion:
+                            Estos clientes no tienen ubicación en el mapa. Van igual en la ruta, al final de su
+                            franja horaria y sin hora estimada:
                           </p>
                           <ul className="text-sm text-yellow-700 mt-2 space-y-1">
                             {pedidosSinCoordenadas.map(p => (
@@ -1706,17 +1758,7 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
                   )}
                 </>
               )}
-
-              {/* Error */}
-              {error && (
-                <div className="bg-red-50 border border-red-200 rounded-lg p-4">
-                  <div className="flex items-center space-x-2">
-                    <AlertTriangle className="w-5 h-5 text-red-600" />
-                    <p className="text-red-700">{error}</p>
-                  </div>
-                </div>
-              )}
-            </div>
+            </fieldset>
           ) : rutaMulti ? (
             /* Vista de resultado: split multi-repartidor */
             <div className="space-y-4">
@@ -1784,7 +1826,9 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
                     </div>
                     <div>
                       <h3 className="font-semibold text-lg">Ruta del día guardada</h3>
-                      <p className="text-green-100 text-sm">{transportistaInfo?.nombre}</p>
+                      <p className="text-green-100 text-sm">
+                        {choferDeLaRuta?.nombre}{rutaOptimizada && ` · ${formatFecha(rutaOptimizada.fecha)}`}
+                      </p>
                     </div>
                   </div>
                 </div>
@@ -1812,6 +1856,12 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
                 </div>
               </div>
 
+              {rutaOptimizada?.sin_optimizar && (
+                <p className="bg-yellow-50 border border-yellow-200 rounded-lg p-3 text-sm text-yellow-800">
+                  Esta ruta se guardó sin optimizar: va por franja horaria, en el orden de la lista y sin horas estimadas.
+                </p>
+              )}
+
               {/* Resumen de cobros */}
               <div className="bg-white border rounded-lg p-4">
                 <div className="flex items-center justify-between">
@@ -1834,7 +1884,7 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
                     Abrir ruta en Google Maps
                   </h3>
                   <p className="text-xs text-gray-500 mb-3">
-                    Sale del depósito con las paradas en el orden optimizado. Google Maps
+                    Sale del depósito con las paradas en el orden de la ruta. Google Maps
                     admite hasta 10 paradas por link
                     {linksGoogleMaps.length > 1
                       ? ': al terminar un tramo, abrí el siguiente (continúa desde la última parada).'
@@ -1906,84 +1956,132 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
           )}
         </div>
 
-        {/* Footer con acciones */}
-        <div className="flex justify-between items-center p-4 border-t bg-gray-50 dark:bg-gray-800 dark:border-gray-700">
-          <Button
-            onClick={onClose}
-            variant="ghost"
-            size="lg"
-          >
-            Cerrar
-          </Button>
-
-          <div className="flex space-x-3">
-            {vistaActiva === 'optimizar' ? (
-              modoDividir ? (
+        {/* Pie: lo que salió mal va acá, al lado del botón, y no abajo de la lista (03-5) */}
+        <div className="border-t bg-gray-50 dark:bg-gray-800 dark:border-gray-700 p-4 space-y-3">
+          {vistaActiva === 'optimizar' && !modoDividir && guardadoFallido && (
+            <AvisoDelPie mensaje={guardadoFallido.mensaje}>
+              {fallidoEsLaSeleccion ? (
                 <Button
-                  onClick={handleDividir}
-                  disabled={repartidoresSel.size === 0 || loading || guardando || jornadaInvalida || pedidosSeleccionados.length === 0 || rutasDeLosRepartidoresDesconocidas || maxParadasIlegible}
-                  variant="primary"
-                  size="lg"
-                  loading={loading || guardando}
+                  onClick={onReintentarGuardado}
+                  disabled={guardando || loading}
+                  variant="secondary"
+                  className="w-full sm:w-auto"
                 >
-                  {!(loading || guardando) && <Route className="w-5 h-5" />}
-                  <span>
-                    {loading ? 'Optimizando…' : guardando ? 'Guardando…' : `Dividir y armar (${repartidoresSel.size} chofer/es)`}
-                  </span>
+                  <Save className="w-4 h-4" />
+                  Guardar de nuevo
                 </Button>
               ) : (
-                <Button
-                  onClick={handleArmar}
-                  disabled={!transportistaSeleccionado || loading || guardando || jornadaInvalida || pedidosSeleccionados.length === 0 || rutaExistenteDesconocida}
-                  variant="primary"
-                  size="lg"
-                  loading={loading || guardando}
-                >
-                  {!(loading || guardando) && <Route className="w-5 h-5" />}
-                  <span>
-                    {loading ? 'Optimizando…' : guardando ? 'Guardando…' : `Armar ruta del día (${pedidosSeleccionados.length})`}
-                  </span>
-                </Button>
-              )
-            ) : rutaMulti ? null : (
-              <>
-                <button
-                  onClick={handleExportarPDF}
-                  className="flex items-center space-x-2 px-4 py-2.5 bg-gray-600 text-white rounded-lg hover:bg-gray-700 transition-colors"
-                >
-                  <Printer className="w-5 h-5" />
-                  <span>Hoja de ruta</span>
-                </button>
-                {onExportarManifiesto && (
-                  <button
-                    onClick={handleExportarManifiesto}
-                    className="flex items-center space-x-2 px-4 py-2.5 bg-gray-600 text-white rounded-lg hover:bg-gray-700 transition-colors"
-                  >
-                    <FileText className="w-5 h-5" />
-                    <span>Manifiesto de carga</span>
-                  </button>
-                )}
-                {onExportarHojaRutaYManifiesto && (
-                  <button
-                    onClick={handleExportarHojaRutaYManifiesto}
-                    className="flex items-center space-x-2 px-4 py-2.5 bg-gray-600 text-white rounded-lg hover:bg-gray-700 transition-colors"
-                  >
-                    <Printer className="w-5 h-5" />
-                    <span>Hoja de ruta + manifiesto</span>
-                  </button>
-                )}
-                {onImprimirComandas && (
+                <p className="text-sm text-red-700 dark:text-red-300">
+                  Cambiaste la selección o el horario: para guardarla, armá la ruta otra vez.
+                </p>
+              )}
+            </AvisoDelPie>
+          )}
+          {vistaActiva === 'optimizar' && error && (
+            <AvisoDelPie mensaje={error}>
+              {!modoDividir && onGuardarSinOptimizar && (
+                <>
+                  <p className="text-sm text-red-700 dark:text-red-300">
+                    También podés guardarla sin optimizar: va por franja horaria, en el orden de la
+                    lista y sin horas estimadas.
+                  </p>
                   <Button
-                    onClick={handleImprimirComandas}
+                    onClick={handleGuardarSinOptimizar}
+                    disabled={!sePuedeArmar}
+                    variant="secondary"
+                    className="w-full sm:w-auto"
+                  >
+                    <Save className="w-4 h-4" />
+                    Guardar en este orden, sin optimizar
+                  </Button>
+                </>
+              )}
+            </AvisoDelPie>
+          )}
+          {/* En el teléfono, uno debajo del otro: en una fila el último quedaba fuera de la pantalla (03-3) */}
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-between sm:items-center">
+            <Button
+              onClick={onClose}
+              variant="ghost"
+              size="lg"
+            >
+              Cerrar
+            </Button>
+
+            <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:justify-end">
+              {vistaActiva === 'optimizar' ? (
+                modoDividir ? (
+                  <Button
+                    onClick={handleDividir}
+                    disabled={repartidoresSel.size === 0 || loading || guardando || jornadaInvalida || pedidosSeleccionados.length === 0 || rutasDeLosRepartidoresDesconocidas || maxParadasIlegible}
                     variant="primary"
                     size="lg"
+                    loading={loading || guardando}
                   >
-                    <FileText className="w-5 h-5" />
-                    <span>Comandas</span>
+                    {!(loading || guardando) && <Route className="w-5 h-5" />}
+                    <span>
+                      {loading ? 'Optimizando…' : guardando ? 'Guardando…' : `Dividir y armar (${repartidoresSel.size} chofer/es)`}
+                    </span>
                   </Button>
-                )}
-              </>
-            )}
+                ) : (
+                  <Button
+                    onClick={handleArmar}
+                    disabled={!sePuedeArmar || jornadaInvalida}
+                    variant="primary"
+                    size="lg"
+                    loading={loading || guardando}
+                  >
+                    {!(loading || guardando) && <Route className="w-5 h-5" />}
+                    <span>
+                      {loading ? 'Optimizando…' : guardando ? 'Guardando la ruta…' : `Armar ruta del día (${pedidosSeleccionados.length})`}
+                    </span>
+                  </Button>
+                )
+              ) : rutaMulti ? null : (
+                <>
+                  <button
+                    onClick={() => exportarRuta(onExportarPDF)}
+                    className="flex items-center justify-center space-x-2 px-4 py-2.5 bg-gray-600 text-white rounded-lg hover:bg-gray-700 transition-colors"
+                  >
+                    <Printer className="w-5 h-5" />
+                    <span>Hoja de ruta</span>
+                  </button>
+                  {onExportarManifiesto && (
+                    <button
+                      onClick={() => exportarRuta(onExportarManifiesto)}
+                      className="flex items-center justify-center space-x-2 px-4 py-2.5 bg-gray-600 text-white rounded-lg hover:bg-gray-700 transition-colors"
+                    >
+                      <FileText className="w-5 h-5" />
+                      <span>Manifiesto de carga</span>
+                    </button>
+                  )}
+                  {onExportarHojaRutaYManifiesto && (
+                    <button
+                      onClick={() => exportarRuta(onExportarHojaRutaYManifiesto)}
+                      className="flex items-center justify-center space-x-2 px-4 py-2.5 bg-gray-600 text-white rounded-lg hover:bg-gray-700 transition-colors"
+                    >
+                      <Printer className="w-5 h-5" />
+                      <span>Hoja de ruta + manifiesto</span>
+                    </button>
+                  )}
+                  {onImprimirComandas && (
+                    <Button
+                      onClick={handleImprimirComandas}
+                      disabled={armandoComandas}
+                      loading={armandoComandas}
+                      variant="primary"
+                      size="lg"
+                    >
+                      {!armandoComandas && <FileText className="w-5 h-5" />}
+                      <span>
+                        {!armandoComandas ? 'Comandas'
+                          : pedidosOrdenados.length === 1 ? 'Armando 1 comanda…' : `Armando ${pedidosOrdenados.length} comandas…`}
+                      </span>
+                    </Button>
+                  )}
+                </>
+              )}
+            </div>
           </div>
         </div>
       </div>

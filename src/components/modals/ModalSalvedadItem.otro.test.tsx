@@ -45,6 +45,7 @@ describe('ModalSalvedadItem — motivo "Otro"', () => {
     const onSave = vi.fn().mockResolvedValue({ success: true })
     render(<ModalSalvedadItem pedidoId="pedido-1" item={ITEM} onSave={onSave} onClose={vi.fn()} />)
 
+    fireEvent.click(screen.getByRole('button', { name: /^Todo/ }))
     fireEvent.click(screen.getByText('Otro'))
     expect(screen.getByText('El stock se devolvera al inventario')).toBeInTheDocument()
     fireEvent.change(screen.getByPlaceholderText(/detalle adicional/i), {

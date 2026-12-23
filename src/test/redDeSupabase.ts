@@ -91,6 +91,8 @@ export interface Red {
   rechazaLaSesion: boolean
   /** true: el servicio de sesiones contesta 503 (el gateway llega, la renovación no). */
   caeLaSesion: boolean
+  /** Lo que pasa mientras se renueva. Sin devolver nada, el servidor contesta lo de siempre. */
+  alRenovar: (() => Respuesta | void) | null
   perfiles: Record<string, PerfilFalso>
   /** Respuestas por recurso; lo que no está contesta una lista vacía. */
   respuestas: Record<string, () => Respuesta | Promise<Respuesta>>
@@ -140,6 +142,7 @@ export function instalarRed(): Red {
     adelantoDelReloj: 0,
     rechazaLaSesion: false,
     caeLaSesion: false,
+    alRenovar: null,
     perfiles: {},
     respuestas: {},
     ingreso: null,
@@ -176,6 +179,8 @@ export function instalarRed(): Red {
     }
     if (recurso === 'auth/token') {
       if (red.demoraRenovacion > 0) await esperar(red.demoraRenovacion)
+      const respuesta = red.alRenovar?.()
+      if (respuesta) return respuestaHttp(respuesta)
       if (red.caeLaSesion) return respuestaHttp({ status: 503, body: { msg: 'upstream connect error' } })
       if (red.rechazaLaSesion) {
         return respuestaHttp({
