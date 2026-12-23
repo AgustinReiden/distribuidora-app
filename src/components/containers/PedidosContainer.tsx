@@ -609,6 +609,8 @@ export default function PedidosContainer(): React.ReactElement {
   const [loadingPagosPrevios, setLoadingPagosPrevios] = useState(false)
   // La última carga de pagos previos falló: el modal no deja cobrar (#1410).
   const [pagosPreviosFallaron, setPagosPreviosFallaron] = useState(false)
+  // 01-1: de qué pedido es el cobro abierto y cuál es su última consulta de pagos.
+  const cobroAbiertoRef = useRef<{ pedidoId: string | null; consulta: number }>({ pedidoId: null, consulta: 0 })
   const [confirmConfig, setConfirmConfig] = useState<ConfirmConfig>({ visible: false })
   // C4b v2: el origen del precio de una edición que no se pudo registrar (los productos ya se
   // guardaron). Al cerrar el editor se ofrece reintentarlo.
@@ -620,6 +622,8 @@ export default function PedidosContainer(): React.ReactElement {
   const [cargandoHistorial, setCargandoHistorial] = useState(false)
   // FRV-4 (#1559): la consulta del historial falló. No es «sin cambios».
   const [errorHistorial, setErrorHistorial] = useState<string | null>(null)
+  // 01-1: la última consulta del historial; sólo ella escribe.
+  const consultaHistorialRef = useRef(0)
   const [pedidoEditando, setPedidoEditando] = useState<PedidoDB | null>(null)
   // #1323: el `updated_at` contra el que guarda la edición, tal como vino del
   // server. Es un ref porque el modal puede guardar dos veces sin cerrarse (un
@@ -983,16 +987,34 @@ export default function PedidosContainer(): React.ReactElement {
 
   // Cargar pagos previos del pedido seleccionado para mostrar en el modal de pago.
   // Definido antes de handleMarcarEntregado porque este lo invoca al abrir el modal.
+  // 01-1: sólo escribe la última consulta del pedido que está abierto. Lo que llega tarde de otro
+  // (la señal lenta, o anular un pago y pasar a otra boleta) se descarta entero: los pagos, el
+  // «cargando» y el «falló».
   const refreshPagosPedido = useCallback(async (pedidoId: string) => {
+    if (cobroAbiertoRef.current.pedidoId !== pedidoId) return
+    const mia = ++cobroAbiertoRef.current.consulta
+    const vigente = (): boolean => mia === cobroAbiertoRef.current.consulta
     setLoadingPagosPrevios(true)
     try {
       const previos = await fetchPagosPedido(pedidoId)
+      if (!vigente()) return
       setPagosPreviosFallaron(previos === null)
       if (previos !== null) setPagosPreviosPedido(previos)
     } finally {
-      setLoadingPagosPrevios(false)
+      if (vigente()) setLoadingPagosPrevios(false)
     }
   }, [fetchPagosPedido])
+
+  // El único lugar que abre el cobro: fija de qué pedido es ANTES de pedir sus pagos. Abrirlo por
+  // otro lado dejaría la carga descartada.
+  const abrirCobro = useCallback(async (pedido: PedidoDB) => {
+    cobroAbiertoRef.current.pedidoId = String(pedido.id)
+    setPedidoPago(pedido)
+    setPagosPreviosPedido([])
+    setPagosPreviosFallaron(false)
+    setModalPagoPedidoOpen(true)
+    await refreshPagosPedido(String(pedido.id))
+  }, [refreshPagosPedido])
 
   const continuarEntrega = useCallback(async (pedido: PedidoDB) => {
     // Parada de cambio/devolución (canal='cambio'): al completarla se ajusta
@@ -1040,12 +1062,8 @@ export default function PedidosContainer(): React.ReactElement {
     }
     // Saldo pendiente: abrir modal de pago en modo entrega
     setPedidoEntregaConPago(pedido)
-    setPedidoPago(pedido)
-    setPagosPreviosPedido([])
-    setPagosPreviosFallaron(false)
-    setModalPagoPedidoOpen(true)
-    await refreshPagosPedido(String(pedido.id))
-  }, [cambiarEstado, notify, refreshPagosPedido, completarCambioParadaMut, isAdmin, politicas.diasAtrasFechaPedido])
+    await abrirCobro(pedido)
+  }, [cambiarEstado, notify, abrirCobro, completarCambioParadaMut, isAdmin, politicas.diasAtrasFechaPedido])
 
   const handleMarcarEntregado = useCallback(async (pedido: PedidoDB) => {
     // Sin chofer y sin cobro de por medio: la confirmación trae el chofer. Con
@@ -1153,6 +1171,9 @@ export default function PedidosContainer(): React.ReactElement {
   }, [volverAPendienteMut, notify])
 
   const handleVerHistorial = useCallback(async (pedido: PedidoDB) => {
+    // Lo que llega tarde del historial de otro pedido se descarta entero (01-1).
+    const mia = ++consultaHistorialRef.current
+    const vigente = (): boolean => mia === consultaHistorialRef.current
     setPedidoHistorial(pedido)
     setModalHistorialOpen(true)
     setCargandoHistorial(true)
@@ -1167,6 +1188,7 @@ export default function PedidosContainer(): React.ReactElement {
         // inicio): el id dice en qué orden entraron, y el total entra antes que el
         // estado de pago que causa (#1473).
         .order('id', { ascending: false })
+      if (!vigente()) return
       // FRV-4 (#1559): con la consulta caída `data` es null y el modal decía «No hay
       // cambios registrados»: un pedido con historial parecía no tenerlo.
       if (error) {
@@ -1185,6 +1207,7 @@ export default function PedidosContainer(): React.ReactElement {
       if (usuarioIds.length > 0) {
         const { data: perfiles, error: errorPerfiles } = await supabase
           .from('perfiles').select('id, nombre').in('id', usuarioIds)
+        if (!vigente()) return
         // Sin los nombres, todos los cambios salían como «Sistema»: mejor el error.
         if (errorPerfiles) {
           setErrorHistorial(errorDeSupabase(errorPerfiles, MENSAJE_SIN_CONEXION).message)
@@ -1202,9 +1225,10 @@ export default function PedidosContainer(): React.ReactElement {
         usuario: f.usuario_id ? (perfilesMap[f.usuario_id as string] ?? null) : null,
       })))
     } catch (e) {
+      if (!vigente()) return
       setErrorHistorial(errorDeSupabase(e, MENSAJE_SIN_CONEXION).message)
       setHistorialCambios([])
-    } finally { setCargandoHistorial(false) }
+    } finally { if (vigente()) setCargandoHistorial(false) }
   }, [])
 
   const handleEditarPedido = useCallback((pedido: PedidoDB) => {
@@ -1750,14 +1774,6 @@ export default function PedidosContainer(): React.ReactElement {
   // ===========================================================================
   // ModalPagoPedido handlers (registrar/anular pagos sobre un pedido)
   // ===========================================================================
-
-  const handleAbrirRegistrarPago = useCallback(async (pedido: PedidoDB) => {
-    setPedidoPago(pedido)
-    setPagosPreviosPedido([])
-    setPagosPreviosFallaron(false)
-    setModalPagoPedidoOpen(true)
-    await refreshPagosPedido(String(pedido.id))
-  }, [refreshPagosPedido])
 
   // El error ya fue notificado por usePagos.registrarPagosBatch via notifyError;
   // dejamos que se propague para que el modal lo muestre tambien.
@@ -3213,7 +3229,7 @@ export default function PedidosContainer(): React.ReactElement {
           onRegistrarSalvedad={handleRegistrarSalvedadSingle}
           onRegistrarPago={handleRegistrarPagoTransportista}
           onRegistrarPagoDividido={handleRegistrarPagoDivididoTransportista}
-          onAbrirPagoPedido={handleAbrirRegistrarPago}
+          onAbrirPagoPedido={abrirCobro}
           onEntregarSinCobrar={handleEntregarSinCobrar}
         />
       </Suspense>
