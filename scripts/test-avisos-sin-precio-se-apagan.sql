@@ -14,6 +14,7 @@
 --   G2 · uno de 52 no se apaga con los primeros 50, y sí con los 52.
 --   G3 · un producto borrado o desactivado no deja prendido el aviso que lo agrupaba.
 --   G4 · igual si eso es lo último que pasa: dos ya tienen precio y el tercero se desactiva o se borra.
+--   I1 · el de un producto inactivo también se apaga al ponerle precio o al borrarlo, y no antes.
 --   O1 · no toca el aviso de otro producto ni uno de otra cosa con el mismo número (regresión).
 --   O2 · el que alguien ya había leído conserva la hora en que lo leyó (regresión).
 --   O3 · si el precio vuelve a 0 avisa de nuevo, y ese aviso también se apaga al ponerle precio.
@@ -21,6 +22,10 @@
 --        avisos: ni en una sentencia ni con la actualización masiva (regresión: hoy tampoco).
 --   T2 · cargarles precio a 400 de una vez cuesta por producto lo mismo que a 100; con la actualización
 --        masiva, los últimos 100 cuestan lo mismo que los primeros 100. Y los dos avisos quedan leídos.
+--   T4 · después de un cambio de un solo producto, cargarles precio a 2.000 de una vez le cuesta lo mismo al
+--        trigger que si fuera lo primero de la sesión (su plan queda guardado con el tamaño de la primera
+--        sentencia). Las tablas de transición no tocan bloques: va el tiempo propio de la función contra
+--        esa referencia, en la misma corrida.
 --   T3 · la marca va por sentencia: ningún trigger por fila de `productos` escribe `leida`.
 --   S1 · ninguna función de trigger de `productos` ni de `notificaciones` la ejecutan anon ni authenticated.
 
@@ -38,6 +43,9 @@ DECLARE
   v_t100   numeric;
   v_t400   numeric;
   v_tr     numeric[] := '{}';
+  v_t0     numeric;
+  v_ref    numeric;
+  v_t      numeric;
   v_leida  timestamptz := '2026-01-02 10:00:00+00';
   v_txt    text;
   v_n      int;
@@ -98,6 +106,11 @@ BEGIN
         OR c.oid IN (SELECT i.indexrelid FROM pg_index i WHERE i.indrelid = ANY (SELECT ('public.' || t)::regclass::oid FROM unnest(p_tablas) t));
   $f$;
 
+  -- Tiempo propio del trigger en esta transacción (0 si todavía no existe).
+  CREATE OR REPLACE FUNCTION pg_temp.ms_del_trigger() RETURNS numeric LANGUAGE sql VOLATILE AS $f$
+    SELECT COALESCE(round(pg_stat_get_xact_function_self_time(to_regprocedure('public.productos_apagar_avisos_sin_precio()'))::numeric, 1), 0);
+  $f$;
+
   SELECT count(DISTINCT us.usuario_id) INTO v_dest
     FROM usuario_sucursales us JOIN perfiles p ON p.id = us.usuario_id
    WHERE us.sucursal_id = 1 AND p.rol IN ('admin', 'encargado') AND p.activo IS NOT FALSE;
@@ -151,6 +164,24 @@ BEGIN
   SELECT count(*) INTO v_n FROM notificaciones WHERE tipo = 'producto_sin_precio' AND entidad_id = v_q AND NOT leida;
   IF v_n <> 0 THEN
     v_fallas := v_fallas || format('O3 · volvió a 0 y se le puso precio otra vez: quedan %s avisos sin leer', v_n);
+  END IF;
+
+  -- -------------------------------------------------------------------- I1 --
+  FOR i IN 1..2 LOOP
+    v_ids[i] := pg_temp.como(v_ad, format(
+      'INSERT INTO productos (nombre, precio, activo, sucursal_id) VALUES (%L, 0, false, 1) RETURNING id::text', v_tag || ' I1 ' || i))::bigint;
+  END LOOP;
+  PERFORM pg_temp.como(v_ad, format('UPDATE productos SET nombre = nombre || '' bis'' WHERE id = %s RETURNING id::text', v_ids[1]));
+  IF pg_temp.avisos(v_ids[1]) <> '0/' || v_dest OR pg_temp.avisos(v_ids[2]) <> '0/' || v_dest THEN
+    v_fallas := v_fallas || format('I1 · (regresión) el alta de un inactivo sin precio dejó leídos %s y %s avisos; se esperaban 0 de %s', pg_temp.avisos(v_ids[1]), pg_temp.avisos(v_ids[2]), v_dest);
+  END IF;
+  PERFORM pg_temp.precio(v_ad, v_ids[1:1], 100);
+  PERFORM pg_temp.como(v_ad, format('DELETE FROM productos WHERE id = %s RETURNING id::text', v_ids[2]));
+  IF pg_temp.avisos(v_ids[1]) <> v_dest || '/' || v_dest THEN
+    v_fallas := v_fallas || format('I1 · un inactivo con el precio puesto dejó leídos %s avisos; se esperaban todos (%s)', pg_temp.avisos(v_ids[1]), v_dest);
+  END IF;
+  IF pg_temp.avisos(v_ids[2]) <> v_dest || '/' || v_dest THEN
+    v_fallas := v_fallas || format('I1 · un inactivo sin precio borrado dejó leídos %s avisos; se esperaban todos (%s)', pg_temp.avisos(v_ids[2]), v_dest);
   END IF;
 
   -- -------------------------------------------------------------------- G1 --
@@ -255,6 +286,26 @@ BEGIN
     v_fallas := v_fallas || format('T2 · con la actualización masiva, por producto: %s bloques en los primeros 100 y %s en los últimos; no tiene que crecer', round(v_tr[1], 1), round(v_tr[4], 1));
   END IF;
   RAISE NOTICE 'bloques por producto: una sentencia % (100) y % (400); masiva %', round(v_t100, 1), round(v_t400, 1), v_tr;
+
+  -- -------------------------------------------------------------------- T4 --
+  -- El ANALYZE tira el plan guardado: en la primera vuelta la carga grande es lo primero que ve el
+  -- trigger (la referencia); en la segunda, viene después de un cambio de un producto.
+  SET LOCAL track_functions = 'pl';
+  FOR i IN 1..2 LOOP
+    v_ids := pg_temp.alta(v_ad, v_tag || ' T4 ' || i, 2001, 0);
+    ANALYZE productos; ANALYZE notificaciones;
+    IF i = 2 THEN
+      UPDATE productos SET stock = stock + 1 WHERE id = v_ids[2001];
+    END IF;
+    v_t0 := pg_temp.ms_del_trigger();
+    PERFORM pg_temp.precio(v_ad, v_ids[1:2000], 100);
+    v_t := pg_temp.ms_del_trigger() - v_t0;
+    IF i = 1 THEN v_ref := v_t; END IF;
+  END LOOP;
+  IF v_ref <= 0 OR v_t > v_ref * 5 THEN
+    v_fallas := v_fallas || format('T4 · con 2.000 precios de una vez el trigger tardó %s ms después de un cambio de un producto y %s ms sin él; tiene que ser parecido', v_t, v_ref);
+  END IF;
+  RAISE NOTICE 'el trigger con 2.000 precios en una sentencia: % ms como primera, % ms después de una de 1', v_ref, v_t;
 
   -- -------------------------------------------------------------------- T3 --
   SELECT string_agg(t.tgname, ', ') INTO v_txt

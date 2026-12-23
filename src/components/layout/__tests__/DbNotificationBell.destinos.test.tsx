@@ -7,9 +7,9 @@
  */
 import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, useLocation } from 'react-router-dom'
+import { Link, MemoryRouter, useLocation } from 'react-router-dom'
 import type { NotificacionDB } from '../../../hooks/queries/useNotificacionesQuery'
 
 const estado = vi.hoisted(() => ({
@@ -71,6 +71,8 @@ async function abrirCon(...avisos: NotificacionDB[]) {
   render(
     <MemoryRouter initialEntries={['/hoy']}>
       <DbNotificationBell />
+      <Link to="/pedidos">Otra pantalla</Link>
+      <Link to="/hoy?dia=ayer">La misma pantalla</Link>
       <Donde />
     </MemoryRouter>,
   )
@@ -146,5 +148,57 @@ describe('DbNotificationBell: de qué sucursal es', () => {
 
     await waitFor(() => expect(estado.switchSucursal).toHaveBeenCalledWith(2))
     expect(donde()).toBe('/hoy')
+  })
+})
+
+// El cambio recarga todo y puede tardar: si mientras tanto la persona siguió con otra cosa
+// (un pedido a medio cargar), abrirle la pantalla del aviso la sacaba de ahí.
+describe('DbNotificationBell: mientras cambia de sucursal', () => {
+  async function tocarElDeNorte() {
+    let terminar: (r: string) => void = () => undefined
+    estado.sucursales = [CENTRO, NORTE]
+    estado.switchSucursal.mockReturnValue(new Promise(resolve => { terminar = resolve }))
+    const user = await abrirCon({ ...NO_ENTREGADO, sucursal_id: 2 })
+    await user.click(screen.getByRole('button', { name: /Pedido no entregado/ }))
+    expect(await screen.findByText(/Cambiando de sucursal/)).toBeInTheDocument()
+    return { user, terminar: () => act(async () => { terminar('ok') }) }
+  }
+
+  it('si espera con el panel abierto, abre la pantalla al terminar', async () => {
+    const { terminar } = await tocarElDeNorte()
+    expect(donde()).toBe('/hoy')
+    await terminar()
+    await waitFor(() => expect(donde()).toBe('/pedidos?pedido=4001'))
+  })
+
+  it('si cerró el panel, no la mueve de donde está', async () => {
+    const { user, terminar } = await tocarElDeNorte()
+    await user.click(screen.getByRole('button', { name: 'Notificaciones' }))
+    await terminar()
+    expect(donde()).toBe('/hoy')
+  })
+
+  it('si lo cerró y lo volvió a abrir, tampoco', async () => {
+    const { user, terminar } = await tocarElDeNorte()
+    await user.click(screen.getByRole('button', { name: 'Notificaciones' }))
+    await user.click(screen.getByRole('button', { name: 'Notificaciones' }))
+    await terminar()
+    expect(donde()).toBe('/hoy')
+  })
+
+  it('si cambió de pantalla, se queda en la que abrió', async () => {
+    const { user, terminar } = await tocarElDeNorte()
+    await user.click(screen.getByRole('link', { name: 'Otra pantalla' }))
+    await terminar()
+    expect(donde()).toBe('/pedidos')
+  })
+
+  // Al cambiar de sucursal una pantalla puede reescribir sus filtros en la dirección (Productos
+  // sale de Condiciones): no es la persona yéndose.
+  it('si la misma pantalla sólo reescribió sus filtros, abre igual la del aviso', async () => {
+    const { user, terminar } = await tocarElDeNorte()
+    await user.click(screen.getByRole('link', { name: 'La misma pantalla' }))
+    await terminar()
+    await waitFor(() => expect(donde()).toBe('/pedidos?pedido=4001'))
   })
 })

@@ -144,6 +144,8 @@ export function usePedidosSinResolverQuery(enabled = true) {
     queryFn: fetchPedidosSinResolver,
     enabled,
     staleTime: 2 * 60 * 1000,
+    // Qué está atrasado depende del día: con la pantalla abierta desde ayer nada más lo refresca.
+    refetchInterval: 15 * 60 * 1000,
   })
 }
 

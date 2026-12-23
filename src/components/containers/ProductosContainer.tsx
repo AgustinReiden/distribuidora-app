@@ -5,7 +5,7 @@
  * Maneja estado de modales y operaciones CRUD.
  */
 import React, { Suspense, useState, useCallback, useLayoutEffect, useMemo, useRef } from 'react'
-import { useSearchParams, useNavigate } from 'react-router-dom'
+import { useLocation, useSearchParams, useNavigate } from 'react-router-dom'
 import { Loader2 } from 'lucide-react'
 import {
   useProductosQuery,
@@ -126,6 +126,9 @@ export default function ProductosContainer(): React.ReactElement {
   }, [setSearchParams])
   // `?filtro=sin-precio`: lo abre el aviso «Producto sin precio» de la campanita.
   const soloSinPrecio = searchParams.get('filtro') === 'sin-precio'
+  // Cada aviso que se toca es una llegada distinta, aunque la dirección sea la misma.
+  const location = useLocation()
+  const llegadaDesdeAviso = (location.state as { desdeAviso?: boolean } | null)?.desdeAviso ? location.key : null
   const handleSoloSinPrecioChange = useCallback((activo: boolean) => {
     setSearchParams(prev => {
       const params = new URLSearchParams(prev)
@@ -560,6 +563,7 @@ export default function ProductosContainer(): React.ReactElement {
           isAdmin={isAdmin}
           soloSinPrecio={soloSinPrecio}
           onSoloSinPrecioChange={handleSoloSinPrecioChange}
+          llegadaDesdeAviso={llegadaDesdeAviso}
           puedeControlarStock={puedeControlarStock}
           puedeVerCosto={puedeVerCosto}
           puedeVerPrecio={puedeVerPrecio}

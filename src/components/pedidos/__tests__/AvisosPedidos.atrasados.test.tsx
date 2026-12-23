@@ -10,8 +10,8 @@
  * lista, sigue mostrando todos los que están sin resolver.
  */
 import '@testing-library/jest-dom/vitest'
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -75,6 +75,7 @@ function montar(ui: ReactNode) {
 }
 
 beforeEach(() => { rpc.mockReset() })
+afterEach(() => { vi.useRealTimers() })
 
 describe('el cartel de atrasados', () => {
   it('de tres sin resolver, cuenta y muestra sólo los dos atrasados', async () => {
@@ -104,6 +105,19 @@ describe('el cartel de atrasados', () => {
     responder([fila(1, 'Cliente vencido'), fila(2, 'Cliente de mañana')])
     montar(<AvisosPedidos enabled={false} onVolverAPendiente={vi.fn()} />)
     expect(await screen.findByRole('button', { name: '1 aviso: 2 atrasados' })).toBeInTheDocument()
+  })
+
+  // Un pedido pasa a estar atrasado sólo porque cambió el día: nadie toca nada que lo refresque.
+  it('con la pantalla abierta de un día para el otro, el atrasado aparece solo', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    responder([fila(1, 'Cliente de hoy', false)])
+    montar(<AvisosPedidos enabled={false} onVolverAPendiente={vi.fn()} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(screen.queryByRole('button', { name: /aviso/ })).not.toBeInTheDocument()
+
+    responder([fila(1, 'Cliente de hoy', true)])
+    await act(async () => { await vi.advanceTimersByTimeAsync(15 * 60 * 1000) })
+    expect(screen.getByRole('button', { name: '1 aviso: 1 atrasado' })).toBeInTheDocument()
   })
 })
 

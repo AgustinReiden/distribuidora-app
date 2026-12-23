@@ -58,6 +58,7 @@ globalThis.ResizeObserver ??= ObservadorStub as unknown as typeof ResizeObserver
 globalThis.IntersectionObserver ??= ObservadorStub as unknown as typeof IntersectionObserver
 
 const CON_PRECIO = { id: '1', codigo: 'A-1', nombre: 'Agua con precio', precio: 500, stock: 50, stock_minimo: 10, categoria: 'Aguas' }
+const INACTIVO = { id: '3', codigo: 'C-3', nombre: 'Soda discontinuada', precio: 0, stock: 0, stock_minimo: 10, categoria: 'Aguas', activo: false }
 const SIN_PRECIO = { id: '2', codigo: 'B-2', nombre: 'Jugo pendiente', precio: 0, stock: 50, stock_minimo: 10, categoria: 'Jugos' }
 
 function Donde() {
@@ -70,6 +71,8 @@ async function montar(url: string) {
   render(
     <MemoryRouter initialEntries={[url]}>
       <Link to="/productos?filtro=sin-precio">El aviso</Link>
+      {/* Como lo abre la campanita: con la marca de que se llega desde un aviso. */}
+      <Link to="/productos?filtro=sin-precio" state={{ desdeAviso: true }}>El aviso de la campanita</Link>
       <Donde />
       <NotificationProvider>
         <AuthDataProvider value={authDataDeRol('admin')}>
@@ -87,7 +90,7 @@ async function montar(url: string) {
 function nombres(): string[] {
   const tabla = screen.queryByRole('table')
   if (!tabla) return []
-  return [CON_PRECIO, SIN_PRECIO].map(p => p.nombre).filter(n => within(tabla).queryByText(n))
+  return [CON_PRECIO, SIN_PRECIO, INACTIVO].map(p => p.nombre).filter(n => within(tabla).queryByText(n))
 }
 
 // La vista es lazy: se precarga para que los `findBy` no dependan del primer import en frío.
@@ -134,5 +137,39 @@ describe('Productos: el filtro «sin precio» por la dirección', () => {
     expect(screen.getByText(/no hay productos sin precio/i)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Ver todos' }))
     await waitFor(() => expect(nombres()).toEqual(['Agua con precio']))
+  })
+})
+
+describe('Productos: los otros filtros', () => {
+  const buscador = () => screen.getByRole('textbox', { name: 'Buscar productos' })
+
+  it('el aviso suelta la búsqueda y los inactivos: se ven los que cuenta', async () => {
+    datos.productos = [CON_PRECIO, SIN_PRECIO, INACTIVO]
+    const user = await montar('/productos')
+    await user.click(screen.getByRole('button', { name: /ver inactivos/i }))
+    await user.type(buscador(), 'agua')
+    await user.click(screen.getByRole('link', { name: 'El aviso de la campanita' }))
+    await waitFor(() => expect(nombres()).toEqual(['Jugo pendiente']))
+    expect(buscador()).toHaveValue('')
+  })
+
+  it('con el filtro ya puesto, otro aviso también los suelta', async () => {
+    const user = await montar('/productos?filtro=sin-precio')
+    await user.type(buscador(), 'agua')
+    await waitFor(() => expect(nombres()).toEqual([]))
+    await user.click(screen.getByRole('link', { name: 'El aviso de la campanita' }))
+    await waitFor(() => expect(nombres()).toEqual(['Jugo pendiente']))
+    expect(buscador()).toHaveValue('')
+  })
+
+  // El cartel cuenta los inactivos sin precio y «Ver cuáles» decía que no había ninguno.
+  it('con «Ver inactivos» prendido, «Ver cuáles» muestra los inactivos que contó', async () => {
+    datos.productos = [CON_PRECIO, SIN_PRECIO, INACTIVO]
+    const user = await montar('/productos')
+    await user.click(screen.getByRole('button', { name: /ver inactivos/i }))
+    await waitFor(() => expect(nombres()).toEqual(['Soda discontinuada']))
+    await user.click(screen.getByRole('button', { name: 'Ver cuáles' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Ver todos' })).toHaveAttribute('aria-pressed', 'true'))
+    expect(nombres()).toEqual(['Soda discontinuada'])
   })
 })

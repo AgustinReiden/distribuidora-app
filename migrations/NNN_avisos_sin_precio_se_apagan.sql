@@ -1,15 +1,16 @@
 -- =========================================================================
 -- NNN · EL AVISO «PRODUCTO SIN PRECIO» SE APAGA SOLO (auditoría 2026-12, puntos 07-6, 08-6 y 13-6)
 --
--- Ensayo: scripts/test-avisos-sin-precio-se-apagan.sql (falla sin esta migración en P1, P2, O3, G1–G4 y T2).
+-- Ensayo: scripts/test-avisos-sin-precio-se-apagan.sql (falla sin esta migración en P1, P2, O3, I1, G1–G4 y T2).
 --
 -- Decisión del dueño: al ponerle precio a un producto su aviso queda leído para todos los que lo
 -- recibieron. El que agrupa varios (el alta de un catálogo), sólo cuando ninguno sigue sin precio; uno
--- desactivado o borrado no lo deja prendido, porque ya no se vende.
+-- desactivado o borrado no lo deja prendido, porque ya no se vende. El de un producto inactivo (el alta
+-- también avisa) se apaga igual al ponerle precio o al borrarlo.
 --
 -- 1 · `productos_apagar_avisos_sin_precio`, por SENTENCIA con tablas de transición (un trigger por fila
---     encarecía la actualización masiva). Si ningún producto de la sentencia dejó de estar «activo y sin
---     precio» sale sin leer `notificaciones`: es lo que pasa en toda venta y en toda suba de precios.
+--     encarecía la actualización masiva). Si ningún producto sin precio de la sentencia lo recibió, se
+--     desactivó o se borró, sale sin leer `notificaciones`: es lo que pasa en toda venta y en toda suba.
 -- 2 · El aviso agrupado guarda TODOS sus ids en `payload.rangos_ids` (antes, sólo los primeros 50 en
 --     `primeros_ids`, que sigue), como rangos: «{[101,15101)}». Con la lista entera, un alta de 15.000
 --     productos duplicaba lo que tardaba cada lote de precios, porque el trigger la lee en cada uno.
@@ -89,6 +90,9 @@ CREATE INDEX productos_activos_sin_precio_idx
 -- productos_activos_sin_precio_idx: si no, salía de la estimación (la clave primaria, o el índice de
 -- sucursal con un sort) y cada lote de precios recorría los miles que ya tenían precio. Y genérico: la
 -- masiva dispara el trigger una vez por producto, y planear costaba más que buscar.
+-- Sin nested loop por el cruce de viejos con nuevos: su plan queda guardado con el tamaño de la primera
+-- sentencia de la sesión, casi siempre una venta de un producto, y con miles era cuadrático (2.000
+-- precios de una vez: 2,2 s contra 18 ms).
 CREATE FUNCTION public.productos_apagar_avisos_sin_precio()
  RETURNS trigger
  LANGUAGE plpgsql
@@ -97,6 +101,7 @@ CREATE FUNCTION public.productos_apagar_avisos_sin_precio()
  SET enable_sort TO 'off'
  SET enable_incremental_sort TO 'off'
  SET enable_seqscan TO 'off'
+ SET enable_nestloop TO 'off'
  SET plan_cache_mode TO 'force_generic_plan'
 AS $function$
 DECLARE
@@ -106,17 +111,17 @@ DECLARE
   v_payload    jsonb;
   v_de_grupo   int8multirange;
 BEGIN
-  -- Los que dejaron de estar activos y sin precio en esta sentencia.
+  -- Los que no tenían precio y en esta sentencia lo recibieron, se desactivaron o se borraron.
   IF TG_OP = 'DELETE' THEN
     SELECT array_agg(v.id), array_agg(DISTINCT v.sucursal_id) INTO v_ids, v_sucursales
       FROM viejos v
-     WHERE v.activo AND v.precio <= 0;
+     WHERE v.precio <= 0;
   ELSE
     SELECT array_agg(v.id), array_agg(DISTINCT v.sucursal_id) INTO v_ids, v_sucursales
       FROM viejos v
       JOIN nuevos n ON n.id = v.id
-     WHERE v.activo AND v.precio <= 0
-       AND NOT (n.activo AND n.precio <= 0);
+     WHERE v.precio <= 0
+       AND (n.precio > 0 OR (v.activo AND NOT n.activo));
   END IF;
   IF v_ids IS NULL THEN
     RETURN NULL;
@@ -172,7 +177,7 @@ END;
 $function$;
 
 COMMENT ON FUNCTION public.productos_apagar_avisos_sin_precio() IS
-  'Marca leído el aviso «sin precio» de un producto que ya no está activo y sin precio; el agrupado, '
+  'Marca leído el aviso «sin precio» de un producto que recibió precio, se desactivó o se borró; el agrupado, '
   'cuando no queda ninguno (auditoría 2026-12, 13-6). Por sentencia.';
 
 -- Un trigger lo invoca el executor: no necesita EXECUTE para nadie más.

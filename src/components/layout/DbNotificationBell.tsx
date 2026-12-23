@@ -6,8 +6,8 @@
  * llega un movimiento pendiente). Los toasts transitorios siguen funcionando
  * aparte (NotificationProvider).
  */
-import { memo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { memo, useEffect, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { Bell, Check, Loader2, CheckCheck } from 'lucide-react'
 import { formatDateTime } from '../../utils/formatters'
 import { Button } from '../ui/Button'
@@ -33,10 +33,16 @@ function rutaDeNotificacion(n: NotificacionDB): string | null {
 
 const DbNotificationBell = memo(function DbNotificationBell() {
   const navigate = useNavigate()
+  const { pathname } = useLocation()
   const [open, setOpen] = useState(false)
   // El aviso cuya sucursal se está abriendo: el cambio tarda (refresca todo) y sin esto el
   // toque no se notaba.
   const [cambiandoPor, setCambiandoPor] = useState<number | null>(null)
+  // Si mientras tanto cierra el panel o cambia de pantalla ya está en otra cosa (un pedido a medio
+  // cargar): abrirle la del aviso la sacaría. Sólo la ruta: al cambiar de sucursal la pantalla de
+  // atrás puede reescribir sus filtros en la dirección.
+  const sigueEsperando = useRef(false)
+  useEffect(() => () => { sigueEsperando.current = false }, [open, pathname])
   const { sucursales, currentSucursalId, hasMultipleSucursales, switchSucursal } = useSucursal()
   const { data: notificaciones = [], isLoading, isError, refetch } = useNotificacionesQuery()
   const marcarLeida = useMarcarNotificacionLeidaMutation()
@@ -54,12 +60,14 @@ const DbNotificationBell = memo(function DbNotificationBell() {
     // pedido equivocados. Si no se pudo cambiar no se navega; el motivo lo dice SucursalContext.
     if (ruta && n.sucursal_id != null && n.sucursal_id !== currentSucursalId) {
       setCambiandoPor(n.id)
+      sigueEsperando.current = true
       const resultado = await switchSucursal(n.sucursal_id)
       setCambiandoPor(null)
-      if (resultado !== 'ok') return
+      if (resultado !== 'ok' || !sigueEsperando.current) return
     }
     setOpen(false)
-    if (ruta) navigate(ruta)
+    // `desdeAviso`: Productos suelta la búsqueda y los demás filtros al llegar así.
+    if (ruta) navigate(ruta, { state: { desdeAviso: true } })
   }
 
   return (

@@ -45,6 +45,8 @@ export interface VistaProductosProps {
    */
   soloSinPrecio?: boolean;
   onSoloSinPrecioChange?: (activo: boolean) => void;
+  /** Cambia cada vez que se llega desde un aviso de la campanita; null si se llegó de otra forma. */
+  llegadaDesdeAviso?: string | null;
   /** admin o encargado: habilita stock bajo + control de stock (Excel). */
   puedeControlarStock?: boolean;
   /**
@@ -298,6 +300,7 @@ export default function VistaProductos({
   isAdmin,
   soloSinPrecio = false,
   onSoloSinPrecioChange,
+  llegadaDesdeAviso = null,
   puedeControlarStock = false,
   puedeVerCosto = false,
   puedeVerPrecio = true,
@@ -340,13 +343,18 @@ export default function VistaProductos({
   const categoriasScrollRef = useRef<HTMLDivElement>(null);
   // Sin permiso para ver precios (depósito) el filtro no aplica: ninguno trae precio.
   const mostrarSoloSinPrecio = soloSinPrecio && puedeVerPrecio;
-  // Al ponerse el filtro se sueltan los demás: el aviso puede llegar con una búsqueda o los
-  // inactivos a la vista, y la lista tiene que ser la que cuenta el cartel.
   const [sinPrecioAnterior, setSinPrecioAnterior] = useState(mostrarSoloSinPrecio);
   if (sinPrecioAnterior !== mostrarSoloSinPrecio) {
     setSinPrecioAnterior(mostrarSoloSinPrecio);
     setPaginaActual(1);
-    if (mostrarSoloSinPrecio) {
+  }
+  // El aviso puede llegar con una búsqueda o los inactivos a la vista, y tiene que mostrar los que
+  // avisó: suelta los demás filtros. El botón del cartel no: cuenta lo que se está viendo.
+  const [llegadaAnterior, setLlegadaAnterior] = useState(llegadaDesdeAviso);
+  if (llegadaAnterior !== llegadaDesdeAviso) {
+    setLlegadaAnterior(llegadaDesdeAviso);
+    if (llegadaDesdeAviso !== null) {
+      setPaginaActual(1);
       setBusqueda('');
       setFiltroCategoria('todas');
       setFiltroSubrubro('');
