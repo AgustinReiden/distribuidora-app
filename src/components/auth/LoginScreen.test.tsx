@@ -223,14 +223,16 @@ describe('LoginScreen: error', () => {
     expect(screen.getByLabelText('Contraseña')).toHaveValue('clave-secreta')
   })
 
-  it('un error que no es un Error también cae en el mensaje genérico', async () => {
+  // Decía «Email o contraseña incorrectos»: que el servidor no conteste no es una clave mala.
+  it('un error que no es un Error también muestra un mensaje, y no culpa a la clave', async () => {
     const user = userEvent.setup()
     loginMock.mockRejectedValue('timeout')
     render(<LoginScreen />)
 
     await intentar(user)
 
-    expect(await screen.findByText('Email o contraseña incorrectos')).toBeVisible()
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo conectar con el sistema')
+    expect(screen.queryByText('Email o contraseña incorrectos')).not.toBeInTheDocument()
   })
 
   it('un error que menciona el perfil se muestra tal cual', async () => {

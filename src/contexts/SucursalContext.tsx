@@ -38,6 +38,13 @@ export interface SucursalContextValue {
   currentSucursalRolesExtra: RolUsuario[]
   sucursales: SucursalInfo[]
   loading: boolean
+  /**
+   * No se pudo saber qué sucursales tiene (la consulta falló o pasó `ESPERA_MAXIMA_MS`) y no hay
+   * copia guardada. No es «no tiene ninguna»: eso lo contesta el servidor.
+   */
+  sinRespuesta: boolean
+  /** Vuelve a preguntar las sucursales. */
+  reintentar: () => void
   hasMultipleSucursales: boolean
   /**
    * Cambia de sucursal y dice cómo terminó (N1 de la revisión de B12a): `ok`, `rechazado` (el
@@ -57,9 +64,10 @@ export type ResultadoCambioSucursal = 'ok' | 'rechazado' | 'fallo'
  * arranque offline en un cartel de error, con `MainApp` montado pero inservible
  * — justo el escenario para el que existe toda la maquinaria offline.
  *
- * Solo se usa cuando la consulta falló por RED. Si el servidor contesta que el
- * usuario no tiene sucursales, eso es una respuesta y se respeta: el cartel es
- * correcto (ver C6, que reemplazó el fallback fantasma a la sucursal id=1).
+ * Se usa cuando la consulta falló, por la red o por un error pasajero del
+ * servidor, o cuando tarda demasiado. Si el servidor contesta que el usuario no
+ * tiene sucursales, eso es una respuesta y se respeta: el cartel es correcto
+ * (ver C6, que reemplazó el fallback fantasma a la sucursal id=1).
  */
 const CLAVE_SUCURSALES_CACHEADAS = SUCURSALES_CACHEADAS_STORAGE_KEY
 
@@ -90,6 +98,12 @@ function leerSucursalesCacheadas(userId: string): SucursalInfo[] | null {
 }
 
 const SIN_ROLES_EXTRA: RolUsuario[] = []
+
+/**
+ * Cuánto se espera la respuesta antes de seguir con la copia guardada o de ofrecer «Reintentar».
+ * El tope va acá y no en el fetch, que no tiene plazo a propósito (`lib/supabase.ts`).
+ */
+const ESPERA_MAXIMA_MS = 4000
 
 const MENSAJE_CAMBIO_SUCURSAL_FALLO = 'No se pudo cambiar de sucursal. Revisá tu conexión y probá de nuevo.'
 const MENSAJE_CAMBIO_SUCURSAL_RECHAZADO = 'No tenés acceso a esa sucursal, así que no se cambió.'
@@ -122,6 +136,8 @@ export function SucursalProvider({ children, userId, globalRol }: SucursalProvid
   const [sucursales, setSucursales] = useState<SucursalInfo[]>([])
   const [currentSucursalId, setCurrentSucursalId] = useState<number | null>(null)
   const [loading, setLoading] = useState(true)
+  const [sinRespuesta, setSinRespuesta] = useState(false)
+  const [intento, setIntento] = useState(0)
   const queryClient = useQueryClient()
 
   // Load usuario_sucursales when userId changes
@@ -130,6 +146,7 @@ export function SucursalProvider({ children, userId, globalRol }: SucursalProvid
       setSucursales([])
       setCurrentSucursalId(null)
       setSucursalHeader(null)
+      setSinRespuesta(false)
       setLoading(false)
       return
     }
@@ -138,6 +155,7 @@ export function SucursalProvider({ children, userId, globalRol }: SucursalProvid
 
     /** Elige la sucursal activa de una lista ya resuelta y setea el header. */
     const activar = (lista: SucursalInfo[], idPorDefecto?: number) => {
+      setSinRespuesta(false)
       setSucursales(lista)
       const storedId = localStorage.getItem(SUCURSAL_STORAGE_KEY)
       const storedNum = storedId ? parseInt(storedId, 10) : null
@@ -150,20 +168,28 @@ export function SucursalProvider({ children, userId, globalRol }: SucursalProvid
     }
 
     /**
-     * Sin red: se sigue con las sucursales que el servidor confirmó la última
-     * vez. Si el fallo NO es de red, no se toca nada — que el usuario no tenga
-     * sucursales es una respuesta válida y el cartel que sigue es correcto.
+     * No se pudo saber: se sigue con las sucursales que el servidor confirmó la
+     * última vez, y sin copia se ofrece reintentar. Un error pasajero de la base
+     * tampoco es «no tiene sucursales».
      */
-    const activarDesdeCache = (err: unknown) => {
-      if (!esFalloDeRed(err)) return
+    const seguirSinRespuesta = () => {
       const cacheadas = leerSucursalesCacheadas(userId)
-      if (!cacheadas) return
-      logger.warn('[SucursalContext] Sin red: se usan las últimas sucursales conocidas')
-      activar(cacheadas)
+      if (!cacheadas) {
+        setSinRespuesta(true)
+        return
+      }
+      logger.warn('[SucursalContext] Sin respuesta: se usan las últimas sucursales conocidas')
+      // El rol es el del perfil (#1519), que puede haber cambiado desde que se guardó la copia.
+      activar(cacheadas.map(s => ({ ...s, rol: globalRol })))
+      setLoading(false)
     }
+
+    // La consulta sigue: si contesta después del tope, vale lo que contesta.
+    const tope = setTimeout(seguirSinRespuesta, ESPERA_MAXIMA_MS)
 
     const loadSucursales = async () => {
       setLoading(true)
+      setSinRespuesta(false)
       try {
         // Los roles extra se piden SIN filtrar por sucursal: la policy
         // perfil_roles_select_propio no depende del header X-Sucursal-ID, que
@@ -181,13 +207,16 @@ export function SucursalProvider({ children, userId, globalRol }: SucursalProvid
             .eq('usuario_id', userId),
         ])
 
+        const rolesExtraPorSucursal = new Map<number, RolUsuario[]>()
         // Tolerante a fallo a proposito: este contexto bloquea el arranque de
-        // la app. Sin roles extra el usuario entra con su rol primario, que es
-        // exactamente el comportamiento previo a la mig 155.
+        // la app. Se usan los de la copia guardada, y así tampoco se la pisa con
+        // una lista sin ellos; sin copia, el usuario entra con su rol primario.
         if (rolesExtraRes.error) {
           logger.warn('[SucursalContext] No se pudieron cargar los roles extra:', rolesExtraRes.error)
+          for (const s of leerSucursalesCacheadas(userId) ?? []) {
+            rolesExtraPorSucursal.set(s.id, s.rolesExtra ?? SIN_ROLES_EXTRA)
+          }
         }
-        const rolesExtraPorSucursal = new Map<number, RolUsuario[]>()
         for (const fila of (rolesExtraRes.data ?? []) as Array<{ sucursal_id: number; rol: string }>) {
           const acumulado = rolesExtraPorSucursal.get(fila.sucursal_id) ?? []
           acumulado.push(fila.rol as RolUsuario)
@@ -196,16 +225,14 @@ export function SucursalProvider({ children, userId, globalRol }: SucursalProvid
 
         if (error) {
           logger.error('[SucursalContext] Error loading sucursales:', error)
-          if (!cancelled) {
-            activarDesdeCache(error)
-            setLoading(false)
-          }
+          if (!cancelled) seguirSinRespuesta()
           return
         }
 
         if (!data || data.length === 0) {
           logger.warn('[SucursalContext] Usuario sin sucursales asignadas')
           if (!cancelled) {
+            setSinRespuesta(false)
             setSucursales([])
             setCurrentSucursalId(null)
             setSucursalHeader(null)
@@ -233,8 +260,9 @@ export function SucursalProvider({ children, userId, globalRol }: SucursalProvid
         activar(mapped, defaultEntry?.sucursal_id)
       } catch (err) {
         logger.error('[SucursalContext] Exception loading sucursales:', err)
-        if (!cancelled) activarDesdeCache(err)
+        if (!cancelled) seguirSinRespuesta()
       } finally {
+        clearTimeout(tope)
         if (!cancelled) setLoading(false)
       }
     }
@@ -243,8 +271,11 @@ export function SucursalProvider({ children, userId, globalRol }: SucursalProvid
 
     return () => {
       cancelled = true
+      clearTimeout(tope)
     }
-  }, [userId, globalRol])
+  }, [userId, globalRol, intento])
+
+  const reintentar = useCallback(() => setIntento(n => n + 1), [])
 
   const switchSucursal = useCallback(async (sucursalId: number): Promise<ResultadoCambioSucursal> => {
     if (sucursalId === currentSucursalId) return 'ok'
@@ -295,10 +326,12 @@ export function SucursalProvider({ children, userId, globalRol }: SucursalProvid
       currentSucursalRolesExtra: currentSucursal?.rolesExtra ?? SIN_ROLES_EXTRA,
       sucursales,
       loading,
+      sinRespuesta,
+      reintentar,
       hasMultipleSucursales: sucursales.length > 1,
       switchSucursal,
     }
-  }, [userId, currentSucursalId, sucursales, loading, globalRol, switchSucursal])
+  }, [userId, currentSucursalId, sucursales, loading, sinRespuesta, reintentar, globalRol, switchSucursal])
 
   return (
     <SucursalContext.Provider value={value}>

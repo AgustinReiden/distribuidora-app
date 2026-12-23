@@ -27,9 +27,8 @@ test.describe('Login', () => {
     // Mockear el 400 de Supabase Auth en vez de pegarle a una red real: así
     // el resultado es determinístico y no depende del timeout de 15s de
     // AUTH_REQUEST_TIMEOUT_MS (useAuth.tsx) para asomar cualquier mensaje.
-    // LoginScreen.tsx sólo distingue "contiene 'perfil'" vs el resto, así que
-    // cualquier error de login que no sea ese cae siempre en el mismo texto:
-    // ese es el mensaje exacto que se puede afirmar acá.
+    // Este texto sale sólo cuando el servidor dice que las credenciales están
+    // mal; los otros fallos dicen lo suyo (mensajeDeIngresoFallido.ts).
     await page.route('**/auth/v1/token**', route => route.fulfill({
       status: 400,
       contentType: 'application/json',

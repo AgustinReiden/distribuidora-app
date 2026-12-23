@@ -974,7 +974,8 @@ export async function retryAllFailedOperations(
 }
 
 /**
- * Descartar (eliminar) las operaciones fallidas de la sesión activa.
+ * Descartar (eliminar) las operaciones fallidas de la sesión activa: todas, o
+ * sólo `soloId`.
  *
  * El alcance es obligatorio (#1264): sin él, "Eliminar" de B borraba para
  * siempre los pedidos fallidos de A. Cada operación borrada deja su rastro en
@@ -984,12 +985,14 @@ export async function retryAllFailedOperations(
  */
 export async function discardFailedOperations(
   userId: string,
-  sucursalId: number | null
+  sucursalId: number | null,
+  soloId?: number
 ): Promise<number> {
   const now = new Date()
 
   return db.transaction('rw', [db.pendingOperations, db.syncEvents], async () => {
-    const failed = (await fallidasDeLaSesion(userId, sucursalId)).filter(op => op.id != null)
+    const failed = (await fallidasDeLaSesion(userId, sucursalId))
+      .filter(op => op.id != null && (soloId === undefined || op.id === soloId))
     if (failed.length === 0) return 0
 
     await db.syncEvents.bulkAdd(failed.map(op => ({

@@ -1,0 +1,368 @@
+/**
+ * Trabajar con mala señal: la sesión (02-1 y 02-3 de la auditoría del 22/12/2026).
+ *
+ * El token dura una hora. Quien abre la app pasado ese rato y sin señal terminaba en
+ * la pantalla de ingreso, sin forma de volver a entrar: la app tomaba «no pude
+ * renovar la sesión» como «esta sesión no vale». Acá se prueba con el supabase-js
+ * real y el servidor simulado (`src/test/redDeSupabase.ts`), con el reloj falso.
+ *
+ * El segundo bloque es lo que hoy anda y tiene que seguir igual: que la app no cierre
+ * por la señal no puede significar que no cierre cuando corresponde.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { act, cleanup, render } from '@testing-library/react'
+import type { AuthContextValue } from './useAuth'
+import {
+  CLAVE_SUCURSALES, dejarSesionEnElTelefono, esperar, instalarRed, limpiarRed, ok, perfilDe,
+  ponerNavegador, sesionGuardada, type Red,
+} from '../../test/redDeSupabase'
+
+let red: Red
+let auth: AuthContextValue
+
+beforeEach(() => {
+  vi.resetModules()
+  localStorage.clear()
+  sessionStorage.clear()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] })
+  vi.setSystemTime(new Date('2026-12-22T10:00:00-03:00'))
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  red = instalarRed()
+  ponerNavegador(true)
+})
+
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  limpiarRed()
+})
+
+/** Corre el reloj, dejando que se resuelva lo que quedó en el aire en cada paso. */
+async function pasar(segundos: number, paso = 1): Promise<void> {
+  for (let t = 0; t < segundos; t += paso) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(paso * 1000)
+      await new Promise(resolve => { globalThis.setImmediate(resolve) })
+    })
+  }
+}
+
+type Pantalla = 'CARGANDO' | 'INGRESO' | `APP de ${string}`
+
+const pantalla = (): Pantalla => {
+  if (auth.loading) return 'CARGANDO'
+  return auth.user && auth.perfil ? `APP de ${auth.user.id}` : 'INGRESO'
+}
+
+/** Las pantallas por las que pasó la app en ese rato, sin repetir las seguidas. */
+async function pantallasDurante(segundos: number): Promise<Pantalla[]> {
+  const vistas: Pantalla[] = [pantalla()]
+  for (let i = 0; i < segundos; i++) {
+    await pasar(1)
+    if (pantalla() !== vistas[vistas.length - 1]) vistas.push(pantalla())
+  }
+  return vistas
+}
+
+async function abrirLaApp(): Promise<void> {
+  const { useAuth, AuthProvider } = await import('./useAuth')
+  const Ver = (): null => {
+    auth = useAuth()
+    return null
+  }
+  render(<AuthProvider><Ver /></AuthProvider>)
+}
+
+function quedarSinSenal(): void {
+  red.senal = false
+  ponerNavegador(false)
+}
+
+function volverLaSenal(): void {
+  red.senal = true
+  ponerNavegador(true)
+}
+
+const avisoDeCierre = async (): Promise<string | null> => {
+  const { leerAvisoDeCierre } = await import('../../utils/avisoDeCierreDeSesion')
+  return leerAvisoDeCierre()
+}
+
+describe('02-1 — sin señal, la app abre con lo guardado y no cierra la sesión', () => {
+  it('sesión vencida y sin señal (el teléfono lo sabe): abre con el usuario y el perfil guardados', async () => {
+    dejarSesionEnElTelefono('ana', -3600)
+    localStorage.setItem(CLAVE_SUCURSALES, JSON.stringify({ userId: 'ana', sucursales: [{ id: 2, nombre: 'Norte' }] }))
+    quedarSinSenal()
+
+    await abrirLaApp()
+    const vistas = await pantallasDurante(60)
+
+    expect(vistas).not.toContain('INGRESO')
+    expect(pantalla()).toBe('APP de ana')
+    expect(auth.perfil?.nombre).toBe('Usuario ana')
+    expect(sesionGuardada()?.usuario).toBe('ana')
+    // Las sucursales guardadas son lo que abre el resto de la app: no se pueden perder.
+    expect(localStorage.getItem(CLAVE_SUCURSALES)).not.toBeNull()
+  })
+
+  it('sesión vencida y señal que no pasa datos (el teléfono dice que hay red): también abre', async () => {
+    dejarSesionEnElTelefono('ana', -3600)
+    red.senal = false
+
+    await abrirLaApp()
+    const vistas = await pantallasDurante(60)
+
+    expect(vistas).not.toContain('INGRESO')
+    expect(pantalla()).toBe('APP de ana')
+    expect(sesionGuardada()?.usuario).toBe('ana')
+  })
+
+  it('la renovación tarda más que el tope de la app (20 s): no pasa por el ingreso y la sesión queda renovada', async () => {
+    dejarSesionEnElTelefono('ana', -3600)
+    red.demoraRenovacion = 20_000
+
+    await abrirLaApp()
+    const vistas = await pantallasDurante(60)
+
+    expect(vistas).not.toContain('INGRESO')
+    expect(pantalla()).toBe('APP de ana')
+    expect(sesionGuardada()).toEqual({ usuario: 'ana', vigente: true })
+  })
+
+  it('la librería contesta «sin sesión» por un fallo de red, sin lanzar: no se toma como sesión cerrada', async () => {
+    dejarSesionEnElTelefono('ana', -3600)
+    red.senal = false
+    // El primer intento agota sus reintentos; el fallo queda anotado un minuto y el
+    // siguiente `getSession` devuelve `session: null` con el error, enseguida.
+    const { supabase } = await import('../../lib/supabase')
+    const primero = supabase.auth.getSession()
+    await pasar(40)
+    const { data, error } = await primero
+    expect(data.session).toBeNull()
+    expect(error).not.toBeNull()
+
+    await abrirLaApp()
+    const vistas = await pantallasDurante(10)
+
+    expect(vistas).not.toContain('INGRESO')
+    expect(pantalla()).toBe('APP de ana')
+    expect(sesionGuardada()?.usuario).toBe('ana')
+  })
+
+  it('el arranque llega a su tope (18 s) con el perfil a medio leer: abre con el perfil guardado', async () => {
+    dejarSesionEnElTelefono('ana', -3600)
+    red.demoraRenovacion = 12_000
+    red.respuestas.perfiles = async () => {
+      await esperar(10_000)
+      return ok([perfilDe('ana')])
+    }
+
+    await abrirLaApp()
+    const vistas = await pantallasDurante(60)
+
+    expect(vistas).not.toContain('INGRESO')
+    expect(pantalla()).toBe('APP de ana')
+    expect(sesionGuardada()).toEqual({ usuario: 'ana', vigente: true })
+  })
+
+  it('el perfil no se pudo leer y la renovación que sigue falla por la red: abre con el perfil guardado', async () => {
+    dejarSesionEnElTelefono('ana', 1800)
+    red.respuestas.perfiles = () => ({ status: 401, body: { code: 'PGRST301', message: 'JWT expired', details: null, hint: null } })
+    red.senalDeSesion = false
+    const { supabase } = await import('../../lib/supabase')
+    const intento = supabase.auth.refreshSession()
+    await pasar(40)
+    expect((await intento).error).not.toBeNull()
+
+    await abrirLaApp()
+    const vistas = await pantallasDurante(10)
+
+    expect(vistas).not.toContain('INGRESO')
+    expect(pantalla()).toBe('APP de ana')
+    expect(sesionGuardada()?.usuario).toBe('ana')
+  })
+})
+
+describe('02-3 — cuando vuelve la señal', () => {
+  it('la sesión se renueva sola, sin pasar por el ingreso', async () => {
+    dejarSesionEnElTelefono('ana', -3600)
+    quedarSinSenal()
+    await abrirLaApp()
+    await pasar(45)
+
+    volverLaSenal()
+    const vistas = await pantallasDurante(90)
+
+    expect(vistas).toEqual(['APP de ana'])
+    expect(sesionGuardada()).toEqual({ usuario: 'ana', vigente: true })
+  })
+
+  it('al renovarse, se vuelve a leer el perfil: un cambio de rol se ve en menos de 2 minutos', async () => {
+    dejarSesionEnElTelefono('ana', -3600)
+    quedarSinSenal()
+    await abrirLaApp()
+    await pasar(45)
+    red.perfiles.ana = perfilDe('ana', { rol: 'encargado' })
+
+    volverLaSenal()
+    await pasar(120)
+
+    expect(auth.perfil?.rol).toBe('encargado')
+  })
+
+  it('si mientras tanto lo desactivaron, sale con su motivo en menos de 2 minutos', async () => {
+    dejarSesionEnElTelefono('ana', -3600)
+    quedarSinSenal()
+    await abrirLaApp()
+    await pasar(45)
+    expect(pantalla()).toBe('APP de ana')
+    red.perfiles.ana = perfilDe('ana', { activo: false })
+
+    volverLaSenal()
+    await pasar(120)
+
+    expect(pantalla()).toBe('INGRESO')
+    expect(await avisoDeCierre()).toBe('desactivado')
+  })
+
+  it('si el servidor rechaza la sesión, recién ahí pide ingresar, en menos de 90 segundos', async () => {
+    dejarSesionEnElTelefono('ana', -3600)
+    quedarSinSenal()
+    await abrirLaApp()
+    await pasar(45)
+    expect(pantalla()).toBe('APP de ana')
+    red.rechazaLaSesion = true
+
+    volverLaSenal()
+    await pasar(90)
+
+    expect(pantalla()).toBe('INGRESO')
+    expect(sesionGuardada()).toBeNull()
+  })
+
+  it('abierta sin señal con la sesión de Ana vencida, sale Ana y entra Beto: queda Beto', async () => {
+    dejarSesionEnElTelefono('ana', -3600)
+    quedarSinSenal()
+    await abrirLaApp()
+    await pasar(45)
+    expect(pantalla()).toBe('APP de ana')
+
+    await saleAnaYEntraBeto()
+
+    expect(await pantallasDurante(90)).toEqual(['APP de beto'])
+    expect(sesionGuardada()?.usuario).toBe('beto')
+  })
+
+  it('abierta sin señal, a las 8 horas sin tocarla se cierra igual por inactividad', async () => {
+    dejarSesionEnElTelefono('ana', -3600)
+    quedarSinSenal()
+    await abrirLaApp()
+    await pasar(45)
+    expect(pantalla()).toBe('APP de ana')
+
+    await pasar(8 * 3600 + 120, 60)
+
+    expect(pantalla()).toBe('INGRESO')
+    expect(await avisoDeCierre()).toBe('inactividad')
+  })
+})
+
+async function saleAnaYEntraBeto(): Promise<void> {
+  await act(async () => {
+    void auth.logout()
+    await vi.advanceTimersByTimeAsync(0)
+  })
+  await pasar(3)
+  expect(pantalla()).toBe('INGRESO')
+
+  volverLaSenal()
+  await act(async () => { void auth.login('beto@ejemplo.test', 'x').catch(() => {}) })
+  await pasar(5)
+  expect(pantalla()).toBe('APP de beto')
+}
+
+describe('lo que hoy anda y tiene que seguir', () => {
+  it('sin señal y con la sesión sin vencer: abre con el perfil guardado', async () => {
+    dejarSesionEnElTelefono('ana', 1800)
+    quedarSinSenal()
+
+    await abrirLaApp()
+    await pasar(20)
+
+    expect(pantalla()).toBe('APP de ana')
+  })
+
+  it('con señal, una sesión que el servidor rechaza pide ingresar enseguida', async () => {
+    dejarSesionEnElTelefono('ana', -3600)
+    red.rechazaLaSesion = true
+
+    await abrirLaApp()
+    await pasar(5)
+
+    expect(pantalla()).toBe('INGRESO')
+    expect(sesionGuardada()).toBeNull()
+  })
+
+  it('al cerrarse por un rechazo del servidor, se conservan las claves de reintento', async () => {
+    localStorage.setItem('distribuidora:alta-en-duda:ana', '{"id":"clave-1"}')
+    localStorage.setItem('distribuidora:cobros-sin-confirmar:ana', '{"clave":"clave-2"}')
+    dejarSesionEnElTelefono('ana', -3600)
+    red.rechazaLaSesion = true
+
+    await abrirLaApp()
+    await pasar(5)
+
+    expect(pantalla()).toBe('INGRESO')
+    expect(localStorage.getItem('distribuidora:alta-en-duda:ana')).toBe('{"id":"clave-1"}')
+    expect(localStorage.getItem('distribuidora:cobros-sin-confirmar:ana')).toBe('{"clave":"clave-2"}')
+  })
+
+  it('un usuario desactivado no entra y se le dice por qué', async () => {
+    dejarSesionEnElTelefono('ana', 1800)
+    red.perfiles.ana = perfilDe('ana', { activo: false })
+
+    await abrirLaApp()
+    await pasar(5)
+
+    expect(pantalla()).toBe('INGRESO')
+    expect(await avisoDeCierre()).toBe('desactivado')
+  })
+
+  it('con señal, a las 8 horas sin tocarla se cierra por inactividad', async () => {
+    dejarSesionEnElTelefono('ana', 1800)
+    await abrirLaApp()
+    await pasar(5)
+    expect(pantalla()).toBe('APP de ana')
+
+    await pasar(8 * 3600 + 120, 60)
+
+    expect(pantalla()).toBe('INGRESO')
+    expect(await avisoDeCierre()).toBe('inactividad')
+  })
+
+  it('sin señal, la sesión de Ana no abre con el perfil guardado de otra persona', async () => {
+    dejarSesionEnElTelefono('ana', -3600, perfilDe('beto', { rol: 'admin' }))
+    quedarSinSenal()
+
+    await abrirLaApp()
+    const vistas = await pantallasDurante(60)
+
+    expect(vistas.filter(v => v.startsWith('APP'))).toEqual([])
+    expect(auth.perfil).toBeNull()
+  })
+
+  it('Ana sale sin señal y entra Beto en el mismo teléfono: queda Beto, y Ana no vuelve sola', async () => {
+    dejarSesionEnElTelefono('ana', 1800)
+    await abrirLaApp()
+    await pasar(5)
+    expect(pantalla()).toBe('APP de ana')
+    quedarSinSenal()
+
+    await saleAnaYEntraBeto()
+
+    expect(await pantallasDurante(90)).toEqual(['APP de beto'])
+    expect(sesionGuardada()?.usuario).toBe('beto')
+  })
+})
