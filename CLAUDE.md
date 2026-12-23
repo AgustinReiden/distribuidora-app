@@ -776,7 +776,9 @@ suelta en `sucursales`.
   baja, el viejo más caro). El check **PRECIO-A** de `auditoria_integridad()` se pone rojo si
   una función nueva inserta `pedido_items` sin llamarlo, y el piso tiene espejo con gate
   (`pisoPrecio.espejo.json`); el techo no, porque no depende de las escalas. El regalo va a
-  precio 0 por CHECK (`pedido_items_regalo_a_precio_cero`).
+  precio 0 por CHECK (`pedido_items_regalo_a_precio_cero`). Al editar, la línea de venta que
+  vuelve con el mismo producto, combo y precio conserva `origen_precio`, `precio_lista_al_crear`,
+  `descuento_pct` y la escala con que se vendió; la que cambia de precio los toma de hoy.
 - **El IVA de una venta sale de `condicion_iva`, nunca de `COALESCE(porcentaje_iva, 21)`**
   (#1258). La regla es `_alicuota_iva_venta(condicion, porcentaje)` —exento o no gravado → 0;
   gravado → su porcentaje, 21 si no tiene— y su espejo en el front, `alicuotaIvaVenta`. Un
