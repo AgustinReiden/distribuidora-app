@@ -1,6 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
 import { useState, useEffect, useLayoutEffect, createContext, useContext, useRef, useCallback, ReactNode } from 'react'
-import { isAuthRetryableFetchError, Session, User } from '@supabase/supabase-js'
+import { isAuthApiError, isAuthRefreshDiscardedError, isAuthRetryableFetchError, Session, User } from '@supabase/supabase-js'
 import { supabase } from './base'
 import { logger } from '../../utils/logger'
 import { beginAuthTrace, logAuthEvent, logAuthTiming, resetAuthTrace } from '../../utils/authPerformance'
@@ -41,7 +41,8 @@ const REVALIDACION_PERFIL_MS = 7 * 60 * 1000
 const REVALIDACION_MIN_MS = 60 * 1000
 /**
  * Mínimo entre dos recuperaciones por renovación de la sesión. Con el reloj del teléfono adelantado,
- * cada pedido renueva la sesión: sin esto, dos consultas que siguen fallando se despiertan una a la otra.
+ * cada pedido renueva la sesión: sin esto, dos consultas que siguen fallando se despiertan una a la otra,
+ * y la relectura de un perfil que no contesta se despierta a sí misma.
  */
 const RECUPERACION_MIN_MS = 30 * 1000
 const AUTH_REQUEST_TIMEOUT_MS = 15000
@@ -181,6 +182,19 @@ async function cerrarSesionDeSupabase(): Promise<void> {
     if (leerSesionGuardada()) return
   }
   await supabase.auth.signOut({ scope: 'local' })
+}
+
+/**
+ * ¿La renovación falló sin que el servidor rechazara esta sesión? No hubo servidor, pidió esperar
+ * (429), o el teléfono ya tiene otra sesión del mismo usuario: la renovó otra pestaña, y la
+ * librería descarta la de ésta o el servidor contesta «ya usada».
+ */
+function renovacionSinRechazo(error: unknown, usuarioId: string, tokenAntes: string | undefined): boolean {
+  if (isAuthRetryableFetchError(error) || esFalloDeRed(error)) return true
+  if (isAuthApiError(error) && error.status === 429) return true
+  const ahora = leerSesionGuardada()
+  if (ahora?.user.id !== usuarioId) return false
+  return isAuthRefreshDiscardedError(error) || ahora.refresh_token !== tokenAntes
 }
 
 /**
@@ -455,6 +469,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     beginAuthTrace(`${source}:refresh`)
 
     const refreshStartedAt = now()
+    const tokenAntes = leerSesionGuardada()?.refresh_token
     const { data: refreshData, error: refreshError } = await withTimeout(
       supabase.auth.refreshSession(),
       AUTH_REQUEST_TIMEOUT_MS,
@@ -463,9 +478,9 @@ export function AuthProvider({ children }: AuthProviderProps) {
     logAuthTiming('refreshSession', now() - refreshStartedAt, { source })
 
     if (refreshError || !refreshData.session?.user) {
-      // Sólo si no hubo servidor. Un rechazo es una respuesta: esta sesión no sirve.
-      const sinServidor = isAuthRetryableFetchError(refreshError) || esFalloDeRed(refreshError)
-      if (sinServidor && seguirConLoGuardado(`${source}:sin-renovar`)) {
+      // Un rechazo es una respuesta: esta sesión no sirve.
+      const sinRechazo = renovacionSinRechazo(refreshError, sessionUser.id, tokenAntes)
+      if (sinRechazo && seguirConLoGuardado(`${source}:sin-renovar`)) {
         return { perfil: perfilRef.current, huboServidor: false }
       }
       logger.warn('[useAuth] Session refresh failed, clearing auth state')
@@ -536,8 +551,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
             predicate: consulta => consulta.state.status === 'error' && consulta.state.fetchStatus !== 'fetching',
           })
           window.dispatchEvent(new Event(EVENTO_SESION_RENOVADA))
+          if (perfilDesdeCacheRef.current) void releerPerfilTrasRenovar(nextUser.id)
         }
-        if (perfilDesdeCacheRef.current) void releerPerfilTrasRenovar(nextUser.id)
       }
       return
     }
