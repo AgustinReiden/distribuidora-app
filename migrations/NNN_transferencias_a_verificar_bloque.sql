@@ -265,20 +265,32 @@ BEGIN
                  'marcada_por_nombre', (SELECT$b$),
     -- Sale: no de una ya marcada «Entró».
     ('public._transferencia_a_verificar()',
+     $a$  v_repone bigint;
+$a$,
+     $b$  v_repone bigint;
+  v_aparecio boolean;
+$b$),
+    ('public._transferencia_a_verificar()',
      $a$  IF TG_OP = 'UPDATE' AND COALESCE(NEW.forma_pago, '') <> 'transferencia' THEN
 $a$,
      $b$  IF TG_OP = 'UPDATE' AND COALESCE(NEW.forma_pago, '') <> 'transferencia' THEN
     -- Lo que ya se marcó «Entró» (el pago o un pedazo suyo) no cambia de forma: antes se deshace la marca. Con la
     -- transferencia tomada: otro la puede estar marcando ahora.
-    IF OLD.forma_pago = 'transferencia' AND EXISTS (
-         WITH tomada AS MATERIALIZED (
-           SELECT t.estado FROM transferencias_verificacion t
-            WHERE t.id IN (SELECT tp.transferencia_id FROM transferencia_pagos tp WHERE tp.pago_id IN (OLD.id, OLD.pago_origen_id))
-            ORDER BY t.id
-              FOR UPDATE)
-         SELECT 1 FROM tomada WHERE tomada.estado = 'entro') THEN
-      RAISE EXCEPTION 'Esta transferencia ya está marcada «Entró»: para cambiar la forma de pago, primero un admin tiene que deshacer el «Entró» en Transferencias a verificar'
-        USING ERRCODE = '22023';
+    IF OLD.forma_pago = 'transferencia' THEN
+      WITH tomada AS MATERIALIZED (
+        SELECT t.estado, t.decision_revertida FROM transferencias_verificacion t
+         WHERE t.id IN (SELECT tp.transferencia_id FROM transferencia_pagos tp WHERE tp.pago_id IN (OLD.id, OLD.pago_origen_id))
+         ORDER BY t.id
+           FOR UPDATE)
+      SELECT bool_or(tomada.decision_revertida IS NOT NULL) INTO v_aparecio FROM tomada WHERE tomada.estado = 'entro';
+      -- NULL: no está en «Entró». Si está porque apareció la plata, ese «Entró» no se deshace: el camino es otro.
+      IF v_aparecio THEN
+        RAISE EXCEPTION 'Esta transferencia está en «Entró» porque apareció la plata: para cambiar la forma de pago, un admin tiene que anular el pago y cargarlo de nuevo'
+          USING ERRCODE = '22023';
+      ELSIF NOT v_aparecio THEN
+        RAISE EXCEPTION 'Esta transferencia ya está marcada «Entró»: para cambiar la forma de pago, primero un admin tiene que deshacer el «Entró» en Transferencias a verificar'
+          USING ERRCODE = '22023';
+      END IF;
     END IF;
 $b$),
     -- Entra: el pedazo corregido de una transferencia es la misma transferencia, y su monto lo incluye.

@@ -19,6 +19,7 @@ import { formatPrecio } from '../../utils/formatters'
 import { lazyWithReload } from '../../utils/lazyWithReload'
 import { useNotification } from '../../contexts/NotificationContext'
 import { useSucursal } from '../../contexts/SucursalContext'
+import { useAvisosSobreBarra } from '../../hooks/useAvisosSobreBarra'
 import {
   useDeshacerEntroMutation,
   useDeshacerNoEntroMutation,
@@ -221,6 +222,9 @@ function ListaDeTransferencias({ esAdmin }: TransferenciasAVerificarProps) {
     })
   }
 
+  const barra = useRef<HTMLDivElement>(null)
+  useAvisosSobreBarra(barra)
+
   const recienMarcadas = new Set(quieta.marcadas.map(t => t.id))
 
   return (
@@ -296,7 +300,7 @@ function ListaDeTransferencias({ esAdmin }: TransferenciasAVerificarProps) {
                   onDeshacer={() => setADeshacer(t)}
                 />
               ))}
-              <div className="sticky bottom-[var(--bottom-nav-h)] z-10 -mx-3 -mb-3 flex min-h-16 items-center justify-between gap-3 rounded-b-lg border-t bg-white px-3 py-2 dark:border-gray-700 dark:bg-gray-800">
+              <div ref={barra} className="sticky bottom-[var(--bottom-nav-h)] z-10 -mx-3 -mb-3 flex min-h-16 items-center justify-between gap-3 rounded-b-lg border-t bg-white px-3 py-2 dark:border-gray-700 dark:bg-gray-800">
                 <p className="text-gray-700 dark:text-gray-300" aria-live="polite">
                   {elegidas.length === 0 ? 'Tildá las que ya viste en el banco.' : (
                     <>

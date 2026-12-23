@@ -65,9 +65,12 @@ export function enSuLugar(
     .sort((a, b) => deId(a.id) - deId(b.id))
 }
 
-/** ¿Lleva tilde? Una a verificar que quien mira puede marcar. Una «No entró» se corrige de a una. */
+/**
+ * ¿Lleva tilde? Una a verificar que quien mira puede marcar, y que todavía tiene plata cobrada: con «Ver también las ya marcadas»
+ * vienen además las que perdieron su cobro. Una «No entró» se corrige de a una.
+ */
 export function puedeElegirse(t: TransferenciaAVerificar, esAdmin: boolean): boolean {
-  return t.estado === 'a_verificar' && accionesTransferencia(t, esAdmin).entro
+  return t.estado === 'a_verificar' && t.montoVivo > 0 && accionesTransferencia(t, esAdmin).entro
 }
 
 /** Sólo un admin, y no la que está en «Entró» porque apareció la plata: eso ya devolvió el cobro. */

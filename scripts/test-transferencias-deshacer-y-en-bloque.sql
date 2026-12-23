@@ -12,7 +12,7 @@
 --
 -- Gente: AD admin; AD2 admin sólo de la sucursal 2; E y E2 encargados; T chofer; PV preventista; DP depósito.
 --
---   DE1..DE10 · deshacer un «Entró».    FO1..FO8 · corregir la forma de pago.    BL1..BL9 · marcar varias juntas.    PE1..PE3 · permisos.
+--   DE1..DE10 · deshacer un «Entró».    FO1..FO10 · corregir la forma de pago.    BL1..BL9 · marcar varias juntas.    PE1..PE3 · permisos.
 
 DO $ensayo$
 DECLARE
@@ -209,6 +209,21 @@ BEGIN
   v_txt := pg_temp.deshacer(v_ad, v_tv, 'al final no');
   v_fallas := v_fallas || pg_temp.caso('DE10 · una que está en «Entró» porque «Apareció la plata» no se deshace por acá: se rechaza y no cambia nada',
                                        v_txt LIKE '22023 %' AND pg_temp.estado(v_tv) = 'entro' AND pg_temp.plata(v_t) = v_foto, format('%s (apareció: %s)', v_txt, v_txt2));
+  -- El cruce con la forma de pago: como ese «Entró» no se deshace, el rechazo no puede mandar a deshacerlo. Dice el camino que hay, y anda.
+  SELECT tp.pago_id INTO v_pz FROM transferencia_pagos tp JOIN pagos p ON p.id = tp.pago_id WHERE tp.transferencia_id = v_tv;
+  v_txt := pg_temp.forma(v_ad, v_pz, 'efectivo') || ' ; ' || pg_temp.forma(v_e, v_pz, 'efectivo');
+  v_fallas := v_fallas || pg_temp.caso('FO9 · si está en «Entró» porque «Apareció la plata», pasarla a efectivo se rechaza y dice de anular el pago y cargarlo de nuevo, no de deshacer el «Entró»',
+                                       v_txt ~* '^22023 [^;]*apareció la plata[^;]*anular el pago[^;]* ; 22023 [^;]*apareció la plata[^;]*anular el pago'
+                                       AND v_txt !~* 'deshacer el' AND (SELECT forma_pago FROM pagos WHERE id = v_pz) = 'transferencia'
+                                       AND pg_temp.estado(v_tv) = 'entro' AND pg_temp.plata(v_t) = v_foto, format('pago %s: %s', v_pz, v_txt));
+  SELECT pedido_id INTO v_id FROM pagos WHERE id = v_pz;
+  v_txt := pg_temp.r(v_ad, format('WITH d AS (DELETE FROM public.pagos WHERE id = %s RETURNING id) SELECT count(*)::text FROM d', v_pz));
+  v_txt2 := pg_temp.cobrar(v_ad, v_id, 'efectivo');
+  v_fallas := v_fallas || pg_temp.caso('FO10 · ese camino anda: un admin anula el pago, lo carga en efectivo, y la boleta queda paga una sola vez',
+                                       v_txt = 'PASA 1' AND v_txt2 LIKE 'PASA %' AND NOT EXISTS (SELECT 1 FROM pagos WHERE id = v_pz)
+                                       AND (SELECT string_agg(forma_pago || ' ' || monto, ',') FROM pagos WHERE pedido_id = v_id) = 'efectivo 5000.00'
+                                       AND (SELECT monto_pagado = total FROM pedidos WHERE id = v_id)
+                                       AND (SELECT saldo_cuenta FROM clientes WHERE id = v_c[1]) = 0, format('anular: %s; cobrar: %s', v_txt, v_txt2));
 
   -- ================================================ 04-11 · corregir la forma ===
   -- C2 pagó $ 3.000 a cuenta en efectivo y una compra de $ 3.000 se los llevó enteros. Era una transferencia.
@@ -365,7 +380,7 @@ BEGIN
   IF cardinality(v_fallas) > 0 THEN
     RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = format('ENSAYO FALLÓ · %s casos: ', cardinality(v_fallas)) || array_to_string(v_fallas, ' | ');
   END IF;
-  RAISE EXCEPTION USING ERRCODE = 'ZZ0OK', MESSAGE = 'ENSAYO OK · DE1-DE10 FO1-FO8 BL1-BL9 PE1-PE3';
+  RAISE EXCEPTION USING ERRCODE = 'ZZ0OK', MESSAGE = 'ENSAYO OK · DE1-DE10 FO1-FO10 BL1-BL9 PE1-PE3';
  EXCEPTION
    WHEN SQLSTATE 'ZZ0OK' OR SQLSTATE 'ZZ0FA' THEN RAISE;
    WHEN OTHERS THEN

@@ -238,7 +238,8 @@ function ToastContainer({ toasts, removeToast, removeAll }: ToastContainerProps)
   // Por encima de la barra inferior del celular (WP-41): --bottom-nav-h vale 0
   // en escritorio y donde no hay barra (la ruta activa), así que ahí queda
   // igual que siempre. No lee --bottom-inset: en la ruta ese vale 10rem y los
-  // toasts no tienen que subir por el FAB.
+  // toasts no tienen que subir por el FAB. --barra-pegada-h los sube por encima de
+  // una barra de acciones pegada abajo mientras se ve (useAvisosSobreBarra).
   //
   // `data-slot="avisos"` es el gancho de index.css para el celular con un
   // bottom sheet abierto (#852): ahí la pila pasa ARRIBA de la pantalla, porque
@@ -256,7 +257,7 @@ function ToastContainer({ toasts, removeToast, removeAll }: ToastContainerProps)
       data-slot="avisos"
       role="region"
       aria-label="Avisos"
-      className="fixed bottom-[calc(1rem+var(--bottom-nav-h))] right-4 z-[100] flex flex-col gap-2 max-w-[min(24rem,calc(100vw-2rem))] max-h-[50dvh] overflow-y-auto overscroll-contain *:shrink-0"
+      className="fixed bottom-[calc(1rem+var(--bottom-nav-h))] mb-[var(--barra-pegada-h)] right-4 z-[100] flex flex-col gap-2 max-w-[min(24rem,calc(100vw-2rem))] max-h-[50dvh] overflow-y-auto overscroll-contain *:shrink-0"
     >
       {fijos >= 2 && (
         <button

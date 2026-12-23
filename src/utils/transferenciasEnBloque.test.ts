@@ -63,6 +63,16 @@ describe('quienesCobraron', () => {
   })
 })
 
+describe('puedeElegirse: con plata viva', () => {
+  it('no se elige la que ya no tiene cobro (el pago se anuló): «Elegir todas» la sumaba y la marcaba', () => {
+    expect(puedeElegirse(t(1), true)).toBe(true)
+    expect(puedeElegirse(t(1, { monto_vivo: 0 }), true)).toBe(false)
+    expect(puedeElegirse(t(1, { monto_vivo: 0 }), false)).toBe(false)
+    // Lo que queda de una recortada, sí.
+    expect(puedeElegirse(t(1, { monto_vivo: 200 }), true)).toBe(true)
+  })
+})
+
 describe('enSuLugar', () => {
   it('sin nada marcado, la lista como vino', () => {
     expect(ids(enSuLugar([t(2), t(1)], [], []))).toEqual([2, 1])
