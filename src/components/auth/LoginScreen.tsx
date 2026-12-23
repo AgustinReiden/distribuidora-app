@@ -7,6 +7,7 @@ import {
   leerAvisoDeCierre,
   olvidarAvisoDeCierre,
 } from '../../utils/avisoDeCierreDeSesion';
+import { mensajeDeIngresoFallido } from '../../utils/mensajeDeIngresoFallido';
 
 /* Login con marca (WP-56, #780).
  *
@@ -46,10 +47,7 @@ export default function LoginScreen() {
     try {
       await login(email, password);
     } catch (err) {
-      const message = err instanceof Error ? err.message : '';
-      setError(message.includes('perfil')
-        ? message
-        : 'Email o contraseña incorrectos');
+      setError(mensajeDeIngresoFallido(err));
     }
     setLoading(false);
   };

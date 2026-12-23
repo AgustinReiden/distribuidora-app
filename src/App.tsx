@@ -24,6 +24,8 @@ import { useSyncManager, type SyncDependencies } from './hooks/useSyncManager'
 import { trackFirstAuthenticatedRender } from './utils/authPerformance'
 import LoginScreen from './components/auth/LoginScreen'
 import SinSucursalScreen from './components/SinSucursalScreen'
+import EsperaSucursalScreen from './components/EsperaSucursalScreen'
+import { getOperationCounts } from './lib/offlineDb'
 import ErrorBoundary from './components/ErrorBoundary'
 import TopNavigation from './components/layout/TopNavigation'
 import OfflineIndicator from './components/layout/OfflineIndicator'
@@ -211,8 +213,9 @@ function MainAppInner({ user, perfil, logout, authReady }: {
     currentSucursalNombre,
     currentSucursalRol,
     currentSucursalRolesExtra,
-    sucursales,
     loading: sucursalLoading,
+    sinRespuesta: sucursalSinRespuesta,
+    reintentar: reintentarSucursal,
   } = useSucursal()
   const {
     isOnline,
@@ -264,13 +267,28 @@ function MainAppInner({ user, perfil, logout, authReady }: {
         { persist: true }
       )
     }
+    // Los rechazados van aparte: no están en `pedidosPendientes`, y el aviso de arriba les
+    // prometería que se mandan solos. Sin esperar: contar la cola no puede demorar la salida.
+    if (user) {
+      void getOperationCounts(user.id, currentSucursalId).then(({ failed }) => {
+        if (failed === 0) return
+        notify.warning(
+          failed === 1
+            ? 'Queda 1 pedido rechazado en este teléfono. No se manda solo: cuando vuelvas a entrar, revisalo.'
+            : `Quedan ${failed} pedidos rechazados en este teléfono. No se mandan solos: cuando vuelvas a entrar, revisalos.`,
+          { persist: true }
+        )
+      }).catch(err => {
+        console.error('No se pudieron contar los pedidos rechazados:', err)
+      })
+    }
 
     try {
       await logout()
     } catch (err) {
       console.error('Error during logout:', err)
     }
-  }, [hasPendingSync, logout, notify, pedidosPendientes.length])
+  }, [currentSucursalId, hasPendingSync, logout, notify, pedidosPendientes.length, user])
 
   // Use sucursal-resolved role for permissions
   const effectiveRol = currentSucursalRol ?? perfil?.rol
@@ -328,12 +346,15 @@ function MainAppInner({ user, perfil, logout, authReady }: {
     await refreshPendingOperations()
   }, [refreshPendingOperations])
 
-  // Block the app if the authenticated user has no sucursales assigned.
-  // Replaces the previous phantom fallback that silently pretended the
-  // user was on sucursal id=1 (C6). Placed after all hooks so rules-of-hooks
-  // are respected.
-  if (!sucursalLoading && sucursales.length === 0) {
-    return <SinSucursalScreen onLogout={handleLogout} />
+  // Sin sucursal activa no se monta nada (después de todos los hooks). Dos casos distintos:
+  // el servidor contestó que no tiene ninguna (C6: antes se la suponía en la sucursal 1), o
+  // todavía no se sabe. Montar igual en el segundo pedía cada lista dos veces.
+  // La condición es la sucursal y no `sucursalLoading`: un cambio de rol con la app abierta
+  // vuelve a cargar las sucursales, y desmontar la pantalla perdería lo que se está tipeando.
+  if (currentSucursalId == null) {
+    return !sucursalLoading && !sucursalSinRespuesta
+      ? <SinSucursalScreen onLogout={handleLogout} />
+      : <EsperaSucursalScreen sinRespuesta={sucursalSinRespuesta} onReintentar={reintentarSucursal} onLogout={handleLogout} />
   }
 
   return (

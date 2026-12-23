@@ -5,7 +5,7 @@
 import { useCallback } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '../supabase/base'
-import { errorDeSupabase } from '../../utils/errorDeSupabase'
+import { ErrorDeSupabase, errorDeSupabase } from '../../utils/errorDeSupabase'
 import { useSucursal } from '../../contexts/SucursalContext'
 import { aplanarVencimientos } from '../../utils/vencimientos'
 import { fechaLocalISO } from '../../utils/formatters'
@@ -18,6 +18,7 @@ import { lotesKeys } from './useLotesQuery'
 import type { CostoAnterior, FilaCostoAnterior, ReferenciaCostoAnterior } from '../../utils/costoAnterior'
 import type { EquivalenciaARegistrar } from '../../utils/matchEscaneo'
 import { alicuotaIvaCompra } from '../../utils/condicionIva'
+import { compraPudoHaberEntrado, ErrorCompraYaEntro } from '../../utils/claveCompra'
 import { papelParaRPC } from '../../utils/renglonUnidadCompra'
 import type { PapelRPC, RazonCompra } from '../../utils/renglonUnidadCompra'
 import { compraQueFijaCosto } from '../../utils/desgloseCostoCompra'
@@ -44,6 +45,8 @@ export const comprasKeys = {
   detail: (sucursalId: number | null, id: string) => [...comprasKeys.details(sucursalId), id] as const,
   byProveedor: (sucursalId: number | null, proveedorId: string) => [...comprasKeys.all(sucursalId), 'proveedor', proveedorId] as const,
   byProducto: (sucursalId: number | null, productoId: string) => [...comprasKeys.all(sucursalId), 'producto', productoId] as const,
+  /** El aviso de «ya hay una compra con este número». */
+  mismaFactura: (sucursalId: number | null) => [...comprasKeys.all(sucursalId), 'misma-factura'] as const,
   transferencias: (sucursalId: number | null) => [...comprasKeys.all(sucursalId), 'transferencias'] as const,
   /** Las líneas de compras anteriores de cada producto (variación de costo). */
   costosAnteriores: (sucursalId: number | null) => [...comprasKeys.all(sucursalId), 'costos-anteriores'] as const,
@@ -65,6 +68,12 @@ interface RPCResult {
   success: boolean
   compra_id: string
   error?: string
+  /** La compra ya había entrado con esta clave: es la del primer intento. */
+  replay?: boolean
+  /** Con `success: false`: la compra entró, o pudo haber entrado, con esta clave. */
+  ya_entro?: boolean
+  /** Con `replay`: esa compra ya tiene vencimientos cargados. */
+  con_lotes?: boolean
   /** Avisos blandos: la compra se guardó igual. Ver RegistrarCompraResult. */
   warning_descuadre?: string | null
   warning_ii_declarado?: string | null
@@ -472,6 +481,12 @@ async function sincronizarLotesDeCompra(
   }
 }
 
+/** El aviso del reintento de una compra que ya tenía vencimientos, o null si el formulario no traía. */
+function avisoDeLotesConservados(items: Parameters<typeof aplanarVencimientos>[0]): string | null {
+  if (aplanarVencimientos(items).length === 0) return null
+  return 'La compra ya tenía vencimientos cargados y quedaron como están en Compras. Si los de este formulario eran otros, revisalos ahí.'
+}
+
 /** Los lotes de una compra tal como los recibe `sincronizar_lotes_compra`. */
 export type LotesDeCompra = ReturnType<typeof aplanarVencimientos>
 
@@ -499,6 +514,8 @@ function avisoDeRecorte(clamp: RecorteDeLotes[] | null | undefined): string | nu
   const total = recortes.reduce((acc, c) => acc + c.unidades, 0)
   return `Se recortaron ${total} u. de vencimientos en ${recortes.length} producto(s): los lotes no entraban en el stock disponible.`
 }
+
+const ALTA_SIN_CONFIRMAR = 'Sin conexión: no se pudo confirmar si la compra quedó registrada. Volvé a apretar «Registrar Compra» sin cambiar nada: si ya había entrado, no se carga dos veces.'
 
 async function registrarCompra(compraData: CompraFormInputExtended): Promise<RegistrarCompraResult> {
   const itemsParaRPC: CompraItemRPC[] = compraData.items.map(item => ({
@@ -549,14 +566,21 @@ async function registrarCompra(compraData: CompraFormInputExtended): Promise<Reg
     // del costo: el flete no llega a ningún producto y el factor de ajuste del
     // impuesto interno se calcula en la vista previa y se tira a la basura.
     p_cargos: serializarCargos(conceptos.cargos ?? []),
-    p_ii_declarado: compraData.iiDeclarado ?? {}
+    p_ii_declarado: compraData.iiDeclarado ?? {},
+    // 07-4: la misma clave con lo mismo devuelve la compra ya guardada (`replay`).
+    p_clave: compraData.clave ?? null
   })
 
-  if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar el registro de la compra. Revisá en Compras si quedó cargada antes de reintentar.')
+  if (error) {
+    const fallo = errorDeSupabase(error, ALTA_SIN_CONFIRMAR)
+    // Sin código no contestó la base, aunque el texto del corte no sea uno conocido.
+    throw fallo.code == null || fallo.code === '' ? new ErrorDeSupabase(ALTA_SIN_CONFIRMAR, error, true) : fallo
+  }
 
   const result = data as RPCResult
   if (!result.success) {
-    throw new Error(result.error || 'Error al registrar compra')
+    const motivo = result.error || 'Error al registrar compra'
+    throw result.ya_entro ? new ErrorCompraYaEntro(motivo) : new Error(motivo)
   }
 
   // Los avisos suben tal como los redactó la RPC, sin reinterpretarlos. Son
@@ -565,7 +589,10 @@ async function registrarCompra(compraData: CompraFormInputExtended): Promise<Reg
   // y que la apertura del impuesto interno por alícuota no cierra contra el
   // total (o declara una tasa que ninguna línea usa, con lo cual ese importe
   // no llega a ningún costo).
-  const warningLotes = await sincronizarLotesDeCompra(result.compra_id, compraData.items)
+  // En un reintento, los que la compra ya tiene pudieron corregirse en el medio: no se pisan.
+  const warningLotes = result.replay && result.con_lotes
+    ? avisoDeLotesConservados(compraData.items)
+    : await sincronizarLotesDeCompra(result.compra_id, compraData.items)
   // Las unidades por pallet que van a la ficha (mig 278): después, sin bloquear.
   const warningMedidas = await guardarMedidasDeFicha(compraData.medidasFicha)
   // Lo que el escáner aprendió de esta factura (mig 292): después, sin bloquear.
@@ -575,6 +602,7 @@ async function registrarCompra(compraData: CompraFormInputExtended): Promise<Reg
   return {
     success: true,
     compraId: result.compra_id,
+    ...(result.replay ? { replay: true } : {}),
     warningDescuadre: result.warning_descuadre ?? null,
     warningIiDeclarado: result.warning_ii_declarado ?? null,
     warningLotes,
@@ -767,7 +795,7 @@ export function useComprasMismaFacturaQuery(criterio: CriterioFacturaDuplicada) 
     (!!criterio.proveedorId || criterio.proveedorNombre.trim() !== '')
   return useQuery({
     queryKey: [
-      ...comprasKeys.all(currentSucursalId), 'misma-factura', proveedor,
+      ...comprasKeys.mismaFactura(currentSucursalId), proveedor,
       numero ? `${numero.puntoVenta ?? ''}-${numero.numero}` : '',
     ] as const,
     queryFn: () => fetchComprasMismaFactura(currentSucursalId, criterio),
@@ -820,12 +848,37 @@ export function useCostosAnterioresQuery(productoIds: string[], ref: ReferenciaC
 /**
  * Hook para registrar una compra
  */
+/** Lo que se espera el refresco de abajo antes de devolverle el Guardar al usuario. */
+const ESPERA_REFRESCO_EN_DUDA_MS = 8_000
+
+/**
+ * Un alta que se cortó pudo haber entrado (07-4). Se refresca lo que lo dice —la lista de Compras y
+ * el aviso de misma factura— ANTES de devolver el error, que es lo que vuelve a habilitar el Guardar.
+ * Con tope: sin señal el refresco tampoco contesta.
+ */
+async function refrescarTrasAltaEnDuda(queryClient: ReturnType<typeof useQueryClient>, sucursalId: number | null) {
+  let reloj: ReturnType<typeof setTimeout> | undefined
+  const tope = new Promise<void>(resolve => { reloj = setTimeout(resolve, ESPERA_REFRESCO_EN_DUDA_MS) })
+  await Promise.race([
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: comprasKeys.lists(sucursalId) }),
+      queryClient.invalidateQueries({ queryKey: comprasKeys.mismaFactura(sucursalId) }),
+    ]).catch(() => undefined),
+    tope,
+  ])
+  clearTimeout(reloj)
+}
+
 export function useRegistrarCompraMutation() {
   const queryClient = useQueryClient()
   const { currentSucursalId } = useSucursal()
 
   return useMutation({
     mutationFn: registrarCompra,
+    // TanStack lo espera antes de rechazar `mutateAsync`.
+    onError: async (error) => {
+      if (compraPudoHaberEntrado(error)) await refrescarTrasAltaEnDuda(queryClient, currentSucursalId)
+    },
     onSuccess: () => {
       // Invalidar compras y productos (stock actualizado)
       queryClient.invalidateQueries({ queryKey: comprasKeys.lists(currentSucursalId) })

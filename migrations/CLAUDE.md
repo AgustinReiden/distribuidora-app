@@ -258,6 +258,20 @@ Si vas a escribir o aplicar SQL de estos temas sin abrir esta carpeta, leé este
   en 0. Un flete o un descuento prorrateado que pesa sobre algún renglón pagado no le da nada a los
   regalos (`_pesos_entre_pagados`, en el motor y en los pesos que se guardan; espejo
   `pesosEntrePagados`): si no, esa parte se perdía del costo.
+- **El alta de una compra es un envoltorio: la lógica vive en `_registrar_compra_completa`** (07-4),
+  como `guardar_gasto` y `_guardar_gasto`. `registrar_compra_completa` sólo mira la clave del
+  formulario (`p_clave`, `altas_por_clave`): la misma clave con lo mismo devuelve la compra ya
+  guardada (`replay`), y si esa compra se anuló, no la carga de nuevo (decisión del dueño). Un
+  parámetro nuevo del alta va en las dos y en el contenido de la clave. El front guarda la clave en
+  el borrador antes de mandar (`src/utils/claveCompra.ts`), por contenido. Un paso nuevo que corra
+  después del alta se repite en el reintento: tiene que dar lo mismo la segunda vez, y no pisar lo que
+  se corrigió en el medio (por eso el reintento devuelve `con_lotes`, y con lotes la app no manda los
+  vencimientos). Si a la compra le cambiaron el proveedor, el rechazo dice cuál la reemplazó: sale de
+  las notas que escribe `cambiar_proveedor_compra`, así que ese texto no se cambia suelto.
+  Un rechazo de una compra que sí entró lleva `ya_entro: true`: sin eso la app la da por no cargada y
+  apaga el aviso. Mientras un intento está en duda, nada cambia solo lo cargado (`enEspera` en
+  `ModalCompraCarga`: la ficha de medidas, los cargos del proveedor y la bonificación esperan):
+  sería otro contenido, con otra clave, y la compra entraría dos veces.
 - **Cancelar una compra le borra los lotes** (`borrar_lotes_compra_cancelada`, mig 224). Todo
   camino que cancele una compra decide **antes** qué hace con ellos: `anular_compra_atomica`
   cancela primero, para que la bajada de stock no consuma FEFO de lotes ajenos y encima borre
