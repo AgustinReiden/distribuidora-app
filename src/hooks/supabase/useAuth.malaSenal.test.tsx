@@ -283,6 +283,39 @@ async function saleAnaYEntraBeto(): Promise<void> {
   expect(pantalla()).toBe('APP de beto')
 }
 
+/**
+ * La salida de uno no puede cerrar la sesión del que entra después. Con la sesión vencida,
+ * `signOut` de la librería espera la renovación en curso y recién ahí borra la sesión que haya
+ * en ese momento, que ya era la de Beto. Con la sesión vigente borra primero (ya andaba).
+ */
+describe('un teléfono compartido con mala señal: sale Ana y Beto entra enseguida', () => {
+  it('con la renovación de Ana a medias: queda Beto', async () => {
+    dejarSesionEnElTelefono('ana', -3600)
+    red.senal = false
+    await abrirLaApp()
+    await pasar(3)
+
+    await saleAnaYEntraBeto()
+
+    expect(await pantallasDurante(90)).toEqual(['APP de beto'])
+    expect(sesionGuardada()?.usuario).toBe('beto')
+  })
+
+  it('con el cierre de Ana sin contestar: queda Beto, y el servidor cierra la de Ana', async () => {
+    dejarSesionEnElTelefono('ana', 1800)
+    await abrirLaApp()
+    await pasar(5)
+    expect(pantalla()).toBe('APP de ana')
+    red.demoraSalida = 30_000
+
+    await saleAnaYEntraBeto()
+
+    expect(await pantallasDurante(90)).toEqual(['APP de beto'])
+    expect(sesionGuardada()?.usuario).toBe('beto')
+    expect(red.de('auth/logout').map(p => p.quien)).toEqual(['ana'])
+  })
+})
+
 describe('lo que hoy anda y tiene que seguir', () => {
   it('sin señal y con la sesión sin vencer: abre con el perfil guardado', async () => {
     dejarSesionEnElTelefono('ana', 1800)

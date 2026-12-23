@@ -10,8 +10,13 @@ import type { User } from '@supabase/supabase-js'
 /** `storageKey` del cliente (ver `lib/supabase.ts`). */
 export const CLAVE_SESION = 'distribuidora_v2'
 
+/** Con menos que esto por delante, la librería la renueva antes de usarla (su `EXPIRY_MARGIN_MS`). */
+const MARGEN_DE_RENOVACION_MS = 90_000
+
 interface SesionGuardada {
   user: User
+  /** En segundos, como la guarda la librería. */
+  expires_at?: number
 }
 
 export function leerSesionGuardada(): SesionGuardada | null {
@@ -20,5 +25,22 @@ export function leerSesionGuardada(): SesionGuardada | null {
     return sesion?.user?.id ? sesion : null
   } catch {
     return null
+  }
+}
+
+/**
+ * Saca del teléfono la sesión que está para renovar, y dice si había una. La usa el cierre de
+ * sesión (ver `cerrarSesionDeSupabase` en `useAuth`). La vigente no la toca: la librería la
+ * borra enseguida y la necesita para avisarle al servidor.
+ */
+export function olvidarSesionPorRenovar(): boolean {
+  const sesion = leerSesionGuardada()
+  if (!sesion || (sesion.expires_at ?? 0) * 1000 - Date.now() > MARGEN_DE_RENOVACION_MS) return false
+  try {
+    localStorage.removeItem(CLAVE_SESION)
+    return true
+  } catch {
+    // Sin storage no hay nada que olvidar.
+    return false
   }
 }

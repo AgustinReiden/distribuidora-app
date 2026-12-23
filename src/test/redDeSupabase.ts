@@ -83,6 +83,8 @@ export interface Red {
   senalDeSesion: boolean
   /** Lo que tarda en contestar la renovación del token, en ms. */
   demoraRenovacion: number
+  /** Lo que tarda en contestar el cierre de sesión, en ms. */
+  demoraSalida: number
   /** true: el servidor contesta que esa sesión ya no vale. */
   rechazaLaSesion: boolean
   perfiles: Record<string, PerfilFalso>
@@ -130,6 +132,7 @@ export function instalarRed(): Red {
     senal: true,
     senalDeSesion: true,
     demoraRenovacion: 0,
+    demoraSalida: 0,
     rechazaLaSesion: false,
     perfiles: {},
     respuestas: {},
@@ -180,6 +183,7 @@ export function instalarRed(): Red {
       const { refresh_token } = JSON.parse(String(init?.body)) as { refresh_token: string }
       return respuestaHttp(ok(sesionDe(refresh_token.split('-')[1], 3600, ++vuelta)))
     }
+    if (recurso === 'auth/logout' && red.demoraSalida > 0) await esperar(red.demoraSalida)
     if (esDeSesion) return new Response(null, { status: 204 })
 
     if (quien === 'ANONIMO') return respuestaHttp(sinPermiso(recurso))

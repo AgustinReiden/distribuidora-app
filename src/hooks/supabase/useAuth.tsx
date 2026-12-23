@@ -10,7 +10,7 @@ import { fijarUsuarioNotificaciones } from '../../utils/notificacionesGuardadas'
 import { olvidarBorradoresDeOtrosUsuarios } from '../../utils/borradorCompraClaves'
 import { limpiarDatosSensiblesLocales } from '../../lib/limpiezaLocal'
 import { olvidarRastroDeOtrosUsuarios } from '../../lib/offlineDb'
-import { leerSesionGuardada } from '../../lib/sesionGuardada'
+import { leerSesionGuardada, olvidarSesionPorRenovar } from '../../lib/sesionGuardada'
 import { queryClient } from '../../lib/queryClient'
 import { guardarAvisoDeCierre } from '../../utils/avisoDeCierreDeSesion'
 import { EVENTO_REVALIDAR_PERFIL } from '../../utils/revalidarPerfil'
@@ -162,6 +162,22 @@ function leerPerfilCacheado(userId: string): Perfil | null {
 }
 
 /**
+ * Cierra la sesión de este teléfono, sin llevarse la del que entre después.
+ *
+ * Con la sesión vencida, `signOut` espera la renovación en curso (hasta 30 s sin señal) y recién
+ * ahí borra la sesión que haya en ese momento: en un teléfono compartido, si mientras tanto
+ * entró otro, lo sacaba a él. Por eso la vencida se borra ya, y al terminar la espera sólo se
+ * llama a `signOut` (que avisa a las otras pestañas) si nadie entró.
+ */
+async function cerrarSesionDeSupabase(): Promise<void> {
+  if (olvidarSesionPorRenovar()) {
+    await supabase.auth.initialize()
+    if (leerSesionGuardada()) return
+  }
+  await supabase.auth.signOut({ scope: 'local' })
+}
+
+/**
  * Resultado de resolver el perfil. `huboServidor: false` significa que la
  * respuesta nunca llegó — ahí no se toca la sesión.
  */
@@ -246,7 +262,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
         setAuthTransitionLoading(false)
       }
       try {
-        await supabase.auth.signOut({ scope: 'local' })
+        await cerrarSesionDeSupabase()
       } catch (err) {
         logger.error('[useAuth] Error during local signOut:', err)
       } finally {
@@ -700,7 +716,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     limpiarDatosSensiblesLocales(transportistaId)
 
     try {
-      await supabase.auth.signOut({ scope: 'local' })
+      await cerrarSesionDeSupabase()
     } catch (err) {
       logger.error('[useAuth] Error during logout:', err)
     }
