@@ -1,5 +1,5 @@
 -- =========================================================================
--- NNN · TRANSFERENCIAS A VERIFICAR: LA LISTA RÁPIDA, MARCAR VARIAS JUNTAS, DESHACER UN «ENTRÓ» Y CORREGIR LA FORMA
+-- 608 · TRANSFERENCIAS A VERIFICAR: LA LISTA RÁPIDA, MARCAR VARIAS JUNTAS, DESHACER UN «ENTRÓ» Y CORREGIR LA FORMA
 -- (sobre la 566, transferencias a verificar, y la 571, el redondeo del «No entró»)
 --
 -- Se aplica en LF. Ensayos: scripts/test-transferencias-lista-trabajo.sql y
