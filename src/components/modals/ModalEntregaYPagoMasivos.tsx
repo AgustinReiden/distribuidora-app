@@ -168,8 +168,10 @@ const ModalEntregaYPagoMasivos = memo(function ModalEntregaYPagoMasivos({
     }
     partes.push(`cobrar ${formatPrecio(totalACobrar)}`)
     // 04-2: las que se entregan pasan al chofer elegido. Se avisa de quién eran; no frena.
+    // El vale blanco no cuenta: la RPC masiva lo saltea y sigue siendo de su chofer.
     const aEntregar = new Set(idsEntregar)
-    const cambios = avisosCambioDeChofer(pedidos.filter(p => aEntregar.has(p.id)), selectedTransportista, transportistas)
+    const cambios = avisosCambioDeChofer(
+      pedidos.filter(p => aEntregar.has(p.id) && p.tipo_factura !== 'VB'), selectedTransportista, transportistas)
     setConfirmConfig({
       visible: true,
       tipo: 'warning',

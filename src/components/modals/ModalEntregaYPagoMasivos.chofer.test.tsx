@@ -130,6 +130,18 @@ describe('Entrega y Pago Masivos · la confirmación dice cuáles cambian de cho
     expect(await confirmacion()).toContain('1 boleta era de Carlos y pasa a Raúl')
   })
 
+  it('no cuenta el vale blanco: la entrega masiva lo saltea y sigue siendo de su chofer', async () => {
+    montar([
+      boleta('101', 'c-carlos'),
+      boleta('108', 'c-carlos', { tipo_factura: 'VB', estado_pago: 'pagado', monto_pagado: 1000 }),
+      boleta('109', 'c-ana', { tipo_factura: 'VB', estado_pago: 'pagado', monto_pagado: 1000 }),
+    ])
+    tildarTodas()
+    const texto = await confirmacion()
+    expect(texto).toContain('1 boleta era de Carlos y pasa a Raúl')
+    expect(texto).not.toContain('Ana')
+  })
+
   it('no cuenta la que quedó escondida por el buscador', async () => {
     montar([boleta('101', 'c-carlos'), boleta('107', 'c-ana')])
     tildarTodas()
