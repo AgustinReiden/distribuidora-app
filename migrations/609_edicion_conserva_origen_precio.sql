@@ -1,5 +1,5 @@
 -- =========================================================================
--- NNN · EDITAR UN PEDIDO CONSERVA POR QUÉ SE COBRÓ ASÍ CADA RENGLÓN
+-- 609 · EDITAR UN PEDIDO CONSERVA POR QUÉ SE COBRÓ ASÍ CADA RENGLÓN
 --
 -- Ensayo: scripts/test-edicion-conserva-origen-precio.sql (falla sin esta migración en los casos [F]).
 -- Se aplica en LF. Ninguna firma cambia, ni un monto, ni el stock, ni el costo congelado.
@@ -63,11 +63,11 @@ BEGIN
     ('public._origen_precio_de_lineas(bigint)', 'ed1fbb78df7281a21d4785ce458968ab')
   ) AS t(f, h) LOOP
     IF to_regprocedure(r.f) IS NULL THEN
-      RAISE EXCEPTION 'mig NNN · % no existe: rehacer sobre lo vigente', r.f;
+      RAISE EXCEPTION 'mig 609 · % no existe: rehacer sobre lo vigente', r.f;
     END IF;
     SELECT md5(prosrc) INTO v FROM pg_proc WHERE oid = r.f::regprocedure;
     IF v IS DISTINCT FROM r.h THEN
-      RAISE EXCEPTION 'mig NNN · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
+      RAISE EXCEPTION 'mig 609 · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
     END IF;
   END LOOP;
 END
@@ -79,7 +79,7 @@ DECLARE
   v_n int := (length(p_def) - length(replace(p_def, p_ancla, ''))) / length(p_ancla);
 BEGIN
   IF v_n <> p_n THEN
-    RAISE EXCEPTION 'mig NNN · %: el ancla aparece % vez/veces y se esperaba %', p_que, v_n, p_n;
+    RAISE EXCEPTION 'mig 609 · %: el ancla aparece % vez/veces y se esperaba %', p_que, v_n, p_n;
   END IF;
   RETURN replace(p_def, p_ancla, p_nuevo);
 END
@@ -194,7 +194,7 @@ $a$,
 
   -- 531 (B15): el CREATE OR REPLACE lleva la cláusula SET; sin ella la borraría.
   IF position(E' SET search_path TO ''public'', ''pg_temp''\n' IN v_def) = 0 THEN
-    RAISE EXCEPTION 'mig NNN · actualizar_pedido_items: no encuentro su search_path';
+    RAISE EXCEPTION 'mig 609 · actualizar_pedido_items: no encuentro su search_path';
   END IF;
   EXECUTE v_def;
 END
@@ -213,7 +213,7 @@ BEGIN
   IF x.h IS DISTINCT FROM 'e8851f7790d7e179a05461bd81009af3'
      OR x.a IS DISTINCT FROM '{postgres=X/postgres,authenticated=X/postgres,service_role=X/postgres}'
      OR NOT x.def OR x.cfg IS DISTINCT FROM '{"search_path=public, pg_temp"}' THEN
-    RAISE EXCEPTION 'mig NNN · actualizar_pedido_items no quedó como en el repo (md5 %, acl %, definer %, config %)',
+    RAISE EXCEPTION 'mig 609 · actualizar_pedido_items no quedó como en el repo (md5 %, acl %, definer %, config %)',
       x.h, x.a, x.def, x.cfg;
   END IF;
 END

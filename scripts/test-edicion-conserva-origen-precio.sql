@@ -1,5 +1,5 @@
 -- Ensayo: editar un pedido conserva por qué se cobró así cada renglón (migración
--- NNN_edicion_conserva_origen_precio).
+-- 609_edicion_conserva_origen_precio).
 --
 -- La regla: el renglón que vuelve de la edición con el mismo producto, el mismo combo y el mismo
 -- precio conserva su origen_precio, su precio_lista_al_crear, su descuento_pct y su
