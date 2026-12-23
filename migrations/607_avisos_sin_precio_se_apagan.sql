@@ -1,5 +1,5 @@
 -- =========================================================================
--- NNN · EL AVISO «PRODUCTO SIN PRECIO» SE APAGA SOLO (auditoría 2026-12, puntos 07-6, 08-6 y 13-6)
+-- 607 · EL AVISO «PRODUCTO SIN PRECIO» SE APAGA SOLO (auditoría 2026-12, puntos 07-6, 08-6 y 13-6)
 --
 -- Ensayo: scripts/test-avisos-sin-precio-se-apagan.sql (falla sin esta migración en P1, P2, O3, I1, G1–G4 y T2).
 --

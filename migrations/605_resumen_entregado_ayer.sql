@@ -1,5 +1,5 @@
 -- =========================================================================
--- NNN · «ENTREGADO AYER» EN EL RESUMEN DE TELEGRAM (auditoría 2026-12, punto 09-3)
+-- 605 · «ENTREGADO AYER» EN EL RESUMEN DE TELEGRAM (auditoría 2026-12, punto 09-3)
 --
 -- Ensayo: scripts/test-resumen-entregado-ayer.sql (falla sin esta migración en E1, E3, E4, E5 y E8).
 --

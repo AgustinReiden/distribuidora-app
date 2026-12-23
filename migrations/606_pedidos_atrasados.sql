@@ -1,5 +1,5 @@
 -- =========================================================================
--- NNN · QUÉ PEDIDOS ESTÁN ATRASADOS (auditoría 2026-12, punto 15-6)
+-- 606 · QUÉ PEDIDOS ESTÁN ATRASADOS (auditoría 2026-12, punto 15-6)
 --
 -- Ensayo: scripts/test-atrasados-preventista.sql (falla sin esta migración en A1–A4 y N1–N3).
 --
