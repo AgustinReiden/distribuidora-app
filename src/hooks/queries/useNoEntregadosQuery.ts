@@ -11,6 +11,8 @@ import { useQuery } from '@tanstack/react-query'
 import { supabase } from '../supabase/base'
 import { useSucursal } from '../../contexts/SucursalContext'
 import { errorDeSupabase } from '../../utils/errorDeSupabase'
+import { traerTodo } from '../../utils/paginacion'
+import { contarRechazosTotales, type PedidoCanceladoRow } from '../../utils/tasaEntrega'
 
 export interface NoEntregadoFila {
   motivo: string
@@ -146,6 +148,32 @@ export function usePedidosSinResolverQuery(enabled = true) {
     staleTime: 2 * 60 * 1000,
     // Qué está atrasado depende del día: con la pantalla abierta desde ayer nada más lo refresca.
     refetchInterval: 15 * 60 * 1000,
+  })
+}
+
+/**
+ * Cuántos pedidos del período se cancelaron por un motivo de reparto (03-9): es como se registra
+ * casi siempre lo que no se entrega. El criterio es el de la tasa de entrega del Dashboard
+ * (`tasaEntrega.ts`), y el período, la fecha del pedido, igual que allá.
+ */
+export function useCanceladosEnRepartoQuery(desde: string, hasta: string, enabled = true) {
+  const { currentSucursalId } = useSucursal()
+  return useQuery({
+    queryKey: [...noEntregadosKeys.rango(currentSucursalId, desde, hasta), 'cancelados'] as const,
+    queryFn: async () => contarRechazosTotales(await traerTodo<PedidoCanceladoRow>(
+      () => supabase
+        .from('pedidos')
+        .select('estado, canal, motivo_cancelacion_tipo')
+        .eq('estado', 'cancelado')
+        .neq('canal', 'cambio')
+        .or('tipo_factura.is.null,tipo_factura.neq.VB')
+        .gte('fecha', desde)
+        .lte('fecha', hasta)
+        .order('id'),
+      { etiqueta: 'cancelados en reparto' },
+    )),
+    enabled: enabled && Boolean(desde) && Boolean(hasta),
+    staleTime: 2 * 60 * 1000,
   })
 }
 

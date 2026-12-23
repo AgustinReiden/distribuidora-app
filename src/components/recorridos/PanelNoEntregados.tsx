@@ -12,7 +12,7 @@
  */
 import { useMemo } from 'react'
 import { PackageX } from 'lucide-react'
-import { useNoEntregadosQuery } from '../../hooks/queries'
+import { useCanceladosEnRepartoQuery, useNoEntregadosQuery } from '../../hooks/queries'
 import { LABEL_MOTIVO } from '../../constants/motivosNoEntrega'
 import { ETIQUETA_BARRIDA, type Barrida } from '../../utils/barridas'
 
@@ -31,8 +31,17 @@ function labelMotivo(m: string): string {
   return m === 'sin_motivo' ? 'Sin motivo cargado' : (LABEL_MOTIVO[m] ?? m)
 }
 
+function textoCancelados(n: number): string {
+  if (n === 0) return 'Ningún pedido del período se canceló por un motivo de reparto.'
+  return n === 1
+    ? '1 pedido del período se canceló por un motivo de reparto.'
+    : `${n} pedidos del período se cancelaron por un motivo de reparto.`
+}
+
 export default function PanelNoEntregados({ desde, hasta }: PanelNoEntregadosProps) {
   const { data, isLoading } = useNoEntregadosQuery(desde, hasta)
+  const sinMarcas = data?.total === 0
+  const cancelados = useCanceladosEnRepartoQuery(desde, hasta, sinMarcas)
 
   // Barridas presentes, en orden, para armar las columnas del cruce.
   const columnas = useMemo(() => (data?.porBarrida ?? []).map(b => b.barrida), [data])
@@ -45,15 +54,19 @@ export default function PanelNoEntregados({ desde, hasta }: PanelNoEntregadosPro
     )
   }
 
-  if (!data || data.total === 0) {
+  if (!data || sinMarcas) {
     return (
       <div className="bg-white dark:bg-gray-800 border dark:border-gray-700 rounded-lg p-4">
         <h3 className="text-sm font-medium flex items-center gap-1.5 dark:text-white">
-          <PackageX className="w-4 h-4 text-emerald-600" aria-hidden="true" />
+          <PackageX className="w-4 h-4 text-stone-500" aria-hidden="true" />
           No entregados
         </h3>
-        <p className="text-sm text-emerald-700 dark:text-emerald-400 mt-1">
-          Ninguno en el período. Todo lo que salió se entregó.
+        {/* Sin marcas no quiere decir que se entregó todo: lo que no se entrega casi siempre se
+            cancela con un motivo, y nadie lo marca acá (03-9). */}
+        <p className="text-sm text-stone-600 dark:text-gray-300 mt-1">
+          {data ? 'Nadie marcó no entregados.' : 'No se pudieron cargar los no entregados.'}
+          {data && cancelados.data !== undefined && ` ${textoCancelados(cancelados.data)}`}
+          {data && cancelados.isError && ' No se pudo contar los pedidos cancelados.'}
         </p>
       </div>
     )
