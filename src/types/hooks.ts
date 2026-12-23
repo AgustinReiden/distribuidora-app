@@ -490,6 +490,8 @@ export interface FiltrosPedidosState {
   conSalvedad: 'todos' | 'con_salvedad' | 'sin_salvedad';
   verCancelados?: boolean;
   fechaEntregaProgramada?: string | null;
+  /** Un solo pedido, por número (`/pedidos?pedido=<id>`): los demás filtros no cuentan. */
+  pedidoId?: string;
 }
 
 // =============================================================================
