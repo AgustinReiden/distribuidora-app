@@ -10,12 +10,19 @@ import { setQueryErrorNotifier } from '../lib/queryErrorNotifier';
 
 export type NotificationType = 'success' | 'error' | 'warning' | 'info';
 
+/** Un botón en el aviso («Deshacer»). Al tocarlo, el aviso se va. */
+export interface AccionDeAviso {
+  texto: string;
+  alTocar: () => void;
+}
+
 export interface Toast {
   id: number;
   message: string;
   type: NotificationType;
   /** Se queda en pantalla hasta que el usuario lo cierra a mano (INF-1, #1600). */
   persist: boolean;
+  accion?: AccionDeAviso;
 }
 
 export interface NotifyOptions {
@@ -26,16 +33,19 @@ export interface NotifyOptions {
    */
   persist?: boolean;
   duration?: number;
+  /** Sólo en `success`: lo único que hoy se puede deshacer desde el aviso. */
+  accion?: AccionDeAviso;
 }
 
 export interface NotificationContextValue {
   // Toasts
   toasts: Toast[];
-  addToast: (message: string, type?: NotificationType, duration?: number, persist?: boolean) => number;
+  addToast: (message: string, type?: NotificationType, duration?: number, persist?: boolean, accion?: AccionDeAviso) => number;
   removeToast: (id: number) => void;
   // Métodos unificados
   notify: (title: string, message?: string, type?: NotificationType, options?: NotifyOptions) => void;
-  success: (message: string, options?: NotifyOptions) => void;
+  /** Devuelve el id del aviso, para sacarlo con `removeToast`. */
+  success: (message: string, options?: NotifyOptions) => number;
   error: (message: string, options?: NotifyOptions) => void;
   warning: (message: string, options?: NotifyOptions) => void;
   info: (message: string, options?: NotifyOptions) => void;
@@ -99,18 +109,19 @@ export function NotificationProvider({ children }: NotificationProviderProps) {
   }, []);
 
   // === TOASTS ===
-  const addToast = useCallback((message: string, type: NotificationType = 'success', duration = 3000, persist = false): number => {
+  const addToast = useCallback((message: string, type: NotificationType = 'success', duration = 3000, persist = false, accion?: AccionDeAviso): number => {
     const repetido = toastsRef.current.find(t => t.message === message && t.type === type);
     const id = repetido ? repetido.id : Date.now() + Math.random();
     const queda = persist || (repetido?.persist ?? false);
 
     if (repetido) {
       clearTimer(id);
-      if (queda !== repetido.persist) {
-        commit(toastsRef.current.map(t => (t.id === id ? { ...t, persist: queda } : t)));
+      // La acción es la del último: el texto puede ser igual y lo que deshace, otra cosa.
+      if (queda !== repetido.persist || accion !== repetido.accion) {
+        commit(toastsRef.current.map(t => (t.id === id ? { ...t, persist: queda, accion } : t)));
       }
     } else {
-      commit([...toastsRef.current, { id, message, type, persist: queda }]);
+      commit([...toastsRef.current, { id, message, type, persist: queda, accion }]);
     }
 
     if (!queda && duration > 0) {
@@ -144,8 +155,8 @@ export function NotificationProvider({ children }: NotificationProviderProps) {
   }, [addToast]);
 
   // Helpers de conveniencia
-  const success = useCallback((message: string, options: NotifyOptions = {}) => {
-    addToast(message, 'success', options.duration || 3000, options.persist === true);
+  const success = useCallback((message: string, options: NotifyOptions = {}): number => {
+    return addToast(message, 'success', options.duration || 3000, options.persist === true, options.accion);
   }, [addToast]);
 
   const error = useCallback((message: string, options: NotifyOptions = {}) => {
@@ -227,7 +238,8 @@ function ToastContainer({ toasts, removeToast, removeAll }: ToastContainerProps)
   // Por encima de la barra inferior del celular (WP-41): --bottom-nav-h vale 0
   // en escritorio y donde no hay barra (la ruta activa), así que ahí queda
   // igual que siempre. No lee --bottom-inset: en la ruta ese vale 10rem y los
-  // toasts no tienen que subir por el FAB.
+  // toasts no tienen que subir por el FAB. --barra-pegada-h los sube por encima de
+  // una barra de acciones pegada abajo mientras se ve (useAvisosSobreBarra).
   //
   // `data-slot="avisos"` es el gancho de index.css para el celular con un
   // bottom sheet abierto (#852): ahí la pila pasa ARRIBA de la pantalla, porque
@@ -245,7 +257,7 @@ function ToastContainer({ toasts, removeToast, removeAll }: ToastContainerProps)
       data-slot="avisos"
       role="region"
       aria-label="Avisos"
-      className="fixed bottom-[calc(1rem+var(--bottom-nav-h))] right-4 z-[100] flex flex-col gap-2 max-w-[min(24rem,calc(100vw-2rem))] max-h-[50dvh] overflow-y-auto overscroll-contain *:shrink-0"
+      className="fixed bottom-[calc(1rem+var(--bottom-nav-h))] mb-[var(--barra-pegada-h)] right-4 z-[100] flex flex-col gap-2 max-w-[min(24rem,calc(100vw-2rem))] max-h-[50dvh] overflow-y-auto overscroll-contain *:shrink-0"
     >
       {fijos >= 2 && (
         <button
@@ -269,6 +281,7 @@ interface ToastItemProps {
 }
 
 function ToastItem({ toast, onClose }: ToastItemProps) {
+  const { accion } = toast;
   const [isExiting, setIsExiting] = useState(false);
 
   const handleClose = () => {
@@ -315,6 +328,18 @@ function ToastItem({ toast, onClose }: ToastItemProps) {
     >
       {icon}
       <p className={`flex-1 text-sm font-medium ${text}`}>{toast.message}</p>
+      {accion && (
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            accion.alTocar();
+          }}
+          className={`shrink-0 rounded px-2 py-1.5 text-sm font-semibold underline underline-offset-2 hover:bg-black/5 dark:hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 ${text}`}
+        >
+          {accion.texto}
+        </button>
+      )}
       <button
         type="button"
         onClick={handleClose}

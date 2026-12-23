@@ -504,9 +504,9 @@ BEGIN
                                  v_c[12], v_b2, '[{"monto": 3550, "forma_pago": "efectivo"}]'));
   BEGIN
     PERFORM pg_temp.mutar('public._transferencia_cobros(bigint)',
-                          E'     AND (p.id IN',
+                          E'     AND (p.id = ANY',
                           E'     AND p.cliente_id = (SELECT t.cliente_id FROM transferencias_verificacion t WHERE t.id = p_transferencia_id)
-     AND (true OR p.id IN');
+     AND (true OR p.id = ANY');
     PERFORM pg_temp.no_entro(v_ad, pg_temp.tv(v_b));
     RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = pg_temp.falta(v_b2)::text;
   EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;

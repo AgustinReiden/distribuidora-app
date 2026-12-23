@@ -34,6 +34,10 @@ export function construirFiltrosPedidos<Q extends QueryFiltrablePedidos>(
   filtros?: Partial<FiltrosPedidosState>,
   busqueda?: string,
 ): Q {
+  // Un pedido puntual se muestra tenga la fecha y el estado que tenga: el aviso que lo abre puede
+  // ser de uno viejo o de uno que después se canceló.
+  if (filtros?.pedidoId) return query.eq('id', filtros.pedidoId)
+
   let q = query
 
   if (filtros?.estado && filtros.estado !== 'todos') q = q.eq('estado', filtros.estado)

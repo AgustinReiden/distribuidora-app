@@ -307,6 +307,14 @@ describe('medidas del layout: la barra inferior del celular reserva su lugar con
     expect(contenedor).not.toContain('bottom-4')
     expect(m![1]).not.toContain('--bottom-inset')
   })
+
+  it('los toasts suben además lo que diga --barra-pegada-h: 0px de base, y sólo la escribe useAvisosSobreBarra', () => {
+    // En margen y no en el bottom: así el bottom de arriba sigue siendo el de siempre.
+    expect(ROOT.get('--barra-pegada-h')).toBe('0px')
+    const m = /function ToastContainer[\s\S]*?className="([^"]*)"/.exec(leer('src/contexts/NotificationContext.tsx'))
+    expect(clases(m![1])).toContain('mb-[var(--barra-pegada-h)]')
+    expect(leer('src/hooks/useAvisosSobreBarra.ts')).toContain("'--barra-pegada-h'")
+  })
 })
 
 // =============================================================================

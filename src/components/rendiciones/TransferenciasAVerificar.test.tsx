@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { describe, expect, it, vi, beforeAll, beforeEach } from 'vitest'
 import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
@@ -24,6 +24,12 @@ function conQuery(ui: ReactNode) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return <QueryClientProvider client={qc}>{ui}</QueryClientProvider>
 }
+
+// Las ventanas se cargan en diferido: con la máquina ocupada, la primera carga pasa los 5 segundos que espera un `findBy`.
+beforeAll(async () => {
+  await import('../modals/ModalTransferenciaNoEntro')
+  await import('../modals/ModalTransferenciaAparecio')
+}, 60_000)
 
 beforeEach(() => {
   rpcMock.mockReset()

@@ -2,11 +2,12 @@
  * Transferencias a verificar (ola 3, #1730): la lista de la sucursal activa, para admin y encargado, y
  * marcar «Entró» / «No entró». Todo por RPC: las tablas son sólo de server.
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { supabase } from '../supabase/base'
 import { errorDeSupabase } from '../../utils/errorDeSupabase'
 import { useSucursal } from '../../contexts/SucursalContext'
 import { leerListaTransferencias, type ListaTransferencias, type QuienDebe } from '../../utils/transferenciasAVerificar'
+import { leerResultadoEnBloque } from '../../utils/transferenciasEnBloque'
 import { invalidarMora } from './invalidacionesDeuda'
 
 export const transferenciasKeys = {
@@ -24,6 +25,14 @@ export function useTransferenciasAVerificarQuery(todas: boolean, habilitada = tr
       if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudieron cargar las transferencias a verificar.')
       return leerListaTransferencias(data)
     },
+  })
+}
+
+/** Las recién marcadas pasan a «Entró» en el acto, sin esperar a que la lista vuelva a cargar: no se tocan dos veces. */
+function darPorEntradas(queryClient: QueryClient, sucursalId: number | null, ids: number[]): void {
+  queryClient.setQueriesData<ListaTransferencias>({ queryKey: transferenciasKeys.all(sucursalId) }, lista => lista && {
+    ...lista,
+    items: lista.items.map(t => (ids.includes(t.id) ? { ...t, estado: 'entro' as const } : t)),
   })
 }
 
@@ -70,6 +79,7 @@ export function useMarcarTransferenciaMutation() {
       return data as Record<string, unknown> | null
     },
     onSuccess: (_data, vars) => {
+      if (vars.resultado === 'entro') darPorEntradas(queryClient, currentSucursalId, [vars.id])
       queryClient.invalidateQueries({ queryKey: transferenciasKeys.all(currentSucursalId) })
       if (vars.quienDebe === 'cliente') {
         // El cobro se anuló: la boleta vuelve a deber.
@@ -81,5 +91,38 @@ export function useMarcarTransferenciaMutation() {
         queryClient.invalidateQueries({ queryKey: ['personal'] })
       }
     },
+  })
+}
+
+/** Marca «Entró» varias juntas, en una sola llamada. Las que no se pueden quedan como estaban, con su motivo. */
+export function useMarcarTransferenciasEntroMutation() {
+  const queryClient = useQueryClient()
+  const { currentSucursalId } = useSucursal()
+  return useMutation({
+    mutationFn: async (ids: number[]) => {
+      const { data, error } = await supabase.rpc('marcar_transferencias_entro', { p_ids: ids })
+      // Reintentar no marca dos veces: las que ya entraron vuelven como «ya estaban».
+      if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar si quedaron marcadas. Volvé a tocar el botón cuando tengas señal.')
+      return leerResultadoEnBloque(data)
+    },
+    onSuccess: r => {
+      darPorEntradas(queryClient, currentSucursalId, [...r.marcadas, ...r.yaEstaban])
+      queryClient.invalidateQueries({ queryKey: transferenciasKeys.all(currentSucursalId) })
+    },
+  })
+}
+
+/** Decisión del dueño del 22/12: el admin deshace un «Entró», con motivo. No mueve plata: sólo vuelve a «a verificar». */
+export function useDeshacerEntroMutation() {
+  const queryClient = useQueryClient()
+  const { currentSucursalId } = useSucursal()
+  return useMutation({
+    mutationFn: async ({ id, motivo }: { id: number; motivo: string }) => {
+      const { data, error } = await supabase.rpc('deshacer_entro_transferencia', { p_id: id, p_motivo: motivo })
+      if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar que se haya deshecho. Revisá antes de reintentar.')
+      return data as Record<string, unknown> | null
+    },
+    // Se espera la lista nueva: la ventana se cierra con la transferencia ya de vuelta «a verificar».
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: transferenciasKeys.all(currentSucursalId) }),
   })
 }

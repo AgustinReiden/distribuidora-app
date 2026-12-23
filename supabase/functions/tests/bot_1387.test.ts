@@ -14,7 +14,7 @@ import {
   type DatosDigestPreventista,
   formatDigestPreventista,
 } from "../telegram-digest/preventista.ts";
-import { formatFechaCorta } from "../_shared/format.ts";
+import { formatCurrency, formatFechaCorta } from "../_shared/format.ts";
 
 const FILA = {
   telegram_user_id: 111,
@@ -88,11 +88,15 @@ Deno.test("plantilla admin atrasada: 'ese día' en vez de 'ayer'", () => {
   assertStringIncludes(atrasado, "📊 Pedidos de ese día");
   assertStringIncludes(atrasado, "🏪 Mejores clientes de ese día");
   assertStringIncludes(atrasado, "📦 Lo más pedido ese día");
+  // 09-3: el resumen recuperado dice qué día se entregó, y tampoco habla de venta.
+  assertStringIncludes(atrasado, `• Entregado ese día: ${formatCurrency(500)} en 1 pedido`);
+  assert(!/venta/i.test(atrasado), atrasado);
   assert(!/ayer/i.test(atrasado), atrasado);
 
   const normal = formatMetricasAdmin(metricas);
   assertStringIncludes(normal, "📊 Pedidos de ayer");
   assertStringIncludes(normal, "📦 Lo más pedido ayer");
+  assertStringIncludes(normal, `• Entregado ayer: ${formatCurrency(500)} en 1 pedido`);
 
   const vacio = { ventas_dia: { pedidos: 0 }, entregado_dia: { pedidos: 0 } };
   assertEquals(formatMetricasAdmin(vacio, { atrasado: true }), "📊 Ese día no hubo pedidos.");

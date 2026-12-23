@@ -4,7 +4,7 @@
  * Recibe datos ya paginados server-side desde PedidosContainer.
  * Renderiza lista + controles de paginación.
  */
-import { ShoppingCart } from 'lucide-react';
+import { ArrowLeft, ShoppingCart } from 'lucide-react';
 import CargandoContenido from '../ui/CargandoContenido';
 import { SkeletonPedidosList } from '../ui/Skeleton';
 import QueryErrorState from '../layout/QueryErrorState';
@@ -15,6 +15,7 @@ import type { DatosPagoDividido } from '../rutaActiva/useEntregaParada';
 import { esTransportistaPuro as calcularTransportistaPuro } from '../../utils/rutaActiva';
 import PedidosViewHeader from '../pedidos/PedidosViewHeader';
 import PedidoToolbar from '../pedidos/PedidoToolbar';
+import { Button } from '../ui/Button';
 import type {
   PedidoDB,
   PedidoSalvedadResumen,
@@ -88,6 +89,8 @@ export interface VistaPedidosProps {
   onBusquedaChange: (busqueda: string) => void;
   onFiltrosChange: (filtros: Partial<FiltrosPedidosState>) => void;
   onPageChange: (page: number) => void;
+  /** Sale del pedido puntual (`filtros.pedidoId`) y vuelve a la lista. */
+  onVerTodos?: () => void;
   onNuevoPedido: () => void;
   onOptimizarRuta: () => void;
   onCambioEnRuta?: () => void;
@@ -173,6 +176,7 @@ export default function VistaPedidos({
   onBusquedaChange,
   onFiltrosChange,
   onPageChange,
+  onVerTodos,
   onNuevoPedido,
   onOptimizarRuta,
   onCambioEnRuta,
@@ -268,31 +272,41 @@ export default function VistaPedidos({
         }
       />
 
-      {/* Filtros */}
-      <PedidoFilters
-        busqueda={busqueda}
-        filtros={filtros}
-        transportistas={transportistas as import('../../types').Usuario[]}
-        usuarios={usuarios as import('../../types').Usuario[]}
-        isAdmin={isAdmin}
-        puedeFiltrarEntrega={isAdmin || isEncargado}
-        onBusquedaChange={onBusquedaChange}
-        onFiltrosChange={onFiltrosChange}
-      />
+      {/* Un pedido puntual: los filtros y los totales son de la lista, acá no dicen nada. */}
+      {filtros.pedidoId ? (
+        <Button variant="secondary" size="sm" onClick={onVerTodos}>
+          <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+          Ver todos los pedidos
+        </Button>
+      ) : (
+        <>
+          {/* Filtros */}
+          <PedidoFilters
+            busqueda={busqueda}
+            filtros={filtros}
+            transportistas={transportistas as import('../../types').Usuario[]}
+            usuarios={usuarios as import('../../types').Usuario[]}
+            isAdmin={isAdmin}
+            puedeFiltrarEntrega={isAdmin || isEncargado}
+            onBusquedaChange={onBusquedaChange}
+            onFiltrosChange={onFiltrosChange}
+          />
 
-      {/* Resumen de estados, que además filtra la lista al tocarlo (#715). Va por
-          el mismo onFiltrosChange que los selects: el reset de página es uno. */}
-      <PedidoStats
-        summary={statsSummary}
-        isEncargado={isEncargado}
-        isDeposito={isDeposito}
-        filtros={filtros}
-        onFiltrosChange={onFiltrosChange}
-        cargando={statsCargando}
-        error={statsError}
-        onReintentar={onRetryStats}
-        periodoRotulo={rotuloPeriodo(filtros.fechaDesde, filtros.fechaHasta)}
-      />
+          {/* Resumen de estados, que además filtra la lista al tocarlo (#715). Va por
+              el mismo onFiltrosChange que los selects: el reset de página es uno. */}
+          <PedidoStats
+            summary={statsSummary}
+            isEncargado={isEncargado}
+            isDeposito={isDeposito}
+            filtros={filtros}
+            onFiltrosChange={onFiltrosChange}
+            cargando={statsCargando}
+            error={statsError}
+            onReintentar={onRetryStats}
+            periodoRotulo={rotuloPeriodo(filtros.fechaDesde, filtros.fechaHasta)}
+          />
+        </>
+      )}
 
       {/* Lista de pedidos */}
       {loading ? (
@@ -302,17 +316,22 @@ export default function VistaPedidos({
       ) : pedidos.length === 0 ? (
         <div className="text-center py-12 text-gray-500">
           <ShoppingCart className="w-12 h-12 mx-auto mb-3 opacity-50" />
-          <p>No hay pedidos</p>
+          <p>
+            {filtros.pedidoId
+              ? `No encontramos el pedido #${filtros.pedidoId}. Puede ser de otra sucursal, o que no tengas permiso para verlo.`
+              : 'No hay pedidos'}
+          </p>
         </div>
       ) : (
         <>
           <div className="space-y-3">
             {pedidos.map((pedido) => (
               <div
-                key={pedido.id}
+                key={filtros.pedidoId ? `abierto-${pedido.id}` : pedido.id}
               >
                 <PedidoCard
                   pedido={pedido}
+                  abiertoAlEntrar={Boolean(filtros.pedidoId)}
                   saldoActualizadoAt={saldoActualizadoAt}
                   isAdmin={isAdmin}
                   isPreventista={isPreventista}
