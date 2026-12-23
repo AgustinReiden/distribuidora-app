@@ -45,6 +45,7 @@ describe('ModalSalvedadItem — entregado a otro cliente', () => {
     const onSave = vi.fn().mockResolvedValue({ success: true })
     render(<ModalSalvedadItem pedidoId="pedido-1" item={ITEM} onSave={onSave} onClose={vi.fn()} />)
 
+    fireEvent.click(screen.getByRole('button', { name: /^Todo/ }))
     fireEvent.click(screen.getByText('Entregado a otro cliente'))
     fireEvent.click(screen.getByRole('button', { name: /registrar salvedad/i }))
 
