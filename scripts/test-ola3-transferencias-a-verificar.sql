@@ -686,7 +686,7 @@ BEGIN
   -- M7 · sin los pedazos en la plata viva, la boleta B queda cobrada con plata que no entró.
   v_sql := format('SELECT pg_temp.r(%L, %L) || ''|'' || pg_temp.pagado(%s)', v_ad, pg_temp.marcar(v_tf, 'no_entro', 'cliente'), v_bz);
   v_mu := pg_temp.bajo_mutante('public._transferencia_pagos_vivos(bigint)',
-                               E'\n          OR p.pago_origen_id IN (SELECT tp.pago_id FROM transferencia_pagos tp WHERE tp.transferencia_id = p_transferencia_id)',
+                               E'\n          OR p.pago_origen_id = ANY (ARRAY(SELECT tp.pago_id FROM transferencia_pagos tp WHERE tp.transferencia_id = p_transferencia_id))',
                                '', v_sql);
   v_txt := pg_temp.correr(v_sql);
   IF v_mu IS NOT DISTINCT FROM v_txt OR v_mu LIKE 'NO SE ARMÓ%' THEN v_fallas := v_fallas || ('M7 · PZ no muerde: ' || v_mu); END IF;

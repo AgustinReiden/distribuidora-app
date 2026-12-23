@@ -48,6 +48,9 @@ export interface TransferenciaAVerificar {
   /** R9: el cobro lo registró quien mira. */
   cobradoPorMi: boolean
   marcadaPorNombre: string | null
+  /** Decisión del dueño del 22/12: por qué un admin deshizo el último «Entró», y quién (null: nunca se deshizo). */
+  entroDeshechoMotivo: string | null
+  entroDeshechoPorNombre: string | null
 }
 
 export interface ListaTransferencias {
@@ -105,6 +108,8 @@ export function leerListaTransferencias(data: unknown): ListaTransferencias {
       cobradoPorAdmin: i.cobrado_por_admin === true,
       cobradoPorMi: i.cobrado_por_mi === true,
       marcadaPorNombre: texto(i.marcada_por_nombre),
+      entroDeshechoMotivo: texto(i.entro_deshecho_motivo),
+      entroDeshechoPorNombre: texto(i.entro_deshecho_por_nombre),
     })),
   }
 }
