@@ -228,7 +228,7 @@ BEGIN
     FROM jsonb_array_elements(v_j->'funciones') x
    WHERE x->>'nombre' IN ('bot_mis_clientes', 'crear_pedido_cambio_en_ruta', 'crear_recorrido',
                           'deuda_previa_detalle', 'obtener_pedidos_ctacte_pendientes',
-                          'registrar_compra_completa', 'tablero_ficha_cliente');
+                          'registrar_compra_completa', '_registrar_compra_completa', 'tablero_ficha_cliente');
   IF v_t IS NOT NULL THEN
     v_fallas := v_fallas || ('D8 · el gate sigue viendo: ' || v_t);
   END IF;
