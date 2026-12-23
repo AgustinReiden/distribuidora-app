@@ -49,6 +49,13 @@ export interface RutaOptimizadaResponse {
   /** Se guardó en el orden de la lista, sin pasar por el optimizador (03-5). */
   sin_optimizar?: boolean;
   /**
+   * De quién es la ruta, para qué día y con qué pedidos. Los pone quien la guarda (03-2): lo que se
+   * muestra y se imprime sale de acá, no de lo que esté elegido en la pantalla en ese momento.
+   */
+  transportista_id?: string;
+  fecha?: string;
+  pedidos?: PedidoDB[];
+  /**
    * Polylines codificadas (Google encoded polyline, una por tramo) de la ruta
    * real sobre las calles. El front las decodifica y dibuja. Se persisten en
    * recorridos.polylines al aplicar el orden.

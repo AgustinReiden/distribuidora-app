@@ -69,6 +69,10 @@ export interface RutaOptimizadaResult {
   total_pedidos?: number;
   /** Se guardó en el orden de la lista, sin pasar por el optimizador: no hay horas ni distancia. */
   sin_optimizar?: boolean;
+  /** De quién es, para qué día y con qué pedidos: lo que se ve y se imprime sale de acá (03-2). */
+  transportista_id: string;
+  fecha: string;
+  pedidos: PedidoDB[];
 }
 
 /** Una ruta que no se pudo guardar: el motivo y de qué selección era. */
@@ -77,6 +81,9 @@ export interface GuardadoFallido {
   transportistaId: string;
   fecha: string;
   pedidoIds: string[];
+  /** Con qué horario se calculó. Sin esto se guardaba sin optimizar: no depende de la hora. */
+  horaInicio?: string;
+  horaFin?: string;
 }
 
 /** Datos para aplicar el orden optimizado */
@@ -651,31 +658,23 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
     setSeleccionados(todosSeleccionados ? new Set() : new Set(seleccionables.map(p => p.id)));
   };
 
-  // Pedidos ordenados segun la optimizacion (resuelve desde paradas existentes +
-  // pool, que cubre la transición post-armado antes del refetch).
+  // Las paradas de la ruta guardada, en su orden: ésas y ninguna más. Los pedidos los trae la
+  // propia ruta, porque al guardarse salen del pool y `paradasExistentes` es del chofer elegido
+  // ahora, que puede ser otro (03-2). Si están ahí, gana esa copia, que es más nueva.
   const pedidosOrdenados = useMemo((): PedidoOrdenado[] => {
     if (!rutaOptimizada?.orden_optimizado) return [];
-    const map = new Map<string, PedidoDB>();
+    const map = new Map<string, PedidoDB>(rutaOptimizada.pedidos.map(p => [p.id, p]));
     for (const p of paradasExistentes) map.set(p.id, p);
     for (const p of pedidos) map.set(p.id, p);
     const result: PedidoOrdenado[] = [];
-    const incluidos = new Set<string>();
     for (const item of rutaOptimizada.orden_optimizado) {
       const pedido = map.get(item.pedido_id);
       if (pedido) {
         result.push({ ...pedido, orden_optimizado: item.orden, hora_estimada: item.hora_estimada });
-        incluidos.add(pedido.id);
       }
     }
-    // Pedidos seleccionados sin coordenadas: el optimizador no los ordena, pero
-    // forman parte de la ruta armada. Se muestran al final, sin orden geográfico,
-    // para que el conteo, la hoja de ruta y las comandas coincidan con lo seleccionado.
-    let orden = result.length;
-    for (const p of pedidosSeleccionados) {
-      if (!incluidos.has(p.id)) { result.push({ ...p, orden_optimizado: ++orden }); incluidos.add(p.id); }
-    }
     return result;
-  }, [rutaOptimizada, paradasExistentes, pedidos, pedidosSeleccionados]);
+  }, [rutaOptimizada, paradasExistentes, pedidos]);
 
   // Verificar si hay pedidos seleccionados sin coordenadas
   const pedidosSinCoordenadas = useMemo((): PedidoDB[] => {
@@ -754,6 +753,8 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
   const fallidoEsLaSeleccion = guardadoFallido != null
     && guardadoFallido.transportistaId === transportistaSeleccionado
     && guardadoFallido.fecha === fechaEntrega
+    && (guardadoFallido.horaInicio ?? horaInicio) === horaInicio
+    && (guardadoFallido.horaFin ?? horaFin) === horaFin
     && guardadoFallido.pedidoIds.length === pedidosSeleccionados.length
     && pedidosSeleccionados.every(p => guardadoFallido.pedidoIds.includes(String(p.id)));
 
@@ -881,30 +882,14 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
     });
   };
 
-  const handleExportarPDF = (): void => {
-    const transportista = transportistas.find(t => t.id === transportistaSeleccionado);
-    onExportarPDF(transportista, pedidosOrdenados, {
-      fecha: fechaEntrega,
-      distancia_formato: rutaOptimizada?.distancia_formato,
-      duracion_formato: rutaOptimizada?.duracion_formato,
-    });
-  };
-
-  const handleExportarManifiesto = (): void => {
-    const transportista = transportistas.find(t => t.id === transportistaSeleccionado);
-    onExportarManifiesto?.(transportista, pedidosOrdenados, {
-      fecha: fechaEntrega,
-      distancia_formato: rutaOptimizada?.distancia_formato,
-      duracion_formato: rutaOptimizada?.duracion_formato,
-    });
-  };
-
-  const handleExportarHojaRutaYManifiesto = (): void => {
-    const transportista = transportistas.find(t => t.id === transportistaSeleccionado);
-    onExportarHojaRutaYManifiesto?.(transportista, pedidosOrdenados, {
-      fecha: fechaEntrega,
-      distancia_formato: rutaOptimizada?.distancia_formato,
-      duracion_formato: rutaOptimizada?.duracion_formato,
+  // El chofer y el día de la ruta guardada, no los que estén elegidos ahora.
+  const choferDeLaRuta = transportistas.find(t => t.id === rutaOptimizada?.transportista_id);
+  const exportarRuta = (exportar: ModalGestionRutasProps['onExportarPDF'] | undefined): void => {
+    if (!rutaOptimizada) return;
+    exportar?.(choferDeLaRuta, pedidosOrdenados, {
+      fecha: rutaOptimizada.fecha,
+      distancia_formato: rutaOptimizada.distancia_formato,
+      duracion_formato: rutaOptimizada.duracion_formato,
     });
   };
 
@@ -973,7 +958,9 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
         {/* Contenido principal */}
         <div className="flex-1 overflow-y-auto p-4">
           {vistaActiva === 'optimizar' ? (
-            <div className="space-y-4">
+            /* Mientras optimiza o guarda no se toca nada de lo que define la ruta: si no, se guarda
+               una y la pantalla muestra otra (03-2). El fieldset apaga todo lo de adentro. */
+            <fieldset disabled={loading || guardando} className="space-y-4 min-w-0 disabled:opacity-60">
               {/* Fecha de entrega de la ruta (default: mañana; de hoy en adelante) */}
               <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
                 <label className="block text-sm font-medium mb-2 flex items-center gap-1.5 text-blue-900">
@@ -1771,7 +1758,7 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
                   )}
                 </>
               )}
-            </div>
+            </fieldset>
           ) : rutaMulti ? (
             /* Vista de resultado: split multi-repartidor */
             <div className="space-y-4">
@@ -1839,7 +1826,9 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
                     </div>
                     <div>
                       <h3 className="font-semibold text-lg">Ruta del día guardada</h3>
-                      <p className="text-green-100 text-sm">{transportistaInfo?.nombre}</p>
+                      <p className="text-green-100 text-sm">
+                        {choferDeLaRuta?.nombre}{rutaOptimizada && ` · ${formatFecha(rutaOptimizada.fecha)}`}
+                      </p>
                     </div>
                   </div>
                 </div>
@@ -1983,7 +1972,7 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
                 </Button>
               ) : (
                 <p className="text-sm text-red-700 dark:text-red-300">
-                  Cambiaste la selección: para guardarla, armá la ruta otra vez.
+                  Cambiaste la selección o el horario: para guardarla, armá la ruta otra vez.
                 </p>
               )}
             </AvisoDelPie>
@@ -2051,7 +2040,7 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
               ) : rutaMulti ? null : (
                 <>
                   <button
-                    onClick={handleExportarPDF}
+                    onClick={() => exportarRuta(onExportarPDF)}
                     className="flex items-center justify-center space-x-2 px-4 py-2.5 bg-gray-600 text-white rounded-lg hover:bg-gray-700 transition-colors"
                   >
                     <Printer className="w-5 h-5" />
@@ -2059,7 +2048,7 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
                   </button>
                   {onExportarManifiesto && (
                     <button
-                      onClick={handleExportarManifiesto}
+                      onClick={() => exportarRuta(onExportarManifiesto)}
                       className="flex items-center justify-center space-x-2 px-4 py-2.5 bg-gray-600 text-white rounded-lg hover:bg-gray-700 transition-colors"
                     >
                       <FileText className="w-5 h-5" />
@@ -2068,7 +2057,7 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
                   )}
                   {onExportarHojaRutaYManifiesto && (
                     <button
-                      onClick={handleExportarHojaRutaYManifiesto}
+                      onClick={() => exportarRuta(onExportarHojaRutaYManifiesto)}
                       className="flex items-center justify-center space-x-2 px-4 py-2.5 bg-gray-600 text-white rounded-lg hover:bg-gray-700 transition-colors"
                     >
                       <Printer className="w-5 h-5" />

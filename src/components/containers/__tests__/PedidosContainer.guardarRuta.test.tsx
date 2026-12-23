@@ -147,23 +147,27 @@ vi.mock('../../vistas/VistaPedidos', () => ({
 type Resultado = {
   duracion_formato?: string; distancia_formato?: string; sin_optimizar?: boolean
   orden_optimizado?: Array<{ pedido_id: string; hora_estimada?: string }>
+  transportista_id?: string; fecha?: string; pedidos?: Array<{ id: string }>
 } | null
 const escenario: { pedidos: unknown[] } = { pedidos: [] }
 
 vi.mock('../../modals/ModalGestionRutas', () => ({
-  default: ({ onArmarRuta, onGuardarSinOptimizar, onReintentarGuardado, onClose, rutaOptimizada, guardadoFallido, guardando, error }: {
+  default: ({ onArmarRuta, onArmarRutaMulti, rutaMulti, onGuardarSinOptimizar, onReintentarGuardado, onClose, rutaOptimizada, guardadoFallido, guardando, error }: {
     onArmarRuta: (...a: unknown[]) => void
+    onArmarRutaMulti?: (...a: unknown[]) => void
+    rutaMulti?: { recorridos: unknown[] } | null
     onGuardarSinOptimizar?: (...a: unknown[]) => void
     onReintentarGuardado?: () => void
     onClose: () => void
     rutaOptimizada: Resultado
-    guardadoFallido?: { mensaje: string; transportistaId: string; fecha: string; pedidoIds: string[] } | null
+    guardadoFallido?: { mensaje: string; transportistaId: string; fecha: string; pedidoIds: string[]; horaInicio?: string; horaFin?: string } | null
     guardando: boolean
     error: string | null
   }) => (
     <div>
       <button type="button" onClick={() => onArmarRuta('t1', escenario.pedidos, '2026-11-13', '08:00', '18:00')}>Armar</button>
       <button type="button" onClick={() => onGuardarSinOptimizar?.('t1', escenario.pedidos, '2026-11-13')}>Sin optimizar</button>
+      <button type="button" onClick={() => onArmarRutaMulti?.([{ transportista_id: 't2' }], escenario.pedidos, '2026-11-13', '08:00', '18:00')}>Dividir</button>
       <button type="button" onClick={() => onReintentarGuardado?.()}>De nuevo</button>
       <button type="button" onClick={onClose}>Cerrar</button>
       <p data-testid="resultado">{rutaOptimizada
@@ -174,6 +178,9 @@ vi.mock('../../modals/ModalGestionRutas', () => ({
           ].join(' | ')
         : 'sin resultado'}</p>
       <p data-testid="fallido">{guardadoFallido ? `${guardadoFallido.mensaje} [${guardadoFallido.transportistaId} ${guardadoFallido.fecha} ${guardadoFallido.pedidoIds.join(',')}]` : 'nada'}</p>
+      <p data-testid="horas">{guardadoFallido ? `${guardadoFallido.horaInicio ?? '-'} a ${guardadoFallido.horaFin ?? '-'}` : 'nada'}</p>
+      <p data-testid="de-quien">{rutaOptimizada ? `${rutaOptimizada.transportista_id} ${rutaOptimizada.fecha} ${rutaOptimizada.pedidos?.map(p => p.id).join(',')}` : 'nada'}</p>
+      <p data-testid="dividida">{rutaMulti ? String(rutaMulti.recorridos.length) : 'nada'}</p>
       <p data-testid="guardando">{String(guardando)}</p>
       <p data-testid="error">{error ?? 'nada'}</p>
     </div>
@@ -252,6 +259,7 @@ describe('PedidosContainer — «Ruta guardada» sólo cuando se guardó (03-2)'
     enCurso.resolver(GUARDADA)
     await waitFor(() => expect(texto('resultado')).toBe('1h 30m | 1.5 km | optimizada | 2@08:20,1@09:10'))
     expect(texto('fallido')).toBe('nada')
+    expect(texto('de-quien')).toBe('t1 2026-11-13 1,2')
   })
 
   it('si el servidor dice que no, el error queda fijo y no hay resultado', async () => {
@@ -260,6 +268,7 @@ describe('PedidosContainer — «Ruta guardada» sólo cuando se guardó (03-2)'
     await tocar(user, 'Armar')
 
     await waitFor(() => expect(texto('fallido')).toBe('La ruta no se guardó: Acceso denegado [t1 2026-11-13 2,1]'))
+    expect(texto('horas')).toBe('08:00 a 18:00')
     expect(texto('resultado')).toBe('sin resultado')
     expect(texto('guardando')).toBe('false')
   })
@@ -329,6 +338,37 @@ describe('PedidosContainer — «Ruta guardada» sólo cuando se guardó (03-2)'
   })
 })
 
+describe('PedidosContainer — dividir y un solo chofer no se mezclan (03-2)', () => {
+  const DIVIDIDA = { success: true, skipped: [], recorridos: [{ transportista_id: 't2', orden_optimizado: RUTA.orden_optimizado }] }
+
+  it('dividir saca el error de la ruta que no se había guardado: su botón pisaría el orden nuevo', async () => {
+    guardar = () => SIN_RED
+    const user = await abrir()
+    await tocar(user, 'Armar')
+    await waitFor(() => expect(texto('fallido')).not.toBe('nada'))
+
+    guardar = () => GUARDADA
+    invoke.mockResolvedValue({ data: DIVIDIDA, error: null })
+    await tocar(user, 'Dividir')
+    await waitFor(() => expect(texto('dividida')).toBe('1'))
+    expect(texto('fallido')).toBe('nada')
+    await tocar(user, 'De nuevo')
+    expect(guardados()).toHaveLength(2)
+  })
+
+  it('armar la de un chofer después de dividir muestra ésa, no la división anterior', async () => {
+    invoke.mockResolvedValue({ data: DIVIDIDA, error: null })
+    const user = await abrir()
+    await tocar(user, 'Dividir')
+    await waitFor(() => expect(texto('dividida')).toBe('1'))
+
+    invoke.mockResolvedValue({ data: RUTA, error: null })
+    await tocar(user, 'Armar')
+    await waitFor(() => expect(texto('resultado')).not.toBe('sin resultado'))
+    expect(texto('dividida')).toBe('nada')
+  })
+})
+
 describe('PedidosContainer — la ruta de otra sucursal (03-2)', () => {
   it('al cambiar de sucursal y volver a abrir la ventana no queda la ruta de la anterior', async () => {
     const user = await abrir()
@@ -382,6 +422,7 @@ describe('PedidosContainer — guardar sin optimizar (03-5)', () => {
     const user = await abrir()
     await tocar(user, 'Sin optimizar')
     await waitFor(() => expect(texto('fallido')).toMatch(/no se pudo confirmar/))
+    expect(texto('horas')).toBe('- a -') // no depende de la hora
     guardar = () => GUARDADA
     await tocar(user, 'De nuevo')
     await waitFor(() => expect(texto('resultado')).toMatch(/sin optimizar/))
