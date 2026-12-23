@@ -542,9 +542,6 @@ const FICHA_VACIA: MedidasPorProducto<number> = {}
  * bonificado. Cuando llega la compra anterior del producto, si esa factura
  * tenía bonificación, la línea pasa a su neto de lista + el porcentaje: el
  * mismo costo final, pero espejando la factura (utils/precargaCostoCompra).
- *
- * `enEspera`: mientras se guarda, o con un intento que no se sabe si entró, el renglón no cambia
- * solo (07-4): sería otra compra, con otra clave, y el reintento la cargaría dos veces.
  */
 function usePrecargaBonificacion(
   costosAnteriores: Map<string, CostoAnterior> | undefined,
@@ -558,7 +555,7 @@ function usePrecargaBonificacion(
   }, [costosAnteriores, dispatch, enEspera])
 }
 
-function useReferenciaMedidas(state: CompraState, dispatch: React.Dispatch<CompraActionType>) {
+function useReferenciaMedidas(state: CompraState, dispatch: React.Dispatch<CompraActionType>, enEspera = false) {
   const { data: catalogo } = useCargoMedidasQuery()
   const { data: ficha } = useProductoMedidasQuery()
   const bases = useMemo(
@@ -567,9 +564,9 @@ function useReferenciaMedidas(state: CompraState, dispatch: React.Dispatch<Compr
   )
   const fichaEstable = ficha ?? FICHA_VACIA
   useEffect(() => {
-    if (state.medidas.bases === bases && state.medidas.ficha === fichaEstable) return
+    if (enEspera || (state.medidas.bases === bases && state.medidas.ficha === fichaEstable)) return
     dispatch({ type: 'SET_MEDIDAS_REFERENCIA', payload: { bases, ficha: fichaEstable } })
-  }, [bases, fichaEstable, state.medidas.bases, state.medidas.ficha, dispatch])
+  }, [bases, fichaEstable, state.medidas.bases, state.medidas.ficha, dispatch, enEspera])
 }
 
 /**
@@ -635,6 +632,10 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
       : null
   )
   const borrador = useBorradorCompra(claveBorrador, state)
+  // 07-4: mientras se guarda, o con un intento que no se sabe si entró, lo que llega de una consulta
+  // no cambia lo cargado (la ficha de medidas, los cargos del proveedor, la bonificación anterior):
+  // sería otra compra, con otra clave, y el reintento la cargaría dos veces.
+  const enEspera = state.guardando || borrador.claves.some(c => c.enDuda)
   // Las líneas que vinieron del borrador: sólo ésas se contrastan contra el
   // catálogo. Una línea recién agregada con el alta rápida todavía no está en
   // `productos` (llega con el refetch) y no es un problema.
@@ -715,7 +716,7 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
   )
 
   // ── Catálogo de cargos y medidas (mig 278) ─────────────────────────────────
-  useReferenciaMedidas(state, dispatch)
+  useReferenciaMedidas(state, dispatch, enEspera)
   const { data: conceptosCatalogo } = useCargoConceptosQuery()
 
   // Plantilla del proveedor AUTOMÁTICA: al elegir el proveedor se precargan los
@@ -728,14 +729,14 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
   const proveedorParaPlantilla = state.usarProveedorNuevo ? '' : String(state.proveedorId || '')
   useEffect(() => {
     if (!proveedorParaPlantilla || proveedorParaPlantilla === state.plantillaProveedorId) return
-    if (!plantillaCargos.isSuccess) return
+    if (enEspera || !plantillaCargos.isSuccess) return
     // Una compra anterior a la mig 278 no trae concepto_id: se resuelve por el
     // nombre contra el catálogo, con la misma normalización.
     const cargos = (plantillaCargos.data?.cargos ?? []).map(c =>
       c.conceptoId ? c : { ...c, conceptoId: conceptoPorNombre(conceptosCatalogo ?? [], c.concepto)?.id ?? null }
     )
     dispatch({ type: 'APLICAR_PLANTILLA_PROVEEDOR', payload: { proveedorId: proveedorParaPlantilla, cargos } })
-  }, [proveedorParaPlantilla, state.plantillaProveedorId, plantillaCargos.isSuccess, plantillaCargos.data, conceptosCatalogo])
+  }, [proveedorParaPlantilla, state.plantillaProveedorId, plantillaCargos.isSuccess, plantillaCargos.data, conceptosCatalogo, enEspera])
 
   // #908 · La bonificación que el proveedor no descontó de la base del II. Se
   // corrobora contra el gravado o el total que se hayan tipeado del papel.
@@ -764,7 +765,7 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
     state.items.map(i => String(i.productoId)),
     { compraId: null, fechaCompra: state.fechaCompra, numeroFactura: state.numeroFactura },
   )
-  usePrecargaBonificacion(costosAnteriores, dispatch, state.guardando || borrador.claves.some(c => c.enDuda))
+  usePrecargaBonificacion(costosAnteriores, dispatch, enEspera)
 
   // Un proveedor nuevo del escaneo todavía no tiene id: no hay a quién
   // vincular el producto hasta que se registre la compra.

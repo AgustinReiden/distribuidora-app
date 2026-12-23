@@ -29,14 +29,18 @@ const mismaFactura = vi.fn((_criterio: { proveedorId: string | null; numeroFactu
 
 /** La compra anterior de cada producto: `undefined` mientras la consulta no contesta (o si falló). */
 let costosAnteriores: Map<string, unknown> | undefined
+/** Los cargos de la última compra del proveedor; `undefined` mientras la consulta no contesta. */
+let plantilla: { cargos: unknown[] } | undefined
+/** Las unidades por pallet de cada producto: la ficha de la sucursal. */
+let ficha: Record<string, Record<string, number>> = {}
 
 vi.mock('../../hooks/queries/useComprasQuery', () => ({
-  useCargosPlantillaProveedorQuery: () => ({ data: null, isLoading: false }),
+  useCargosPlantillaProveedorQuery: () => ({ data: plantilla ?? null, isLoading: false, isSuccess: plantilla !== undefined }),
   useCostosAnterioresQuery: () => ({ data: costosAnteriores }),
   useComprasMismaFacturaQuery: (criterio: { proveedorId: string | null; numeroFactura: string }) => mismaFactura(criterio),
 }))
 vi.mock('../../hooks/queries/useCargosCatalogoQuery', () => {
-  const conceptos: unknown[] = [], medidas: unknown[] = [], ficha = {}
+  const conceptos: unknown[] = [], medidas = [{ id: 'pallet', nombre: 'Pallet', medidaBaseId: null, activo: true }]
   return {
     useCargoConceptosQuery: () => ({ data: conceptos }),
     useCargoMedidasQuery: () => ({ data: medidas }),
@@ -138,6 +142,12 @@ async function registrarBien(user: User, onClose: ReturnType<typeof vi.fn>) {
   await waitFor(() => expect(onClose).toHaveBeenCalled())
 }
 
+/** Vuelve a dibujar el modal, como cuando contesta una consulta, sin que cambie lo cargado. */
+function redibujar() {
+  ponerNumero('0001-00001235')
+  ponerNumero('0001-00001234')
+}
+
 const retomar = (user: User) => user.click(screen.getByRole('button', { name: /Retomar borrador/ }))
 
 beforeEach(() => {
@@ -147,6 +157,8 @@ beforeEach(() => {
   telefonoAlEnviar = []
   mismaFactura.mockImplementation(() => ({ data: [] }))
   costosAnteriores = undefined
+  plantilla = undefined
+  ficha = {}
 })
 afterEach(() => { vi.useRealTimers() })
 
@@ -357,12 +369,6 @@ describe('la bonificación de la compra anterior, que llega tarde', () => {
     const { costoUnitario, bonificacion } = onSave.mock.calls[intento][0].items[0]
     return { costoUnitario, bonificacion }
   }
-  /** Vuelve a dibujar el modal, como cuando contesta una consulta, sin que cambie lo cargado. */
-  const redibujar = () => {
-    ponerNumero('0001-00001235')
-    ponerNumero('0001-00001234')
-  }
-
   it('sin ningún intento, se aplica', async () => {
     const { user, onSave, onClose } = abrir()
     await cargarCompra(user)
@@ -406,6 +412,99 @@ describe('la bonificación de la compra anterior, que llega tarde', () => {
     await screen.findByText(RECHAZO)
     await registrarBien(user, onClose)
     expect(renglon(onSave, 1)).toEqual({ costoUnitario: 111.11, bonificacion: 10 })
+  })
+})
+
+// Un flete que se reparte por pallet pesa según las unidades por pallet de la ficha: si la ficha
+// cambia, cambia el reparto, que es parte de la compra.
+describe('la ficha de medidas que cambia después de un intento', () => {
+  /** Deja en el teléfono una compra con un flete por pallet, armada con la ficha de ahora. */
+  const dejarBorradorConFlete = () => {
+    const estado = [
+      { type: 'SET_MEDIDAS_REFERENCIA', payload: { bases: { pallet: null }, ficha } },
+      { type: 'SET_PROVEEDOR_ID', payload: 'prov-1' },
+      { type: 'SET_NUMERO_FACTURA', payload: '0001-00001234' },
+      { type: 'AGREGAR_ITEM', payload: PRODUCTOS[0] },
+      { type: 'AGREGAR_CARGO' },
+      { type: 'ACTUALIZAR_CARGO', payload: { id: 1, cambios: { concepto: 'Flete', monto: 300, baseProrrateo: 'medida', medidaId: 'pallet' } } },
+    ].reduce((s, a) => compraReducer(s, a as Parameters<typeof compraReducer>[1]), initialState)
+    window.localStorage.setItem(BORRADOR, serializarBorrador(estado, new Date(2026, 9, 3, 14, 20)))
+  }
+  const peso = (onSave: ReturnType<typeof abrir>['onSave'], intento: number) =>
+    Object.values(onSave.mock.calls[intento][0].cargos?.[0].pesos ?? {})
+
+  beforeEach(() => {
+    ficha = { p1: { pallet: 120 } }
+    dejarBorradorConFlete()
+  })
+
+  it('sin ningún intento, el reparto sigue a la ficha', async () => {
+    const { user, onSave, onClose } = abrir()
+    await retomar(user)
+    ficha = { p1: { pallet: 100 } }
+    redibujar()
+    await registrarBien(user, onClose)
+    expect(peso(onSave, 0)).toEqual([expect.closeTo(1 / 100, 4)])
+  })
+
+  it('después de un corte, con el formulario abierto: el mismo reparto y la misma clave', async () => {
+    const { user, onSave, onClose } = abrir('corte')
+    await retomar(user)
+    await registrarYSeCorta(user)
+    ficha = { p1: { pallet: 100 } }
+    redibujar()
+    await registrarBien(user, onClose)
+    expect(peso(onSave, 1)).toEqual([expect.closeTo(1 / 120, 4)])
+    expect(claves).toEqual([expect.stringMatching(UUID), claves[0]])
+  })
+
+  it('al retomar el borrador de un intento cortado: el mismo reparto y la misma clave', async () => {
+    const antes = abrir('corte')
+    await retomar(antes.user)
+    await registrarYSeCorta(antes.user)
+    antes.unmount()
+
+    ficha = { p1: { pallet: 100 } }
+    const { user, onSave, onClose } = abrir()
+    await retomar(user)
+    redibujar()
+    await registrarBien(user, onClose)
+    expect(peso(onSave, 0)).toEqual([expect.closeTo(1 / 120, 4)])
+    expect(claves).toEqual([expect.stringMatching(UUID), claves[0]])
+  })
+})
+
+describe('los cargos de la última compra del proveedor, que llegan tarde', () => {
+  const llega = () => {
+    plantilla = { cargos: [{
+      concepto: 'Flete habitual', condicionIva: 'gravado', enFactura: true, prorrateaAlCosto: true, afectaBaseII: false,
+      baseProrrateo: 'unidades', conceptoId: null, medidaId: null, pesosPorProducto: { p1: 1 },
+    }] }
+  }
+  const preguntaSinMonto = () => screen.queryByText(/Flete habitual sin monto: ¿quitar\?/)
+
+  it('sin ningún intento, se agregan y se pregunta por el que quedó sin monto', async () => {
+    const { user, onSave } = abrir()
+    await cargarCompra(user)
+    llega()
+    redibujar()
+    await user.click(botonRegistrar())
+    expect(preguntaSinMonto()).toBeInTheDocument()
+    expect(onSave).not.toHaveBeenCalled()
+  })
+
+  it('después de un corte no aparecen: ni aviso, ni pregunta, y la misma clave', async () => {
+    const { user, onSave, onClose } = abrir('corte')
+    await cargarCompra(user)
+    await registrarYSeCorta(user)
+    llega()
+    redibujar()
+    expect(screen.queryByText(/El intento anterior pudo haber entrado/)).toBeNull()
+    await user.click(botonRegistrar())
+    expect(preguntaSinMonto()).toBeNull()
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(onSave.mock.calls[1][0].cargos).toEqual([])
+    expect(claves).toEqual([expect.stringMatching(UUID), claves[0]])
   })
 })
 
