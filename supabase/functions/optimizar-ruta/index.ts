@@ -52,7 +52,7 @@ import {
   type PedidoRutaZona,
 } from "./route-optimization.ts";
 import { navegarTramo } from "./navegar-tramo.ts";
-import { PLAZO_ROUTES_MS } from "./plazos.ts";
+import { hastaCuando, PLAZO_ROUTES_MS, plazoRestante } from "./plazos.ts";
 import { autorizarCaller, crearDepsAutorizacion, crearLlamarCupo } from "./auth.ts";
 import { validarLimites } from "./limites.ts";
 import { configCors, envolverConCors } from "./cors.ts";
@@ -118,6 +118,7 @@ async function llamarGoogle(
   origen: LatLng,
   destino: LatLng,
   intermedios: PedidoRuta[],
+  hasta: number,
 ): Promise<GoogleRoute> {
   const res = await fetch("https://routes.googleapis.com/directions/v2:computeRoutes", {
     method: "POST",
@@ -140,7 +141,7 @@ async function llamarGoogle(
       languageCode: "es-419",
       units: "METRIC",
     }),
-    signal: AbortSignal.timeout(PLAZO_ROUTES_MS),
+    signal: AbortSignal.timeout(plazoRestante(PLAZO_ROUTES_MS, hasta)),
   });
 
   const data = await res.json();
@@ -164,13 +165,14 @@ async function viaComputeRoutes(
   apiKey: string,
   deposito: LatLng,
   conCoords: PedidoRuta[],
-  destino: LatLng = deposito,
+  destino: LatLng,
+  hasta: number,
 ): Promise<ResultadoFallback> {
   const tramos = partirEnTramos(deposito, conCoords, destino);
   const rutas: GoogleRoute[] = [];
   // Secuencial a propósito: son 1-3 requests y simplifica el rate limiting.
   for (const tramo of tramos) {
-    rutas.push(await llamarGoogle(apiKey, tramo.origen, tramo.destino, tramo.intermedios));
+    rutas.push(await llamarGoogle(apiKey, tramo.origen, tramo.destino, tramo.intermedios, hasta));
   }
   return { ruta: unirTramos(tramos, rutas), tramos: tramos.length };
 }
@@ -187,7 +189,8 @@ async function viaComputeRoutesPorBarridas(
   apiKey: string,
   deposito: LatLng,
   pedidos: PedidoRutaBarrida[],
-  destino: LatLng = deposito,
+  destino: LatLng,
+  hasta: number,
 ): Promise<ResultadoFallback> {
   const grupos: Record<Barrida, PedidoRutaBarrida[]> = { 1: [], 2: [], 3: [], 4: [], 5: [] };
   for (const p of pedidos) grupos[p.barrida ?? 4].push(p);
@@ -217,7 +220,7 @@ async function viaComputeRoutesPorBarridas(
       ? destino
       : { latitude: grupo[grupo.length - 1].latitud, longitude: grupo[grupo.length - 1].longitud };
 
-    const r = await viaComputeRoutes(apiKey, origen, grupo, finTramo);
+    const r = await viaComputeRoutes(apiKey, origen, grupo, finTramo, hasta);
     for (const item of r.ruta.ordenOptimizado) {
       ordenOptimizado.push({ ...item, orden: ordenOptimizado.length + 1, barrida });
     }
@@ -240,6 +243,7 @@ async function viaComputeRoutesPorBarridas(
 serve(envolverConCors(CORS, atender));
 
 async function atender(req: Request): Promise<Response> {
+  const tiempos = hastaCuando(Date.now());
   // Rut-B14 (ola 3): sin el origen del front configurado no se contesta nada útil, ni el
   // preflight: la respuesta va sin Access-Control-Allow-Origin y el navegador la rechaza.
   if (!CORS.ok) {
@@ -396,6 +400,7 @@ async function atender(req: Request): Promise<Response> {
         horaInicio: body.hora_inicio,
         horaFinJornada: body.hora_fin,
         ventanas: body.ventanas,
+        hasta: tiempos.todo, // dividir no tiene segundo servicio
       };
       let result: RutaMultiResultado;
       if (usarBarridas) {
@@ -475,6 +480,7 @@ async function atender(req: Request): Promise<Response> {
             horaInicio: body.hora_inicio,
             horaFinJornada: body.hora_fin,
             ventanas: body.ventanas,
+            hasta: tiempos.primerServicio,
           });
           ruta = r;
           composicion = r.composicion;
@@ -485,6 +491,7 @@ async function atender(req: Request): Promise<Response> {
             horaInicio: body.hora_inicio,
             horaFinJornada: body.hora_fin,
             ventanas: body.ventanas,
+            hasta: tiempos.primerServicio,
           });
           optimizadoPor = "Google Route Optimization";
         }
@@ -493,16 +500,16 @@ async function atender(req: Request): Promise<Response> {
         if (!apiKey) throw err;
         console.error("[optimizar-ruta] Route Optimization falló, usando computeRoutes:", err);
         const r = usarBarridas
-          ? await viaComputeRoutesPorBarridas(apiKey, deposito, conBarrida, destino)
-          : await viaComputeRoutes(apiKey, deposito, conCoords, destino);
+          ? await viaComputeRoutesPorBarridas(apiKey, deposito, conBarrida, destino, tiempos.todo)
+          : await viaComputeRoutes(apiKey, deposito, conCoords, destino, tiempos.todo);
         ruta = r.ruta;
         composicion = r.composicion ?? null;
         optimizadoPor = `Google Routes API (${r.tramos} tramos, fallback)`;
       }
     } else {
       const r = usarBarridas
-        ? await viaComputeRoutesPorBarridas(apiKey, deposito, conBarrida, destino)
-        : await viaComputeRoutes(apiKey, deposito, conCoords, destino);
+        ? await viaComputeRoutesPorBarridas(apiKey, deposito, conBarrida, destino, tiempos.todo)
+        : await viaComputeRoutes(apiKey, deposito, conCoords, destino, tiempos.todo);
       ruta = r.ruta;
       composicion = r.composicion ?? null;
       optimizadoPor = r.tramos > 1 ? `Google Routes API (${r.tramos} tramos)` : "Google Routes API";

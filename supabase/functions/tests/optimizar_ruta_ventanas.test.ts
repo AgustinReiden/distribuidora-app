@@ -16,9 +16,11 @@
 import { assert, assertEquals, assertRejects } from "std/assert/mod.ts";
 import { navegarTramo } from "../optimizar-ruta/navegar-tramo.ts";
 import {
-  PLAZO_OPTIMIZE_TOURS_MS,
+  hastaCuando,
+  plazoOptimizeTours,
   PLAZO_ROUTES_MS,
   PLAZO_TOKEN_MS,
+  plazoRestante,
 } from "../optimizar-ruta/plazos.ts";
 import {
   construirModeloSingle,
@@ -435,7 +437,7 @@ Deno.test("optimizeTours colgado: la llamada corta por su límite", async () => 
   try {
     const err = await assertRejects(() => optimizeTours(sa, DEPOSITO, [pedido(1)]));
     assertEquals((err as Error).name, "TimeoutError");
-    assertEquals(g.plazos.at(-1), PLAZO_OPTIMIZE_TOURS_MS);
+    assertEquals(g.plazos.at(-1), 20_000);
   } finally {
     g.restore();
   }
@@ -453,7 +455,51 @@ Deno.test("optimizeToursMulti colgado: la llamada corta por su límite", async (
       ])
     );
     assertEquals((err as Error).name, "TimeoutError");
-    assertEquals(g.plazos.at(-1), PLAZO_OPTIMIZE_TOURS_MS);
+    assertEquals(g.plazos.at(-1), 20_000);
+  } finally {
+    g.restore();
+  }
+});
+
+// La tabla de Google: hasta 20 s con ventanas estrictas de 9 a 32 envíos, de 30 a 60 s de 33 a 100.
+Deno.test("el límite de optimizeTours sigue la cantidad de paradas de la llamada", async () => {
+  assertEquals([1, 32, 33, 200].map(plazoOptimizeTours), [20_000, 20_000, 45_000, 45_000]);
+
+  _resetTokenCache();
+  const sa = await saDePrueba();
+  const g = googleQueSeCuelga((url) => esToken(url) ? TOKEN : { routes: [{ visits: [], metrics: {} }] });
+  const tanda = (n: number, desde: number) => Array.from({ length: n }, (_, i) => pedido(desde + i));
+  try {
+    await optimizeTours(sa, DEPOSITO, tanda(33, 1));
+    await optimizeToursMulti(sa, DEPOSITO, tanda(33, 1), DEPOSITO, {}, [{ transportista_id: "a" }]);
+    // Por barridas cuenta cada una por separado, no la ruta entera.
+    await optimizeToursPorBarridas(sa, DEPOSITO, [
+      ...tanda(20, 1).map((p) => ({ ...p, barrida: 1 as const })),
+      ...tanda(33, 100).map((p) => ({ ...p, barrida: 2 as const })),
+    ]);
+    assertEquals(g.plazos, [PLAZO_TOKEN_MS, 45_000, 45_000, 20_000, 45_000]);
+  } finally {
+    g.restore();
+  }
+});
+
+Deno.test("cerca del corte de la plataforma, la llamada recibe sólo lo que queda", async () => {
+  assertEquals(plazoRestante(45_000, undefined), 45_000);
+  assertEquals(plazoRestante(45_000, 130_000, 100_000), 30_000);
+  assertEquals(plazoRestante(45_000, 100_000, 130_000), 0);
+
+  _resetTokenCache();
+  const sa = await saDePrueba();
+  const g = googleQueSeCuelga((url) => esToken(url) ? TOKEN : null);
+  try {
+    const vencido = Date.now() - 1;
+    await assertRejects(() => optimizeToursPorBarridas(sa, DEPOSITO, [{ ...pedido(1), barrida: 1 }], DEPOSITO, { hasta: vencido }));
+    await assertRejects(() =>
+      optimizeToursMultiPorBarridas(sa, DEPOSITO, [{ ...pedido(1), barrida: 1 }], DEPOSITO, { hasta: vencido }, [
+        { transportista_id: "a" },
+      ])
+    );
+    assertEquals(g.plazos, [PLAZO_TOKEN_MS, 0, 0]);
   } finally {
     g.restore();
   }
@@ -494,7 +540,7 @@ Deno.test("el límite es por llamada: cada barrida estrena el suyo", async () =>
       { ...pedido(3), barrida: 5 },
     ]);
     assertEquals(g.llamadas(), 4); // el token y tres barridas
-    assertEquals(g.plazos, [PLAZO_TOKEN_MS, ...Array(3).fill(PLAZO_OPTIMIZE_TOURS_MS)]);
+    assertEquals(g.plazos, [PLAZO_TOKEN_MS, ...Array(3).fill(20_000)]);
   } finally {
     g.restore();
   }
@@ -520,8 +566,22 @@ Deno.test("ninguna llamada a Google de la función sale sin límite de tiempo", 
   assertEquals(llamadas, 5);
 });
 
-// La plataforma corta un request sin respuesta a los 150 s. Con el primer servicio colgado
-// (el token o la optimización), tiene que quedar tiempo para probar el segundo.
-Deno.test("los límites dejan lugar al segundo servicio antes del corte de la plataforma", () => {
-  assert(PLAZO_TOKEN_MS + PLAZO_OPTIMIZE_TOURS_MS + PLAZO_ROUTES_MS < 60_000);
+// La plataforma corta un request sin respuesta a los 150 s y la pantalla deja de esperar a los
+// 160. Una barrida va detrás de la otra, así que sin un tope de la suma cinco lentas pasaban de
+// 200 s sin que ninguna se cortara.
+Deno.test("la suma entra antes del corte de la plataforma, con lugar para el segundo servicio", () => {
+  const h = hastaCuando(0);
+  assert(h.todo <= 140_000, "queda margen para contestar antes de los 150 s");
+  assert(h.todo - h.primerServicio >= 4 * PLAZO_ROUTES_MS, "el segundo servicio llega a intentarse");
+  // El token y dos barridas grandes, las dos al límite, entran enteras en el primer servicio.
+  assert(PLAZO_TOKEN_MS + 2 * plazoOptimizeTours(33) <= h.primerServicio);
+});
+
+Deno.test("index.ts le pone el tope a los dos servicios", async () => {
+  const src = await Deno.readTextFile(new URL("../optimizar-ruta/index.ts", import.meta.url));
+  const veces = (re: RegExp) => (src.match(re) ?? []).length;
+  // El primero: con y sin barridas. Dividir no tiene segundo servicio: usa todo el tiempo.
+  assertEquals(veces(/hasta: tiempos\.primerServicio/g), 2);
+  assertEquals(veces(/hasta: tiempos\.todo/g), 1);
+  assertEquals(veces(/await viaComputeRoutes\w*\(apiKey, deposito, \w+, destino, tiempos\.todo\)/g), 4);
 });
