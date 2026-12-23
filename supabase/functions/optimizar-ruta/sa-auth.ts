@@ -5,6 +5,8 @@
 // de Deno, sin dependencias) y lo intercambia por un access_token. El token se
 // cachea en memoria del módulo (~1h) para no re-firmar en cada invocación.
 
+import { PLAZO_TOKEN_MS } from "./plazos.ts";
+
 export interface ServiceAccountKey {
   client_email: string;
   private_key: string;
@@ -64,6 +66,7 @@ export async function getAccessToken(sa: ServiceAccountKey): Promise<string> {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${jwt}`,
+    signal: AbortSignal.timeout(PLAZO_TOKEN_MS),
   });
   const data = await res.json();
   if (!data.access_token) {

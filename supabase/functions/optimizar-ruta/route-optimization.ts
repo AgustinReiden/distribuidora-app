@@ -7,6 +7,7 @@
 
 import type { LatLng, OrdenOptimizadoItem, PedidoRuta, RutaUnida } from "./tramos.ts";
 import { getAccessToken, type ServiceAccountKey } from "./sa-auth.ts";
+import { PLAZO_OPTIMIZE_TOURS_MS } from "./plazos.ts";
 
 interface OptimizeToursVisit {
   shipmentLabel?: string;
@@ -396,6 +397,7 @@ export async function optimizeTours(
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(PLAZO_OPTIMIZE_TOURS_MS),
     },
   );
   const data = (await res.json()) as OptimizeToursResponse;
@@ -724,6 +726,7 @@ export async function optimizeToursMulti(
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(PLAZO_OPTIMIZE_TOURS_MS),
     },
   );
   const data = (await res.json()) as OptimizeToursResponse;

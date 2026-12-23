@@ -52,6 +52,7 @@ import {
   type PedidoRutaZona,
 } from "./route-optimization.ts";
 import { navegarTramo } from "./navegar-tramo.ts";
+import { PLAZO_ROUTES_MS } from "./plazos.ts";
 import { autorizarCaller, crearDepsAutorizacion, crearLlamarCupo } from "./auth.ts";
 import { validarLimites } from "./limites.ts";
 import { configCors, envolverConCors } from "./cors.ts";
@@ -139,6 +140,7 @@ async function llamarGoogle(
       languageCode: "es-419",
       units: "METRIC",
     }),
+    signal: AbortSignal.timeout(PLAZO_ROUTES_MS),
   });
 
   const data = await res.json();
@@ -451,6 +453,7 @@ async function atender(req: Request): Promise<Response> {
         success: false,
         // #1695: el detalle queda sólo en el log.
         error: "Error al dividir la ruta",
+        mensaje: "El servicio de mapas no pudo dividir la ruta. Probá de nuevo en un minuto.",
       });
     }
   }
@@ -510,6 +513,7 @@ async function atender(req: Request): Promise<Response> {
       success: false,
       // #1695: el detalle (que puede ser el de la API de Google) queda sólo en el log.
       error: "Error al optimizar la ruta",
+      mensaje: "El servicio de mapas no pudo optimizar la ruta. Probá de nuevo en un minuto.",
     });
   }
 
