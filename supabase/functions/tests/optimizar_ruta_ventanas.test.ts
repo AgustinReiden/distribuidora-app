@@ -397,7 +397,8 @@ function googleQueSeCuelga(contesta: (url: string, n: number) => unknown) {
   const fetchOriginal = globalThis.fetch;
   const timeoutOriginal = AbortSignal.timeout;
   const plazos: number[] = [];
-  const relojes: number[] = [];
+  // El tipo de setTimeout cambia según la versión de Deno (acá un número, en el CI un Timeout).
+  const relojes: ReturnType<typeof setTimeout>[] = [];
   let n = 0;
   AbortSignal.timeout = (ms: number) => {
     plazos.push(ms);
@@ -420,7 +421,7 @@ function googleQueSeCuelga(contesta: (url: string, n: number) => unknown) {
     plazos,
     llamadas: () => n,
     restore: () => {
-      relojes.forEach(clearTimeout);
+      relojes.forEach((r) => clearTimeout(r));
       globalThis.fetch = fetchOriginal;
       AbortSignal.timeout = timeoutOriginal;
     },
