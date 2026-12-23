@@ -782,8 +782,11 @@ export function usePedidosPaginatedQuery(
     // parpadeo); cambiar de SUCURSAL no (1600-b3): la clave empieza `['pedidos', sucursalId,
     // ...]`, y con `keepPreviousData` a secas se veían unos segundos los pedidos de la
     // sucursal anterior, con sus botones habilitados, hasta que llegaba la lista nueva.
+    // Tampoco al abrir un pedido puntual ni al volver de él: es otra pantalla, no otra página.
     placeholderData: (previousData, previousQuery) =>
-      previousQuery?.queryKey[1] === currentSucursalId ? previousData : undefined,
+      previousQuery?.queryKey[1] === currentSucursalId
+        && (previousQuery.queryKey[5] as Partial<FiltrosPedidosState> | undefined)?.pedidoId === filters?.pedidoId
+        ? previousData : undefined,
     enabled,
   })
 }

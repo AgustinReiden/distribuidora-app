@@ -57,7 +57,7 @@ Deno.test("plantilla admin: cada bloque presente y en el orden documentado", () 
     ultimo = i;
   }
   assertStringIncludes(t, `Tomados: ${formatCurrency(125500)} en 12 pedidos`);
-  assertStringIncludes(t, `Entregado (venta): ${formatCurrency(98000)} en 9 pedidos`);
+  assertStringIncludes(t, `• Entregado ayer: ${formatCurrency(98000)} en 9 pedidos`);
   assertStringIncludes(t, `promedio 7 días: ${formatCurrency(106000)}, +18%`);
   assertStringIncludes(t, `Por cobrar: ${formatCurrency(89300)} de 5 clientes`);
   assertStringIncludes(t, `Vencido: ${formatCurrency(40000)} de 2 clientes`);
@@ -84,8 +84,9 @@ Deno.test("plantilla admin: lo tomado no se llama 'ventas'", () => {
   const t = formatMetricasAdmin(COMPLETO);
   assert(!t.includes("Ventas"), "no debe haber un rótulo 'Ventas'");
   assert(!/ventas de ayer/i.test(t));
-  // Lo entregado sí es la venta.
-  assertStringIncludes(t, "Entregado (venta)");
+  // Lo entregado tampoco: cuenta lo que se entregó ayer aunque se haya pedido antes, y la
+  // venta de los reportes va por la fecha del pedido (09-3).
+  assert(!/venta/i.test(t), t);
   assertStringIncludes(t, "Tomados:");
 });
 
@@ -218,4 +219,25 @@ Deno.test("plantilla admin: entrada basura → ''", () => {
   assertEquals(formatMetricasAdmin([{ ventas_dia: { pedidos: 1 } }]), "");
   assertEquals(formatMetricasAdmin("ventas_dia"), "");
   assertEquals(formatMetricasAdmin(42), "");
+});
+
+// 09-3 (auditoría 2026-12): el renglón dice «Entregado ayer», que es lo que cuenta.
+Deno.test("plantilla admin: ayer se entregó lo de antes y no se tomó nada → lo entregado se dice igual", () => {
+  const t = formatMetricasAdmin({
+    ventas_dia: { pedidos: 0, total: 0 },
+    entregado_dia: { pedidos: 1, total: 900 },
+  });
+  assertEquals(
+    t,
+    `📊 Pedidos de ayer\n• No se tomaron pedidos.\n• Entregado ayer: ${formatCurrency(900)} en 1 pedido`,
+  );
+});
+
+Deno.test("plantilla admin: ayer se tomaron pedidos y no se entregó ninguno → 'Entregado ayer: nada.'", () => {
+  const t = formatMetricasAdmin({
+    ventas_dia: { pedidos: 2, total: 1500 },
+    entregado_dia: { pedidos: 0, total: 0 },
+  });
+  assertStringIncludes(t, "\n• Entregado ayer: nada.");
+  assert(!t.includes("$ 0"), t);
 });

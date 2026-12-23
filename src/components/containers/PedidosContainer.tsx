@@ -284,11 +284,32 @@ export default function PedidosContainer(): React.ReactElement {
     [recorridoParaBadge],
   )
 
+  // `?pedido=<número>`: ese solo, con el detalle abierto. Es a donde lleva el aviso «Pedido no
+  // entregado», que puede ser de uno más viejo que la ventana de la lista.
+  const pedidoParam = searchParams.get('pedido')
+  const pedidoPuntual = pedidoParam && /^\d{1,15}$/.test(pedidoParam) ? pedidoParam : null
+  const verTodosLosPedidos = useCallback(() => {
+    setSearchParams(prev => {
+      const next = new URLSearchParams(prev)
+      next.delete('pedido')
+      return next
+    })
+  }, [setSearchParams])
+
   // Pagination state
-  const [paginaActual, setPaginaActual] = useState(1)
+  const [paginaDeLaLista, setPaginaActual] = useState(1)
   const [busqueda, setBusqueda] = useState('')
-  const debouncedBusqueda = useDebounce(busqueda, 350)
-  const [filtros, setFiltros] = useState<FiltrosPedidosState>(buildDefaultFiltros)
+  const busquedaDeLaLista = useDebounce(busqueda, 350)
+  const [filtrosDeLaLista, setFiltros] = useState<FiltrosPedidosState>(buildDefaultFiltros)
+  // Con un pedido puntual la lista conserva su página, su búsqueda y sus filtros para la vuelta.
+  const paginaActual = pedidoPuntual ? 1 : paginaDeLaLista
+  const debouncedBusqueda = pedidoPuntual ? '' : busquedaDeLaLista
+  const filtros = useMemo(
+    (): FiltrosPedidosState => (pedidoPuntual
+      ? { ...buildDefaultFiltros(), fechaDesde: null, verCancelados: true, pedidoId: pedidoPuntual }
+      : filtrosDeLaLista),
+    [pedidoPuntual, filtrosDeLaLista],
+  )
 
   // Queries - use debounced search to avoid firing on every keystroke
   const { registrarPago, registrarPagosBatch, fetchPagosPedido, eliminarPago, desimputarPago, actualizarFormaPagoDePago } = usePagos()
@@ -316,7 +337,7 @@ export default function PedidosContainer(): React.ReactElement {
     isError: errorStatsQuery,
     isPlaceholderData: cargandoStats,
     refetch: refetchStats,
-  } = usePedidoStatsQuery(filtrosStats, debouncedBusqueda, authReady)
+  } = usePedidoStatsQuery(filtrosStats, debouncedBusqueda, authReady && !pedidoPuntual)
   const statsSummary = statsData ?? EMPTY_PEDIDO_STATS_SUMMARY
   // FRT-3: sin datos reales los tiles no pueden decir "0 · $0". Con la consulta
   // fallida (y nada en caché) o todavía en el resumen vacío de relleno, se ve "—".
@@ -1519,6 +1540,7 @@ export default function PedidosContainer(): React.ReactElement {
           con_salvedad: filtros.conSalvedad,
           ver_cancelados: filtros.verCancelados,
           entrega_programada: filtros.fechaEntregaProgramada,
+          pedido: filtros.pedidoId,
           busqueda: debouncedBusqueda,
         },
       })
@@ -3181,6 +3203,7 @@ export default function PedidosContainer(): React.ReactElement {
           onBusquedaChange={handleBusquedaChange}
           onFiltrosChange={handleFiltrosChange}
           onPageChange={handlePageChange}
+          onVerTodos={verTodosLosPedidos}
           onNuevoPedido={() => setModalPedidoOpen(true)}
           onOptimizarRuta={() => setModalOptimizarRutaOpen(true)}
           onCambioEnRuta={(isAdmin || isEncargado) ? () => setCambioEnRutaOpen(true) : undefined}
