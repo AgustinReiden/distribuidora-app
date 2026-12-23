@@ -9,7 +9,7 @@ import { useFichaCliente, usePagos } from '../../hooks/supabase'
 import { useAuthData } from '../../contexts/AuthDataContext'
 import { useNotification } from '../../contexts/NotificationContext'
 import { puedeRegistrarPagoCliente, puedeAnularPago, puedeImputarCreditoAMano, puedeAnularNotaCreditoVenta, puedeVerPreciosLineaPedido } from '../../lib/permisos'
-import { formatPrecio as formatCurrency, formatFecha as formatDate } from '../../utils/formatters'
+import { formatPrecio as formatCurrency, formatFecha as formatDate, fechaLocalISO } from '../../utils/formatters'
 import { Badge } from '../ui/Badge'
 import { toneDeEstadoPedido, toneDeEstadoPago } from '../../lib/estadoTones'
 import { logger } from '../../utils/logger'
@@ -20,7 +20,7 @@ import NotasCreditoVentaCliente from './NotasCreditoVentaCliente'
 import CanjesCliente from './CanjesCliente'
 import { lazyWithReload } from '../../utils/lazyWithReload'
 import { esSaldoAFavorAplicado, textoNotaCreditoAplicada } from '../../utils/saldoAFavor'
-import { TOLERANCIA_CENTAVOS } from '../../utils/imputacionCredito'
+import { TOLERANCIA_CENTAVOS, faltantePedido } from '../../utils/imputacionCredito'
 import type { CreditoAImputar } from './ModalImputarCredito'
 import type { ClienteDB, PedidoDB, PagoDBWithUsuario, ResumenCuenta, EstadisticasCliente, PedidoClienteWithItems } from '../../types'
 
@@ -60,6 +60,16 @@ interface TabItem {
   id: ActiveTab;
   label: string;
   icon: LucideIcon;
+}
+
+/**
+ * El día (argentino) en que se cargó el pago, si no es el de su fecha (04-7). El pedazo de un pago que
+ * se partió nace el día en que se aplicó, no en el que se cargó: de ése no se dice nada.
+ */
+function cargadoOtroDia(pago: Pick<PagoDBWithUsuario, 'fecha' | 'created_at' | 'pago_origen_id'>): string | null {
+  if (!pago.fecha || !pago.created_at || pago.pago_origen_id != null) return null
+  const dia = fechaLocalISO(new Date(pago.created_at))
+  return dia === pago.fecha ? null : dia
 }
 
 export default function ModalFichaCliente({ cliente, onClose, onRegistrarPago, onVerPedido, onCambioEnRuta }: ModalFichaClienteProps) {
@@ -527,10 +537,12 @@ export default function ModalFichaCliente({ cliente, onClose, onRegistrarPago, o
                 pedidosCliente.map(pedido => {
                   // En un vale blanco el precio por línea es el costo: el rol sin acceso a costos ve sólo el total.
                   const verPreciosLinea = puedeVerPreciosLineaPedido(rol, pedido.tipo_factura)
+                  // 04-7: un cancelado y un vale blanco no deben nada (total 0, o saldado por naturaleza).
+                  const falta = faltantePedido(pedido)
                   return (
                   <div key={pedido.id} className="border border-gray-200 dark:border-gray-700 rounded-xl overflow-hidden">
                     <div
-                      className="p-4 flex items-center justify-between cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/50"
+                      className="p-4 flex flex-wrap items-center justify-between gap-y-2 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/50"
                       onClick={() => setExpandedPedido(expandedPedido === pedido.id ? null : pedido.id)}
                     >
                       <div className="flex items-center gap-4">
@@ -550,10 +562,17 @@ export default function ModalFichaCliente({ cliente, onClose, onRegistrarPago, o
                           </div>
                         </div>
                       </div>
-                      <div className="flex items-center gap-4">
-                        <p className="text-xl font-bold text-gray-900 dark:text-white">
-                          {formatCurrency(pedido.total)}
-                        </p>
+                      <div className="ml-auto flex items-center gap-4">
+                        <div className="text-right">
+                          <p className="text-xl font-bold text-gray-900 dark:text-white">
+                            {formatCurrency(pedido.total)}
+                          </p>
+                          {falta > TOLERANCIA_CENTAVOS && (
+                            <p className="text-sm font-medium text-red-600 dark:text-red-400">
+                              Falta {formatCurrency(falta)}
+                            </p>
+                          )}
+                        </div>
                         {expandedPedido === pedido.id ? <ChevronUp className="w-5 h-5" /> : <ChevronDown className="w-5 h-5" />}
                       </div>
                     </div>
@@ -638,7 +657,9 @@ export default function ModalFichaCliente({ cliente, onClose, onRegistrarPago, o
                   <p>No hay pagos registrados</p>
                 </div>
               ) : (
-                pagosVisibles.map(pago => (
+                pagosVisibles.map(pago => {
+                  const diaDeCarga = cargadoOtroDia(pago)
+                  return (
                   <div key={pago.id} className="p-4 bg-gray-50 dark:bg-gray-700/50 rounded-xl">
                     <div className="flex items-center justify-between">
                       <div>
@@ -646,9 +667,12 @@ export default function ModalFichaCliente({ cliente, onClose, onRegistrarPago, o
                           {formatCurrency(pago.monto)}
                         </p>
                         <p className="text-sm text-gray-500">
-                          {formatDate(pago.created_at)} • {esFormaPagoNoDineraria(pago.forma_pago) ? formaPagoLabel(pago.forma_pago) : pago.forma_pago}
+                          {formatDate(pago.fecha ?? pago.created_at)} • {esFormaPagoNoDineraria(pago.forma_pago) ? formaPagoLabel(pago.forma_pago) : pago.forma_pago}
                           {pago.referencia && ` • Ref: ${pago.referencia}`}
                         </p>
+                        {diaDeCarga && (
+                          <p className="text-xs text-gray-500 dark:text-gray-400">cargado el {formatDate(diaDeCarga)}</p>
+                        )}
                         {pago.notas && <p className="text-sm text-gray-400 mt-1">{pago.notas}</p>}
                         {/* #1699: el redondeo del cobro en el reparto. La boleta queda saldada por el
                             monto; lo que entró en la caja fue monto + redondeo. */}
@@ -760,7 +784,8 @@ export default function ModalFichaCliente({ cliente, onClose, onRegistrarPago, o
                       </div>
                     )}
                   </div>
-                ))
+                  )
+                })
               )}
             </div>
           ) : activeTab === 'notas_credito' ? (

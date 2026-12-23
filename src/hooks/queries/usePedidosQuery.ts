@@ -1070,7 +1070,7 @@ export async function fetchPedidosParaEntregaYPago(sucursalId: number | null): P
   const data = (await traerTodo<Record<string, unknown>>(construirQuery, { etiqueta: 'los pedidos para entrega y pago' }))
     .filter(pedido => pedido.canal !== 'cambio')
 
-  // Esta pantalla no muestra el chofer de cada pedido: no se lo pide a `perfiles` (H2 de la revisión de
+  // El nombre del chofer lo pone la ventana con su lista (04-2): no se lo pide a `perfiles` (H2 de la revisión de
   // C7: un fallo de esa consulta no tiene por qué tirar la lista de lo que hay que cobrar o entregar).
   return data as unknown as PedidoDB[]
 }
