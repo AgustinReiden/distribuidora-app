@@ -2,12 +2,13 @@
  * «Rechazó un producto» no da por rechazada la línea entera (03-7 de la auditoría de punta a
  * punta, 22/12): la cantidad arrancaba en el total y un Guardar apurado rechazaba todo.
  */
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
+const { promos } = vi.hoisted(() => ({ promos: { actual: [] as unknown[] } }))
 vi.mock('../../hooks/queries', () => ({
-  useSimularSalvedadPromoImpactoQuery: () => ({ data: [] }),
+  useSimularSalvedadPromoImpactoQuery: (_p: unknown, _i: unknown, cantidad: number) => ({ data: cantidad > 0 ? promos.actual : [] }),
   useSimularSalvedadesComboImpactoQuery: () => ({ data: [] }),
 }))
 
@@ -27,6 +28,7 @@ function abrir() {
 const cantidad = (): HTMLElement => screen.getByLabelText('Cantidad con problema')
 const boton = (name: string | RegExp): HTMLElement => screen.getByRole('button', { name })
 const registrar = (): HTMLElement => boton(/registrar salvedad/i)
+beforeEach(() => { promos.actual = [] })
 
 describe('ModalSalvedadItem — la cantidad la dice quien reparte (03-7)', () => {
   it('arranca vacía, sin rojo, y no se puede registrar hasta ponerla', async () => {
@@ -79,6 +81,52 @@ describe('ModalSalvedadItem — la cantidad la dice quien reparte (03-7)', () =>
     await user.click(boton('Sumar uno'))
     expect(cantidad()).toHaveValue('1')
     expect(cantidad()).not.toHaveAttribute('aria-invalid', 'true')
+  })
+
+  it('con el motivo elegido y sin cantidad dice qué falta, y lleva al campo', async () => {
+    const { user } = abrir()
+    expect(screen.queryByRole('button', { name: /Falta la cantidad/ })).not.toBeInTheDocument()
+    await user.click(screen.getByText('Cliente Rechaza'))
+
+    const falta = boton('Falta la cantidad (o tocá «Todo»)')
+    // En el pie fijo, con el botón apagado: arriba no se ve.
+    expect(falta.parentElement).toContainElement(registrar())
+    await user.click(falta)
+    expect(cantidad()).toHaveFocus()
+
+    await user.type(cantidad(), '2')
+    expect(screen.queryByRole('button', { name: /Falta la cantidad/ })).not.toBeInTheDocument()
+    expect(registrar()).toBeEnabled()
+  })
+
+  it('en rojo la explicación es la del campo, no las dos', async () => {
+    const { user } = abrir()
+    await user.click(screen.getByText('Cliente Rechaza'))
+    await user.type(cantidad(), '50')
+    expect(screen.queryByRole('button', { name: /Falta la cantidad/ })).not.toBeInTheDocument()
+  })
+
+  it('la merma y la promo que se pierde se ven en el pie, arriba de los botones', async () => {
+    promos.actual = [{ promocion_id: '1', promo_nombre: 'Promo', sera_eliminada: true, bonif_actual: 1, bonif_esperada: 0, descripcion_regalo: 'uno' }]
+    const { user } = abrir()
+    await user.click(screen.getByText('Cliente Rechaza'))
+    expect(screen.queryByTestId('avisos-pie')).not.toBeInTheDocument()
+    await user.click(boton('Todo (5)'))
+    const pie = screen.getByTestId('avisos-pie')
+    expect(pie).toHaveTextContent('Se pierde el regalo de una promoción')
+    expect(pie).not.toHaveTextContent(/merma/)
+    expect(pie.parentElement).toContainElement(boton('Cancelar'))
+
+    promos.actual = []
+    await user.click(screen.getByText('Producto Dañado'))
+    expect(screen.getByTestId('avisos-pie')).toHaveTextContent('No vuelve al stock: queda como merma')
+  })
+
+  it('sin nada que avisar, el pie no suma una línea', async () => {
+    const { user } = abrir()
+    await user.click(screen.getByText('Cliente Rechaza'))
+    await user.click(boton('Todo (5)'))
+    expect(screen.queryByTestId('avisos-pie')).not.toBeInTheDocument()
   })
 
   it('los rótulos llevan tilde', () => {

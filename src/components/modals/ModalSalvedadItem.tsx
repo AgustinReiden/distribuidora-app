@@ -113,6 +113,7 @@ export default function ModalSalvedadItem({
     setVuelta(v => v + 1)
   }
   const motivoCantidadRef = useRef<HTMLDivElement>(null)
+  const campoCantidadRef = useRef<HTMLDivElement>(null)
   const [motivo, setMotivo] = useState<MotivoSalvedad | ''>('')
   const [descripcion, setDescripcion] = useState<string>('')
   const [guardando, setGuardando] = useState<boolean>(false)
@@ -234,7 +235,22 @@ export default function ModalSalvedadItem({
   const recargoSiRechaza = recargoTotal(impactoSiRechaza)
   const cambioSiRechaza = cambioDelTotal(montoAfectado, recargoSiRechaza)
   const rompeCombo = esCombo && motivoRompeCombo(motivo) && recargoSiRechaza !== 0
+  const comboSinCalculo = esCombo && motivoRompeCombo(motivo) && errorSimulacionCombo
   const ajusteMotivoNuestro = recargoTotal(impactoMotivoNuestro)
+
+  // Con Guardar siempre a la vista, el detalle de lo que cambia la plata o el stock queda abajo sin
+  // verse: el pie lo dice en una línea (03-7).
+  const avisosDelPie = cantidadNum > 0 ? [
+    rompeCombo && `Se rompe el combo: ${cambioSiRechaza > 0
+      ? `el total sube ${formatPrecio(cambioSiRechaza)}`
+      : `recargo de ${formatPrecio(recargoSiRechaza)}`}`,
+    comboSinCalculo && 'No se pudo calcular el recargo del combo: el total puede subir',
+    tienePromoRota && (promosAfectadas.some(p => p.sera_eliminada)
+      ? 'Se pierde el regalo de una promoción'
+      : 'Baja el regalo de una promoción'),
+    motivoSeleccionado && !motivoSeleccionado.devuelveStock && 'No vuelve al stock: queda como merma',
+  ].filter(Boolean) : []
+  const faltaCantidad = Boolean(motivo) && cantidadNum <= 0 && !ilegibles.hay
 
   return (
 <RegistroIlegiblesContext.Provider value={ilegibles.registro}>
@@ -296,7 +312,7 @@ export default function ModalSalvedadItem({
                       Todo ({item.cantidad})
                     </Button>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div ref={campoCantidadRef} className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => ponerCantidad(cantidadNum - 1)}
@@ -488,7 +504,7 @@ export default function ModalSalvedadItem({
                     </div>
                   </div>
                 )}
-                {esCombo && motivoRompeCombo(motivo) && errorSimulacionCombo && (
+                {comboSinCalculo && (
                   <div role="alert" data-testid="aviso-combo-sin-calculo" className="p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-300 dark:border-amber-700 rounded-lg">
                     <p className="text-sm text-amber-800 dark:text-amber-300">
                       No se pudo calcular el recargo del combo. Si el cliente rechaza el producto, el combo se rompe y el total puede subir.
@@ -558,6 +574,20 @@ export default function ModalSalvedadItem({
               {/* Botones touch-friendly */}
               {/* N4/T2: dice por qué está frenado el Guardar y lleva al campo en rojo. */}
               <AvisoCamposEnRojo />
+              {avisosDelPie.length > 0 && (
+                <p data-testid="avisos-pie" className="text-sm font-medium text-red-700 dark:text-red-300">
+                  {avisosDelPie.join(' · ')}
+                </p>
+              )}
+              {faltaCantidad && (
+                <button
+                  type="button"
+                  onClick={() => campoCantidadRef.current?.querySelector('input')?.focus()}
+                  className="block w-full py-1 text-left text-sm font-medium text-amber-800 dark:text-amber-300 underline"
+                >
+                  Falta la cantidad (o tocá «Todo»)
+                </button>
+              )}
               <div className="flex gap-3">
                 {/* size="touch" (48px) no llega a los 56px del submit de al lado:
                     min-h-[56px] en el className gana y empareja el footer. */}

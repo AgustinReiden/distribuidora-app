@@ -97,6 +97,18 @@ describe('ModalSalvedadItem — combo roto por el cliente (#1192)', () => {
     expect(aviso).toHaveTextContent(/Recargo por combo roto: \$\s?2\.160/)
     expect(aviso).toHaveTextContent(/El total del pedido sube \$\s?200/)
     expect(screen.getByRole('button', { name: /se rompe el combo/i })).toBeInTheDocument()
+    // 03-7: Guardar está fijo; lo que cambia la plata se ve ahí también, sin bajar.
+    const pie = screen.getByTestId('avisos-pie')
+    expect(pie).toHaveTextContent(/Se rompe el combo: el total sube \$\s?200/)
+    expect(pie.parentElement).toContainElement(screen.getByRole('button', { name: /se rompe el combo/i }))
+  })
+
+  it('si el combo se rompe pero el total igual baja, el pie dice el recargo', () => {
+    impactoPorMotivo.cliente_rechaza = [{ ...ROTO, recargo: 1000 }]
+    render(<ModalSalvedadItem pedidoId="pedido-1" item={COCA_EN_COMBO} onSave={vi.fn()} onClose={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: /^Todo/ }))
+    fireEvent.click(screen.getByText('Cliente Rechaza'))
+    expect(screen.getByTestId('avisos-pie')).toHaveTextContent(/Se rompe el combo: recargo de \$\s?1\.000/)
   })
 
   it('con un motivo nuestro mantiene el precio de combo y no avisa recargo', () => {
@@ -124,6 +136,7 @@ describe('ModalSalvedadItem — combo roto por el cliente (#1192)', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Todo/ }))
     fireEvent.click(screen.getByText('Cliente Rechaza'))
     expect(screen.getByTestId('aviso-combo-sin-calculo')).toHaveTextContent(/el total puede subir/i)
+    expect(screen.getByTestId('avisos-pie')).toHaveTextContent('No se pudo calcular el recargo del combo: el total puede subir')
   })
 
   it('una línea que no es de combo no simula combos ni muestra nada', () => {
