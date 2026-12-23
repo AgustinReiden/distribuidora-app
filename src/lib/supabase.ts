@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import { respuestaDeErrorLegible } from '../utils/errorDeSupabase'
+import { CLAVE_SESION, leerSesionGuardada } from './sesionGuardada'
 import { esMotivoDeUsuarioDesactivado, pedirRevalidacionDelPerfil } from '../utils/revalidarPerfil'
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
@@ -37,7 +38,7 @@ export function getSucursalHeader(): number | null {
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: {
-    storageKey: 'distribuidora_v2',
+    storageKey: CLAVE_SESION,
     persistSession: true,
     autoRefreshToken: true,
     // Apagado (1600-b1). Con `true`, un link con `#access_token=...` abría esa sesión sin
@@ -54,6 +55,19 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
     // uno (el replay de la cola, #1303) pasa su `signal`, que viaja en `init`.
     fetch: async (input, init) => {
       const headers = new Headers(init?.headers)
+      // Sin token, supabase-js manda la clave pública. Si en el teléfono hay una sesión, lo que
+      // pasa es que todavía no se pudo renovar: el pedido saldría como anónimo y volvería «sin
+      // permiso», que parece un NO del servidor (el alta no ofrecía la cola y la pantalla quedaba
+      // en error). No se manda, y falla como lo que es: falta de señal. `/auth/v1/` queda afuera
+      // porque el ingreso y la renovación van siempre con la clave pública: frenarlos sería no
+      // renovar nunca.
+      if (
+        headers.get('Authorization') === `Bearer ${supabaseAnonKey}`
+        && !String(input).includes('/auth/v1/')
+        && leerSesionGuardada()
+      ) {
+        throw new TypeError('Failed to fetch: la sesión todavía no se pudo renovar')
+      }
       // Un request que ya trae su sucursal la conserva: es el replay de la cola,
       // que manda la de cada operación sin tocar la global (INF-2, #1563).
       if (currentSucursalId != null && !headers.has('X-Sucursal-ID')) {

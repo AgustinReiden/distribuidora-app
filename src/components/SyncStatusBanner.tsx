@@ -18,6 +18,7 @@ import {
   getFailedOperations,
   getMaxFailedOperationId,
   retryAllFailedOperations,
+  retryFailedOperation,
   discardFailedOperations,
   reintentarSinRegalos,
   reintentarSinCombos,
@@ -25,7 +26,9 @@ import {
 } from '../lib/offlineDb'
 import { useSucursal } from '../contexts/SucursalContext'
 import { logger } from '../utils/logger'
+import { importeDePedido, nombreDeOperacion, type PedidoEncolado } from '../utils/nombreDeOperacion'
 import { Button } from './ui/Button'
+import { OperacionRechazada } from './OperacionRechazada'
 import { getNoticeRoot } from './ui/noticeRoot'
 import ModalConfirmacion from './modals/ModalConfirmacion'
 
@@ -43,9 +46,8 @@ export function SyncStatusBanner({
   const [failedCount, setFailedCount] = useState(0)
   const [pendingCount, setPendingCount] = useState(0)
   const [failedOps, setFailedOps] = useState<PendingOperation[]>([])
-  // Id más alto entre TODAS las fallidas de la sesión, no sólo entre las 10 que
-  // se listan: `failedOps` trae los ids más bajos, y con más de diez la fallida
-  // nueva no entraba en la muestra ni reabría el banner cerrado (PLT-N6, #1305).
+  // Id más alto entre TODAS las fallidas de la sesión: con el de una lista
+  // recortada, la fallida nueva no reabría el banner cerrado (PLT-N6, #1305).
   const [maxIdActual, setMaxIdActual] = useState(0)
   const [isExpanded, setIsExpanded] = useState(false)
   const [isRetrying, setIsRetrying] = useState(false)
@@ -58,8 +60,8 @@ export function SyncStatusBanner({
   // id máximo en vez de un booleano, el banner se queda cerrado hasta que
   // aparece una fallida realmente nueva.
   const [descartadoHastaId, setDescartadoHastaId] = useState(0)
-  // "Eliminar" borra pedidos que no se van a sincronizar: pide confirmación.
-  const [confirmandoEliminar, setConfirmandoEliminar] = useState(false)
+  // "Eliminar" borra pedidos que no se van a sincronizar: pide confirmación. Todas, o una.
+  const [porEliminar, setPorEliminar] = useState<'todas' | PendingOperation | null>(null)
 
   const { userId, currentSucursalId } = useSucursal()
 
@@ -80,7 +82,7 @@ export function SyncStatusBanner({
 
       if (counts.failed > 0) {
         const [failed, maxId] = await Promise.all([
-          getFailedOperations(10, userId, currentSucursalId),
+          getFailedOperations(counts.failed, userId, currentSucursalId),
           getMaxFailedOperationId(userId, currentSucursalId)
         ])
         setFailedOps(failed)
@@ -118,6 +120,18 @@ export function SyncStatusBanner({
     }
   }
 
+  const handleReintentarUna = async (id: number) => {
+    try {
+      await retryFailedOperation(id)
+      // Como en «Reintentar»: si vuelve a fallar conserva su id y el banner tiene que reaparecer.
+      setDescartadoHastaId(0)
+      await fetchStatus()
+      onRetrySync?.()
+    } catch (error) {
+      logger.error('[SyncStatusBanner] Error reintentando una operación:', error)
+    }
+  }
+
   // #1153: el preventista decide mandar el pedido sin el regalo que dejó de
   // ser legal. Por operación: es una decisión comercial, no un reintento.
   const handleSinRegalo = async (id: number) => {
@@ -145,11 +159,11 @@ export function SyncStatusBanner({
   // operación entera en `syncEvents` antes de borrarla, para reconstruir un
   // «Eliminar» equivocado en el día. Esa copia se borra al cerrar sesión y
   // cuando entra otro usuario.
-  const handleDiscardAll = async () => {
-    setConfirmandoEliminar(false)
+  const handleEliminar = async (soloId?: number) => {
+    setPorEliminar(null)
     if (!userId) return
     try {
-      const count = await discardFailedOperations(userId, currentSucursalId)
+      const count = await discardFailedOperations(userId, currentSucursalId, soloId)
       logger.warn(`[SyncStatusBanner] ${count} operaciones fallidas eliminadas a mano`)
       await fetchStatus()
     } catch (error) {
@@ -167,24 +181,11 @@ export function SyncStatusBanner({
     return null
   }
 
-  const getOperationLabel = (type: string): string => {
-    const labels: Record<string, string> = {
-      CREATE_PEDIDO: 'Crear pedido',
-      UPDATE_PEDIDO: 'Actualizar pedido',
-      DELETE_PEDIDO: 'Eliminar pedido',
-      CREATE_CLIENTE: 'Crear cliente',
-      UPDATE_CLIENTE: 'Actualizar cliente',
-      UPDATE_PRODUCTO: 'Actualizar producto',
-      SYNC_PAGO: 'Sincronizar pago'
-    }
-    return labels[type] || type
-  }
-
   // La posición la pone la pila de avisos (ver ui/noticeRoot), no este wrapper.
   const root = getNoticeRoot()
   const aviso = (
     <div
-      className="pointer-events-auto w-full max-w-sm md:w-96 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-lg shadow-lg overflow-hidden"
+      className="pointer-events-auto w-full max-w-sm md:w-96 bg-red-50 dark:bg-red-950 border border-red-200 dark:border-red-800 rounded-lg shadow-lg overflow-hidden"
       role="alert"
       aria-live="polite"
     >
@@ -226,43 +227,16 @@ export function SyncStatusBanner({
       {/* Detalles expandibles */}
       {isExpanded && failedOps.length > 0 && (
         <div className="px-4 pb-2 border-t border-red-200 dark:border-red-800">
-          {/* El motivo va DEBAJO y entero: es lo único que le dice al preventista
-              qué hacer. Truncado a 150px, un rechazo como "Cliente asignado a otro
-              preventista: X (#N) lo atiende Y" se leía "Cliente asignado a…" y
-              terminaba en un llamado a la oficina. */}
-          <ul className="mt-2 space-y-2 max-h-40 overflow-y-auto">
+          <ul className="mt-2 pr-2 space-y-3 max-h-60 overflow-y-auto">
             {failedOps.map((op) => (
-              <li
+              <OperacionRechazada
                 key={op.id}
-                className="text-sm text-red-700 dark:text-red-300"
-              >
-                <span className="font-medium">{getOperationLabel(op.type)}</span>
-                <p className="text-red-500 dark:text-red-400 text-xs break-words">
-                  {op.lastError || 'Error desconocido'}
-                </p>
-                {op.rechazoRegalo && op.id != null && (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => { void handleSinRegalo(op.id!) }}
-                    className="mt-1"
-                    title="Quita las líneas de regalo de este pedido y lo vuelve a mandar. Avisale al cliente."
-                  >
-                    Sincronizar sin el regalo
-                  </Button>
-                )}
-                {op.rechazoCombo && op.id != null && (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => { void handleSinCombos(op.id!) }}
-                    className="mt-1"
-                    title="Pasa las líneas de combo de este pedido a su precio sin combo y lo vuelve a mandar. El total sube: avisale al cliente."
-                  >
-                    Sincronizar sin los combos
-                  </Button>
-                )}
-              </li>
+                op={op}
+                onReintentar={() => { void handleReintentarUna(op.id!) }}
+                onEliminar={() => setPorEliminar(op)}
+                onSinRegalo={() => { void handleSinRegalo(op.id!) }}
+                onSinCombos={() => { void handleSinCombos(op.id!) }}
+              />
             ))}
           </ul>
         </div>
@@ -281,7 +255,7 @@ export function SyncStatusBanner({
         </Button>
         <Button
           variant="ghost"
-          onClick={() => setConfirmandoEliminar(true)}
+          onClick={() => setPorEliminar('todas')}
           className="text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-800/50"
           title="Elimina estas operaciones; no se van a sincronizar"
         >
@@ -295,14 +269,25 @@ export function SyncStatusBanner({
     <>
       {root ? createPortal(aviso, root) : aviso}
       <ModalConfirmacion
-        config={confirmandoEliminar ? {
+        config={porEliminar && porEliminar !== 'todas' ? {
+          visible: true,
+          tipo: 'danger',
+          titulo: porEliminar.type === 'CREATE_PEDIDO'
+            ? `¿Eliminar el pedido de ${nombreDeOperacion(porEliminar)}?`
+            : `¿Eliminar «${nombreDeOperacion(porEliminar)}»?`,
+          // Con el importe: dos rechazados del mismo cliente se distinguen por eso.
+          mensaje: porEliminar.type === 'CREATE_PEDIDO'
+            ? `Total: ${importeDePedido(porEliminar.payload as PedidoEncolado)}. Se borra de este teléfono y no se va a sincronizar. El pedido no va a llegar al sistema.`
+            : 'Se borra de este teléfono y no se va a sincronizar.',
+          onConfirm: () => { void handleEliminar(porEliminar.id) },
+        } : porEliminar ? {
           visible: true,
           tipo: 'danger',
           titulo: failedCount === 1 ? '¿Eliminar la operación fallida?' : `¿Eliminar las ${failedCount} operaciones fallidas?`,
           mensaje: `${failedCount === 1 ? 'Se borra de este teléfono y no se va' : 'Se borran de este teléfono y no se van'} a sincronizar. Si es un pedido, no va a llegar al sistema.`,
-          onConfirm: () => { void handleDiscardAll() },
+          onConfirm: () => { void handleEliminar() },
         } : null}
-        onClose={() => setConfirmandoEliminar(false)}
+        onClose={() => setPorEliminar(null)}
       />
     </>
   )

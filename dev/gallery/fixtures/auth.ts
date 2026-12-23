@@ -129,6 +129,8 @@ export function sucursalContextDeRol(rol: RolUsuario): SucursalContextValue {
     currentSucursalRolesExtra: ROLES_EXTRA[rol],
     sucursales: SUCURSALES_FIXTURE,
     loading: false,
+    sinRespuesta: false,
+    reintentar: () => {},
     hasMultipleSucursales: SUCURSALES_FIXTURE.length > 1,
     switchSucursal: async () => 'ok' as const,
   }

@@ -17,7 +17,7 @@ const { mockSupabase, queryClientClear, olvidarTodasLasRutas, limpiarCachesDeLec
   olvidarTodasLasRutas: vi.fn(),
   limpiarCachesDeLectura: vi.fn().mockResolvedValue(undefined),
   mockSupabase: {
-    auth: { getSession: vi.fn(), signInWithPassword: vi.fn(), signOut: vi.fn(), refreshSession: vi.fn(), onAuthStateChange: vi.fn() },
+    auth: { getSession: vi.fn(), signInWithPassword: vi.fn(), signOut: vi.fn(), initialize: vi.fn(), refreshSession: vi.fn(), onAuthStateChange: vi.fn() },
     from: vi.fn(),
   },
 }))

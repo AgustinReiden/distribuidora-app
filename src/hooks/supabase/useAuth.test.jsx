@@ -30,6 +30,7 @@ const {
         getSession: vi.fn(),
         signInWithPassword: vi.fn(),
         signOut: vi.fn(),
+        initialize: vi.fn(),
         refreshSession: vi.fn(),
         onAuthStateChange: vi.fn()
       },

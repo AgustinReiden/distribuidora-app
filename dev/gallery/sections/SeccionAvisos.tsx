@@ -120,7 +120,16 @@ export default function SeccionAvisos({ mostrarFijos }: { mostrarFijos: boolean 
     void db.pendingOperations.bulkAdd([
       {
         type: 'CREATE_PEDIDO',
-        payload: { clienteId: '4118' },
+        payload: {
+          clienteId: '4118',
+          clienteNombre: 'Almacén Don Ramón',
+          total: 28_700,
+          items: [
+            { productoId: '101', nombre: 'Manaos Cola 2,25 L', cantidad: 12, precioUnitario: 1_500 },
+            { productoId: '110', nombre: 'Manaos Naranja 2,25 L', cantidad: 8, precioUnitario: 1_337.5 },
+            { productoId: '110', nombre: 'Manaos Naranja 2,25 L', cantidad: 1, precioUnitario: 0, esBonificacion: true },
+          ],
+        },
         status: 'failed',
         retryCount: 5,
         maxRetries: 5,
