@@ -23,6 +23,7 @@ interface SesionGuardada {
   user: User
   /** En segundos, como la guarda la librería. */
   expires_at?: number
+  refresh_token?: string
 }
 
 export function leerSesionGuardada(): SesionGuardada | null {
