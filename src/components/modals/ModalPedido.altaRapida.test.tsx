@@ -94,7 +94,7 @@ const UBICADOS = [
   ...[0, 1, 2].map(i => ({ id: `n${i}`, nombre_fantasia: `N${i}`, razon_social: `N${i}`, direccion: 'x', zona_id: '11', latitud: -31 + i * 0.001, longitud: -60 })),
 ] as unknown as ClienteDB[]
 
-type Extra = Partial<Pick<ModalPedidoProps, 'zonasDelAlta' | 'isAdmin' | 'isPreventista' | 'isEncargado'>>
+type Extra = Partial<Pick<ModalPedidoProps, 'zonasDelAlta' | 'isAdmin' | 'isPreventista' | 'isEncargado' | 'onVerificarDuplicado'>>
 
 function montar(extra: Extra) {
   const onCrearCliente = vi.fn().mockResolvedValue({ id: '99' })
@@ -263,5 +263,33 @@ describe('11-5: el teléfono del alta desde el pedido', () => {
 
     expect(onCrearCliente).not.toHaveBeenCalled()
     expect(screen.getByText('El teléfono debe tener al menos 8 dígitos')).toBeInTheDocument()
+  })
+})
+
+describe('crear igual, con el aviso de posible duplicado a la vista', () => {
+  const duplicado = async () => ({ bloquea: false, avisa: true, motivo: null, distancia_m: null, cliente_visible: null })
+
+  it('vuelve a validar lo que se cambió después del aviso', async () => {
+    const { user, onCrearCliente } = montar({ isAdmin: true, onVerificarDuplicado: duplicado })
+    await abrirAlta(user)
+    await completarObligatorios(user)
+    await crear(user)
+    const crearIgual = await screen.findByRole('button', { name: /crear igual/i })
+
+    await user.type(screen.getByRole('textbox', { name: 'Teléfono' }), '3877')
+    await user.click(crearIgual)
+
+    expect(onCrearCliente).not.toHaveBeenCalled()
+    expect(screen.getByText('El teléfono debe tener al menos 8 dígitos')).toBeInTheDocument()
+  })
+
+  it('con todo en orden, crea y marca el duplicado como confirmado', async () => {
+    const { user, onCrearCliente } = montar({ isAdmin: true, onVerificarDuplicado: duplicado })
+    await abrirAlta(user)
+    await completarObligatorios(user)
+    await crear(user)
+    await user.click(await screen.findByRole('button', { name: /crear igual/i }))
+
+    expect(onCrearCliente).toHaveBeenCalledWith(expect.objectContaining({ duplicadoConfirmado: true }))
   })
 })

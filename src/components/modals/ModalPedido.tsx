@@ -573,32 +573,32 @@ const ModalPedido = memo(function ModalPedido({
     setGuardandoCliente(false);
   };
 
-  const handleCrearClienteRapido = async (): Promise<void> => {
-    const nombre = nuevoCliente.nombre?.trim();
-    const nombreFantasia = nuevoCliente.nombreFantasia?.trim();
-    const direccion = nuevoCliente.direccion?.trim();
-
-    // Validación con feedback al usuario
+  /**
+   * Por qué el alta rápida no se puede crear tal como está, o `null`. Se mira al crear y también al
+   * confirmar un posible duplicado: con ese aviso a la vista el formulario se sigue editando.
+   */
+  const motivoParaNoCrear = (): string | null => {
     const camposFaltantes: string[] = [];
-    if (!nombreFantasia) camposFaltantes.push('Nombre fantasía');
-    if (!nombre) camposFaltantes.push('Nombre completo');
-    if (!direccion) camposFaltantes.push('Dirección');
+    if (!nuevoCliente.nombreFantasia?.trim()) camposFaltantes.push('Nombre fantasía');
+    if (!nuevoCliente.nombre?.trim()) camposFaltantes.push('Nombre completo');
+    if (!nuevoCliente.direccion?.trim()) camposFaltantes.push('Dirección');
     if (faltaZona) camposFaltantes.push('Zona');
-    if (camposFaltantes.length > 0) {
-      setErrorCliente(`Completá: ${camposFaltantes.join(', ')}`);
-      setDuplicadoPendiente(null);
-      return;
-    }
+    if (camposFaltantes.length > 0) return `Completá: ${camposFaltantes.join(', ')}`;
     // Opcional; si se carga, el mismo mínimo que el formulario de Clientes, o editarlo después trabaría.
     const telefono = nuevoCliente.telefono.trim();
-    if (telefono && telefono.replace(/\D/g, '').length < 8) {
-      setErrorCliente('El teléfono debe tener al menos 8 dígitos');
-      setDuplicadoPendiente(null);
-      return;
-    }
+    if (telefono && telefono.replace(/\D/g, '').length < 8) return 'El teléfono debe tener al menos 8 dígitos';
     // Las franjas son opcionales, pero si hay alguna cargada debe ser válida.
     if (!validarFranjas(franjasAtencion).valido) {
-      setErrorCliente('Revisá los horarios de atención: la apertura debe ser anterior al cierre y las franjas no pueden superponerse.');
+      return 'Revisá los horarios de atención: la apertura debe ser anterior al cierre y las franjas no pueden superponerse.';
+    }
+    return null;
+  };
+
+  const handleCrearClienteRapido = async (): Promise<void> => {
+    // Validación con feedback al usuario
+    const motivo = motivoParaNoCrear();
+    if (motivo) {
+      setErrorCliente(motivo);
       setDuplicadoPendiente(null);
       return;
     }
@@ -646,6 +646,12 @@ const ModalPedido = memo(function ModalPedido({
 
   const handleConfirmarDuplicadoYCrear = async (): Promise<void> => {
     if (!duplicadoPendiente) return;
+    const motivo = motivoParaNoCrear();
+    if (motivo) {
+      setErrorCliente(motivo);
+      setDuplicadoPendiente(null);
+      return;
+    }
     await crearClienteRapido(true);
   };
 
