@@ -12,6 +12,7 @@
 // Separado de index.ts para poder testear el parseo sin red.
 
 import type { LatLng } from "./tramos.ts";
+import { PLAZO_ROUTES_MS } from "./plazos.ts";
 
 export interface PasoNavegacion {
   /** Enum de maniobra de Google (TURN_RIGHT, ROUNDABOUT_LEFT, …) o "". */
@@ -132,6 +133,7 @@ export async function navegarTramo(
       languageCode: "es-419",
       units: "METRIC",
     }),
+    signal: AbortSignal.timeout(PLAZO_ROUTES_MS),
   });
 
   const data = (await res.json()) as RoutesResponse;

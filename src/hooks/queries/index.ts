@@ -284,7 +284,7 @@ export type {
 export { fetchDatosListaPrecios } from './listaPrecios'
 
 // No entregados por motivo y barrida (migs 142-144)
-export { noEntregadosKeys, useNoEntregadosQuery, usePedidosSinResolverQuery } from './useNoEntregadosQuery'
+export { noEntregadosKeys, useCanceladosEnRepartoQuery, useNoEntregadosQuery, usePedidosSinResolverQuery } from './useNoEntregadosQuery'
 export type { NoEntregadosResumen, NoEntregadoFila, PedidoSinResolver } from './useNoEntregadosQuery'
 
 // Panel "Mis entregas": el día a día del preventista (mig 179)
