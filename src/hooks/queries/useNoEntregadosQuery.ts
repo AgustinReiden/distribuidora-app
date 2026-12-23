@@ -82,7 +82,7 @@ async function fetchNoEntregados(desde: string, hasta: string): Promise<NoEntreg
 }
 
 // ---------------------------------------------------------------------------
-// Vista del preventista: qué pedidos MÍOS quedaron sin resolver.
+// Vista del preventista: qué pedidos MÍOS están atrasados.
 //
 // Esto consultaba `recorrido_pedidos` y NO FUNCIONABA para un preventista. La
 // policy `mt_recorrido_pedidos_select` es `es_admin() OR (chofer dueño del
@@ -98,6 +98,10 @@ async function fetchNoEntregados(desde: string, hasta: string): Promise<NoEntreg
 // Ahora sale del RPC `jornada_preventista_detalle(NULL)` (mig 179), que
 // devuelve los pedidos del preventista todavía sin desenlace y ya resuelve el
 // nombre del cliente (la RLS de `clientes` también lo escondía).
+//
+// El RPC trae TODOS los que siguen abiertos (así los muestra /mis-entregas) y marca con
+// `atrasado` los que ya tendrían que haber salido: el pedido para hoy no es un atraso hasta
+// mañana. La regla vive en la base; acá sólo se elige.
 // ---------------------------------------------------------------------------
 
 export interface PedidoSinResolver {
@@ -113,6 +117,8 @@ interface FilaPendiente {
   cliente: string
   monto: number | null
   fecha_pedido: string | null
+  /** Falta sólo si la base todavía no tiene la migración: ahí se muestran todos, como antes. */
+  atrasado?: boolean
 }
 
 async function fetchPedidosSinResolver(): Promise<PedidoSinResolver[]> {
@@ -123,7 +129,7 @@ async function fetchPedidosSinResolver(): Promise<PedidoSinResolver[]> {
 
   if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo cargar los pedidos sin resolver. Revisá la señal e intentá de nuevo.')
 
-  return ((data as FilaPendiente[]) ?? []).map(f => ({
+  return ((data as FilaPendiente[]) ?? []).filter(f => f.atrasado !== false).map(f => ({
     pedidoId: String(f.pedido_id),
     clienteNombre: f.cliente,
     fecha: f.fecha_pedido,
@@ -138,6 +144,8 @@ export function usePedidosSinResolverQuery(enabled = true) {
     queryFn: fetchPedidosSinResolver,
     enabled,
     staleTime: 2 * 60 * 1000,
+    // Qué está atrasado depende del día: con la pantalla abierta desde ayer nada más lo refresca.
+    refetchInterval: 15 * 60 * 1000,
   })
 }
 

@@ -68,6 +68,14 @@ describe('construirFiltrosPedidos', () => {
     expect(llamadas.some(l => l.metodo === 'neq')).toBe(false)
   })
 
+  // 13-6: el aviso «Pedido no entregado» puede ser de uno viejo o de uno que después se canceló.
+  it('un pedido puntual se busca sólo por su número: ni la fecha ni el estado lo esconden', () => {
+    const { builder, llamadas } = crearQueryFalsa()
+    construirFiltrosPedidos(builder, { pedidoId: '4001', fechaDesde: '2026-12-01', estado: 'pendiente' }, 'algo')
+
+    expect(llamadas).toEqual([{ metodo: 'eq', args: ['id', '4001'] }])
+  })
+
   it('verCancelados=true no agrega la exclusión', () => {
     const { builder, llamadas } = crearQueryFalsa()
     construirFiltrosPedidos(builder, { verCancelados: true })

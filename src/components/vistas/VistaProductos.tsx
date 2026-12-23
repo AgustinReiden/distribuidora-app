@@ -39,6 +39,14 @@ export interface VistaProductosProps {
   error?: boolean;
   onRetry?: () => void;
   isAdmin: boolean;
+  /**
+   * Sólo los que no tienen precio de venta. Vive en la dirección (`?filtro=sin-precio`) y no en un
+   * estado de acá porque el aviso de la campanita abre la pantalla con el filtro puesto.
+   */
+  soloSinPrecio?: boolean;
+  onSoloSinPrecioChange?: (activo: boolean) => void;
+  /** Cambia cada vez que se llega desde un aviso de la campanita; null si se llegó de otra forma. */
+  llegadaDesdeAviso?: string | null;
   /** admin o encargado: habilita stock bajo + control de stock (Excel). */
   puedeControlarStock?: boolean;
   /**
@@ -290,6 +298,9 @@ export default function VistaProductos({
   error,
   onRetry,
   isAdmin,
+  soloSinPrecio = false,
+  onSoloSinPrecioChange,
+  llegadaDesdeAviso = null,
   puedeControlarStock = false,
   puedeVerCosto = false,
   puedeVerPrecio = true,
@@ -322,7 +333,6 @@ export default function VistaProductos({
   const [filtroCategoria, setFiltroCategoria] = useState<string>('todas');
   const [filtroSubrubro, setFiltroSubrubro] = useState<string>('');
   const [mostrarSoloStockBajo, setMostrarSoloStockBajo] = useState<boolean>(false);
-  const [mostrarSoloSinPrecio, setMostrarSoloSinPrecio] = useState<boolean>(false);
   const [mostrarSoloConCondicion, setMostrarSoloConCondicion] = useState<boolean>(false);
   // Los desactivados se conservan por su historial pero no estorban: ocultos
   // salvo que se pida verlos (desde acá es de donde se reactivan). El chip
@@ -331,6 +341,28 @@ export default function VistaProductos({
   const [verInactivos, setVerInactivos] = useState<boolean>(false);
   const [paginaActual, setPaginaActual] = useState(1);
   const categoriasScrollRef = useRef<HTMLDivElement>(null);
+  // Sin permiso para ver precios (depósito) el filtro no aplica: ninguno trae precio.
+  const mostrarSoloSinPrecio = soloSinPrecio && puedeVerPrecio;
+  const [sinPrecioAnterior, setSinPrecioAnterior] = useState(mostrarSoloSinPrecio);
+  if (sinPrecioAnterior !== mostrarSoloSinPrecio) {
+    setSinPrecioAnterior(mostrarSoloSinPrecio);
+    setPaginaActual(1);
+  }
+  // El aviso puede llegar con una búsqueda o los inactivos a la vista, y tiene que mostrar los que
+  // avisó: suelta los demás filtros. El botón del cartel no: cuenta lo que se está viendo.
+  const [llegadaAnterior, setLlegadaAnterior] = useState(llegadaDesdeAviso);
+  if (llegadaAnterior !== llegadaDesdeAviso) {
+    setLlegadaAnterior(llegadaDesdeAviso);
+    if (llegadaDesdeAviso !== null) {
+      setPaginaActual(1);
+      setBusqueda('');
+      setFiltroCategoria('todas');
+      setFiltroSubrubro('');
+      setMostrarSoloStockBajo(false);
+      setMostrarSoloConCondicion(false);
+      setVerInactivos(false);
+    }
+  }
 
   // Un producto sin precio de venta no se puede vender (el backend lo rechaza,
   // mig 139). Se muestra bien visible para que se cargue el precio: el caso real
@@ -394,7 +426,7 @@ export default function VistaProductos({
     [subrubros, filtroCategoria],
   );
   const handleStockBajoToggle = () => { setMostrarSoloStockBajo(!mostrarSoloStockBajo); setPaginaActual(1); };
-  const handleSinPrecioToggle = () => { setMostrarSoloSinPrecio(!mostrarSoloSinPrecio); setPaginaActual(1); };
+  const handleSinPrecioToggle = () => { onSoloSinPrecioChange?.(!mostrarSoloSinPrecio); };
   // Las categorías cambian con el chip: un rubro elegido puede no tener
   // inactivos (o sólo tenerlos), así que el filtro de rubro vuelve a "todas".
   const handleInactivosToggle = () => {
@@ -488,6 +520,23 @@ export default function VistaProductos({
             aria-pressed={mostrarSoloSinPrecio}
           >
             {mostrarSoloSinPrecio ? 'Ver todos' : 'Ver cuáles'}
+          </button>
+        </div>
+      )}
+
+      {/* El filtro puesto y ninguno pendiente: el cartel de arriba no está, y sin éste la lista
+          quedaba vacía y sin salida. */}
+      {mostrarSoloSinPrecio && productosSinPrecio.length === 0 && !loading && !error && (
+        <div className="flex items-center gap-3 p-3 rounded-xl border border-stone-200 dark:border-gray-700 bg-white dark:bg-gray-800">
+          <p className="flex-1 min-w-0 text-sm text-stone-700 dark:text-gray-200">
+            {verInactivos ? 'No hay productos sin precio entre los inactivos.' : 'No hay productos sin precio.'}
+          </p>
+          <button
+            type="button"
+            onClick={handleSinPrecioToggle}
+            className="shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium bg-white dark:bg-gray-800 text-stone-700 dark:text-gray-200 border border-stone-300 dark:border-gray-600 hover:bg-stone-100 dark:hover:bg-gray-700 transition-colors"
+          >
+            Ver todos
           </button>
         </div>
       )}
@@ -652,7 +701,7 @@ export default function VistaProductos({
             <SkeletonListItem />
           </div>
         </CargandoContenido>
-      ) : error ? <QueryErrorState onRetry={onRetry} /> : productosFiltrados.length === 0 ? (
+      ) : error ? <QueryErrorState onRetry={onRetry} /> : mostrarSoloSinPrecio && productosSinPrecio.length === 0 ? null : productosFiltrados.length === 0 ? (
         <div className="text-center py-12 text-stone-500 dark:text-gray-400">
           <Package className="w-12 h-12 mx-auto mb-3 opacity-50" aria-hidden="true" />
           <p>{busqueda || filtroCategoria !== 'todas' ? 'No se encontraron productos' : 'No hay productos'}</p>

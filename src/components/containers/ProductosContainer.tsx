@@ -5,7 +5,7 @@
  * Maneja estado de modales y operaciones CRUD.
  */
 import React, { Suspense, useState, useCallback, useLayoutEffect, useMemo, useRef } from 'react'
-import { useSearchParams, useNavigate } from 'react-router-dom'
+import { useLocation, useSearchParams, useNavigate } from 'react-router-dom'
 import { Loader2 } from 'lucide-react'
 import {
   useProductosQuery,
@@ -124,6 +124,19 @@ export default function ProductosContainer(): React.ReactElement {
       return params
     }, { replace: true })
   }, [setSearchParams])
+  // `?filtro=sin-precio`: lo abre el aviso «Producto sin precio» de la campanita.
+  const soloSinPrecio = searchParams.get('filtro') === 'sin-precio'
+  // Cada aviso que se toca es una llegada distinta, aunque la dirección sea la misma.
+  const location = useLocation()
+  const llegadaDesdeAviso = (location.state as { desdeAviso?: boolean } | null)?.desdeAviso ? location.key : null
+  const handleSoloSinPrecioChange = useCallback((activo: boolean) => {
+    setSearchParams(prev => {
+      const params = new URLSearchParams(prev)
+      if (activo) params.set('filtro', 'sin-precio')
+      else params.delete('filtro')
+      return params
+    }, { replace: true })
+  }, [setSearchParams])
 
   // Queries
   // Depósito no lee productos por REST (la RLS lo excluye, #999): su lista sale
@@ -190,8 +203,9 @@ export default function ProductosContainer(): React.ReactElement {
     setProductoMerma(null)
     setConfirmConfig({ visible: false })
     // Las condiciones son por sucursal: quedarse en esa pestaña al cambiar
-    // mostraría las de la sucursal anterior hasta que refresque la query.
-    handleVistaChange('productos')
+    // mostraría las de la sucursal anterior hasta que refresque la query. Sólo si está en ellas:
+    // reescribir la dirección de más pisaba la pantalla que abre un aviso de otra sucursal.
+    if (vista === 'condiciones') handleVistaChange('productos')
   })
 
   // Categorías para FILTRAR en la actualización masiva de precios: une la tabla
@@ -547,6 +561,9 @@ export default function ProductosContainer(): React.ReactElement {
           error={isError}
           onRetry={refetch}
           isAdmin={isAdmin}
+          soloSinPrecio={soloSinPrecio}
+          onSoloSinPrecioChange={handleSoloSinPrecioChange}
+          llegadaDesdeAviso={llegadaDesdeAviso}
           puedeControlarStock={puedeControlarStock}
           puedeVerCosto={puedeVerCosto}
           puedeVerPrecio={puedeVerPrecio}
