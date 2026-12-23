@@ -64,8 +64,11 @@ export interface LineaTotal extends LineaProrrateo {
 export interface OraculoPrecios {
   /** Precio unitario de una unidad suelta del producto, sin contar `excluidas` para las escalas. */
   precioLibre(productoId: string, excluidas: ReadonlyMap<string, number>): number
-  /** Precio unitario sin escalas (lista con el descuento del cliente). */
-  precioSinEscala(productoId: string): number
+  /**
+   * Precio unitario sin escalas (lista con el descuento del cliente). La cotización no mira `excluidas`; la
+   * edición sí, porque qué precio vendido vale depende de ellas (`precioVendido.ts`).
+   */
+  precioSinEscala(productoId: string, excluidas?: ReadonlyMap<string, number>): number
 }
 
 export interface LineaCombo {
@@ -392,15 +395,15 @@ export function armarCombos(
     || compararIds(a.id, b.id))
 
   const libre = (p: string, excl: ReadonlyMap<string, number>) => redondear2(oraculo.precioLibre(p, excl))
-  const sinEscala = (p: string) => redondear2(oraculo.precioSinEscala(p))
+  const sinEscala = (p: string, excl: ReadonlyMap<string, number>) => redondear2(oraculo.precioSinEscala(p, excl))
   const refDe = (combo: ComboVigente, p: string, excl: ReadonlyMap<string, number>) =>
-    combo.combinaEscalas ? libre(p, excl) : sinEscala(p)
+    combo.combinaEscalas ? libre(p, excl) : sinEscala(p, excl)
   const lineasDe = (u: Uso, excl: ReadonlyMap<string, number>): LineaTotal[] =>
     [...u.unidades.keys()].sort(compararIds).map(p => ({
       productoId: p,
       cantidad: u.unidades.get(p) as number,
       ref: refDe(u.combo, p, excl),
-      sinEscala: u.combo.combinaEscalas ? sinEscala(p) : null,
+      sinEscala: u.combo.combinaEscalas ? sinEscala(p, excl) : null,
     }))
   const costo = (usos: readonly Uso[], disp: ReadonlyMap<string, number>, excl: ReadonlyMap<string, number>) => {
     let total = 0

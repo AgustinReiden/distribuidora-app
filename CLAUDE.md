@@ -780,6 +780,15 @@ suelta en `sucursales`.
   vuelve con el mismo producto, combo y precio conserva `origen_precio`, `precio_lista_al_crear`,
   `descuento_pct` y la escala con que se vendió; la que cambia de precio los toma de hoy, salvo la
   suelta que queda en la lista del día de la venta, que conserva esa lista (origen 'lista').
+- **Editar un pedido no le cambia el precio, en silencio, a lo que ya estaba vendido** (decisión del dueño
+  del 23/12: «el problema no es la regla, el problema es el cambio silencioso»). El renglón que ya estaba
+  conserva el precio con que se vendió, haya subido o bajado la lista; pasar a los de hoy es el botón
+  «Actualizar a precios de hoy». Lo que ya estaba se cotiza con la lista del día de la venta
+  (`pedido_items.precio_lista_al_crear`) y lo nuevo con la de hoy. Lo que la edición sí mueve (gana o pierde
+  el precio por cantidad, entra o sale de un combo, o el server no le acepta el precio viejo a quien no es
+  admin) lo dice el renglón antes de guardar: `cambiosDePrecio` compara lo vendido con lo que se va a guardar,
+  no con cómo se calculó. La regla vive en `src/utils/precioVendido.ts`. Una pantalla nueva que vuelva a
+  cotizar algo ya vendido hace lo mismo, o muestra el antes y el después (como `ModalCambiarCliente`).
 - **El IVA de una venta sale de `condicion_iva`, nunca de `COALESCE(porcentaje_iva, 21)`**
   (#1258). La regla es `_alicuota_iva_venta(condicion, porcentaje)` —exento o no gravado → 0;
   gravado → su porcentaje, 21 si no tiene— y su espejo en el front, `alicuotaIvaVenta`. Un

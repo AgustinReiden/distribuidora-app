@@ -41,6 +41,8 @@ export interface EntradaCombosPedido {
   productos?: ProductoConCategoria[]
   cliente?: ClienteConDescuentos | null
   combos: readonly ComboVigente[]
+  /** Lo que vale cada unidad sin combos, si no es lo que da la cotización: la edición conserva lo vendido (`precioVendido.ts`). */
+  oraculo?: OraculoPrecios
 }
 
 export interface ResultadoCombosPedido {
@@ -88,7 +90,7 @@ function totalCompra(lineas: readonly ItemResuelto[]): number {
   return lineas.reduce((s, l) => (l.esBonificacion ? s : s + l.precioUnitario * l.cantidad), 0)
 }
 
-export function crearOraculoPrecios(e: Omit<EntradaCombosPedido, 'combos'>): OraculoPrecios {
+export function crearOraculoPrecios(e: Omit<EntradaCombosPedido, 'combos' | 'oraculo'>): OraculoPrecios {
   const productos = e.productos ?? []
   const cliente = e.cliente ?? null
   const base = new Map(e.itemsBase.map(i => [String(i.productoId), i]))
@@ -151,7 +153,7 @@ export function aplicarCombosAlPedido(e: EntradaCombosPedido): ResultadoCombosPe
   }
   if (cantidades.size === 0) return sinCambios
 
-  const oraculo = crearOraculoPrecios(e)
+  const oraculo = e.oraculo ?? crearOraculoPrecios(e)
   const r = armarCombos(cantidades, e.combos, oraculo)
   if (r.aplicados.length === 0) return sinCambios
 

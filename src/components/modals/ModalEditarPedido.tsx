@@ -1,4 +1,4 @@
-import { Suspense, useState, memo, useEffect, useMemo, useRef } from 'react';
+import { Suspense, useCallback, useState, memo, useEffect, useMemo, useRef } from 'react';
 import { z } from 'zod';
 import { AlertCircle, Package, Plus, Minus, Trash2, Search, X, ShoppingCart, Pencil, Gift, RefreshCw, UserCheck, Check } from 'lucide-react';
 import ModalBase from './ModalBase';
@@ -48,9 +48,10 @@ import { regaloSustitutoCaro, CODIGO_REGALO_SUSTITUTO_SOBRE_TOPE } from '../../u
 import { supabase } from '../../lib/supabase';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '../ui/Dialog';
 import { useFotosCombosPedidoQuery } from '../../hooks/queries/useCombosQuery';
-import { aplicarCombosAlPedido, camposCombo, textoComboConPrecioCambiado, type CamposCombo } from '../../utils/combosPedido';
+import { aplicarCombosAlPedido, camposCombo, crearOraculoPrecios, textoComboConPrecioCambiado, type CamposCombo } from '../../utils/combosPedido';
 import { sugerirCombos, type SugerenciaCombo } from '../../utils/comboSugerencia';
-import { orquestarPrecios } from '../../utils/orquestacionPrecios';
+import { orquestarPrecios, type ItemResuelto } from '../../utils/orquestacionPrecios';
+import { TEXTO_MOTIVO, cambiosDePrecio, distintosDeHoy, listaDeLaVenta, oraculoDeLaVenta, type LineaVendida } from '../../utils/precioVendido';
 import type { ItemPedido } from '../../utils/precioMayorista';
 import SugerenciasCombo from '../pedidos/SugerenciasCombo';
 import type { PedidoDB, ProductoDB, PedidoItemDB, ClienteDB } from '../../types';
@@ -246,6 +247,12 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
   const [mostrarBuscador, setMostrarBuscador] = useState<boolean>(false);
   const [busquedaProducto, setBusquedaProducto] = useState<string>('');
   const [itemsModificados, setItemsModificados] = useState<boolean>(false);
+  // Lo que ya estaba vendido conserva su precio (`precioVendido.ts`): las líneas de venta como están
+  // guardadas. Con el botón «Actualizar a precios de hoy» el usuario pide lo contrario, a la vista.
+  const [loVendido, setLoVendido] = useState<LineaVendida[]>([]);
+  // Los productos que iban con una promo de regalo en lo último que se guardó desde acá (guardado a medias).
+  const [promoGuardada, setPromoGuardada] = useState<ReadonlySet<string> | null>(null);
+  const [preciosDeHoy, setPreciosDeHoy] = useState<boolean>(false);
   // Sólo lo que tocó el usuario en los renglones (sin `bonifDifierenDeDB`: un regalo que la promo de hoy ya no
   // da prende `itemsModificados` sin que nadie toque nada). Es lo que decide «Salir sin guardar» (N5, C7).
   const [lineasTocadas, setLineasTocadas] = useState<boolean>(false);
@@ -423,14 +430,27 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
         });
       setItems(itemsFormateados);
       setItemsOriginales(JSON.parse(JSON.stringify(itemsFormateados)));
+      const aMano = new Set(itemsFormateados.filter(i => 'precioOverride' in i).map(i => String(i.productoId)));
+      setLoVendido(pedido.items.filter(l => !l.es_bonificacion).map(l => ({
+        productoId: String(l.producto_id),
+        cantidad: Number(l.cantidad),
+        precio: Number(l.precio_unitario),
+        comboId: l.combo_id ? String(l.combo_id) : null,
+        precioSinCombo: l.precio_sin_combo_unitario == null ? null : Number(l.precio_sin_combo_unitario),
+        lista: aMano.has(String(l.producto_id)) || l.precio_lista_al_crear == null ? null : Number(l.precio_lista_al_crear),
+      })));
+      setPromoGuardada(null);
+      setPreciosDeHoy(false);
     }
   }, [pedido, productos]);
 
   // Armar input con precios base para la resolución. Para items con override
-  // manual usamos ese precio; para los demás, el precio base del producto
-  // (si el precio del item en DB es 0 por ser regalo legacy, igual funcionaría).
-  const itemsConPrecioBase = useMemo(() => {
-    return items.map(item => {
+  // manual usamos ese precio; para los demás, la lista: la del día de la venta
+  // si el pedido ya lo tenía (`precioVendido.ts`), la de hoy si es nuevo o si
+  // se pidió actualizar.
+  const listaVendida = useMemo(() => listaDeLaVenta(loVendido), [loVendido]);
+  const conPrecioBase = useCallback((lista: readonly ItemPedido[], conListaDeHoy: boolean): ItemPedido[] => {
+    return lista.map(item => {
       if (item.precioOverride) {
         return {
           productoId: item.productoId,
@@ -439,14 +459,21 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
           precioOverride: true,
         };
       }
-      const producto = productos.find(p => p.id === item.productoId);
+      const pid = String(item.productoId);
+      const deLaVenta = listaVendida.get(pid);
+      const deHoy = productos.find(p => String(p.id) === pid)?.precio || deLaVenta || item.precioUnitario;
       return {
         productoId: item.productoId,
         cantidad: item.cantidad,
-        precioUnitario: producto?.precio || item.precioUnitario,
+        precioUnitario: conListaDeHoy ? deHoy : (deLaVenta ?? deHoy),
       };
     });
-  }, [items, productos]);
+  }, [productos, listaVendida]);
+  const itemsConPrecioDeHoy = useMemo(() => conPrecioBase(items, true), [conPrecioBase, items]);
+  const itemsConPrecioBase = useMemo(
+    () => (preciosDeHoy ? itemsConPrecioDeHoy : conPrecioBase(items, false)),
+    [preciosDeHoy, itemsConPrecioDeHoy, conPrecioBase, items],
+  );
 
   // Re-resolver promos + mayorista usando la FECHA DEL PEDIDO topada a hoy
   // (#1152, el mismo LEAST que regalo_fuera_de_promo). Así promos vigentes al
@@ -473,7 +500,7 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
   // prendía el guardado solo (PRM-2 otra vez). Se espera a tener el mapa, no a `isLoading`:
   // un error o una clave nueva también lo dejan sin datos.
   const promoMapDelPedidoListo = promoMapDelPedido !== undefined;
-  const promosNoPedidas = useMemo(() => {
+  const promosSinRegaloAlAbrir = useMemo(() => {
     if (!pedido?.items || pedido.estado === 'entregado') return [];
     const porProducto = new Map<string, ItemPedido>();
     for (const linea of pedido.items) {
@@ -483,9 +510,12 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
       if (previo) previo.cantidad += Number(linea.cantidad);
       else porProducto.set(pid, { productoId: pid, cantidad: Number(linea.cantidad), precioUnitario: Number(linea.precio_unitario) });
     }
-    return promosSinRegaloEnElPedido([...porProducto.values()], promoMapDelPedido, promosDelPedido)
-      .filter(p => !promosAgregadas.includes(p.promoId));
-  }, [pedido, promoMapDelPedido, promosDelPedido, promosAgregadas]);
+    return promosSinRegaloEnElPedido([...porProducto.values()], promoMapDelPedido, promosDelPedido);
+  }, [pedido, promoMapDelPedido, promosDelPedido]);
+  const promosNoPedidas = useMemo(
+    () => promosSinRegaloAlAbrir.filter(p => !promosAgregadas.includes(p.promoId)),
+    [promosSinRegaloAlAbrir, promosAgregadas],
+  );
 
   const promosEliminadasSet = useMemo(
     () => new Set([...promosEliminadas.map(p => p.promoId), ...promosNoPedidas.map(p => p.promoId)]),
@@ -559,26 +589,76 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
   // entraba a lista y el cliente lo pagaba de más.
   const clienteDelPedido = pedido?.cliente ?? null;
 
-  // Descuento del cliente (general + por categoría) sobre los items ya resueltos
-  // (mayorista/promo), igual que en ModalPedido. No toca overrides ni regalos.
-  const descuentoCliente = useMemo(
-    () => aplicarDescuentoClienteItems(itemsFinales, productos, clienteDelPedido),
-    [itemsFinales, productos, clienteDelPedido],
+  const orquestar = useCallback(
+    (carrito: ItemPedido[], sinPromos: ReadonlySet<string>) =>
+      orquestarPrecios({ items: carrito, promoMap, pricingMap, promosEliminadas: sinPromos, overridesRegalo: overridesRegaloDelPedido }),
+    [promoMap, pricingMap, overridesRegaloDelPedido],
   );
-  // #1191: los combos sobre los precios ya descontados, como en el alta. Lo que
-  // se muestra como total y lo que se guarda salen de acá.
-  const resultadoCombos = useMemo(
-    () => aplicarCombosAlPedido({
-      itemsBase: itemsConPrecioBase,
-      lineas: descuentoCliente.items,
-      productosConPromo: promoResolucion.productosConPromo,
+  // Qué productos de lo vendido iban con una promo de regalo: ésos no llevaban precio por cantidad.
+  const promoDeLoVendido = useMemo(
+    () => promoGuardada ?? orquestar(conPrecioBase(itemsOriginales, false), new Set(promosSinRegaloAlAbrir.map(p => p.promoId))).promoResolucion.productosConPromo,
+    [promoGuardada, orquestar, conPrecioBase, itemsOriginales, promosSinRegaloAlAbrir],
+  );
+
+  // De un carrito con las promos y las escalas ya resueltas a lo que se guarda: el descuento del cliente
+  // (general + por categoría; no toca los puestos a mano ni los regalos) y encima los combos (#1191), como en
+  // el alta. Con `loVendidoComoEstaba`, lo que el pedido ya tenía conserva su precio, y los combos se arman
+  // sobre ese precio.
+  const armar = useCallback((carrito: ItemPedido[], lineas: ItemResuelto[], productosConPromo: Set<string>, loVendidoComoEstaba: boolean) => {
+    const entrada = (itemsBase: ItemPedido[], sinDescuento: ItemResuelto[]) => ({
+      itemsBase,
+      lineas: aplicarDescuentoClienteItems(sinDescuento, productos, clienteDelPedido).items,
+      productosConPromo,
       pricingMap,
       productos,
       cliente: clienteDelPedido,
-      combos,
-    }),
-    [itemsConPrecioBase, descuentoCliente, promoResolucion, pricingMap, productos, clienteDelPedido, combos],
+    });
+    const cotizado = entrada(carrito, lineas);
+    if (!loVendidoComoEstaba) return { ...aplicarCombosAlPedido({ ...cotizado, combos }), sinCombos: cotizado.lineas, motivoDe: () => null };
+
+    const deHoy = conPrecioBase(carrito, true);
+    const oraculo = oraculoDeLaVenta({
+      vendidas: loVendido,
+      aMano: new Set([...itemsOriginales, ...carrito].filter(i => i.precioOverride).map(i => String(i.productoId))),
+      ahora: cantidadesPorProducto(carrito),
+      combosAcumulables: new Set(combos.filter(c => c.combinaEscalas).map(c => c.id)),
+      promoAntes: promoDeLoVendido,
+      promoAhora: productosConPromo,
+      pricingMap,
+      cotizado: crearOraculoPrecios(cotizado),
+      limites: puedeEditarPrecios ? null : crearOraculoPrecios(entrada(deHoy, orquestar(deHoy, promosEliminadasSet).itemsSinDescuentoCliente)),
+    });
+    const conPrecioVendido = cotizado.lineas.map(l => (l.esBonificacion || l.precioOverride
+      ? l
+      : { ...l, precioUnitario: oraculo.precioLibre(String(l.productoId), new Map()) }));
+    const resultado = aplicarCombosAlPedido({ ...cotizado, lineas: conPrecioVendido, combos, oraculo });
+    const excluidas = cantidadesPorProducto(resultado.aplicados.filter(c => !c.combinaEscalas).flatMap(c => c.lineas));
+    return { ...resultado, sinCombos: conPrecioVendido, motivoDe: (pid: string) => oraculo.motivo(pid, excluidas) };
+  }, [productos, clienteDelPedido, pricingMap, combos, conPrecioBase, loVendido, itemsOriginales, promoDeLoVendido, puedeEditarPrecios, orquestar, promosEliminadasSet]);
+  const cotizar = useCallback((carrito: ItemPedido[], loVendidoComoEstaba: boolean) => {
+    const o = orquestar(carrito, promosEliminadasSet);
+    return armar(carrito, o.itemsSinDescuentoCliente, o.promoResolucion.productosConPromo, loVendidoComoEstaba);
+  }, [orquestar, armar, promosEliminadasSet]);
+
+  // Lo que se muestra como total y lo que se guarda salen de acá.
+  const resultadoCombos = useMemo(
+    () => armar(itemsConPrecioBase, itemsFinales, promoResolucion.productosConPromo, !preciosDeHoy),
+    [armar, itemsConPrecioBase, itemsFinales, promoResolucion, preciosDeHoy],
   );
+  const resultadoDeHoy = useMemo(
+    () => (preciosDeHoy ? resultadoCombos : cotizar(itemsConPrecioDeHoy, false)),
+    [preciosDeHoy, resultadoCombos, cotizar, itemsConPrecioDeHoy],
+  );
+  // Todo renglón que ya estaba y cambia de precio con este guardado lo dice: nunca en silencio.
+  const cambiosPrecio = useMemo(
+    () => cambiosDePrecio(loVendido, resultadoCombos.lineas, resultadoCombos.motivoDe),
+    [loVendido, resultadoCombos],
+  );
+  const valenOtroPrecioHoy = useMemo(
+    () => distintosDeHoy(loVendido, resultadoCombos.lineas, resultadoDeHoy.lineas),
+    [loVendido, resultadoCombos, resultadoDeHoy],
+  );
+  const pasaAPreciosDeHoy = preciosDeHoy && cambiosPrecio.size > 0;
   const totalFinal = resultadoCombos.total;
 
   // #1194: la sugerencia de combos. La cotización de lo agregado repite el
@@ -613,24 +693,11 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
   const sugerenciasCombos = useMemo(() => {
     if (combos.length === 0 || itemsConPrecioBase.length === 0) return [];
     const porId = new Map(productos.map(p => [String(p.id), p]));
-    const cotizar = (otros: ItemPedido[]) => {
-      const o = orquestarPrecios({ items: otros, promoMap, pricingMap, promosEliminadas: promosEliminadasSet, overridesRegalo: overridesRegaloDelPedido });
-      const d = aplicarDescuentoClienteItems(o.itemsSinDescuentoCliente, productos, clienteDelPedido);
-      return aplicarCombosAlPedido({
-        itemsBase: otros,
-        lineas: d.items,
-        productosConPromo: o.promoResolucion.productosConPromo,
-        pricingMap,
-        productos,
-        cliente: clienteDelPedido,
-        combos,
-      });
-    };
     return sugerirCombos({
       items: itemsConPrecioBase,
       combos,
       actual: resultadoCombos,
-      cotizar,
+      cotizar: otros => cotizar(otros, !preciosDeHoy),
       precioDe: pid => Number(porId.get(pid)?.precio ?? 0),
       puedeAgregar: (pid, _agregar, total) => {
         const p = porId.get(pid);
@@ -644,7 +711,7 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
       },
       descartados: combosDescartados,
     });
-  }, [combos, itemsConPrecioBase, productos, promoMap, pricingMap, promosEliminadasSet, overridesRegaloDelPedido, clienteDelPedido, resultadoCombos, itemsOriginales, mostrarSinStock, minimosProducto, combosDescartados, isAdmin, pedido?.tipo_factura]);
+  }, [combos, itemsConPrecioBase, productos, cotizar, preciosDeHoy, resultadoCombos, itemsOriginales, mostrarSinStock, minimosProducto, combosDescartados, isAdmin, pedido?.tipo_factura]);
   const agregarSugerencia = (s: SugerenciaCombo): void => {
     setErrorStock(null);
     for (const a of s.agregar) {
@@ -788,21 +855,20 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
     setPromosAgregadas(prev => (prev.includes(promoId) ? prev : [...prev, promoId]));
   };
 
-  // Mapa de precios resueltos para mostrar en cada item no-bonif. Se arma sobre
-  // los items YA descontados: es el precio que se muestra y el que se persiste.
+  // Mapa de precios resueltos para mostrar en cada item no-bonif: el de la
+  // parte suelta, que es el que se persiste. Si va entero en combos, el que
+  // tendría sin ellos (el del combo se muestra aparte).
   const preciosResueltosMap = useMemo(() => {
+    const sueltos = new Map(resultadoCombos.lineas.filter(l => !l.esBonificacion && !l.comboId).map(l => [String(l.productoId), l.precioUnitario]));
+    const sinCombos = new Map(resultadoCombos.sinCombos.filter(l => !l.esBonificacion).map(l => [String(l.productoId), l.precioUnitario]));
     const map = new Map<string, number>();
-    for (const item of descuentoCliente.items) {
-      if (item.esBonificacion) continue;
-      const originalItem = items.find(i => i.productoId === item.productoId);
-      if (originalItem?.precioOverride) {
-        map.set(item.productoId, originalItem.precioUnitario);
-      } else {
-        map.set(item.productoId, item.precioUnitario);
-      }
+    for (const item of items) {
+      const pid = String(item.productoId);
+      const precio = item.precioOverride ? item.precioUnitario : (sueltos.get(pid) ?? sinCombos.get(pid));
+      if (precio !== undefined) map.set(item.productoId, precio);
     }
     return map;
-  }, [descuentoCliente, items]);
+  }, [resultadoCombos, items]);
 
   // Bonificaciones calculadas para mostrar como filas read-only.
   //
@@ -1097,7 +1163,7 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
       return;
     }
 
-    const cambios = items.length !== itemsOriginales.length ||
+    const cambios = pasaAPreciosDeHoy || items.length !== itemsOriginales.length ||
       items.some((item) => {
         const original = itemsOriginales.find(o => o.productoId === item.productoId);
         if (!original) return true; // item nuevo
@@ -1113,7 +1179,7 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
     lineasTocadasRef.current = cambios;
     setLineasTocadas(cambios);
     setItemsModificados(cambios || bonifDifierenDeDB);
-  }, [items, itemsOriginales, bonifDifierenDeDB]);
+  }, [items, itemsOriginales, bonifDifierenDeDB, pasaAPreciosDeHoy]);
 
   // Productos disponibles para AGREGAR. Sólo filtra esta lista: los ítems ya
   // cargados siguen resolviendo nombre y precio aunque su producto se haya
@@ -1452,6 +1518,17 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
           lineasGuardadasSinRefrescarRef.current = true;
           setItemsOriginales(JSON.parse(JSON.stringify(items)));
           setItems(items.map(i => ({ ...i, cantidadOriginal: i.cantidad })));
+          const listaUsada = new Map(itemsConPrecioBase.filter(i => !i.precioOverride).map(i => [String(i.productoId), i.precioUnitario]));
+          setLoVendido(itemsNoBonif.map(i => ({
+            productoId: String(i.productoId),
+            cantidad: i.cantidad,
+            precio: i.precioUnitario,
+            comboId: i.comboId ?? null,
+            precioSinCombo: i.precioSinCombo ?? null,
+            lista: listaUsada.get(String(i.productoId)) ?? null,
+          })));
+          setPromoGuardada(promoResolucion.productosConPromo);
+          setPreciosDeHoy(false);
         } catch (err) {
           // La política cambió mientras el modal estaba abierto: el server pide
           // la decisión que el modal no supo pedir. Se pregunta y se reintenta.
@@ -1694,6 +1771,8 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
                   const stockDisponible = getStockDisponible(item.productoId);
                   const cambio = item.cantidad - (item.cantidadOriginal || 0);
                   const precioResuelto = preciosResueltosMap.get(item.productoId) ?? item.precioUnitario;
+                  const cambioPrecio = cambiosPrecio.get(String(item.productoId));
+                  const hoyVale = valenOtroPrecioHoy.get(String(item.productoId));
 
                   return (
                     <div
@@ -1790,8 +1869,17 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
                             </span>
                           )}
                         </div>
+                        {/* Un renglón que ya estaba y cambia de precio lo dice; el que conserva el de la
+                            venta avisa a cuánto está hoy. */}
+                        {cambioPrecio ? (
+                          <p className="text-xs font-medium text-amber-700 dark:text-amber-300">
+                            {`Se vendió a ${formatPrecio(cambioPrecio.vendido)} · ${TEXTO_MOTIVO[cambioPrecio.motivo]}`}
+                          </p>
+                        ) : hoyVale !== undefined && puedeEditarItems && !pedidoEntregado ? (
+                          <p className="text-xs text-gray-500 dark:text-gray-400">{`Precio de la venta · hoy vale ${formatPrecio(hoyVale)}`}</p>
+                        ) : null}
                         {/* #1191: la parte de este producto que va en un combo. */}
-                        {(lineasComboPorProducto.get(item.productoId) ?? []).map(l => (
+                        {(lineasComboPorProducto.get(String(item.productoId)) ?? []).map(l => (
                           <p key={l.comboId} className="text-xs text-emerald-700 dark:text-emerald-400">
                             {l.cantidad} en {l.comboNombre} a {formatPrecio(l.precioUnitario)} c/u
                           </p>
@@ -2052,6 +2140,28 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
           </div>
         )}
 
+        {/* Lo vendido no cambia de precio solo: se ofrece, con lo que cambiaría el total. */}
+        {puedeEditarItems && !pedidoEntregado && (valenOtroPrecioHoy.size > 0 || preciosDeHoy) && (
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between rounded-lg p-3 border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20">
+            <p role="status" className="text-sm text-amber-800 dark:text-amber-200">
+              {preciosDeHoy
+                ? 'Los productos van a los precios de hoy.'
+                : `${valenOtroPrecioHoy.size === 1 ? 'Hay 1 producto ya vendido que hoy tiene' : `Hay ${valenOtroPrecioHoy.size} productos ya vendidos que hoy tienen`} otro precio. A precios de hoy, los productos sumarían ${formatPrecio(resultadoDeHoy.total)}.`}
+            </p>
+            <Button
+              type="button"
+              onClick={() => setPreciosDeHoy(v => !v)}
+              disabled={guardando}
+              variant="ghost"
+              size="sm"
+              className="shrink-0 gap-1 text-amber-800 dark:text-amber-200 border border-amber-300 dark:border-amber-700 hover:bg-amber-100 dark:hover:bg-amber-900/30"
+            >
+              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+              {preciosDeHoy ? 'Volver a los precios de la venta' : 'Actualizar a precios de hoy'}
+            </Button>
+          </div>
+        )}
+
         {/* Total del pedido */}
         <div className="bg-blue-50 dark:bg-blue-900/30 rounded-lg p-4 border border-blue-200 dark:border-blue-800">
           {mostrarDesgloseEnvio && (
@@ -2073,6 +2183,11 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
               {itemsModificados && (
                 <p className="text-xs text-blue-500">
                   Anterior: {formatPrecio(pedido?.total || 0)}
+                </p>
+              )}
+              {cambiosPrecio.size > 0 && (
+                <p className="text-xs font-medium text-amber-700 dark:text-amber-300">
+                  {cambiosPrecio.size === 1 ? '1 producto cambia de precio' : `${cambiosPrecio.size} productos cambian de precio`}
                 </p>
               )}
             </div>
