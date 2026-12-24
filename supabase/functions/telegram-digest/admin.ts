@@ -28,6 +28,9 @@ const plural = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno
 // queda "técnico  — $".
 const nombre = (x: unknown, siFalta = "(sin nombre)"): string => String(x ?? "").trim() || siFalta;
 
+/** "2027-01-04" → "04/01/2027". Es un día, no un instante: sin Date no hay zona horaria que lo corra. */
+const diaMesAnio = (x: unknown): string => String(x ?? "").split("-").reverse().join("/");
+
 /** Cuántos renglones de cada top. El JSON trae hasta 5. */
 const TOP = 3;
 
@@ -191,5 +194,15 @@ function bloqueRendiciones(m: Fila): string | null {
   const r = obj(m.rendiciones_pendientes);
   const n = num(r?.count);
   if (n === 0) return null;
+  // Las sucursales con fecha de arranque (politicas_comerciales.cierra_cajas_desde) dicen quién no
+  // cierra y desde cuándo; sin fecha, o con la base de antes, `sucursales` no viene o viene vacía.
+  const sucursales = lista(r?.sucursales);
+  if (sucursales.length > 0) {
+    return sucursales.map((s) =>
+      `📋 ${nombre(s.sucursal)}: ${plural(num(s.cantidad), "caja", "cajas")} sin cerrar desde el ${
+        diaMesAnio(s.mas_vieja)
+      } · última cerrada: ${s.ultima_cerrada ? diaMesAnio(s.ultima_cerrada) : "nunca"}`
+    ).join("\n");
+  }
   return `📋 Rendiciones sin controlar: ${n}. La más vieja es de hace ${plural(num(r?.dias_mas_vieja), "día", "días")}.`;
 }
