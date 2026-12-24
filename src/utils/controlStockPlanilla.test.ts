@@ -206,7 +206,7 @@ describe('la planilla dice lo que tiene que haber en el depósito', () => {
     expect(celdaDe(wb.worksheets[0], 'Cola', 'Tiene que haber').value).toBe(100)
     expect(encabezado(wb.worksheets[0])).toMatch(/Los camiones de hoy todavía no salieron: contá también/)
     expect(await readControlStockPlanilla(await completar(wb, { Cola: 97 }))).toMatchObject({
-      sucursalId: 7, sucursal: 'Taco Pozo', camionesSalieron: false, filas: [{ stockReal: 97, tieneQueHaber: 100 }],
+      sucursalId: 7, sucursal: 'Taco Pozo', dia: '2026-12-22', camionesSalieron: false, filas: [{ stockReal: 97, tieneQueHaber: 100 }],
     })
 
     const salieron = await planillaDelSistema([CON_CAMION], { salieron: true })
@@ -235,6 +235,13 @@ describe('la planilla dice lo que tiene que haber en el depósito', () => {
     const wb = await planillaDelSistema([CON_CAMION])
     wb.worksheets[0].eachRow(row => { if (/camiones de hoy/.test(String(row.getCell(1).value))) row.getCell(1).value = texto })
     await expect(readControlStockPlanilla(await completar(wb, { Cola: 70 }))).rejects.toThrow(/camiones de hoy.*planilla nueva/)
+  })
+
+  it('vuelve el día argentino en que se bajó, también de noche; sin él se rechaza', async () => {
+    const wb = await planillaDelSistema([CON_CAMION], { leida_at: '2026-12-23T01:30:00Z', salieron: false })
+    expect((await readControlStockPlanilla(await completar(wb, { Cola: 100 }))).dia).toBe('2026-12-22')
+    wb.worksheets[0].eachRow(row => row.eachCell(c => { if (/^Stock del/.test(String(c.value))) c.value = 'Stock' }))
+    await expect(readControlStockPlanilla(await completar(wb, { Cola: 100 }))).rejects.toThrow(/de qué día es.*planilla nueva/)
   })
 
   it('una planilla de antes, sin «Tiene que haber», se rechaza y pide una nueva', async () => {

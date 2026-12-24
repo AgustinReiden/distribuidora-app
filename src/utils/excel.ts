@@ -345,6 +345,9 @@ export async function createMultiSheetExcel(sheets: SheetConfig[], filename: str
 /** El rótulo de la celda que lleva el id de la descarga y el número de sucursal. */
 const ROTULO_ID_PLANILLA = 'ID de planilla:'
 const ROTULO_SUCURSAL_PLANILLA = 'Sucursal:'
+/** El día en que se bajó, como se escribe arriba y como se lee al subirla. */
+const ROTULO_DIA_PLANILLA = 'Stock del'
+const DIA_EN_TEXTO = new RegExp(`^${ROTULO_DIA_PLANILLA} (\\d{2})/(\\d{2})/(\\d{4})`)
 const UUID_EN_TEXTO = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
 
 /**
@@ -441,7 +444,7 @@ export async function exportControlStock(
   const hora = new Date(leidaAt).toLocaleTimeString('es-AR', {
     hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'America/Argentina/Buenos_Aires',
   })
-  ws.getCell('D2').value = `Stock del ${formatDate(leidaAt)} a las ${hora}`
+  ws.getCell('D2').value = `${ROTULO_DIA_PLANILLA} ${formatDate(leidaAt)} a las ${hora}`
   ws.getCell('D2').font = { size: 11 }
   ws.getCell('D2').alignment = { horizontal: 'right' }
 
@@ -604,6 +607,8 @@ export interface ControlStockPlanilla {
   /** De qué sucursal se bajó: los códigos se repiten entre sucursales. */
   sucursalId: number
   sucursal: string
+  /** El día argentino en que se bajó (YYYY-MM-DD): «los camiones de hoy» son los de ese día. */
+  dia: string
   /** Lo que se contestó al bajarla: con `false`, lo de los camiones de hoy se contó. */
   camionesSalieron: boolean
   filas: ControlStockRow[]
@@ -638,7 +643,7 @@ export function enteroDeCelda(v: unknown): number | null {
  *
  * #1295: y el "ID de planilla" de arriba de los encabezados. Sin él no se sabe
  * si la planilla ya se aplicó: se rechaza entera, como sin "Tiene que haber", sin
- * la sucursal o sin la línea de los camiones de hoy.
+ * la sucursal, sin el día o sin la línea de los camiones de hoy.
  */
 export async function readControlStockPlanilla(file: File | ArrayBuffer): Promise<ControlStockPlanilla> {
   const workbook = new ExcelJS.Workbook()
@@ -688,10 +693,11 @@ export async function readControlStockPlanilla(file: File | ArrayBuffer): Promis
     throw new Error('La planilla no trae la columna "Tiene que haber" (se bajó con una versión anterior): lo vendido que sigue en el depósito parecería un sobrante. Descargá una planilla nueva y contá de nuevo.')
   }
 
-  // Lo que va arriba de los encabezados: el id de la descarga, la sucursal y los camiones de hoy.
+  // Lo que va arriba de los encabezados: el id de la descarga, la sucursal, el día y los camiones de hoy.
   let planillaId: string | null = null
   let sucursalId: number | null = null
   let sucursal = ''
+  let dia: string | null = null
   const camiones = new Set<boolean>()
   for (let r = 1; r < headerRowNum; r++) {
     const row = ws.getRow(r)
@@ -703,6 +709,8 @@ export async function readControlStockPlanilla(file: File | ArrayBuffer): Promis
         if (planillaId && numero) sucursalId = Number(numero)
       }
       if (texto.startsWith(ROTULO_SUCURSAL_PLANILLA)) sucursal = texto.slice(ROTULO_SUCURSAL_PLANILLA.length).trim()
+      const fecha = texto.match(DIA_EN_TEXTO)
+      if (fecha) dia = `${fecha[3]}-${fecha[2]}-${fecha[1]}`
       const respuesta = camionesDeTexto(texto)
       if (respuesta !== null) camiones.add(respuesta)
     }
@@ -715,6 +723,9 @@ export async function readControlStockPlanilla(file: File | ArrayBuffer): Promis
   }
   if (camiones.size !== 1) {
     throw new Error('La planilla no dice si los camiones de hoy ya habían salido (la línea de arriba se borró o se cambió). Descargá una planilla nueva y contá de nuevo.')
+  }
+  if (dia === null) {
+    throw new Error('La planilla no dice de qué día es (la línea «Stock del…» de arriba se borró o se cambió). Descargá una planilla nueva y contá de nuevo.')
   }
   const camionesSalieron = camiones.has(true)
 
@@ -753,7 +764,7 @@ export async function readControlStockPlanilla(file: File | ArrayBuffer): Promis
 
     filas.push({ codigo: ident.codigo, nombre: ident.nombre, stockReal, stockPlanilla, tieneQueHaber: tieneQueHaberPlanilla })
   }
-  return { planillaId, sucursalId, sucursal, camionesSalieron, filas, invalidas }
+  return { planillaId, sucursalId, sucursal, dia, camionesSalieron, filas, invalidas }
 }
 
 export default {

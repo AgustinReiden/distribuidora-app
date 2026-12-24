@@ -31,7 +31,8 @@ import { Button } from '../ui/Button';
 import { formatFecha } from './utils';
 import { exportControlStock, readControlStockPlanilla, type ControlStockFilaInvalida } from '../../utils/excel';
 import { armarPreviewControlStock, type PreviewControlStock } from '../../utils/controlStockPreview';
-import { QUE_SE_CUENTA, hayQuePreguntarPorCamiones, type ProductoPlanillaControlStock } from '../../utils/controlStockDeposito';
+import { fechaLocalISO } from '../../utils/formatters';
+import { QUE_SE_CUENTA, camionesSalieronAl, hayQuePreguntarPorCamiones, type ProductoPlanillaControlStock } from '../../utils/controlStockDeposito';
 import type { ProductoDB } from '../../types';
 import {
   leerPlanillaControlStock,
@@ -58,6 +59,8 @@ const catDe = (p: { categoria?: string | null }): string => (p.categoria || '').
 type Preview = PreviewControlStock & {
   planillaId: string;
   camionesSalieron: boolean;
+  /** El día en que se armó: si se aplica otro día, los camiones de hoy ya son otros. */
+  vistaEl: string;
   invalidas: ControlStockFilaInvalida[];
   /** La sesión que ya aplicó esta planilla: no se vuelve a aplicar. */
   cargaPrevia: CargaPreviaPlanilla | null;
@@ -66,6 +69,8 @@ type Preview = PreviewControlStock & {
 /** Lo que contestó el servidor, con lo que se le mandó: para nombrar cada producto que rechazó. */
 interface Resultado extends AplicarControlStockResult {
   mandados: PreviewControlStock['cambios'];
+  /** Los que no se mandaron porque se habían movido. */
+  recontar: PreviewControlStock['recontar'];
 }
 
 const mensajeDe = (e: unknown, generico: string): string => (e instanceof Error && e.message) || generico;
@@ -83,7 +88,7 @@ const ModalControlStock = memo(function ModalControlStock({ productos, puedeCarg
   const [errorDescarga, setErrorDescarga] = useState<string | null>(null);
   const preguntaRef = useRef<HTMLDivElement>(null);
   const descargarRef = useRef<HTMLButtonElement>(null);
-  const preguntaAntes = useRef(false);
+  const devolverFoco = useRef(false);
 
   const [parseando, setParseando] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
@@ -96,12 +101,17 @@ const ModalControlStock = memo(function ModalControlStock({ productos, puedeCarg
     [productos, categoriasSel]
   );
 
-  // El foco va a la pregunta y no a una respuesta: un Enter de más no contesta. Al cerrarla, vuelve al botón.
+  // El foco va a la pregunta y no a una respuesta: un Enter de más no contesta. Al contestarla o cancelarla
+  // vuelve al botón; si la cerró un cambio de categorías, se queda en la categoría.
   useEffect(() => {
     if (preguntaCamiones) preguntaRef.current?.focus();
-    else if (preguntaAntes.current) descargarRef.current?.focus();
-    preguntaAntes.current = preguntaCamiones;
+    else if (devolverFoco.current) descargarRef.current?.focus();
+    devolverFoco.current = false;
   }, [preguntaCamiones]);
+  const cerrarPregunta = (): void => {
+    devolverFoco.current = preguntaCamiones;
+    setPreguntaCamiones(false);
+  };
 
   const elegirCategorias = (elegir: (antes: Set<string>) => Set<string>): void => {
     setCategoriasSel(elegir);
@@ -138,7 +148,7 @@ const ModalControlStock = memo(function ModalControlStock({ productos, puedeCarg
         return;
       }
       await exportControlStock({ ...planilla, productos: elegidos }, camionesSalieron ?? true);
-      setPreguntaCamiones(false);
+      cerrarPregunta();
     } catch (e) {
       setErrorDescarga(mensajeDe(e, 'Intentá de nuevo.'));
     } finally {
@@ -153,7 +163,7 @@ const ModalControlStock = memo(function ModalControlStock({ productos, puedeCarg
     setResultado(null);
     setParseando(true);
     try {
-      const { planillaId, sucursalId, sucursal, camionesSalieron, filas, invalidas } = await readControlStockPlanilla(file);
+      const { planillaId, sucursalId, sucursal, dia, camionesSalieron: respuesta, filas, invalidas } = await readControlStockPlanilla(file);
       if (filas.length === 0 && invalidas.length === 0) {
         setParseError('La planilla no tiene ninguna fila con "Stock Real" cargado.');
         return;
@@ -167,11 +177,12 @@ const ModalControlStock = memo(function ModalControlStock({ productos, puedeCarg
         );
         return;
       }
+      const camionesSalieron = camionesSalieronAl(fechaLocalISO(new Date(ahora.leida_at)), { dia, camionesSalieron: respuesta });
       // Sin conexión no se sabe: decide la RPC, que la rechaza igual.
       const cargaPrevia = await buscarCargaPrevia(planillaId).catch(() => null);
       setPreview({
         ...armarPreviewControlStock(filas, ahora.productos, camionesSalieron),
-        planillaId, camionesSalieron, invalidas, cargaPrevia,
+        planillaId, camionesSalieron, vistaEl: fechaLocalISO(), invalidas, cargaPrevia,
       });
     } catch (e) {
       setParseError(mensajeDe(e, 'No se pudo leer la planilla.'));
@@ -181,28 +192,34 @@ const ModalControlStock = memo(function ModalControlStock({ productos, puedeCarg
   };
 
   const cambios = preview?.cambios ?? [];
+  const paraAjustar = cambios.filter(c => !c.quedaNegativo).length;
   const recontar = preview?.recontar ?? [];
   const cargaPrevia = preview?.cargaPrevia ?? null;
   const corregir = !!preview && (preview.invalidas.length > 0 || preview.repetidos.length > 0 || preview.codigosDeOtro.length > 0);
   const trabado = corregir || !!cargaPrevia;
 
   const handleAplicar = async (): Promise<void> => {
-    if (!preview || cambios.length === 0 || trabado) return;
+    if (!preview || paraAjustar === 0 || trabado) return;
     const ajustes: AjusteControlStock[] = cambios.map(c => ({
       producto_id: String(c.producto.producto_id),
       stock_real: c.stockReal,
       stock_planilla: c.stockPlanilla,
       tiene_que_haber: c.tieneQueHaber,
     }));
-    const res = await onAplicar({ planillaId: preview.planillaId, ajustes, camionesSalieron: preview.camionesSalieron });
-    setResultado({ ...res, mandados: cambios });
+    const camionesSalieron = camionesSalieronAl(fechaLocalISO(), { dia: preview.vistaEl, camionesSalieron: preview.camionesSalieron });
+    const res = await onAplicar({ planillaId: preview.planillaId, ajustes, camionesSalieron });
+    setResultado({ ...res, mandados: cambios, recontar });
     setPreview(null);
   };
 
   const mandado = (productoId: number) =>
     resultado?.mandados.find(c => String(c.producto.producto_id) === String(productoId));
   const nombreDe = (productoId: number): string => mandado(productoId)?.producto.nombre ?? `Producto ${productoId}`;
-  const seMovieron = resultado?.rechazados.filter(x => x.motivo === 'se_movio') ?? [];
+  // Los que ya se habían movido al subirla y los que encontró el servidor al aplicar.
+  const seMovieron = resultado ? [
+    ...resultado.recontar.map(x => ({ id: String(x.producto.producto_id), nombre: x.producto.nombre })),
+    ...resultado.rechazados.filter(x => x.motivo === 'se_movio').map(x => ({ id: String(x.producto_id), nombre: nombreDe(x.producto_id) })),
+  ] : [];
   const negativos = resultado?.rechazados.filter(x => x.motivo !== 'se_movio') ?? [];
 
   return (
@@ -258,7 +275,7 @@ const ModalControlStock = memo(function ModalControlStock({ productos, puedeCarg
                 </Button>
                 {descargando
                   ? <Loader2 className="w-5 h-5 animate-spin text-amber-600" aria-label="Descargando" />
-                  : <Button type="button" variant="ghost" size="lg" onClick={() => setPreguntaCamiones(false)}>Cancelar</Button>}
+                  : <Button type="button" variant="ghost" size="lg" onClick={cerrarPregunta}>Cancelar</Button>}
               </div>
             </div>
           ) : (
@@ -308,20 +325,20 @@ const ModalControlStock = memo(function ModalControlStock({ productos, puedeCarg
                 </p>
                 {resultado.movidos_desde_descarga > 0 && (
                   <p className="text-xs text-amber-600 mt-1">
-                    En {resultado.movidos_desde_descarga} producto(s) hubo ventas desde la descarga: el ajuste ya las tiene en cuenta.
+                    En {resultado.movidos_desde_descarga} producto(s) cambiaron las ventas desde la descarga: el ajuste ya lo tiene en cuenta.
                   </p>
                 )}
                 {resultado.no_encontrados.length > 0 && (
                   <p className="text-xs text-amber-600 mt-1">{resultado.no_encontrados.length} fila(s) no se pudieron asociar a un producto.</p>
                 )}
-                {resultado.rechazados.length > 0 && (
+                {seMovieron.length + negativos.length > 0 && (
                   <div className="text-xs text-rose-600 dark:text-rose-300 mt-2 space-y-1">
                     {seMovieron.length > 0 && (
                       <>
                         <p>{seMovieron.length} producto(s) no se ajustaron: entró o salió mercadería desde que bajaste la planilla.</p>
-                        <ul className="pl-5 list-disc">
+                        <ul className="pl-5 list-disc max-h-40 overflow-y-auto">
                           {seMovieron.map(x => (
-                            <li key={x.producto_id}>{nombreDe(x.producto_id)}: se movió, volvé a contarlo.</li>
+                            <li key={x.id}>{x.nombre}: se movió, volvé a contarlo.</li>
                           ))}
                         </ul>
                       </>
@@ -351,7 +368,7 @@ const ModalControlStock = memo(function ModalControlStock({ productos, puedeCarg
             ) : preview ? (
               <div className="space-y-3">
                 <div className="text-sm text-gray-700 dark:text-gray-200">
-                  <span className="font-medium">{cambios.length}</span> de {cambios.length + preview.sinCambio + recontar.length} productos contados para ajustar.
+                  <span className="font-medium">{paraAjustar}</span> de {cambios.length + preview.sinCambio + recontar.length} productos contados para ajustar.
                   {preview.sinAsociar.length > 0 && (
                     <span className="text-amber-600"> {preview.sinAsociar.length} sin asociar.</span>
                   )}
@@ -393,7 +410,7 @@ const ModalControlStock = memo(function ModalControlStock({ productos, puedeCarg
                 )}
 
                 {!cargaPrevia && !preview.camionesSalieron && (
-                  <div className="flex items-start gap-2 text-xs text-amber-700 dark:text-amber-300">
+                  <div role="status" className="flex items-start gap-2 text-xs text-amber-700 dark:text-amber-300">
                     <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
                     <span>
                       Al bajar esta planilla, los camiones de hoy no habían salido: cuenta también lo que llevan.
@@ -403,7 +420,7 @@ const ModalControlStock = memo(function ModalControlStock({ productos, puedeCarg
                 )}
 
                 {!cargaPrevia && recontar.length > 0 && (
-                  <div className="rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-900/20 dark:border-amber-700 p-3 text-xs text-amber-800 dark:text-amber-200">
+                  <div role="status" className="rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-900/20 dark:border-amber-700 p-3 text-xs text-amber-800 dark:text-amber-200">
                     <p className="font-medium text-sm">
                       Entró o salió mercadería de {recontar.length} producto{recontar.length === 1 ? '' : 's'} desde que bajaste la planilla.
                     </p>
@@ -457,7 +474,7 @@ const ModalControlStock = memo(function ModalControlStock({ productos, puedeCarg
                   <Button
                     type="button"
                     onClick={handleAplicar}
-                    disabled={aplicando || cambios.length === 0 || trabado}
+                    disabled={aplicando || paraAjustar === 0 || trabado}
                     loading={aplicando}
                     variant="success"
                     size="md"

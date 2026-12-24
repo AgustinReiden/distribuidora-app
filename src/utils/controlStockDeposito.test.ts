@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { hayQuePreguntarPorCamiones, tieneQueHaber, vendidoEnDeposito, type ProductoPlanillaControlStock } from './controlStockDeposito'
+import { camionesSalieronAl, hayQuePreguntarPorCamiones, tieneQueHaber, vendidoEnDeposito, type ProductoPlanillaControlStock } from './controlStockDeposito'
 
 const prod = (stock: number, vendido: number, camiones: number): ProductoPlanillaControlStock => ({
   producto_id: 1, codigo: 'A', nombre: 'Cola', categoria: null,
@@ -22,6 +22,15 @@ describe('lo que tiene que haber en el depósito', () => {
     const p = prod(60, 40, 0)
     expect(tieneQueHaber(p, true)).toBe(100)
     expect(tieneQueHaber(p, false)).toBe(100)
+  })
+
+  it.each([
+    ['«Todavía no», el mismo día', false, '2026-12-22', false],
+    ['«Todavía no», al otro día: esos ya salieron, y los de hoy son otros', false, '2026-12-23', true],
+    ['«Ya salieron», el mismo día', true, '2026-12-22', true],
+    ['«Ya salieron», al otro día', true, '2026-12-23', true],
+  ])('%s', (_, camionesSalieron, hoy, esperado) => {
+    expect(camionesSalieronAl(hoy, { dia: '2026-12-22', camionesSalieron })).toBe(esperado)
   })
 
   it('se pregunta sólo si algo de lo elegido va en los camiones de hoy', () => {

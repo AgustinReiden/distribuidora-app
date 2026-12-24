@@ -49,6 +49,17 @@ export function tieneQueHaber(p: ProductoPlanillaControlStock, camionesSalieron:
   return p.tiene_que_haber + enElPisoDeLosCamiones(p, camionesSalieron)
 }
 
+/**
+ * Con qué respuesta se mide una planilla el día `hoy` (los dos, YYYY-MM-DD argentinos).
+ *
+ * «Todavía no» habla de los camiones del día en que se bajó. Al otro día ésos ya salieron y
+ * los de hoy son otros: dada por buena, lo que era de la ruta de mañana seguía contando como
+ * en el piso, no pedía recontar y lo que se llevó el camión se restaba como un faltante.
+ */
+export function camionesSalieronAl(hoy: string, planilla: { dia: string; camionesSalieron: boolean }): boolean {
+  return planilla.camionesSalieron || planilla.dia !== hoy
+}
+
 /** Sin mercadería en los camiones de hoy, la respuesta no cambia nada: no se pregunta. */
 export function hayQuePreguntarPorCamiones(productos: ProductoPlanillaControlStock[]): boolean {
   return productos.some(p => p.en_camiones_de_hoy > 0)

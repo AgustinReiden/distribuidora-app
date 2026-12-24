@@ -20,6 +20,7 @@ import type { ControlStockPlanilla } from '../../utils/excel'
 const PLANILLA: ControlStockPlanilla = {
   sucursalId: 1,
   sucursal: 'Tucumán',
+  dia: '2026-12-22',
   camionesSalieron: true,
   planillaId: '6f1c2a9e-1d2b-4c3d-9e8f-0a1b2c3d4e5f',
   filas: [{ codigo: 'A1', nombre: 'Agua', stockReal: 10, stockPlanilla: 12, tieneQueHaber: 12 }],
@@ -72,9 +73,9 @@ const RESULTADO: AplicarControlStockResult = {
   rechazados: [{ producto_id: 1, stock_planilla: 12, stock_contado: 10, stock_actual: 1, motivo: 'quedaria_negativo' }],
 }
 
-function renderModal(resultado: AplicarControlStockResult = RESULTADO) {
+function renderModal(resultado: AplicarControlStockResult = RESULTADO, puedeCargar = true) {
   const onAplicar = vi.fn((_: AplicarControlStockInput) => Promise.resolve(resultado))
-  render(<ModalControlStock productos={PRODUCTOS} puedeCargar onAplicar={onAplicar} aplicando={false} onClose={vi.fn()} />)
+  render(<ModalControlStock productos={PRODUCTOS} puedeCargar={puedeCargar} onAplicar={onAplicar} aplicando={false} onClose={vi.fn()} />)
   return { onAplicar, user: userEvent.setup() }
 }
 
@@ -94,6 +95,8 @@ beforeEach(() => {
 describe('ModalControlStock · una planilla se aplica una vez (#1295)', () => {
   it('una planilla ya cargada se avisa antes de aplicar y no se puede aplicar', async () => {
     buscarCargaPrevia.mockResolvedValue({ id: 12, fecha: '2026-10-29T18:20:00Z', total_items: 3 })
+    // Una fila que hoy no da lo que decía la planilla: sin la carga previa pediría recontarla.
+    leerArchivo.mockResolvedValue({ ...PLANILLA, filas: [{ ...PLANILLA.filas[0], tieneQueHaber: 62 }] })
     const { user, onAplicar } = renderModal()
     await subirPlanilla(user)
 
@@ -199,14 +202,35 @@ describe('ModalControlStock · la descarga lee el servidor y pregunta por los ca
     await waitFor(() => expect(exportar).toHaveBeenCalledWith(expect.objectContaining({ productos: [CON_CAMION.productos[1]] }), true))
   })
 
-  it('cambiar las categorías con la pregunta abierta la cierra sin bajar nada', async () => {
+  it('cambiar las categorías con la pregunta abierta la cierra sin bajar nada, y el foco queda en la categoría', async () => {
     leerPlanilla.mockResolvedValue(CON_CAMION)
     const { user } = renderModal()
     await descargar(user)
     await pregunta()
-    await user.click(screen.getByRole('checkbox', { name: 'Almacén' }))
+    const almacen = screen.getByRole('checkbox', { name: 'Almacén' })
+    almacen.focus()
+    await user.keyboard(' ')
+    expect(almacen).not.toBeChecked()
     expect(screen.queryByRole('group', { name: /camiones de hoy/ })).not.toBeInTheDocument()
+    expect(almacen).toHaveFocus()
     expect(exportar).not.toHaveBeenCalled()
+  })
+
+  it('«Cancelar» cierra la pregunta sin bajar nada y devuelve el foco al botón', async () => {
+    leerPlanilla.mockResolvedValue(CON_CAMION)
+    const { user } = renderModal()
+    await descargar(user)
+    await pregunta()
+    await user.click(screen.getByRole('button', { name: 'Cancelar' }))
+    expect(screen.getByRole('button', { name: 'Descargar planilla' })).toHaveFocus()
+    expect(exportar).not.toHaveBeenCalled()
+  })
+
+  it('el encargado la baja y no la puede subir', async () => {
+    const { user } = renderModal(RESULTADO, false)
+    expect(document.querySelector('input[type="file"]')).toBeNull()
+    await descargar(user)
+    await waitFor(() => expect(exportar).toHaveBeenCalled())
   })
 
   it('sin señal no baja nada: avisa', async () => {
@@ -236,9 +260,46 @@ describe('ModalControlStock · al subirla se mira qué se movió', () => {
     await subirPlanilla(user)
 
     expect(await screen.findByText('Agua: tenía que haber 62 y ahora 12.')).toBeInTheDocument()
-    expect(screen.getByText(/volvé a contarlos/)).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent(/Entró o salió mercadería de 1 producto.*volvé a contarlos/)
     await user.click(await aplicar())
     expect(onAplicar.mock.calls[0][0].ajustes.map(a => a.producto_id)).toEqual(['2'])
+  })
+
+  it('al terminar sigue diciendo cuáles había que volver a contar', async () => {
+    leerArchivo.mockResolvedValue({ ...PLANILLA, filas: [filaDe('A1', 'Agua', 62, 62), filaDe('B2', 'Birra', 30, 28)] })
+    const { user } = renderModal({ ...RESULTADO, total_items: 1, total_bajas: 2, rechazados: [] })
+    await subirPlanilla(user)
+    await user.click(await aplicar())
+
+    expect(await screen.findByText('Ajustes aplicados')).toBeInTheDocument()
+    expect(screen.getByText(/1 producto\(s\) no se ajustaron: entró o salió mercadería/)).toBeInTheDocument()
+    expect(screen.getByText('Agua: se movió, volvé a contarlo.')).toBeInTheDocument()
+    expect(screen.getByText(/descargá una planilla nueva y volvé a contarlos/)).toBeInTheDocument()
+  })
+
+  it('el que quedaría negativo no cuenta como para ajustar, y si es el único no deja aplicar', async () => {
+    leerArchivo.mockResolvedValue({ ...PLANILLA, filas: [filaDe('A1', 'Agua', 12, 1)] })
+    const { user } = renderModal()
+    await subirPlanilla(user)
+    expect(await screen.findByText(/No se aplica: el stock libre es 9 y quedaría en -2/)).toBeInTheDocument()
+    expect(screen.getByText(/productos contados para ajustar/)).toHaveTextContent('0 de 1 productos contados para ajustar.')
+    expect(await aplicar()).toBeDisabled()
+  })
+
+  it('con otro para ajustar, el que quedaría negativo se manda igual: decide el servidor', async () => {
+    leerArchivo.mockResolvedValue({ ...PLANILLA, filas: [filaDe('A1', 'Agua', 12, 1), filaDe('B2', 'Birra', 30, 28)] })
+    const { user, onAplicar } = renderModal()
+    await subirPlanilla(user)
+    expect(await screen.findByText(/productos contados para ajustar/)).toHaveTextContent('1 de 2 productos contados para ajustar.')
+    await user.click(await aplicar())
+    expect(onAplicar.mock.calls[0][0].ajustes.map(a => a.producto_id)).toEqual(['1', '2'])
+  })
+
+  it('una venta, una edición o una cancelación en el medio: el resultado no dice que hubo ventas', async () => {
+    const { user } = renderModal({ ...RESULTADO, total_items: 1, movidos_desde_descarga: 1, rechazados: [] })
+    await subirPlanilla(user)
+    await user.click(await aplicar())
+    expect(await screen.findByText('En 1 producto(s) cambiaron las ventas desde la descarga: el ajuste ya lo tiene en cuenta.')).toBeInTheDocument()
   })
 
   it('bajada con los camiones sin salir: lo recuerda, y se lo dice al servidor', async () => {
@@ -247,10 +308,45 @@ describe('ModalControlStock · al subirla se mira qué se movió', () => {
     const { user, onAplicar } = renderModal()
     await subirPlanilla(user)
 
-    expect(await screen.findByText(/Si salieron antes de contar, bajá una planilla nueva/)).toBeInTheDocument()
+    expect(await screen.findByRole('status')).toHaveTextContent(/Si salieron antes de contar, bajá una planilla nueva/)
     await user.click(await aplicar())
     expect(onAplicar.mock.calls[0][0]).toMatchObject({
       camionesSalieron: false, ajustes: [{ stock_real: 97, stock_planilla: 60, tiene_que_haber: 100 }],
+    })
+  })
+
+  describe('bajada con «Todavía no» y subida otro día', () => {
+    // Ayer: 80 aguas libres y 20 en la ruta de mañana, que hoy es la de hoy y ya se las llevó. Se contaron 80, y está bien.
+    beforeEach(() => {
+      leerPlanilla.mockResolvedValue({ ...AHORA, productos: [enServidor(1, 'A1', 'Agua', 80, { en_camiones_de_hoy: 20 }), enServidor(2, 'B2', 'Birra', 30)] })
+      leerArchivo.mockResolvedValue({
+        ...PLANILLA, dia: '2026-12-21', camionesSalieron: false,
+        filas: [{ ...filaDe('A1', 'Agua', 100, 80), stockPlanilla: 80 }, filaDe('B2', 'Birra', 30, 28)],
+      })
+    })
+
+    it('lo de la ruta que era de mañana se cuenta de nuevo: no es un faltante de 20', async () => {
+      const { user, onAplicar } = renderModal()
+      await subirPlanilla(user)
+      expect(await screen.findByText('Agua: tenía que haber 100 y ahora 80.')).toBeInTheDocument()
+      expect(screen.queryByText('-20')).not.toBeInTheDocument()
+      // El aviso de «los camiones de hoy» hablaba de los de ayer.
+      expect(screen.queryByText(/camiones de hoy no habían salido/)).not.toBeInTheDocument()
+      await user.click(await aplicar())
+      expect(onAplicar.mock.calls[0][0]).toMatchObject({ camionesSalieron: true, ajustes: [{ producto_id: '2' }] })
+    })
+
+    it('si se deja la ventana abierta y se aplica al otro día, el servidor también los da por salidos', async () => {
+      leerArchivo.mockResolvedValue({ ...PLANILLA, camionesSalieron: false, filas: [{ ...filaDe('A1', 'Agua', 100, 97), stockPlanilla: 80 }] })
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-22T22:00:00Z') })
+      try {
+        const { user, onAplicar } = renderModal()
+        await subirPlanilla(user)
+        const boton = await aplicar()
+        vi.setSystemTime(new Date('2026-12-23T11:00:00Z'))
+        await user.click(boton)
+        expect(onAplicar.mock.calls[0][0].camionesSalieron).toBe(true)
+      } finally { vi.useRealTimers() }
     })
   })
 

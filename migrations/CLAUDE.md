@@ -154,7 +154,8 @@ Si vas a escribir o aplicar SQL de estos temas sin abrir esta carpeta, leé este
   función, `_vendido_en_deposito`: pendiente, en preparación, o en camino con la ruta para mañana o
   después. Lo de la ruta de hoy va aparte (`en_camiones_de_hoy`), porque el sistema no sabe a qué hora
   sale el camión: se pregunta al bajar la planilla, y la respuesta viaja en el Excel y llega en
-  `p_camiones_salieron`. La planilla sale siempre de `planilla_control_stock()` (admin y encargado),
+  `p_camiones_salieron`. «Todavía no» vale sólo el día de la descarga: al otro día la app manda «ya
+  salieron» (`camionesSalieronAl`), porque los camiones de hoy ya son otros. La planilla sale siempre de `planilla_control_stock()` (admin y encargado),
   leída en el momento, nunca de la lista de la pantalla. `aplicar_control_stock` recalcula con los
   productos ya tomados: una venta, su edición o su cancelación no cambian lo que tiene que haber; una
   compra, una rotura o el camión sí, y ese producto se rechaza con `'se_movio'` y se cuenta de nuevo
