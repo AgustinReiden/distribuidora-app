@@ -4,12 +4,16 @@ import { AlertTriangle, ChevronDown, ChevronRight, Loader2, Scale } from 'lucide
 import { money, pct } from './reportes-gerenciales/formato'
 import { linkAReportes } from '../../utils/paramsReporte'
 import {
+  avisosDeCarga,
   cantidadAviso,
   renglonesEstadoResultados,
   renglonesQueNoCierran,
+  restaIvaYConsumo,
   rotuloGrupo,
   rotuloMes,
   type AperturaEerr,
+  type EerrCompartidoItem,
+  type EerrGasto,
   type EerrPeriodo,
   type EstadoResultados,
   type RenglonEerr,
@@ -65,6 +69,7 @@ export default function VistaEstadoResultados({
     })
   }
 
+  const avisos = useMemo(() => (datos ? avisosDeCarga(datos) : null), [datos])
   const valorSucursal = sucursalId === null ? 'red' : String(sucursalId)
 
   return (
@@ -119,10 +124,11 @@ export default function VistaEstadoResultados({
           {datos.meta.parcial && (
             <p className="text-sm text-stone-600 dark:text-stone-300">
               {rotuloMes(datos.meta.mes)} está en curso: los números son hasta hoy y el mes anterior va entero.
+              {avisos?.enCurso && ` ${avisos.enCurso}`}
             </p>
           )}
 
-          <AvisoAntesDeConfiar datos={datos} />
+          <AvisoAntesDeConfiar datos={datos} faltantes={avisos?.faltantes ?? []} />
 
           {noCierran.length > 0 && (
             <div role="alert" className="rounded-xl border border-red-200 bg-red-50 dark:bg-red-950/40 dark:border-red-900 p-4 text-sm text-red-700 dark:text-red-300">
@@ -131,18 +137,19 @@ export default function VistaEstadoResultados({
           )}
 
           <div className="overflow-x-auto bg-white dark:bg-gray-800 border border-stone-200/80 dark:border-gray-700 rounded-xl shadow-warm">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-left text-xs text-stone-500 dark:text-stone-400 border-b border-stone-200 dark:border-gray-700">
-                  <th className="px-4 py-2 font-medium">{datos.meta.sucursal_nombre}</th>
-                  <th className="px-3 py-2 font-medium text-right">{rotuloMes(datos.meta.mes)}</th>
-                  <th className="px-3 py-2 font-medium text-right">%</th>
-                  <th className="px-3 py-2 font-medium text-right">{rotuloMes(datos.meta.mes_anterior)}</th>
-                  <th className="px-3 py-2 font-medium text-right">%</th>
-                  <th className="px-3 py-2 font-medium text-right">Variación</th>
+            {/* En el celular cada renglón va en dos líneas: el nombre arriba y los tres montos abajo, con su % al pie. */}
+            <table className="block sm:table w-full text-sm">
+              <thead className="block sm:table-header-group">
+                <tr className="grid grid-cols-3 sm:table-row text-left text-xs text-stone-500 dark:text-stone-400 border-b border-stone-200 dark:border-gray-700">
+                  <th className="col-span-3 px-4 pt-2 sm:py-2 font-medium">{datos.meta.sucursal_nombre}</th>
+                  <th className="px-2 sm:px-3 py-2 font-medium text-right">{rotuloMes(datos.meta.mes)}</th>
+                  <th className="hidden sm:table-cell px-3 py-2 font-medium text-right">%</th>
+                  <th className="px-2 sm:px-3 py-2 font-medium text-right">{rotuloMes(datos.meta.mes_anterior)}</th>
+                  <th className="hidden sm:table-cell px-3 py-2 font-medium text-right">%</th>
+                  <th className="px-2 sm:px-3 py-2 font-medium text-right">Variación</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody className="block sm:table-row-group">
                 {filas.map(f => (
                   <Renglon
                     key={f.id}
@@ -156,15 +163,22 @@ export default function VistaEstadoResultados({
               </tbody>
             </table>
           </div>
+
+          {restaIvaYConsumo(datos) && (
+            <p className="text-xs text-stone-500 dark:text-stone-400">
+              El IVA de las compras y de los gastos con factura A o M cuenta como costo sólo en esta pantalla, y el
+              consumo interno también resta. Vale para todos los meses: los números de los meses anteriores también cambiaron.
+            </p>
+          )}
         </>
       )}
     </div>
   )
 }
 
-function AvisoAntesDeConfiar({ datos }: { datos: EstadoResultados }): React.ReactElement | null {
-  const n = cantidadAviso(datos.aviso)
-  if (n === 0) return null
+function AvisoAntesDeConfiar({ datos, faltantes }: { datos: EstadoResultados; faltantes: string[] }): React.ReactElement | null {
+  const delMesAnterior = cantidadAviso(datos.aviso) > 0
+  if (!delMesAnterior && faltantes.length === 0) return null
   return (
     <section
       aria-label="Antes de confiar en el número"
@@ -174,22 +188,31 @@ function AvisoAntesDeConfiar({ datos }: { datos: EstadoResultados }): React.Reac
         <AlertTriangle className="w-4 h-4" aria-hidden="true" />
         Antes de confiar en el número
       </h2>
-      <p>
-        Esto se cargó en {rotuloMes(datos.meta.mes_anterior)} y todavía no en {rotuloMes(datos.meta.mes)}.
-        Si ya se pagó, falta cargarlo; si no corresponde este mes, el número está bien.
-      </p>
-      <ul className="list-disc pl-5 space-y-0.5">
-        {datos.aviso.gastos.map(g => (
-          <li key={`g-${g.rubro_id}-${g.sucursal_id ?? 'c'}`}>
-            {g.rubro} ({rotuloGrupo(g.grupo)}, {g.compartido ? 'compartido' : g.sucursal}): {money(g.monto_anterior)} el mes anterior
-          </li>
-        ))}
-        {datos.aviso.personal.map(p => (
-          <li key={`p-${p.empleado_id}`}>
-            Sueldo de {p.empleado} ({p.compartido ? 'de las dos sucursales' : p.sucursal}): {money(p.monto_anterior)} el mes anterior
-          </li>
-        ))}
-      </ul>
+      {faltantes.length > 0 && (
+        <ul className="list-disc pl-5 space-y-0.5 font-medium">
+          {faltantes.map(f => <li key={f}>{f}</li>)}
+        </ul>
+      )}
+      {delMesAnterior && (
+        <>
+          <p>
+            Esto se cargó en {rotuloMes(datos.meta.mes_anterior)} y todavía no en {rotuloMes(datos.meta.mes)}.
+            Si ya se pagó, falta cargarlo; si no corresponde este mes, el número está bien.
+          </p>
+          <ul className="list-disc pl-5 space-y-0.5">
+            {datos.aviso.gastos.map(g => (
+              <li key={`g-${g.rubro_id}-${g.sucursal_id ?? 'c'}`}>
+                {g.rubro} ({rotuloGrupo(g.grupo)}, {g.compartido ? 'compartido' : g.sucursal}): {money(g.monto_anterior)} el mes anterior
+              </li>
+            ))}
+            {datos.aviso.personal.map(p => (
+              <li key={`p-${p.empleado_id}`}>
+                Sueldo de {p.empleado} ({p.compartido ? 'de las dos sucursales' : p.sucursal}): {money(p.monto_anterior)} el mes anterior
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </section>
   )
 }
@@ -207,11 +230,10 @@ function Renglon({ fila, abierto, onAlternar, datos, sucursalId }: {
     : fila.nivel === 'subtotal'
       ? 'font-semibold bg-stone-50 dark:bg-gray-900/30 border-t border-stone-200 dark:border-gray-700'
       : 'border-t border-stone-100 dark:border-gray-700/50'
-  const signoClase = (x: number): string => (x < 0 ? 'text-red-700 dark:text-red-400' : '')
   return (
     <>
-      <tr className={clase}>
-        <td className="px-4 py-2 text-stone-900 dark:text-white">
+      <tr className={`grid grid-cols-3 sm:table-row ${clase}`}>
+        <td className="col-span-3 px-4 pt-2 sm:py-2 text-stone-900 dark:text-white">
           {fila.apertura ? (
             <button
               type="button"
@@ -219,24 +241,26 @@ function Renglon({ fila, abierto, onAlternar, datos, sucursalId }: {
               aria-expanded={abierto}
               className="flex items-center gap-1 text-left hover:underline"
             >
-              {abierto ? <ChevronDown className="w-4 h-4" aria-hidden="true" /> : <ChevronRight className="w-4 h-4" aria-hidden="true" />}
+              {abierto ? <ChevronDown className="w-4 h-4 shrink-0" aria-hidden="true" /> : <ChevronRight className="w-4 h-4 shrink-0" aria-hidden="true" />}
               {fila.label}
             </button>
           ) : (
             <span className={resaltado ? '' : 'pl-5'}>{fila.label}</span>
           )}
-          {fila.nota && <span className="block pl-5 text-xs font-normal text-stone-500 dark:text-stone-400">{fila.nota}</span>}
+          {fila.nota && <span className={`block text-xs font-normal text-stone-500 dark:text-stone-400 ${resaltado ? '' : 'pl-5'}`}>{fila.nota}</span>}
         </td>
-        <td className={`px-3 py-2 text-right tabular-nums ${signoClase(fila.actual)}`}>{money(fila.actual)}</td>
-        <td className="px-3 py-2 text-right tabular-nums text-stone-500 dark:text-stone-400">{pctOGuion(fila.pctActual)}</td>
-        <td className={`px-3 py-2 text-right tabular-nums ${signoClase(fila.anterior)}`}>{money(fila.anterior)}</td>
-        <td className="px-3 py-2 text-right tabular-nums text-stone-500 dark:text-stone-400">{pctOGuion(fila.pctAnterior)}</td>
-        <td className={`px-3 py-2 text-right tabular-nums ${signoClase(fila.variacion)}`}>{money(fila.variacion)}</td>
+        <Monto valor={fila.actual} pct={fila.pctActual} />
+        <Porcentaje valor={fila.pctActual} />
+        <Monto valor={fila.anterior} pct={fila.pctAnterior} />
+        <Porcentaje valor={fila.pctAnterior} />
+        <Monto valor={fila.variacion} />
       </tr>
       {abierto && fila.apertura && (
-        <tr>
-          <td colSpan={6} className="px-6 pb-4 pt-1 bg-stone-50/60 dark:bg-gray-900/20">
-            <Apertura apertura={fila.apertura} p={datos.actual} datos={datos} sucursalId={sucursalId} />
+        <tr className="block sm:table-row">
+          <td colSpan={6} className="block sm:table-cell px-4 sm:px-6 pb-4 pt-1 bg-stone-50/60 dark:bg-gray-900/20">
+            <div className="overflow-x-auto">
+              <Apertura apertura={fila.apertura} p={datos.actual} datos={datos} sucursalId={sucursalId} />
+            </div>
           </td>
         </tr>
       )}
@@ -244,13 +268,51 @@ function Renglon({ fila, abierto, onAlternar, datos, sucursalId }: {
   )
 }
 
+function Monto({ valor, pct: porcentaje }: { valor: number; pct?: number | null }): React.ReactElement {
+  return (
+    <td className={`px-2 sm:px-3 pt-0.5 pb-2 sm:py-2 text-right tabular-nums whitespace-nowrap text-xs sm:text-sm ${valor < 0 ? 'text-red-700 dark:text-red-400' : ''}`}>
+      {money(valor)}
+      {porcentaje !== undefined && (
+        <span className="block sm:hidden font-normal text-stone-500 dark:text-stone-400" aria-hidden="true">{pctOGuion(porcentaje)}</span>
+      )}
+    </td>
+  )
+}
+
+/** La columna del %: en el celular va al pie de su monto. */
+function Porcentaje({ valor }: { valor: number | null }): React.ReactElement {
+  return (
+    <td className="hidden sm:table-cell px-3 py-2 text-right tabular-nums text-stone-500 dark:text-stone-400">{pctOGuion(valor)}</td>
+  )
+}
+
 const TABLA = 'w-full text-xs mt-2'
-const TH = 'text-left font-medium text-stone-500 dark:text-stone-400 py-1 pr-3'
-const TD = 'py-1 pr-3 text-stone-800 dark:text-stone-200'
-const TDN = 'py-1 pr-3 text-right tabular-nums text-stone-800 dark:text-stone-200'
+const TH = 'text-left font-medium text-stone-500 dark:text-stone-400 py-1 pr-2 sm:pr-3'
+const TD = 'py-1 pr-2 sm:pr-3 text-stone-800 dark:text-stone-200'
+// En el celular la apertura deja el nombre y los montos: lo demás va al pie del nombre (`Pie`).
+const ANCHA = 'hidden sm:table-cell'
+const TDN = 'py-1 pr-2 sm:pr-3 text-right tabular-nums text-stone-800 dark:text-stone-200'
 
 function Vacio({ children }: { children: React.ReactNode }): React.ReactElement {
   return <p className="text-xs text-stone-500 dark:text-stone-400 mt-2">{children}</p>
+}
+
+const comprobante = (g: EerrGasto): string => [g.comprobante, g.comprobante_numero].filter(Boolean).join(' ')
+const cuota = (g: EerrGasto): string => (g.cuotas > 1 ? `${g.cuota} de ${g.cuotas}` : '')
+const reparto = (it: EerrCompartidoItem): string =>
+  it.reparto.map(r => `${r.sucursal ?? `#${r.sucursal_id}`} ${porcentajeConComa(r.porcentaje)} %`).join(' · ')
+
+function notaIibb(s: EerrPeriodo['ingresos_brutos']['sucursales'][number]): string {
+  if (s.pago_real_cargado) return 'Ya se cargó el pago real (va en Impuestos)'
+  return s.alicuota === 0 ? 'Sin alícuota en Configuración' : ''
+}
+
+function Pie({ children }: { children: React.ReactNode }): React.ReactElement {
+  return <span className="block sm:hidden font-normal text-stone-500 dark:text-stone-400">{children}</span>
+}
+
+function GastosConIva({ datos }: { datos: EstadoResultados }): React.ReactElement | null {
+  return restaIvaYConsumo(datos) ? <Vacio>Los gastos con factura A o M van con su IVA y sin las percepciones.</Vacio> : null
 }
 
 function Apertura({ apertura, p, datos, sucursalId }: {
@@ -332,15 +394,15 @@ function Apertura({ apertura, p, datos, sucursalId }: {
     case 'ingresos_brutos':
       return p.ingresos_brutos.sucursales.length === 0 ? <Vacio>Sin sucursales en el alcance.</Vacio> : (
         <table className={TABLA}>
-          <thead><tr><th className={TH}>Sucursal</th><th className={`${TH} text-right`}>Ingresos</th><th className={`${TH} text-right`}>Alícuota</th><th className={`${TH} text-right`}>Estimado</th><th className={TH}></th></tr></thead>
+          <thead><tr><th className={TH}>Sucursal</th><th className={`${TH} text-right`}>Ingresos</th><th className={`${TH} text-right`}>Alícuota</th><th className={`${TH} text-right`}>Estimado</th><th className={`${TH} ${ANCHA}`}></th></tr></thead>
           <tbody>
             {p.ingresos_brutos.sucursales.map(s => (
               <tr key={s.sucursal_id}>
-                <td className={TD}>{s.sucursal}</td>
+                <td className={TD}>{s.sucursal}<Pie>{notaIibb(s)}</Pie></td>
                 <td className={TDN}>{money(s.base)}</td>
                 <td className={TDN}>{String(s.alicuota).replace('.', ',')} %</td>
                 <td className={TDN}>{money(s.monto)}</td>
-                <td className={TD}>{s.pago_real_cargado ? 'Ya se cargó el pago real (va en Impuestos)' : s.alicuota === 0 ? 'Sin alícuota en Configuración' : ''}</td>
+                <td className={`${TD} ${ANCHA}`}>{notaIibb(s)}</td>
               </tr>
             ))}
           </tbody>
@@ -361,25 +423,30 @@ function Apertura({ apertura, p, datos, sucursalId }: {
       const g = p.gastos.grupos.find(x => x.grupo === apertura.grupo)
       if (!g || g.rubros.length === 0) return <Vacio>Sin gastos de {rotuloGrupo(apertura.grupo)} este mes.</Vacio>
       return (
-        <table className={TABLA}>
-          <thead><tr><th className={TH}>Rubro / gasto</th><th className={TH}>Fecha</th><th className={TH}>Comprobante</th><th className={TH}>Cuota</th><th className={`${TH} text-right`}>Monto</th></tr></thead>
-          <tbody>
-            {g.rubros.map(r => (
-              <React.Fragment key={r.rubro_id}>
-                <tr className="font-semibold"><td className={TD} colSpan={4}>{r.rubro}</td><td className={TDN}>{money(r.total)}</td></tr>
-                {r.gastos.map(x => (
-                  <tr key={`${x.gasto_id}-${x.cuota}`}>
-                    <td className={`${TD} pl-4`}>{x.observacion || x.vehiculo || `Gasto #${x.gasto_id}`}{sucursalId === null ? ` · ${nombreSuc(x.sucursal_id)}` : ''}</td>
-                    <td className={TD}>{fechaCorta(x.fecha)}</td>
-                    <td className={TD}>{x.comprobante}{x.comprobante_numero ? ` ${x.comprobante_numero}` : ''}</td>
-                    <td className={TD}>{x.cuotas > 1 ? `${x.cuota} de ${x.cuotas}` : ''}</td>
-                    <td className={TDN}>{money(x.monto)}</td>
-                  </tr>
-                ))}
-              </React.Fragment>
-            ))}
-          </tbody>
-        </table>
+        <>
+          <table className={TABLA}>
+            <thead><tr><th className={TH}>Rubro / gasto</th><th className={`${TH} ${ANCHA}`}>Fecha</th><th className={`${TH} ${ANCHA}`}>Comprobante</th><th className={`${TH} ${ANCHA}`}>Cuota</th><th className={`${TH} text-right`}>Monto</th></tr></thead>
+            <tbody>
+              {g.rubros.map(r => (
+                <React.Fragment key={r.rubro_id}>
+                  <tr className="font-semibold"><td className={TD}>{r.rubro}</td><td className={ANCHA} colSpan={3} /><td className={TDN}>{money(r.total)}</td></tr>
+                  {r.gastos.map(x => (
+                    <tr key={`${x.gasto_id}-${x.cuota}`}>
+                      <td className={`${TD} pl-4`}>{x.observacion || x.vehiculo || `Gasto #${x.gasto_id}`}{sucursalId === null ? ` · ${nombreSuc(x.sucursal_id)}` : ''}
+                        <Pie>{[fechaCorta(x.fecha), comprobante(x), cuota(x) && `cuota ${cuota(x)}`].filter(Boolean).join(' · ')}</Pie>
+                      </td>
+                      <td className={`${TD} ${ANCHA}`}>{fechaCorta(x.fecha)}</td>
+                      <td className={`${TD} ${ANCHA}`}>{comprobante(x)}</td>
+                      <td className={`${TD} ${ANCHA}`}>{cuota(x)}</td>
+                      <td className={TDN}>{money(x.monto)}</td>
+                    </tr>
+                  ))}
+                </React.Fragment>
+              ))}
+            </tbody>
+          </table>
+          <GastosConIva datos={datos} />
+        </>
       )
     }
     case 'compartidos':
@@ -391,17 +458,16 @@ function Apertura({ apertura, p, datos, sucursalId }: {
           </p>
           {p.compartidos.items.length === 0 ? <Vacio>Sin gastos ni sueldos compartidos este mes.</Vacio> : (
             <table className={TABLA}>
-              <thead><tr><th className={TH}>Concepto</th><th className={TH}>Grupo</th><th className={TH}>Reparto</th><th className={`${TH} text-right`}>Total</th><th className={`${TH} text-right`}>Le toca</th></tr></thead>
+              <thead><tr><th className={TH}>Concepto</th><th className={`${TH} ${ANCHA}`}>Grupo</th><th className={`${TH} ${ANCHA}`}>Reparto</th><th className={`${TH} text-right`}>Total</th><th className={`${TH} text-right`}>Le toca</th></tr></thead>
               <tbody>
                 {p.compartidos.items.map((it, i) => (
                   <tr key={`${it.tipo}-${it.ref_id ?? `x${i}`}-${it.cuota ?? 0}`}>
                     <td className={TD}>
                       {it.concepto}{it.detalle ? ` · ${it.detalle}` : ''}{it.cuotas && it.cuotas > 1 ? ` (cuota ${it.cuota} de ${it.cuotas})` : ''}
+                      <Pie>{rotuloGrupo(it.grupo)} · {reparto(it)}</Pie>
                     </td>
-                    <td className={TD}>{rotuloGrupo(it.grupo)}</td>
-                    <td className={TD}>
-                      {it.reparto.map(r => `${r.sucursal ?? `#${r.sucursal_id}`} ${porcentajeConComa(r.porcentaje)} %`).join(' · ')}
-                    </td>
+                    <td className={`${TD} ${ANCHA}`}>{rotuloGrupo(it.grupo)}</td>
+                    <td className={`${TD} ${ANCHA}`}>{reparto(it)}</td>
                     <td className={TDN}>{money(it.monto)}</td>
                     <td className={TDN}>{money(it.parte)}</td>
                   </tr>
@@ -409,6 +475,7 @@ function Apertura({ apertura, p, datos, sucursalId }: {
               </tbody>
             </table>
           )}
+          <GastosConIva datos={datos} />
         </div>
       )
   }

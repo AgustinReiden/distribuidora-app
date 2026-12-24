@@ -179,6 +179,11 @@ export default function ModalMovimientoEmpleado({
                 ? 'Plata que se le paga de lo que tiene a favor.'
                 : 'Plata que se le da a cuenta del sueldo. Sale de la oficina y se descuenta al liquidar.'}
           </p>
+          {esAjuste && (
+            <p className={CLASE_AYUDA}>
+              Mueve su cuenta, pero no cuenta como gasto del mes. El aguinaldo va al liquidar: sumalo al sueldo, con su motivo.
+            </p>
+          )}
         </div>
 
         {esAjuste && (
