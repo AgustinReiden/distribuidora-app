@@ -148,6 +148,18 @@ Si vas a escribir o aplicar SQL de estos temas sin abrir esta carpeta, leé este
     (STK-A, #1256): `created_at` es la hora de inicio de la transacción, y dos cajas en el mismo
     milisegundo quedan desordenadas. La excepción es lo importado de Taco Pozo (`tp_import_id`):
     tiene la fecha del sistema viejo y los ids al revés, y siempre precede a lo vivo.
+- **El conteo de stock se mide contra lo que TIENE QUE HABER, no contra el stock** (decisión del
+  dueño: «cuentan todo lo que ven»). El stock baja al cargar el pedido y los fardos salen con el
+  camión: tiene que haber = stock + vendido que sigue en el depósito, y qué sigue ahí lo dice una sola
+  función, `_vendido_en_deposito`: pendiente, en preparación, o en camino con la ruta para mañana o
+  después. Lo de la ruta de hoy va aparte (`en_camiones_de_hoy`), porque el sistema no sabe a qué hora
+  sale el camión: se pregunta al bajar la planilla, y la respuesta viaja en el Excel y llega en
+  `p_camiones_salieron`. La planilla sale siempre de `planilla_control_stock()` (admin y encargado),
+  leída en el momento, nunca de la lista de la pantalla. `aplicar_control_stock` recalcula con los
+  productos ya tomados: una venta, su edición o su cancelación no cambian lo que tiene que haber; una
+  compra, una rotura o el camión sí, y ese producto se rechaza con `'se_movio'` y se cuenta de nuevo
+  (reemplaza la de #1254, que lo dejaba adentro de la diferencia). Un camino nuevo que cambie cuándo la
+  mercadería sale del depósito, o un estado de pedido nuevo, actualiza esa función.
 - **El criterio de merma y la cascada de costo viven en una función, no en cada reporte.**
   `mermas_valorizadas(desde, hasta, sucursales)` (mig 238) es la única implementación del
   corte por día argentino, la exclusión de `promociones`/`promociones_reversion` y la
