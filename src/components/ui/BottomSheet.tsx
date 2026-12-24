@@ -32,7 +32,7 @@
  *    como estaban: `comoDialogo` (aria-modal y devolverle el foco al que abrió,
  *    que Radix 1.1.15 no hace porque nadie usa `Dialog.Trigger`; igual que
  *    `DialogContent`, ui/Dialog.tsx, #800) y `ajustarTeclado` (apoyar el sheet
- *    ENCIMA del teclado del celular, ver `useTecladoVirtual`).
+ *    ENCIMA del teclado del celular, ver `hooks/useTecladoVirtual`).
  */
 import * as React from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
@@ -40,6 +40,7 @@ import { X } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { EnCapa } from './vidrio';
 import { useAtrasCierraModal } from '../../hooks/useAtrasCierraModal';
+import { useTecladoVirtual } from '../../hooks/useTecladoVirtual';
 
 export interface BottomSheetProps {
   open: boolean;
@@ -86,62 +87,12 @@ export interface BottomSheetProps {
   ajustarTeclado?: boolean;
 }
 
-/**
- * Cuánto del fondo de la ventana tapa el teclado virtual, y cuánto alto queda
- * visible arriba de él. En px; `null` sin `visualViewport` (jsdom, navegadores
- * viejos) o sin teclado.
- *
- * El teclado achica el viewport VISUAL y no el de layout (Chrome Android desde
- * la 108, iOS siempre), así que ni `vh` ni `dvh` se enteran. La cuenta es la
- * distancia entre el fondo del viewport visual y el fondo del de layout.
- * Debajo de 1 px es redondeo, no teclado.
- */
-interface Teclado {
-  tapa: number;
-  visible: number;
-}
-
-function hayVisualViewport(): boolean {
-  return typeof window !== 'undefined' && !!window.visualViewport;
-}
-
-function suscribirTeclado(onCambio: () => void): () => void {
-  if (!hayVisualViewport()) return () => {};
-  const vv = window.visualViewport!;
-  vv.addEventListener('resize', onCambio);
-  vv.addEventListener('scroll', onCambio);
-  return () => {
-    vv.removeEventListener('resize', onCambio);
-    vv.removeEventListener('scroll', onCambio);
-  };
-}
-
-// La instantánea es un string para que `useSyncExternalStore` la compare por
-// valor: un objeto nuevo en cada lectura lo haría re-renderizar sin fin.
-function leerTeclado(): string {
-  if (!hayVisualViewport()) return '';
-  const vv = window.visualViewport!;
-  // Con zoom de dos dedos el viewport visual también se achica, sin teclado.
-  // Ahí el sheet tiene que agrandarse con el zoom, no reacomodarse.
-  if (typeof vv.scale === 'number' && Math.abs(vv.scale - 1) > 0.01) return '';
-  const tapa = Math.round(window.innerHeight - vv.height - vv.offsetTop);
-  return tapa > 1 ? `${tapa}|${Math.floor(vv.height)}` : '';
-}
-
-const sinTeclado = (): string => '';
-
-const suscribirNada = (): (() => void) => () => {};
-
-/** Con `activo` apagado ni se suscribe: devuelve siempre `null`. */
-function useTecladoVirtual(activo: boolean): Teclado | null {
-  const instantanea = React.useSyncExternalStore(
-    activo ? suscribirTeclado : suscribirNada,
-    activo ? leerTeclado : sinTeclado,
-    sinTeclado,
-  );
-  if (!instantanea) return null;
-  const [tapa, visible] = instantanea.split('|').map(Number);
-  return { tapa, visible };
+/** El ancestro del campo que scrollea, sin salir del sheet. */
+function cajaQueScrollea(campo: HTMLElement, panel: HTMLElement): HTMLElement | null {
+  for (let el = campo.parentElement; el && el !== panel; el = el.parentElement) {
+    if (/auto|scroll/.test(getComputedStyle(el).overflowY)) return el;
+  }
+  return null;
 }
 
 /**
@@ -185,11 +136,24 @@ export function BottomSheet({
   const tapa = teclado?.tapa ?? 0;
   const visible = teclado?.visible ?? 0;
   React.useEffect(() => {
-    if (!tapa) return;
+    const panel = contentRef.current;
+    if (!tapa || !panel) return;
+    // Con `data-alinear-arriba` lo que importa está DEBAJO del campo (los resultados de un
+    // buscador) y 'nearest' no lo sube. Se mueve sólo su caja: `scrollIntoView({ block: 'start' })`
+    // corre también la pantalla visible, `tapa` cambia y se repite hasta sacar el campo de la vista.
+    const subir = (campo: HTMLElement): boolean => {
+      const caja = campo.hasAttribute('data-alinear-arriba') ? cajaQueScrollea(campo, panel) : null;
+      if (caja) caja.scrollTop += campo.getBoundingClientRect().top - caja.getBoundingClientRect().top - 4;
+      return caja !== null;
+    };
     const activo = document.activeElement;
-    if (activo instanceof HTMLElement && contentRef.current?.contains(activo)) {
+    if (activo instanceof HTMLElement && panel.contains(activo) && !subir(activo)) {
       activo.scrollIntoView?.({ block: 'nearest' });
     }
+    // Si el teclado ya estaba abierto por otro campo, su alto no cambia: se sube al enfocarlo.
+    const alEnfocar = (e: FocusEvent) => { if (e.target instanceof HTMLElement) subir(e.target); };
+    panel.addEventListener('focusin', alEnfocar);
+    return () => panel.removeEventListener('focusin', alEnfocar);
   }, [tapa, visible]);
 
   const quienAbrioRef = React.useRef<HTMLElement | null>(null);

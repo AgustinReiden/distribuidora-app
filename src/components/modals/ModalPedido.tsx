@@ -1,4 +1,5 @@
 import { useState, useMemo, memo, useRef, useEffect, useCallback } from 'react';
+import { flushSync } from 'react-dom';
 import { X, Loader2, Search, MapPin, Tag, Calendar, Trash2, Pencil, Gift, Truck, ChevronLeft, ChevronRight, ShoppingCart, ChevronUp, LocateFixed, AlertCircle, UserCheck, Percent, Plus, Layers } from 'lucide-react';
 import { formatPrecio, fechaLocalISO, formatFecha } from '../../utils/formatters';
 import { fechaPedidoFueraDeRango, mensajeFechaAnteriorAlPiso, pisoFechaPedido } from '../../utils/fechaPedido';
@@ -62,6 +63,8 @@ import {
 } from '../../utils/valeBlanco';
 import { AbrirSeccionContext, RegistroIlegiblesContext, useRegistroIlegibles } from '../../hooks/useRegistroIlegibles';
 import { useSalirSinGuardar } from '../../hooks/useSalirSinGuardar';
+import { useAtrasCierraModal } from '../../hooks/useAtrasCierraModal';
+import { useHayTeclado } from '../../hooks/useTecladoVirtual';
 import { useCambiosDesdeApertura } from '../../hooks/useCambiosDesdeApertura';
 import { zonaSugeridaParaAlta } from '../../utils/zonasPreventista';
 
@@ -243,6 +246,9 @@ export interface ModalPedidoProps {
 }
  
 
+/** La misma frase en el carrito (junto al selector) y en la barra de abajo. */
+const AVISO_FALTA_VENDEDOR = 'Elegí a quién se le acredita la venta (a vos o al preventista que la hizo).';
+
 /** Las bonificaciones de una promo, juntas (un reparto en sabores son varias). */
 interface GrupoBonificacion {
   key: string;
@@ -306,6 +312,10 @@ const ModalPedido = memo(function ModalPedido({
 
   const [busquedaProducto, setBusquedaProducto] = useState<string>('');
   const categoriasScrollRef = useRef<HTMLDivElement>(null);
+  const buscadorProductoRef = useRef<HTMLInputElement>(null);
+  const carritoScrollRef = useRef<HTMLDivElement>(null);
+  // El último producto tocado en la lista: su cantidad se anuncia al lector de pantalla.
+  const [ultimoAgregado, setUltimoAgregado] = useState<string | null>(null);
   // Dónde va el motivo en rojo de la cantidad de cada renglón: debajo de la fila, no entre el campo
   // y el «+» (H7 de la revisión de B23).
   const motivosCantidadRef = useRef(new Map<string, HTMLDivElement>());
@@ -340,6 +350,24 @@ const ModalPedido = memo(function ModalPedido({
   } | null>(null);
   const [carritoAbierto, setCarritoAbierto] = useState<boolean>(false);
   const abrirCarrito = useCallback(() => setCarritoAbierto(true), []);
+  // Con el teclado abierto se está buscando: los renglones de 01-3 le sacaban un producto a la vista.
+  const hayTeclado = useHayTeclado();
+  // El «atrás» del teléfono cierra primero el carrito. Se anota al abrirlo, o sea arriba del alta.
+  useAtrasCierraModal(() => setCarritoAbierto(false), carritoAbierto);
+
+  /**
+   * Abre el carrito en el primero de esos lugares que exista. Se mueve sólo el scroll del carrito:
+   * `scrollIntoView` con el cajón todavía subiendo correría también lo de afuera.
+   */
+  const irEnElCarrito = (...selectores: string[]) => {
+    flushSync(() => setCarritoAbierto(true));
+    const caja = carritoScrollRef.current;
+    const destino = selectores.map(s => caja?.querySelector<HTMLElement>(s)).find(Boolean);
+    if (!caja || !destino) return;
+    // 40 px de aire: que se vea el rótulo de arriba del campo.
+    caja.scrollTop += destino.getBoundingClientRect().top - caja.getBoundingClientRect().top - 40;
+    destino.focus({ preventScroll: true });
+  };
 
   // Escape en la edición de precio cancela SÓLO la edición, no el alta (#853).
   // El cancelar lo hace el onKeyDown del input; esto evita que además cierre el
@@ -988,7 +1016,9 @@ const ModalPedido = memo(function ModalPedido({
   // verdad, también con el teclado abierto: ver BottomSheet).
   const cuerpo = (
       <GeolocationGate enabled={!!isPreventista} onCancel={onClose}>
-      <div className={enSheet ? 'relative overflow-hidden flex flex-1 min-h-0 flex-col' : 'relative overflow-hidden'}>
+      {/* `overflow-clip` además de `hidden`: el cajón del carrito espera abajo, y con `hidden`
+          traer un campo a la vista puede correr este envoltorio y sacar «Confirmar». */}
+      <div className={enSheet ? 'relative overflow-hidden overflow-clip flex flex-1 min-h-0 flex-col' : 'relative overflow-hidden overflow-clip'}>
         <div className={enSheet ? 'flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-4' : 'max-h-[65vh] overflow-y-auto overscroll-contain p-4 space-y-4'}>
           {/* Seccion Cliente */}
           <div>
@@ -1125,18 +1155,14 @@ const ModalPedido = memo(function ModalPedido({
                 </Button>
               </div>
             ) : clienteSeleccionado ? (
-              <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg flex justify-between items-center">
-                <div><p className="font-medium">{clienteSeleccionado.nombre_fantasia}</p><p className="text-sm text-gray-600">{clienteSeleccionado.direccion}</p></div>
+              <div className="p-3 bg-blue-50 border border-blue-200 dark:bg-blue-900/30 dark:border-blue-700 rounded-lg flex justify-between items-center">
+                <div><p className="font-medium dark:text-white">{clienteSeleccionado.nombre_fantasia}</p><p className="text-sm text-gray-600 dark:text-gray-300">{clienteSeleccionado.direccion}</p></div>
                 <Button
                   variant="ghost"
                   size="iconSm"
                   onClick={() => onClienteChange('')}
                   aria-label="Quitar cliente"
-                  // La tarjeta (bg-blue-50 border-blue-200) no tiene variante dark:,
-                  // así que sigue clara en modo oscuro: el className pisa también
-                  // dark:text/dark:hover para que el ícono siga siendo rojo sobre
-                  // fondo claro en los dos modos, como en el footer de ModalProducto.
-                  className="text-red-500 dark:text-red-500 hover:bg-red-50 dark:hover:bg-red-50"
+                  className="text-red-500 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/30"
                 >
                   <X className="w-5 h-5" />
                 </Button>
@@ -1268,7 +1294,20 @@ const ModalPedido = memo(function ModalPedido({
 
             <div className="relative w-full">
               <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-5 h-5 pointer-events-none" />
-              <input type="text" value={busquedaProducto} onChange={e => setBusquedaProducto(e.target.value)} autoComplete="off" className="block w-full pl-10 pr-3 py-3 min-h-11 text-base border rounded-lg dark:bg-gray-700 dark:border-gray-600 dark:text-white focus:ring-2 focus:ring-blue-500 focus:outline-none" placeholder="Buscar producto por nombre o código..." />
+              {/* data-alinear-arriba: con el teclado abierto el sheet lo sube para que se vean resultados. */}
+              <input ref={buscadorProductoRef} data-alinear-arriba type="text" value={busquedaProducto} onChange={e => setBusquedaProducto(e.target.value)} autoComplete="off" className={`block w-full pl-10 ${busquedaProducto ? 'pr-11' : 'pr-3'} py-3 min-h-11 text-base border rounded-lg dark:bg-gray-700 dark:border-gray-600 dark:text-white focus:ring-2 focus:ring-blue-500 focus:outline-none`} placeholder="Buscar producto por nombre o código..." />
+              {busquedaProducto && (
+                <button
+                  type="button"
+                  // Sin esto el toque saca el foco del campo y el teclado se cierra y vuelve a abrir.
+                  onMouseDown={e => e.preventDefault()}
+                  onClick={() => { setBusquedaProducto(''); buscadorProductoRef.current?.focus(); }}
+                  aria-label="Limpiar la búsqueda de productos"
+                  className="absolute right-0 top-1/2 -translate-y-1/2 inline-flex h-11 w-11 items-center justify-center rounded-lg text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
+                >
+                  <X className="w-5 h-5" aria-hidden="true" />
+                </button>
+              )}
             </div>
 
             {/* Filtros de categoria: carrusel horizontal con flechas */}
@@ -1326,6 +1365,16 @@ const ModalPedido = memo(function ModalPedido({
             )}
           </div>
 
+          {/* El nombre del botón enfocado no se vuelve a leer al cambiar: la cantidad va aparte.
+              Siempre montado: una región viva que nace con el texto puesto no se anuncia. */}
+          <p className="sr-only" aria-live="polite" aria-atomic="true">
+            {(() => {
+              const cantidad = nuevoPedido.items.reduce((t, i) => (i.productoId === ultimoAgregado ? t + i.cantidad : t), 0);
+              const nombre = cantidad > 0 ? productos.find(p => p.id === ultimoAgregado)?.nombre : undefined;
+              return nombre ? `${nombre}: ${cantidad} en el pedido` : '';
+            })()}
+          </p>
+
           {/* Lista de productos disponibles - altura adaptativa */}
           <div className="border dark:border-gray-600 rounded-lg max-h-[40vh] sm:max-h-64 overflow-y-auto">
             {productosFiltrados.length === 0 ? (
@@ -1338,6 +1387,7 @@ const ModalPedido = memo(function ModalPedido({
                 // propio mínimo y sin mostrar el badge "Min: N".
                 const moq = esVB ? null : obtenerMOQ(String(p.id), minimosProducto)
                 const paso = pasos.get(String(p.id));
+                const enElPedido = nuevoPedido.items.reduce((t, i) => (i.productoId === p.id ? t + i.cantidad : t), 0);
                 const yaAgregado = nuevoPedido.items.some(i => i.productoId === p.id);
                 // Sin precio de venta cargado no se puede vender (el backend lo
                 // rechaza, mig 139). Se muestra igual —deshabilitado y con el
@@ -1368,7 +1418,7 @@ const ModalPedido = memo(function ModalPedido({
                           ? 'bg-blue-50 dark:bg-blue-900/20 cursor-pointer'
                           : 'hover:bg-gray-50 dark:hover:bg-gray-700 cursor-pointer'
                     }`}
-                    onClick={noDisponible ? undefined : () => onAgregarItem(p.id, cantidadInicialDeA(moq, paso))}
+                    onClick={noDisponible ? undefined : () => { setUltimoAgregado(p.id); onAgregarItem(p.id, cantidadInicialDeA(moq, paso)); }}
                     aria-disabled={noDisponible}
                     title={
                       sinPrecio
@@ -1382,7 +1432,7 @@ const ModalPedido = memo(function ModalPedido({
                       <span className="block font-medium text-sm dark:text-white truncate">{p.nombre}</span>
                       <span className="block text-xs text-gray-500 dark:text-gray-400">
                         Stock: {p.stock}
-                        {p.categoria && <span className="ml-1.5 px-1.5 py-0.5 bg-gray-100 dark:bg-gray-600 rounded text-xs">{p.categoria}</span>}
+                        {p.categoria && <span className="ml-1.5 px-1.5 py-0.5 bg-gray-100 dark:bg-gray-600 dark:text-gray-200 rounded text-xs">{p.categoria}</span>}
                         {moq && moq > 1 && <span className="ml-1.5 px-1.5 py-0.5 bg-amber-100 text-amber-700 rounded text-xs font-medium">Min: {moq}</span>}
                         {paso && <span className="ml-1.5 px-1.5 py-0.5 bg-sky-100 text-sky-700 rounded text-xs font-medium">De a {paso}</span>}
                       </span>
@@ -1401,7 +1451,7 @@ const ModalPedido = memo(function ModalPedido({
                       ) : (
                         <>
                           {!esVB && <span className="block font-semibold text-sm text-blue-600 dark:text-blue-400">{formatPrecio(p.precio)}</span>}
-                          <span className="text-xs text-blue-500">{yaAgregado ? '+ Mas' : '+ Agregar'}</span>
+                          <span className={`text-xs text-blue-500 dark:text-blue-300 ${yaAgregado ? 'font-semibold' : ''}`}>{yaAgregado ? `${enElPedido} en el pedido` : '+ Agregar'}</span>
                         </>
                       )}
                     </span>
@@ -1423,7 +1473,7 @@ const ModalPedido = memo(function ModalPedido({
             }`}
             aria-hidden={!carritoAbierto}
           >
-            <div className="flex-1 overflow-y-auto overscroll-contain p-4 space-y-4 min-h-0">
+            <div ref={carritoScrollRef} className="flex-1 overflow-y-auto overscroll-contain p-4 space-y-4 min-h-0">
               {/* Deuda previa del cliente (avisa, NO bloquea). Va primero: es lo
                   único de este bloque que no impide confirmar, y repetirlo acá
                   es para que no se pierda si el carrito se armó largo. */}
@@ -1452,7 +1502,7 @@ const ModalPedido = memo(function ModalPedido({
 
               {/* promos-B1: un sabor de regalo sin su bulto (bloquea confirmar) */}
               {regalosSinBulto.length > 0 && (
-                <div role="alert" className="p-3 bg-amber-50 border border-amber-300 rounded-lg text-sm text-amber-900 dark:bg-amber-900/30 dark:border-amber-600 dark:text-amber-200">
+                <div role="alert" tabIndex={-1} data-destino="aviso-regalo" className="p-3 bg-amber-50 border border-amber-300 rounded-lg text-sm text-amber-900 dark:bg-amber-900/30 dark:border-amber-600 dark:text-amber-200">
                   <strong>No se puede confirmar:</strong>
                   <ul className="list-disc ml-5 mt-1">
                     {regalosSinBulto.map(t => <li key={t}>{t}</li>)}
@@ -1905,7 +1955,7 @@ const ModalPedido = memo(function ModalPedido({
                                   {TEXTO_REGALO_MISMA_CATEGORIA}
                                 </p>
                                 {regalosSinBultoDeGrupo(grupo).map(t => (
-                                  <p key={t} role="alert" className="text-xs text-red-700 dark:text-red-400">{t}</p>
+                                  <p key={t} role="alert" tabIndex={-1} data-destino="regalo" className="text-xs text-red-700 dark:text-red-400">{t}</p>
                                 ))}
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                   {opciones.length > 1 && (
@@ -1999,7 +2049,7 @@ const ModalPedido = memo(function ModalPedido({
                     {!esVB && faltantes.length > 0 && (
                       <div className="mt-2 space-y-1">
                         {faltantes.map((f, i) => (
-                          <p key={i} className="text-xs text-blue-600 bg-blue-50 dark:bg-blue-900/20 px-3 py-1.5 rounded-lg">
+                          <p key={i} className="text-xs text-blue-600 bg-blue-50 dark:bg-blue-900/20 dark:text-blue-300 px-3 py-1.5 rounded-lg">
                             Agrega {f.faltante} mas de <strong>{f.grupoNombre}</strong> para precio {f.etiqueta || 'mayorista'} ({formatPrecio(f.precioTier)} c/u)
                           </p>
                         ))}
@@ -2012,7 +2062,7 @@ const ModalPedido = memo(function ModalPedido({
                         {faltantesBonificacion.map((f, i) => {
                           const prod = productos.find(p => p.id === f.productoId);
                           return (
-                            <p key={`bonif-nudge-${i}`} className="text-xs text-green-600 bg-green-50 dark:bg-green-900/20 px-3 py-1.5 rounded-lg">
+                            <p key={`bonif-nudge-${i}`} className="text-xs text-green-600 bg-green-50 dark:bg-green-900/20 dark:text-green-400 px-3 py-1.5 rounded-lg">
                               Agrega {f.faltante} mas de <strong>{prod?.nombre || f.promoNombre}</strong> y te llevas {f.bonificacion} gratis!
                             </p>
                           );
@@ -2088,11 +2138,12 @@ const ModalPedido = memo(function ModalPedido({
                       en sus etiquetas, estadisticas y comisiones. */}
                   {isAdmin && preventistasAsignables.length > 0 && (
                     <div>
-                      <label className="block text-sm font-medium mb-1 dark:text-gray-200 flex items-center gap-1">
+                      <label htmlFor="alta-preventista" className="block text-sm font-medium mb-1 dark:text-gray-200 flex items-center gap-1">
                         <UserCheck className="w-4 h-4 text-blue-600" />
                         Preventista asignado *
                       </label>
                       <select
+                        id="alta-preventista"
                         value={preventistaSeleccionado}
                         onChange={e => onPreventistaChange?.(e.target.value)}
                         className={`w-full px-3 py-2 border rounded-lg bg-white dark:bg-gray-700 dark:text-white text-sm ${debeElegirPreventista ? 'border-amber-500 ring-1 ring-amber-500' : 'dark:border-gray-600'}`}
@@ -2106,7 +2157,7 @@ const ModalPedido = memo(function ModalPedido({
                       </select>
                       {debeElegirPreventista && (
                         <p className="text-xs text-amber-600 dark:text-amber-400 mt-1">
-                          Elegí a quién se le acredita la venta (a vos o al preventista que la hizo).
+                          {AVISO_FALTA_VENDEDOR}
                         </p>
                       )}
                     </div>
@@ -2167,7 +2218,7 @@ const ModalPedido = memo(function ModalPedido({
                       <p className="text-xs text-green-600 font-medium">Ahorro: {formatPrecio(totalOriginal - totalConCombos)}</p>
                     </>
                   ) : (
-                    <span className="text-xl font-bold text-blue-600">{formatPrecio(calcularTotal())}</span>
+                    <span className="text-xl font-bold text-blue-600 dark:text-blue-400">{formatPrecio(calcularTotal())}</span>
                   )}
                 </div>
               </div>
@@ -2227,6 +2278,32 @@ const ModalPedido = memo(function ModalPedido({
         {repartosRegaloInvalidos.length > 0 && (
           <div role="alert" className="flex-shrink-0 px-4 py-1.5 bg-amber-100 dark:bg-amber-900/40 border-t border-amber-300 dark:border-amber-700 text-xs text-amber-900 dark:text-amber-200">
             El reparto del regalo no suma la bonificación — revisá el carrito.
+          </div>
+        )}
+
+        {/* 01-3: estos dos motivos apagan Confirmar y sólo se decían con el carrito abierto. */}
+        {!hayTeclado && debeElegirPreventista && hayItems && (
+          <div role="alert" className="flex-shrink-0 border-t border-amber-300 dark:border-amber-700 bg-amber-100 dark:bg-amber-900/40">
+            <button
+              type="button"
+              onClick={() => irEnElCarrito('#alta-preventista')}
+              className="flex w-full min-h-11 items-center justify-between gap-3 px-4 py-1.5 text-left text-xs text-amber-900 dark:text-amber-200"
+            >
+              <span>{AVISO_FALTA_VENDEDOR}</span>
+              <ChevronUp className="w-4 h-4 shrink-0" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+        {!hayTeclado && regalosSinBulto.length > 0 && (
+          <div role="alert" className="flex-shrink-0 border-t border-amber-300 dark:border-amber-700 bg-amber-100 dark:bg-amber-900/40">
+            <button
+              type="button"
+              onClick={() => irEnElCarrito('[data-destino="regalo"]', '[data-destino="aviso-regalo"]')}
+              className="flex w-full min-h-11 items-center justify-between gap-3 px-4 py-1.5 text-left text-xs text-amber-900 dark:text-amber-200"
+            >
+              <span>{[...new Set(regalosSinBulto)].join(' ')}</span>
+              <ChevronUp className="w-4 h-4 shrink-0" aria-hidden="true" />
+            </button>
           </div>
         )}
 

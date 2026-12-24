@@ -339,5 +339,47 @@ describe('BottomSheet — teclado virtual', () => {
 
       expect(scrollIntoView).toHaveBeenCalledTimes(2)
     })
+
+    it('mueve el campo lo mínimo; el marcado con data-alinear-arriba sube corriendo sólo su caja', () => {
+      // Con block:'start' el navegador corre también la pantalla visible y la hoja cree que se fue el teclado.
+      const scrollIntoView = vi.fn()
+      Element.prototype.scrollIntoView = scrollIntoView
+      const viewport = instalarViewport()
+      render(
+        <BottomSheet open onClose={vi.fn()} title="Alta" ajustarTeclado>
+          <input aria-label="Común" />
+          <div data-testid="caja" style={{ overflowY: 'auto' }}>
+            <div>
+              <input aria-label="Con resultados debajo" data-alinear-arriba />
+            </div>
+          </div>
+        </BottomSheet>,
+      )
+      const caja = screen.getByTestId('caja')
+      const marcado = screen.getByRole('textbox', { name: 'Con resultados debajo' })
+      // jsdom no dibuja: la caja empieza en 80 y el campo en 330, con 30 px ya scrolleados.
+      caja.getBoundingClientRect = () => ({ top: 80 }) as DOMRect
+      marcado.getBoundingClientRect = () => ({ top: 330 }) as DOMRect
+      caja.scrollTop = 30
+
+      act(() => screen.getByRole('textbox', { name: 'Común' }).focus())
+      viewport.abrirTeclado(300)
+      expect(scrollIntoView).toHaveBeenLastCalledWith({ block: 'nearest' })
+      expect(caja.scrollTop).toBe(30)
+
+      viewport.cerrarTeclado()
+      scrollIntoView.mockClear()
+      act(() => marcado.focus())
+      viewport.abrirTeclado(300)
+      // 30 + (330 − 80), menos 4 px de aire.
+      expect(caja.scrollTop).toBe(276)
+      expect(scrollIntoView).not.toHaveBeenCalled()
+
+      // Con el teclado ya abierto por otro campo, también sube al enfocarlo.
+      act(() => screen.getByRole('textbox', { name: 'Común' }).focus())
+      caja.scrollTop = 30
+      act(() => marcado.focus())
+      expect(caja.scrollTop).toBe(276)
+    })
   })
 })

@@ -59,6 +59,7 @@ import type { PedidoDB, ProductoDB, PedidoItemDB, ClienteDB } from '../../types'
 import type { CambiarClientePayload } from './ModalCambiarCliente';
 import { lazyWithReload } from '../../utils/lazyWithReload';
 import { RegistroIlegiblesContext, useRegistroIlegibles } from '../../hooks/useRegistroIlegibles';
+import { useTecladoVirtual } from '../../hooks/useTecladoVirtual';
 
 const ModalSustituirRegalo = lazyWithReload(() => import('./ModalSustituirRegalo'));
 const ModalCambiarCliente = lazyWithReload(() => import('./ModalCambiarCliente'));
@@ -189,6 +190,24 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
 }: ModalEditarPedidoProps) {
   // B20: los campos de número en rojo frenan el guardado.
   const ilegibles = useRegistroIlegibles();
+  // 15-17: el teclado del celular no achica la ventana (ni `vh` ni `dvh` se enteran) y «Guardar»
+  // quedaba debajo. Con él abierto, la ventana toma el alto y el centro de lo que queda a la vista.
+  const teclado = useTecladoVirtual(true);
+  const [cuerpo, setCuerpo] = useState<HTMLDivElement | null>(null);
+  const tapa = teclado?.tapa ?? 0;
+  const visible = teclado?.visible ?? 0;
+  useEffect(() => {
+    const ventana = cuerpo?.closest<HTMLElement>('[role="dialog"]');
+    if (!ventana || !tapa) return;
+    ventana.style.setProperty('--centro-visible', `${window.innerHeight - tapa - visible / 2}px`);
+    ventana.style.setProperty('--alto-visible', `${Math.max(visible - 8, 0)}px`);
+    const activo = document.activeElement;
+    if (activo instanceof HTMLElement && ventana.contains(activo)) activo.scrollIntoView?.({ block: 'nearest' });
+    return () => {
+      ventana.style.removeProperty('--centro-visible');
+      ventana.style.removeProperty('--alto-visible');
+    };
+  }, [cuerpo, tapa, visible]);
   // Resolver flags de permiso. Si el caller pasa los flags nuevos los usamos;
   // si no, fallback al isAdmin legacy.
   const puedeEditarItems = canEditItems ?? isAdmin;
@@ -1609,8 +1628,13 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
       maxWidth="max-w-2xl"
       hayCambios={hayCambiosSinGuardar}
       guardando={guardando || guardandoLocal}
+      // 15-17: una sola zona que scrollea y «Guardar» siempre a la vista, también con el teclado.
+      bodyBare
+      className="top-[var(--centro-visible,50%)] max-h-[var(--alto-visible,90vh)]"
     >
-      <div className="p-4 space-y-4 max-h-[70vh] overflow-y-auto">
+      {/* El scroll de afuera es sólo red: si los avisos de abajo no entran, se leen igual. */}
+      <div ref={setCuerpo} className="flex flex-1 min-h-0 flex-col overflow-y-auto overscroll-contain">
+      <div className="flex-1 min-h-24 overflow-y-auto overscroll-contain p-4 space-y-4">
         {/* Info del cliente */}
         <div className="bg-gray-50 dark:bg-gray-700 rounded-lg p-3 border dark:border-gray-600">
           <p className="text-sm text-gray-600 dark:text-gray-400">Cliente</p>
@@ -2471,7 +2495,7 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
       {/* N4: dice por qué está frenado el Guardar y lleva al campo en rojo. */}
       <AvisoCamposEnRojo className="px-4 pt-2" />
       <div className="flex justify-end space-x-3 p-4 border-t bg-gray-50 dark:bg-gray-800">
-        <Button onClick={onClose} variant="ghost" size="md">
+        <Button onClick={onClose} variant="ghost" size="md" className="min-h-11 sm:min-h-0">
           Cancelar
         </Button>
         <Button
@@ -2480,9 +2504,11 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
           loading={guardando || guardandoLocal}
           variant="primary"
           size="md"
+          className="min-h-11 sm:min-h-0"
         >
           {itemsModificados ? 'Guardar Todo' : 'Guardar'}
         </Button>
+      </div>
       </div>
       <ModalConfirmacion config={confirmConfig} onClose={() => setConfirmConfig(null)} />
       {/* cargo_2_edicion: DENTRO del modal (Radix la apila arriba; como hermano en

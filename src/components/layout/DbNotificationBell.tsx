@@ -91,7 +91,10 @@ const DbNotificationBell = memo(function DbNotificationBell() {
       {open && (
         <>
           <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} aria-hidden />
-          <div className="absolute right-0 mt-2 w-80 max-w-[90vw] bg-white dark:bg-gray-800 rounded-xl shadow-lg border dark:border-gray-700 z-50 overflow-hidden">
+          {/* En el celular la campanita no está en el borde: colgado de ella, el panel salía por la
+              izquierda. Va fijo y a lo ancho; el header no tiene backdrop-filter abajo de `lg`, así
+              que `fixed` sigue siendo contra la pantalla. */}
+          <div className="fixed inset-x-2 top-[calc(var(--header-h)+0.25rem)] sm:absolute sm:inset-x-auto sm:top-auto sm:right-0 sm:mt-2 sm:w-80 sm:max-w-[90vw] bg-white dark:bg-gray-800 rounded-xl shadow-lg border dark:border-gray-700 z-50 overflow-hidden">
             <div className="flex items-center justify-between px-4 py-2 border-b dark:border-gray-700">
               <span className="font-semibold text-gray-900 dark:text-white">Notificaciones</span>
               {noLeidas > 0 && (
