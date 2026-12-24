@@ -1,4 +1,4 @@
-import React, { useState, useMemo, ChangeEvent } from 'react';
+import React, { useMemo, ChangeEvent } from 'react';
 import { ShoppingCart, Plus, Search, Eye, Calendar, Building2, Package, DollarSign, XCircle, FileText, Pencil, ArrowLeftRight } from 'lucide-react';
 import type { NCResumen } from '../../hooks/queries';
 import { formatPrecio, parseDateSafe } from '../../utils/formatters';
@@ -15,6 +15,13 @@ import type { Comprobante } from '../../utils/letraComprobante';
 import { toneDeEstadoCompra, ETIQUETA_ESTADO_COMPRA } from '../../lib/estadoTones';
 import type { CompraDBExtended, ProveedorDBExtended, CompraItemDBExtended } from '../../types';
 import { SinVidrio } from '../ui/vidrio';
+import {
+  useFiltrosRecordados,
+  usePaginaPorAmbito,
+  useSoltarFiltroHuerfano,
+  SIN_AMBITO,
+  type AmbitoFiltros,
+} from '../../hooks/useFiltrosRecordados';
 
 // =============================================================================
 // CONSTANTES Y TIPOS
@@ -59,6 +66,15 @@ function BadgeComprobante({ compra }: { compra: CompraDBExtended }) {
 
 const ITEMS_PER_PAGE = 15;
 
+const filtrosDeFabrica = () => ({
+  busqueda: '',
+  filtroEstado: 'todos' as FiltroEstado,
+  filtroProveedor: '',
+  filtroFechaDesde: '',
+  filtroFechaHasta: '',
+  filtroComprobante: 'todos' as FiltroComprobante,
+});
+
 // =============================================================================
 // INTERFACES DE PROPS
 // =============================================================================
@@ -85,6 +101,8 @@ export interface VistaComprasProps {
    * null = no disponible (se muestran solo las facturas).
    */
   transferenciasNetas?: number | null;
+  /** Quién mira y dónde: con esto la búsqueda y los filtros se recuerdan al volver (16-2). */
+  ambito?: AmbitoFiltros;
 }
 
 interface ResumenCompras {
@@ -120,7 +138,8 @@ export default function VistaCompras({
   onEditarCompra,
   ncResumen = [],
   resumen: _resumen,
-  transferenciasNetas = null
+  transferenciasNetas = null,
+  ambito = SIN_AMBITO
 }: VistaComprasProps): React.ReactElement {
   // Map NC resumen by compra_id for quick lookup
   const ncMap = useMemo(() => {
@@ -130,13 +149,10 @@ export default function VistaCompras({
     }
     return map;
   }, [ncResumen]);
-  const [busqueda, setBusqueda] = useState<string>('');
-  const [filtroEstado, setFiltroEstado] = useState<FiltroEstado>('todos');
-  const [filtroProveedor, setFiltroProveedor] = useState<string>('');
-  const [filtroFechaDesde, setFiltroFechaDesde] = useState<string>('');
-  const [filtroFechaHasta, setFiltroFechaHasta] = useState<string>('');
-  const [filtroComprobante, setFiltroComprobante] = useState<FiltroComprobante>('todos');
-  const [paginaActual, setPaginaActual] = useState(1);
+  const { filtros, cambiar, limpiar } = useFiltrosRecordados('compras', ambito, filtrosDeFabrica);
+  const { busqueda, filtroEstado, filtroProveedor, filtroFechaDesde, filtroFechaHasta, filtroComprobante } = filtros;
+  const [paginaActual, setPaginaActual] = usePaginaPorAmbito(ambito);
+  useSoltarFiltroHuerfano(filtroProveedor, proveedores.map(p => String(p.id)), () => cambiar({ filtroProveedor: '' }));
 
   // Estadísticas
   const estadisticas = useMemo<EstadisticasCompras>(() => {
@@ -193,12 +209,7 @@ export default function VistaCompras({
 
   // Limpiar filtros
   const limpiarFiltros = (): void => {
-    setBusqueda('');
-    setFiltroEstado('todos');
-    setFiltroProveedor('');
-    setFiltroFechaDesde('');
-    setFiltroFechaHasta('');
-    setFiltroComprobante('todos');
+    limpiar();
     setPaginaActual(1);
   };
 
@@ -206,32 +217,32 @@ export default function VistaCompras({
     || filtroComprobante !== 'todos';
 
   const handleBusquedaChange = (e: ChangeEvent<HTMLInputElement>): void => {
-    setBusqueda(e.target.value);
+    cambiar({ busqueda: e.target.value });
     setPaginaActual(1);
   };
 
   const handleEstadoChange = (e: ChangeEvent<HTMLSelectElement>): void => {
-    setFiltroEstado(e.target.value as FiltroEstado);
+    cambiar({ filtroEstado: e.target.value as FiltroEstado });
     setPaginaActual(1);
   };
 
   const handleProveedorChange = (e: ChangeEvent<HTMLSelectElement>): void => {
-    setFiltroProveedor(e.target.value);
+    cambiar({ filtroProveedor: e.target.value });
     setPaginaActual(1);
   };
 
   const handleFechaDesdeChange = (e: ChangeEvent<HTMLInputElement>): void => {
-    setFiltroFechaDesde(e.target.value);
+    cambiar({ filtroFechaDesde: e.target.value });
     setPaginaActual(1);
   };
 
   const handleFechaHastaChange = (e: ChangeEvent<HTMLInputElement>): void => {
-    setFiltroFechaHasta(e.target.value);
+    cambiar({ filtroFechaHasta: e.target.value });
     setPaginaActual(1);
   };
 
   const handleComprobanteChange = (e: ChangeEvent<HTMLSelectElement>): void => {
-    setFiltroComprobante(e.target.value as FiltroComprobante);
+    cambiar({ filtroComprobante: e.target.value as FiltroComprobante });
     setPaginaActual(1);
   };
 
@@ -389,7 +400,7 @@ export default function VistaCompras({
             value={filtroComprobante}
             onChange={handleComprobanteChange}
             aria-label="Filtrar por comprobante"
-            className="w-full px-3 py-2 border dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:ring-2 focus:ring-green-500 text-sm"
+            className="col-span-2 md:col-span-1 w-full px-3 py-2 border dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:ring-2 focus:ring-green-500 text-sm"
           >
             <option value="todos">Todos comprobantes</option>
             {OPCIONES_COMPROBANTE.map(o => (
@@ -426,7 +437,7 @@ export default function VistaCompras({
             variant="secondary"
             size="md"
             onClick={limpiarFiltros}
-            className="w-full md:w-auto gap-1"
+            className="w-full md:w-auto min-h-11 md:min-h-0 gap-1"
           >
             <XCircle className="w-4 h-4" />
             Limpiar filtros

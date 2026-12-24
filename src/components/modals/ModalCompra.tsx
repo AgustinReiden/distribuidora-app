@@ -3219,17 +3219,18 @@ function ItemRow({ item, index, onActualizarItem, onCondicionItem, onEliminarIte
               className="w-full px-2 py-1 text-center border dark:border-gray-600 rounded focus:ring-2 focus:ring-green-500 dark:bg-gray-700 dark:text-white text-sm"
             />
           </div>
-          <div>
+          <div className="col-span-2">
             <label className="block text-xs text-gray-500 mb-1">{rotuloPrecio}</label>
             {campoPrecio}
             {/* 1557-c5: cómo leyó la app lo tipeado, a la vista en el mismo campo y no recién en el subtotal. */}
             {!ver && <MontoLeido monto={precioVisible} />}
           </div>
-          <div>
+          {/* De a dos columnas: en una sola, «No grav.» no entraba al lado de la flecha del desplegable. */}
+          <div className="col-span-2">
             <label className="block text-xs text-gray-500 mb-1">IVA</label>
             {selectCondicion()}
           </div>
-          <div>
+          <div className="col-span-2">
             <span className="block text-xs text-gray-500 mb-1">II%</span>
             <TasaIILinea item={item} />
           </div>

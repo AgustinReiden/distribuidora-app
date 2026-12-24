@@ -91,6 +91,8 @@ export interface VistaPedidosProps {
   exportando: boolean;
   onBusquedaChange: (busqueda: string) => void;
   onFiltrosChange: (filtros: Partial<FiltrosPedidosState>) => void;
+  /** Sólo con búsqueda o filtros puestos: vuelve todo a fábrica (16-2). */
+  onLimpiarFiltros?: () => void;
   onPageChange: (page: number) => void;
   /** Sale del pedido puntual (`filtros.pedidoId`) y vuelve a la lista. */
   onVerTodos?: () => void;
@@ -179,6 +181,7 @@ export default function VistaPedidos({
   exportando,
   onBusquedaChange,
   onFiltrosChange,
+  onLimpiarFiltros,
   onPageChange,
   onVerTodos,
   onNuevoPedido,
@@ -297,6 +300,7 @@ export default function VistaPedidos({
             puedeFiltrarEntrega={isAdmin || isEncargado}
             onBusquedaChange={onBusquedaChange}
             onFiltrosChange={onFiltrosChange}
+            onLimpiar={onLimpiarFiltros}
           />
 
           {/* Resumen de estados, que además filtra la lista al tocarlo (#715). Va por

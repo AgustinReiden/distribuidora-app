@@ -35,6 +35,7 @@ import {
 } from '../../utils/filtrosPedidos';
 import ModalFiltrosPedidos from './ModalFiltrosPedidos';
 import PanelFiltrosPedidos, { ControlEntregaProgramada, PieFiltrosPedidos } from './PanelFiltrosPedidos';
+import BotonLimpiar from '../ui/BotonLimpiar';
 import ChipsFiltrosPedidos from './ChipsFiltrosPedidos';
 import type { Usuario } from '../../types';
 
@@ -51,6 +52,7 @@ export interface PedidoFiltersProps {
   puedeFiltrarEntrega?: boolean;
   onBusquedaChange: (value: string) => void;
   onFiltrosChange: (filtros: ParcheFiltrosPedidos) => void;
+  onLimpiar?: () => void;
 }
 
 // =============================================================================
@@ -91,6 +93,7 @@ function PedidoFilters({
   puedeFiltrarEntrega = isAdmin,
   onBusquedaChange,
   onFiltrosChange,
+  onLimpiar,
 }: PedidoFiltersProps): React.ReactElement {
   const escritorio = useSyncExternalStore(suscribirAncho, esEscritorio, esEscritorioServidor);
   const [abierto, setAbierto] = useState(false);
@@ -216,7 +219,14 @@ function PedidoFilters({
         )}
       </div>
 
-      <ChipsFiltrosPedidos chips={chips} onFiltrosChange={onFiltrosChange} triggerRef={triggerRef} />
+      {/* «Limpiar» va en la fila de los chips: casi siempre existe (la ventana de fechas) y así no
+          empuja la lista. El margen negativo deja los 44 px de toque sin agrandar la fila. */}
+      <div className="flex items-start gap-2 empty:hidden">
+        <div className="flex-1 min-w-0 empty:hidden">
+          <ChipsFiltrosPedidos chips={chips} onFiltrosChange={onFiltrosChange} triggerRef={triggerRef} />
+        </div>
+        {onLimpiar && <BotonLimpiar onClick={onLimpiar} className="ml-auto -my-2 sm:my-0" />}
+      </div>
     </div>
   );
 }

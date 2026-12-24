@@ -335,6 +335,23 @@ option {
   @apply dark:bg-gray-700 dark:text-white;
 }
 
+/* 16-3: la flecha que `appearance: none` le saca a los desplegables de una línea. La especificidad
+   (0,2,1) le gana a `px-3`, `pr-8` y compañía; el `padding-left` queda del componente. */
+select:not([multiple]):not([size]),
+select:not([multiple])[size="1"] {
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2357534e' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.5rem center;
+  background-size: 0.75rem;
+  padding-right: 1.5rem;
+  text-overflow: ellipsis;
+}
+
+.dark select:not([multiple]):not([size]),
+.dark select:not([multiple])[size="1"] {
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23d6d3d1' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+}
+
 /* === MapaRuta (Leaflet) === */
 /* Anillo pulsante de la parada activa en la pantalla Ruta Activa */
 @keyframes mapa-pulso {

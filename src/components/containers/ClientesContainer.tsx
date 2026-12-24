@@ -26,6 +26,7 @@ import { useAuthData } from '../../contexts/AuthDataContext'
 import { useNotification } from '../../contexts/NotificationContext'
 import { usePagos } from '../../hooks/supabase'
 import { useResetOnSucursalChange } from '../../hooks/useResetOnSucursalChange'
+import { useFiltrosRecordados } from '../../hooks/useFiltrosRecordados'
 import { useQueryClient } from '@tanstack/react-query'
 import { invalidarMora } from '../../hooks/queries/invalidacionesDeuda'
 import { puedeRegistrarPagoCliente, puedeDesactivarCliente, puedeEliminarCliente } from '../../lib/permisos'
@@ -49,6 +50,8 @@ const ModalRegistrarPago = lazyWithReload(() => import('../modals/ModalRegistrar
 const ModalDeudoresMora = lazyWithReload(() => import('../modals/ModalDeudoresMora'))
 const ModalCambioProducto = lazyWithReload(() => import('../modals/ModalCambioProducto'))
 
+const sinInactivos = () => ({ verInactivos: false })
+
 function LoadingState() {
   return (
     <div className="flex items-center justify-center py-20">
@@ -66,7 +69,7 @@ interface ConfirmConfig {
 }
 
 export default function ClientesContainer(): React.ReactElement {
-  const { user, perfil, isAdmin, isPreventista, isEncargado } = useAuthData()
+  const { user, perfil, isAdmin, isPreventista, isEncargado, currentSucursalId } = useAuthData()
   const notify = useNotification()
   const queryClient = useQueryClient()
   const { registrarPago, registrarPagoFIFO, registrarPagoCombinadoFIFO, obtenerResumenCuenta } = usePagos()
@@ -82,7 +85,10 @@ export default function ClientesContainer(): React.ReactElement {
 
   // "Ver inactivos": el panel es el unico lugar desde donde se reactiva un
   // cliente dado de baja, asi que tiene que poder mostrarlos a pedido.
-  const [verInactivos, setVerInactivos] = useState(false)
+  const ambito = { usuarioId: user?.id, sucursalId: currentSucursalId }
+  const { filtros: { verInactivos }, cambiar: cambiarInactivos } =
+    useFiltrosRecordados('clientes:inactivos', ambito, sinInactivos)
+  const setVerInactivos = useCallback((v: boolean) => cambiarInactivos({ verInactivos: v }), [cambiarInactivos])
 
   // Queries
   const { data: clientes = [], isLoading, isError, refetch } = useClientesOperativosQuery({ includeInactivos: verInactivos })
@@ -639,6 +645,7 @@ export default function ClientesContainer(): React.ReactElement {
           onVerFichaCliente={handleVerFichaCliente}
           onGestionarZonas={isAdmin ? handleGestionarZonas : undefined}
           onVerDeudores={(isAdmin || isEncargado) ? () => setModalDeudoresOpen(true) : undefined}
+          ambito={ambito}
         />
       </Suspense>
 

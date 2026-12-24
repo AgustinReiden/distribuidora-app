@@ -117,6 +117,7 @@ import {
   sinEmbedSalvedad,
 } from '../../utils/construirFiltrosPedidos'
 import { filtrosParaStats } from '../../utils/kpiFiltroPedidos'
+import { TRANSPORTISTA_SIN_ASIGNAR } from '../../utils/filtrosPedidos'
 import { useRecorridoActivoQuery } from '../../hooks/queries/useRecorridoActivoQuery'
 import { useAuthData } from '../../contexts/AuthDataContext'
 import { useOfflineSync } from '../../hooks/useOfflineSync'
@@ -131,6 +132,8 @@ import type { ParteReparto } from '../../utils/repartoRegalo'
 import { indexarRegaloMueveStock } from '../../utils/stockDelPedido'
 import { useDebounce } from '../../hooks/useAsync'
 import { useResetOnSucursalChange } from '../../hooks/useResetOnSucursalChange'
+import { useFiltrosRecordados, usePaginaPorAmbito, useSoltarFiltroHuerfano } from '../../hooks/useFiltrosRecordados'
+import { useSucursal } from '../../contexts/SucursalContext'
 import { useRegistrarGeolocalizacionPedido } from '../../hooks/useRegistrarGeolocalizacionPedido'
 import type { GpsResult, GpsStatus } from '../../hooks/useGeolocationCapture'
 import { pideMotivoSinGps } from '../../utils/ubicacionEquipo'
@@ -236,6 +239,8 @@ function buildDefaultFiltros(): FiltrosPedidosState {
   }
 }
 
+const buildDefaultBusqueda = () => ({ busqueda: '' })
+
 function LoadingState() {
   return (
     <div className="flex items-center justify-center py-20">
@@ -324,10 +329,18 @@ export default function PedidosContainer(): React.ReactElement {
   }, [setSearchParams])
 
   // Pagination state
-  const [paginaDeLaLista, setPaginaActual] = useState(1)
-  const [busqueda, setBusqueda] = useState('')
-  const busquedaDeLaLista = useDebounce(busqueda, 350)
-  const [filtrosDeLaLista, setFiltros] = useState<FiltrosPedidosState>(buildDefaultFiltros)
+  // Búsqueda y filtros sobreviven a salir de la pantalla (16-2). La búsqueda guardada entra ya en la
+  // primera consulta: el debounce arranca con ella.
+  const { currentSucursalId } = useSucursal()
+  const ambito = { usuarioId: user?.id, sucursalId: currentSucursalId }
+  const [paginaDeLaLista, setPaginaActual] = usePaginaPorAmbito(ambito)
+  const { filtros: { busqueda }, cambiar: cambiarBusqueda, limpiar: limpiarBusqueda } =
+    useFiltrosRecordados('pedidos:busqueda', ambito, buildDefaultBusqueda)
+  // Vaciarla («Limpiar») no espera: la consulta saldría con la búsqueda vieja y sin filtros.
+  const busquedaDemorada = useDebounce(busqueda, busqueda === '' ? 0 : 350)
+  const busquedaDeLaLista = busqueda === '' ? '' : busquedaDemorada
+  const { filtros: filtrosDeLaLista, cambiar: cambiarFiltros, limpiar: limpiarFiltros, hayCambios: hayFiltrosPuestos } =
+    useFiltrosRecordados('pedidos', ambito, buildDefaultFiltros)
   // Con un pedido puntual la lista conserva su página, su búsqueda y sus filtros para la vuelta.
   const paginaActual = pedidoPuntual ? 1 : paginaDeLaLista
   const debouncedBusqueda = pedidoPuntual ? '' : busquedaDeLaLista
@@ -394,6 +407,18 @@ export default function PedidosContainer(): React.ReactElement {
   const usuarios = useMemo(
     () => (isAdmin ? usuariosTodos : []),
     [isAdmin, usuariosTodos],
+  )
+  useSoltarFiltroHuerfano(
+    filtrosDeLaLista.transportistaId,
+    transportistas.map(t => String(t.id)),
+    () => cambiarFiltros({ transportistaId: 'todos' }),
+    ['todos', TRANSPORTISTA_SIN_ASIGNAR],
+  )
+  useSoltarFiltroHuerfano(
+    filtrosDeLaLista.usuarioId,
+    usuarios.map(u => String(u.id)),
+    () => cambiarFiltros({ usuarioId: 'todos' }),
+    ['todos'],
   )
   // T4 (#1710): a quién puede poner el admin en «Quién cobró»: los usuarios activos que no son del depósito.
   const quienesCobran = useMemo(() => quienesCobranDe(usuarios), [usuarios])
@@ -552,7 +577,7 @@ export default function PedidosContainer(): React.ReactElement {
     if (pedidosCargados && !pedidosDeOtraPagina && paginaActual > Math.max(1, totalPaginas)) {
       setPaginaActual(Math.max(1, totalPaginas))
     }
-  }, [pedidosCargados, pedidosDeOtraPagina, paginaActual, totalPaginas])
+  }, [pedidosCargados, pedidosDeOtraPagina, paginaActual, totalPaginas, setPaginaActual])
 
   // Modal state
   const [modalPedidoOpen, setModalPedidoOpen] = useState(false)
@@ -1000,18 +1025,24 @@ export default function PedidosContainer(): React.ReactElement {
   // =========================================================================
 
   const handleBusquedaChange = useCallback((value: string) => {
-    setBusqueda(value)
+    cambiarBusqueda({ busqueda: value })
     setPaginaActual(1)
-  }, [])
+  }, [cambiarBusqueda, setPaginaActual])
 
   const handleFiltrosChange = useCallback((nuevosFiltros: Partial<FiltrosPedidosState>) => {
-    setFiltros(prev => ({ ...prev, ...nuevosFiltros }))
+    cambiarFiltros(nuevosFiltros)
     setPaginaActual(1)
-  }, [])
+  }, [cambiarFiltros, setPaginaActual])
 
   const handlePageChange = useCallback((page: number) => {
     setPaginaActual(page)
-  }, [])
+  }, [setPaginaActual])
+
+  const handleLimpiarFiltros = useCallback(() => {
+    limpiarBusqueda()
+    limpiarFiltros()
+    setPaginaActual(1)
+  }, [limpiarBusqueda, limpiarFiltros, setPaginaActual])
 
   // `pedidoEntregaConPago` se declara arriba (junto al resto de estado de
   // modales) para entrar en el reset de useResetOnSucursalChange.
@@ -3289,6 +3320,7 @@ export default function PedidosContainer(): React.ReactElement {
           exportando={exportando}
           onBusquedaChange={handleBusquedaChange}
           onFiltrosChange={handleFiltrosChange}
+          onLimpiarFiltros={!pedidoPuntual && (hayFiltrosPuestos || busqueda !== '') ? handleLimpiarFiltros : undefined}
           onPageChange={handlePageChange}
           onVerTodos={verTodosLosPedidos}
           onNuevoPedido={() => setModalPedidoOpen(true)}

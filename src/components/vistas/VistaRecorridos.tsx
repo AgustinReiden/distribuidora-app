@@ -15,6 +15,10 @@ import {
 } from '../../utils/redondeoCobrado';
 
 import PanelNoEntregados from '../recorridos/PanelNoEntregados';
+import BotonLimpiar from '../ui/BotonLimpiar';
+import EnlaceCliente from '../enlaces/EnlaceCliente';
+import EnlacePedido from '../enlaces/EnlacePedido';
+import { useFiltrosRecordados, SIN_AMBITO, type AmbitoFiltros } from '../../hooks/useFiltrosRecordados';
 
 // Lazy: leaflet solo se carga al expandir un recorrido
 const MapaRuta = lazyWithReload(() => import('../MapaRuta'));
@@ -44,7 +48,12 @@ export interface VistaRecorridosProps {
    * dibuja el botón de recalcular.
    */
   onRecalcular?: (recorridoId: string) => void | Promise<void>;
+  /** Quién mira y dónde: con esto las estadísticas se recuerdan al volver (16-2). */
+  ambito?: AmbitoFiltros;
 }
+
+const panelDeFabrica = () => ({ vistaEstadisticas: false });
+const rangoDeFabrica = () => ({ fechaDesde: fechaHaceDias(7), fechaHasta: fechaLocalISO() });
 
 interface PedidoRecorrido {
   id?: string;
@@ -156,9 +165,13 @@ function PedidoRecorridoCard({ pedido, orden }: PedidoRecorridoCardProps): React
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h4 className="font-semibold text-gray-900 dark:text-white text-sm">
-                  {cliente.nombre_fantasia || 'Cliente'}
+                  {cliente.nombre_fantasia
+                    ? <EnlaceCliente pedidoId={pedidoId} nombre={cliente.nombre_fantasia} />
+                    : 'Cliente'}
                 </h4>
-                <p className="text-xs text-gray-500 dark:text-gray-400">Pedido #{pedidoId}</p>
+                <p className="text-xs text-gray-500 dark:text-gray-400">
+                  <EnlacePedido pedidoId={String(pedidoId)}>Pedido #{pedidoId}</EnlacePedido>
+                </p>
               </div>
               <div className="flex flex-col items-end gap-1">
                 <span className={`px-2 py-0.5 text-xs font-medium rounded-full ${estadoColors[estado] || estadoColors.pendiente}`}>
@@ -444,15 +457,15 @@ export default function VistaRecorridos({
   onFechaChange,
   fechaSeleccionada,
   estadisticas = null,
-  onRecalcular
+  onRecalcular,
+  ambito = SIN_AMBITO
 }: VistaRecorridosProps): React.ReactElement {
-  const [vistaEstadisticas, setVistaEstadisticas] = useState<boolean>(false);
-  const [fechaDesde, setFechaDesde] = useState<string>(() => {
-    const d = new Date();
-    d.setDate(d.getDate() - 7);
-    return fechaLocalISO(d);
-  });
-  const [fechaHasta, setFechaHasta] = useState<string>(() => fechaLocalISO());
+  // El panel de estadísticas y su rango sobreviven a salir de la pantalla (16-2).
+  const panel = useFiltrosRecordados('recorridos:panel', ambito, panelDeFabrica);
+  const { vistaEstadisticas } = panel.filtros;
+  const setVistaEstadisticas = (abierta: boolean) => panel.cambiar({ vistaEstadisticas: abierta });
+  const rango = useFiltrosRecordados('recorridos:rango', ambito, rangoDeFabrica);
+  const { fechaDesde, fechaHasta } = rango.filtros;
 
   // Resumen del dia
   const resumenDia = useMemo<ResumenDia | null>(() => {
@@ -486,11 +499,11 @@ export default function VistaRecorridos({
   };
 
   const handleFechaDesdeChange = (e: ChangeEvent<HTMLInputElement>): void => {
-    setFechaDesde(e.target.value);
+    rango.cambiar({ fechaDesde: e.target.value });
   };
 
   const handleFechaHastaChange = (e: ChangeEvent<HTMLInputElement>): void => {
-    setFechaHasta(e.target.value);
+    rango.cambiar({ fechaHasta: e.target.value });
   };
 
   return (
@@ -610,6 +623,14 @@ export default function VistaRecorridos({
                 className="ml-2 px-3 py-1 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white text-sm"
               />
             </div>
+            {rango.hayCambios && (
+              <BotonLimpiar
+                onClick={() => {
+                  rango.limpiar();
+                  if (!esHoy) onFechaChange(hoy);
+                }}
+              />
+            )}
           </div>
 
           {estadisticas ? (

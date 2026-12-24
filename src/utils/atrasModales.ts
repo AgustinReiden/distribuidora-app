@@ -161,8 +161,9 @@ export function volverUnaPantalla(): void {
 }
 
 /**
- * Para los tests: se resuelve cuando la mecánica no tiene nada pendiente (ni una sincronización por correr ni un
- * retiro esperando su `popstate`). Esperar esto, y no un tiempo fijo, es lo que hace estables los tests con la
+ * Se resuelve cuando la mecánica no tiene nada pendiente (ni una sincronización por correr ni un retiro
+ * esperando su `popstate`). La usan `EnlacePedido`, para navegar recién cuando la ventana se cerró y se retiró
+ * su entrada del historial, y los tests: esperar esto, y no un tiempo fijo, es lo que los hace estables con la
  * máquina cargada.
  */
 export async function atrasQuieto(limiteMs = 3000): Promise<void> {
