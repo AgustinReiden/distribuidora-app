@@ -298,7 +298,7 @@ BEGIN
 END
 $$;
 -- GO
--- C5: productos con stock, una planilla (uuid nuevo) que cuenta stock_real contra stock_planilla.
+-- C5: productos con stock y nada vendido, una planilla (uuid nuevo) que cuenta stock_real contra lo que tiene que haber.
 CREATE OR REPLACE FUNCTION conc.c5_setup(p_n int, p_stock int, p_real int, p_lotes jsonb DEFAULT '[]'::jsonb) RETURNS jsonb
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -308,7 +308,8 @@ DECLARE
   v_p jsonb;
 BEGIN
   FOR v_p IN SELECT * FROM jsonb_array_elements(v_c->'prods') LOOP
-    v_aj := v_aj || jsonb_build_array(jsonb_build_object('producto_id', v_p, 'stock_real', p_real, 'stock_planilla', v_stock0));
+    v_aj := v_aj || jsonb_build_array(jsonb_build_object('producto_id', v_p, 'stock_real', p_real, 'stock_planilla', v_stock0,
+      'tiene_que_haber', v_stock0));
   END LOOP;
   RETURN v_c || jsonb_build_object('planilla', gen_random_uuid(), 'ajustes', v_aj, 'diferencia', p_real - v_stock0);
 END
