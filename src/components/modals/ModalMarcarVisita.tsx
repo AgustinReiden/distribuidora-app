@@ -30,6 +30,7 @@ import { useNotification } from '../../contexts/NotificationContext'
 import type { ClienteDB } from '../../types'
 import { esClienteOperable } from '../../utils/clienteOperable'
 import { pideMotivoSinGps } from '../../utils/ubicacionEquipo'
+import { buscarClientes } from '../../utils/buscarEntidades'
 import { motivoSinGpsDeHoy, recordarMotivoSinGps } from '../../utils/motivoSinGpsDelDia'
 
 interface ModalMarcarVisitaProps {
@@ -38,17 +39,6 @@ interface ModalMarcarVisitaProps {
   isAdmin: boolean
   isPreventista: boolean
   onClose: () => void
-}
-
-function matchSearch(c: ClienteDB, q: string): boolean {
-  if (!q) return true
-  const needle = q.toLowerCase().trim()
-  return (
-    (c.nombre_fantasia || '').toLowerCase().includes(needle) ||
-    (c.razon_social || '').toLowerCase().includes(needle) ||
-    (c.direccion || '').toLowerCase().includes(needle) ||
-    (c.cuit || '').toLowerCase().includes(needle)
-  )
 }
 
 type MotivoPending = {
@@ -92,12 +82,14 @@ export default function ModalMarcarVisita({
     return activos.filter(c => esClienteOperable(c, { rol: 'preventista', userId }))
   }, [clientes, isAdmin, userId])
 
-  const filtrados = useMemo<ClienteDB[]>(() => {
-    return clientesVisibles
-      .filter(c => matchSearch(c, search))
+  // Alfabético sin búsqueda; con búsqueda, las mejores primero (y alfabético entre las parejas).
+  const coincidencias = useMemo<ClienteDB[]>(() => {
+    const alfabetico = [...clientesVisibles]
       .sort((a, b) => (a.nombre_fantasia || '').localeCompare(b.nombre_fantasia || ''))
-      .slice(0, 50)
+    return buscarClientes(alfabetico, search)
   }, [clientesVisibles, search])
+  const filtrados = coincidencias.slice(0, 50)
+  const sobran = coincidencias.length - filtrados.length
 
   const persistir = async (
     cliente: ClienteDB,
@@ -217,7 +209,8 @@ export default function ModalMarcarVisita({
                 type="text"
                 value={search}
                 onChange={e => setSearch(e.target.value)}
-                placeholder="Buscar por nombre, razón social, CUIT o dirección"
+                placeholder="Buscar por nombre, tel. o código"
+                aria-label="Buscar cliente por nombre, dirección, CUIT, teléfono o código"
                 className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>
@@ -264,11 +257,10 @@ export default function ModalMarcarVisita({
               </ul>
             )}
 
-            {clientesVisibles.length > filtrados.length && (
-              <p className="text-xs text-gray-400 dark:text-gray-500 text-center">
-                Mostrando {filtrados.length} de {clientesVisibles.length}. Afiná la búsqueda para ver más.
-              </p>
-            )}
+            {/* Siempre montado: un lector de pantalla no anuncia una región viva que nace con el texto puesto. */}
+            <p aria-live="polite" aria-atomic="true" className={sobran > 0 ? 'text-xs text-gray-400 dark:text-gray-500 text-center' : '!m-0'}>
+              {sobran > 0 ? `Hay ${sobran} más, seguí escribiendo` : ''}
+            </p>
           </div>
         </GeolocationGate>
       </ModalBase>

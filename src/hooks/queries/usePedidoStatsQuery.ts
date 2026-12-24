@@ -14,6 +14,7 @@ import {
   construirFiltrosPedidos,
   aplicarFiltroConSalvedad,
   EMBED_CON_SALVEDAD,
+  conSalvedadVigente,
   EMBED_SIN_SALVEDAD,
 } from '../../utils/construirFiltrosPedidos'
 import { PAGINA_SUPABASE } from '../../utils/paginacion'
@@ -125,7 +126,7 @@ async function fetchPedidoStats(
 
   // 1598-b4: el filtro con/sin salvedad es un embed (ver aplicarFiltroConSalvedad). Las tarjetas
   // sólo suman estado y montos: lo embebido no se mira.
-  const conSalvedad = filters?.conSalvedad
+  const conSalvedad = conSalvedadVigente(filters, search)
 
   const armarQuery = () => {
     let query = supabase

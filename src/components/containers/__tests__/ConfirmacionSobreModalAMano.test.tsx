@@ -170,6 +170,16 @@ vi.mock('../../vistas/VistaCompras', () => ({
 
 import ComprasContainer from '../ComprasContainer'
 
+/**
+ * Radix pone `pointer-events: none` en el body apenas monta el diálogo y habilita el contenido en el dibujo
+ * siguiente. Quien toca en el medio falla por eso, y en el CI pasó (#1839).
+ */
+async function dialogoListo(name: string): Promise<HTMLElement> {
+  const dialogo = await screen.findByRole('dialog', { name }, { timeout: 5000 })
+  await waitFor(() => expect(dialogo).toHaveStyle({ pointerEvents: 'auto' }))
+  return dialogo
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   anularCompra.mockResolvedValue(undefined)
@@ -197,7 +207,8 @@ describe('ModalConfirmacion como hermano de un modal a mano (ComprasContainer)',
 
     // La vista y los modales son chunks lazy.
     await user.click(await screen.findByRole('button', { name: 'Ver detalle' }))
-    await user.click(await screen.findByRole('button', { name: 'Anular Compra' }, { timeout: 5000 }))
+    await dialogoListo('Compra #77')
+    await user.click(screen.getByRole('button', { name: 'Anular Compra' }))
 
     // El detalle SIGUE montado: abrir la confirmación no lo cierra. `hidden: true` porque, desde que la confirmación es un
     // Dialog de Radix (WP-28), con ella abierta el resto de la página queda
@@ -206,7 +217,7 @@ describe('ModalConfirmacion como hermano de un modal a mano (ComprasContainer)',
     // asevera no cambia: que el detalle sigue en el documento.
     expect(screen.getByRole('heading', { name: 'Compra #77', hidden: true })).toBeInTheDocument()
 
-    const confirmacion = await screen.findByRole('dialog', { name: 'Anular compra' })
+    const confirmacion = await dialogoListo('Anular compra')
     expect(confirmacion).toBeVisible()
     expect(
       screen.getByText('¿Anular esta compra? Se revertirá el stock de los productos.'),
@@ -229,8 +240,9 @@ describe('ModalConfirmacion como hermano de un modal a mano (ComprasContainer)',
     render(<ComprasContainer />)
 
     await user.click(await screen.findByRole('button', { name: 'Ver detalle' }))
-    await user.click(await screen.findByRole('button', { name: 'Anular Compra' }, { timeout: 5000 }))
-    await screen.findByRole('dialog', { name: 'Anular compra' })
+    await dialogoListo('Compra #77')
+    await user.click(screen.getByRole('button', { name: 'Anular Compra' }))
+    await dialogoListo('Anular compra')
     await user.click(screen.getByRole('button', { name: 'Confirmar' }))
 
     await waitFor(() => expect(notifyError).toHaveBeenCalledWith(motivo))
@@ -242,8 +254,10 @@ describe('ModalConfirmacion como hermano de un modal a mano (ComprasContainer)',
     render(<ComprasContainer />)
 
     await user.click(await screen.findByRole('button', { name: 'Ver detalle' }))
-    await user.click(await screen.findByRole('button', { name: 'Anular Compra' }, { timeout: 5000 }))
-    await user.click(await screen.findByRole('button', { name: 'Cancelar' }))
+    await dialogoListo('Compra #77')
+    await user.click(screen.getByRole('button', { name: 'Anular Compra' }))
+    await dialogoListo('Anular compra')
+    await user.click(screen.getByRole('button', { name: 'Cancelar' }))
 
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Anular compra' })).toBeNull())
     expect(screen.getByRole('heading', { name: 'Compra #77' })).toBeInTheDocument()

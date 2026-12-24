@@ -13,6 +13,7 @@ import { formatPrecio } from '../../utils/formatters';
 import { cn } from '../../lib/utils';
 import { Button } from '../ui/Button';
 import type { ClienteDB } from '../../types';
+import { buscarClientes } from '../../utils/buscarEntidades';
 
 const ITEMS_PER_PAGE = 18;
 
@@ -21,10 +22,6 @@ const ITEMS_PER_PAGE = 18;
  * No puede chocar con un id de zona real (son numéricos).
  */
 const SIN_ZONA = '__sin_zona__';
-
-/** Normalizar texto: colapsar espacios (incluyendo non-breaking space), trim, lowercase */
-const normalizeSearch = (s: string | null | undefined): string =>
-  s?.replace(/\s+/g, ' ').trim().toLowerCase() ?? '';
 
 // =============================================================================
 // INTERFACES DE PROPS
@@ -110,15 +107,10 @@ export default function VistaClientes({
   );
 
   const clientesFiltrados = useMemo((): ClienteDB[] => {
-    const busquedaNorm = normalizeSearch(busqueda);
+    // Como conjunto: la tabla conserva su orden y sus otros filtros.
+    const coinciden = new Set(buscarClientes(clientes, busqueda));
     return clientes.filter((c: ClienteDB) => {
-      const matchBusqueda = !busquedaNorm ||
-        normalizeSearch(c.nombre_fantasia).includes(busquedaNorm) ||
-        normalizeSearch(c.razon_social).includes(busquedaNorm) ||
-        normalizeSearch(c.direccion).includes(busquedaNorm) ||
-        c.telefono?.includes(busqueda.trim()) ||
-        c.cuit?.includes(busqueda.replace(/[-\s]/g, '')) ||
-        (c.codigo != null && String(c.codigo).includes(busqueda.trim()));
+      const matchBusqueda = coinciden.has(c);
 
       const matchRubro = filtroRubro === 'todos' || c.rubro === filtroRubro;
 

@@ -29,6 +29,16 @@ export interface QueryFiltrablePedidos {
   is(column: string, value: null): this
 }
 
+/**
+ * El número de pedido que se está buscando, o null si lo escrito es otra cosa: «#» y dígitos, o sólo 5 o 6
+ * dígitos. Con menos, sin el «#», es una altura de calle o el nombre de un kiosco; con más, parte de un CUIT
+ * o un teléfono.
+ */
+export function numeroDePedidoBuscado(busqueda: string | undefined): number | null {
+  const numero = /^(?:#(\d{1,10})|(\d{5,6}))$/.exec(busqueda?.trim() ?? '')
+  return numero ? Number(numero[1] ?? numero[2]) : null
+}
+
 export function construirFiltrosPedidos<Q extends QueryFiltrablePedidos>(
   query: Q,
   filtros?: Partial<FiltrosPedidosState>,
@@ -37,6 +47,9 @@ export function construirFiltrosPedidos<Q extends QueryFiltrablePedidos>(
   // Un pedido puntual se muestra tenga la fecha y el estado que tenga: el aviso que lo abre puede
   // ser de uno viejo o de uno que después se canceló.
   if (filtros?.pedidoId) return query.eq('id', filtros.pedidoId)
+  // Lo mismo con el número escrito en el buscador: se pide ese pedido, no lo que dejen ver los filtros.
+  const numero = numeroDePedidoBuscado(busqueda)
+  if (numero !== null) return query.eq('id', numero)
 
   let q = query
 
@@ -118,6 +131,14 @@ export function construirFiltrosPedidos<Q extends QueryFiltrablePedidos>(
  */
 export const EMBED_CON_SALVEDAD = ',salvedades_items!salvedades_items_pedido_id_fkey!inner(id)'
 export const EMBED_SIN_SALVEDAD = ',salvedades_items!salvedades_items_pedido_id_fkey(id)'
+
+/** El filtro de salvedad que rige: ninguno al buscar por número (se pide ese pedido, como sea). */
+export function conSalvedadVigente(
+  filtros: Partial<FiltrosPedidosState> | undefined,
+  busqueda: string | undefined,
+): FiltrosPedidosState['conSalvedad'] | undefined {
+  return numeroDePedidoBuscado(busqueda) === null ? filtros?.conSalvedad : 'todos'
+}
 
 /** Los filtros del embed. La consulta tiene que haber sumado `embedFiltroSalvedad` a su select. */
 export function aplicarFiltroConSalvedad<Q extends QueryFiltrablePedidos>(

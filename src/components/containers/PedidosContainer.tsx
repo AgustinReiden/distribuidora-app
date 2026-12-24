@@ -111,6 +111,7 @@ import {
 import {
   construirFiltrosPedidos,
   aplicarFiltroConSalvedad,
+  conSalvedadVigente,
   EMBED_CON_SALVEDAD,
   EMBED_SIN_SALVEDAD,
   sinEmbedSalvedad,
@@ -1469,7 +1470,7 @@ export default function PedidosContainer(): React.ReactElement {
     }
     // 1598-b4: el filtro con/sin salvedad es un embed (ver aplicarFiltroConSalvedad). Con el embed el
     // select ya no es un literal: el tipo de la fila se dice a mano.
-    const conSalvedad = filtros.conSalvedad
+    const conSalvedad = conSalvedadVigente(filtros, debouncedBusqueda)
     const armarQuery = (opciones?: { count: 'exact'; head: true }) => {
       let query = supabase
         .from('pedidos')
@@ -3282,6 +3283,7 @@ export default function PedidosContainer(): React.ReactElement {
           transportistas={transportistas}
           usuarios={usuarios}
           loading={loadingPedidos}
+          buscando={!pedidoPuntual && (pedidosDeOtraPagina || busqueda !== debouncedBusqueda)}
           error={errorPedidos}
           onRetry={refetchPedidos}
           exportando={exportando}

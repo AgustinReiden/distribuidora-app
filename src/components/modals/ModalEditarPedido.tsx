@@ -36,6 +36,7 @@ import { cantidadesPorProducto, moqQueBloqueaLaEdicion, obtenerMOQ, pasoQueBloqu
 import { cantidadInicialDeA, motivoVentaDeA, pasosDeProductos, restarDeA, sumarDeA } from '../../utils/ventaDeA';
 import { motivoPisoDeVentaEnLaEdicion, pisoDeVentaEnLaEdicion } from '../../utils/minimoVentaEdicion';
 import { esProductoMostrable } from '../../utils/productosOperativos';
+import { buscarProductos } from '../../utils/buscarEntidades';
 import { tienePrecioDeVenta } from '../../utils/precioVenta';
 import { factorDeLaLinea } from '../../utils/unidadesRegalo';
 import { unidadesDeLaBarra } from '../../utils/regaloOtroEmpaque';
@@ -1186,18 +1187,15 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
   // desactivado después. El agotado se ve deshabilitado si la política
   // `mostrarSinStock` está prendida (mismo criterio que ModalPedido). La
   // política se lee más arriba: la usa también la sugerencia de combos.
-  const productosDisponibles = useMemo(() => {
+  const coincidencias = useMemo(() => {
     if (!busquedaProducto.trim()) return [];
-    const busquedaLower = busquedaProducto.toLowerCase();
-    return productos
-      .filter(p =>
-        !items.find(i => i.productoId === p.id) &&
-        esProductoMostrable(p, { mostrarSinStock }) &&
-        (p.nombre?.toLowerCase().includes(busquedaLower) ||
-          p.codigo?.toLowerCase().includes(busquedaLower))
-      )
-      .slice(0, 10);
+    return buscarProductos(
+      productos.filter(p => !items.find(i => i.productoId === p.id) && esProductoMostrable(p, { mostrarSinStock })),
+      busquedaProducto,
+    );
   }, [productos, items, busquedaProducto, mostrarSinStock]);
+  const productosDisponibles = coincidencias.slice(0, 10);
+  const coincidenciasDeMas = coincidencias.length - productosDisponibles.length;
 
   // Funciones para editar items
   const handleCantidadChange = (productoId: string, delta: number): void => {
@@ -1710,6 +1708,10 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
                     </button>
                   )}
                 </div>
+                {/* Fuera de la lista con scroll, para que se vea sin bajar; siempre montado, para que se anuncie. */}
+                <p aria-live="polite" aria-atomic="true" className={coincidenciasDeMas > 0 ? 'mt-1 text-xs text-gray-500' : undefined}>
+                  {coincidenciasDeMas > 0 ? `Hay ${coincidenciasDeMas} más, seguí escribiendo` : ''}
+                </p>
                 {productosDisponibles.length > 0 && (
                   <div className="mt-2 max-h-40 overflow-y-auto bg-white dark:bg-gray-800 rounded border dark:border-gray-600">
                     {productosDisponibles.map(producto => {

@@ -13,6 +13,7 @@ import {
   EMBED_CON_SALVEDAD,
   EMBED_SIN_SALVEDAD,
   sinEmbedSalvedad,
+  conSalvedadVigente,
 } from './construirFiltrosPedidos'
 import type { FiltrosPedidosState } from '../types'
 
@@ -235,6 +236,62 @@ describe('construirFiltrosPedidos', () => {
 
     expect(stats.llamadas).toEqual(paginada.llamadas)
     expect(exportAll.llamadas).toEqual(paginada.llamadas)
+  })
+})
+
+describe('buscar por número de pedido (01-5)', () => {
+  const FILTROS: Partial<FiltrosPedidosState> = {
+    estado: 'pendiente', fechaDesde: '2026-12-01', usuarioId: 'user-9', estadoPago: 'impago',
+  }
+  const armar = (busqueda: string) => {
+    const { builder, llamadas } = crearQueryFalsa()
+    construirFiltrosPedidos(builder, FILTROS, busqueda)
+    return llamadas
+  }
+
+  it.each([
+    ['#16244', 16244],
+    ['16244', 16244],
+    ['  16244 ', 16244],
+    ['#7', 7],
+    ['12345', 12345],
+    ['123456', 123456],
+    ['#1234567890', 1234567890],
+  ])('«%s» trae ese pedido, tenga la fecha y el estado que tenga', (busqueda, numero) => {
+    expect(armar(busqueda)).toEqual([{ metodo: 'eq', args: ['id', numero] }])
+  })
+
+  it.each([
+    '7',
+    '500',
+    // Cuatro cifras son una altura de calle o el nombre de un kiosco: el pedido viejo se busca con «#».
+    '1200',
+    '1810',
+    '1234567',
+    '30111222',
+    '#12345678901',
+    '#',
+    '# 16244',
+    'San Martín 1200',
+    '16244b',
+    '20-12345678',
+  ])('«%s» sigue siendo la búsqueda por cliente, con sus filtros', (busqueda) => {
+    const llamadas = armar(busqueda)
+    expect(llamadas.some(l => l.args[0] === 'id')).toBe(false)
+    expect(llamadas).toContainEqual({ metodo: 'eq', args: ['estado', 'pendiente'] })
+    expect(llamadas.some(l => (l.args[1] as { referencedTable?: string } | undefined)?.referencedTable === 'clientes')).toBe(true)
+  })
+})
+
+describe('el filtro de salvedad al buscar por número', () => {
+  it.each(['#16244', '16244'])('«%s»: no rige, se pide el pedido tenga o no salvedad', (busqueda) => {
+    expect(conSalvedadVigente({ conSalvedad: 'con_salvedad' }, busqueda)).toBe('todos')
+    expect(conSalvedadVigente({ conSalvedad: 'sin_salvedad' }, busqueda)).toBe('todos')
+  })
+
+  it.each(['', 'Kiosco', '1200', undefined])('«%s»: rige el elegido', (busqueda) => {
+    expect(conSalvedadVigente({ conSalvedad: 'con_salvedad' }, busqueda)).toBe('con_salvedad')
+    expect(conSalvedadVigente(undefined, busqueda)).toBeUndefined()
   })
 })
 

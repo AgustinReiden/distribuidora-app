@@ -21,6 +21,7 @@ import MenuAcciones, { type AccionDeMenu } from '../ui/MenuAcciones';
 import { esProductoOperativo } from '../../utils/productosOperativos';
 import type { ProductoDB, ProveedorDBExtended } from '../../types';
 import { stockBajo, stockMinimoEfectivo } from '../../utils/stockMinimo';
+import { buscarProductos } from '../../utils/buscarEntidades';
 
 const ITEMS_PER_PAGE = 20;
 
@@ -390,10 +391,10 @@ export default function VistaProductos({
 
   // Filtrar productos
   const productosFiltrados = useMemo((): ProductoDB[] => {
+    // Como conjunto: la tabla conserva su orden.
+    const encontrados = new Set(buscarProductos(productosBase, busqueda));
     return productosBase.filter((p: ProductoDB) => {
-      const matchBusqueda = !busqueda
-        || p.nombre?.toLowerCase().includes(busqueda.toLowerCase())
-        || p.codigo?.toLowerCase().includes(busqueda.toLowerCase());
+      const matchBusqueda = encontrados.has(p);
 
       const matchCategoria = filtroCategoria === 'todas' || p.categoria === filtroCategoria;
       const matchSubrubro = !filtroSubrubro || p.subcategoria_id === filtroSubrubro;

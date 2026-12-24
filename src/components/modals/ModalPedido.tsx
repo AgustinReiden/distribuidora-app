@@ -19,6 +19,8 @@ import type { BonificacionResult } from '../../utils/promociones';
 import { useGeolocationCapture } from '../../hooks/useGeolocationCapture';
 import { usePreventistasAsignablesQuery } from '../../hooks/queries/useUsuariosQuery';
 import ModalBase from './ModalBase';
+import BuscadorClientePedido from './BuscadorClientePedido';
+import { buscarProductos } from '../../utils/buscarEntidades';
 import BottomSheet from '../ui/BottomSheet';
 import { CompactErrorBoundary } from '../ErrorBoundary';
 import { useMediaQuery, CONSULTA_CELULAR } from '../../hooks/state/useMediaQuery';
@@ -303,7 +305,6 @@ const ModalPedido = memo(function ModalPedido({
     isAdmin && preventistasAsignables.length > 0 && !preventistaSeleccionado;
 
   const [busquedaProducto, setBusquedaProducto] = useState<string>('');
-  const [busquedaCliente, setBusquedaCliente] = useState<string>('');
   const categoriasScrollRef = useRef<HTMLDivElement>(null);
   // Dónde va el motivo en rojo de la cantidad de cada renglón: debajo de la fila, no entre el campo
   // y el «+» (H7 de la revisión de B23).
@@ -404,12 +405,11 @@ const ModalPedido = memo(function ModalPedido({
   const { politicas } = usePoliticasComercialesQuery();
   const mostrarSinStock = politicas.mostrarSinStock;
   const productosFiltrados = useMemo(() => {
-    return productos.filter(p => {
+    const listables = productos.filter(p => {
       if (!esProductoMostrable(p, { mostrarSinStock })) return false;
-      const matchNombre = p.nombre.toLowerCase().includes(busquedaProducto.toLowerCase());
-      const matchCategoria = !categoriaSeleccionada || p.categoria === categoriaSeleccionada;
-      return matchNombre && matchCategoria;
+      return !categoriaSeleccionada || p.categoria === categoriaSeleccionada;
     });
+    return buscarProductos(listables, busquedaProducto);
   }, [productos, busquedaProducto, categoriaSeleccionada, mostrarSinStock]);
 
   // Opciones para el selector de regalo (admin): los productos operativos, ordenados.
@@ -426,21 +426,6 @@ const ModalPedido = memo(function ModalPedido({
       {p.activo === false ? ' · desactivado' : ((p.stock ?? 0) > 0 ? '' : ' · sin stock')}
     </>
   );
-
-  const clientesFiltrados = useMemo(() => {
-    if (busquedaCliente.length < 2) return [];
-    // Normalizar: trim, colapsar espacios, reemplazar non-breaking spaces
-    const busquedaNorm = busquedaCliente.replace(/[\s\u00A0]+/g, ' ').trim().toLowerCase();
-    if (!busquedaNorm) return [];
-    return clientes.filter(c => {
-      const norm = (s: string | null | undefined) => s?.replace(/[\s\u00A0]+/g, ' ').trim().toLowerCase() ?? '';
-      return norm(c.nombre_fantasia).includes(busquedaNorm) ||
-        norm(c.razon_social).includes(busquedaNorm) ||
-        norm(c.direccion).includes(busquedaNorm) ||
-        c.cuit?.includes(busquedaCliente.replace(/[-\s]/g, '')) ||
-        (c.codigo != null && String(c.codigo).includes(busquedaCliente.trim()));
-    }).slice(0, 8);
-  }, [clientes, busquedaCliente]);
 
   const clienteSeleccionado = useMemo(() => {
     if (!nuevoPedido.clienteId) return null;
@@ -1156,34 +1141,13 @@ const ModalPedido = memo(function ModalPedido({
                   <X className="w-5 h-5" />
                 </Button>
               </div>
-            ) : (
-              <div>
-                <div className="relative w-full">
-                  <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-5 h-5 pointer-events-none" />
-                  <input type="text" value={busquedaCliente} onChange={e => setBusquedaCliente(e.target.value)} autoComplete="off" className="block w-full pl-10 pr-3 py-3 min-h-11 text-base border rounded-lg dark:bg-gray-700 dark:border-gray-600 dark:text-white focus:ring-2 focus:ring-blue-500 focus:outline-none" placeholder="Buscar por nombre, razón social o CUIT..." />
-                </div>
-                {clientesFiltrados.length > 0 && (
-                  <div role="listbox" aria-label="Resultados de clientes" className="border dark:border-gray-600 rounded-lg max-h-40 overflow-y-auto mt-2">
-                    {clientesFiltrados.map(c => (
-                      <button
-                        type="button"
-                        role="option"
-                        aria-selected={false}
-                        key={c.id}
-                        className="w-full text-left p-3 hover:bg-blue-50 dark:hover:bg-blue-900/30 border-b dark:border-gray-600 focus:outline-none focus:bg-blue-100 dark:focus:bg-blue-900/50"
-                        onClick={() => { onClienteChange(c.id.toString()); setBusquedaCliente(''); }}
-                      >
-                        <p className="font-medium dark:text-white">{c.nombre_fantasia}</p>
-                        {c.razon_social && c.razon_social !== c.nombre_fantasia && (
-                          <p className="text-xs text-gray-400">{c.razon_social}</p>
-                        )}
-                        <p className="text-sm text-gray-500 dark:text-gray-400">{c.direccion}</p>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
+            ) : null}
+            {/* Siempre montado: abrir «+ Nuevo» y cancelar no borra lo que se había escrito. */}
+            <BuscadorClientePedido
+              clientes={clientes}
+              onElegir={onClienteChange}
+              oculto={mostrarNuevoCliente || !!clienteSeleccionado}
+            />
 
             {/* Deuda previa del cliente elegido. Se muestra acá, en el momento
                 en que se lo elige, que es cuando todavía se puede hablar del
@@ -1304,7 +1268,7 @@ const ModalPedido = memo(function ModalPedido({
 
             <div className="relative w-full">
               <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-5 h-5 pointer-events-none" />
-              <input type="text" value={busquedaProducto} onChange={e => setBusquedaProducto(e.target.value)} autoComplete="off" className="block w-full pl-10 pr-3 py-3 min-h-11 text-base border rounded-lg dark:bg-gray-700 dark:border-gray-600 dark:text-white focus:ring-2 focus:ring-blue-500 focus:outline-none" placeholder="Buscar producto..." />
+              <input type="text" value={busquedaProducto} onChange={e => setBusquedaProducto(e.target.value)} autoComplete="off" className="block w-full pl-10 pr-3 py-3 min-h-11 text-base border rounded-lg dark:bg-gray-700 dark:border-gray-600 dark:text-white focus:ring-2 focus:ring-blue-500 focus:outline-none" placeholder="Buscar producto por nombre o código..." />
             </div>
 
             {/* Filtros de categoria: carrusel horizontal con flechas */}

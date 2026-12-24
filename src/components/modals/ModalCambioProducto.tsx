@@ -6,6 +6,7 @@ import { formatPrecio } from '../../utils/formatters'
 import NumberInput from '../ui/NumberInput'
 import { Button } from '../ui/Button'
 import { esProductoOperativo } from '../../utils/productosOperativos'
+import { buscarClientes, buscarProductos } from '../../utils/buscarEntidades'
 import type { ClienteDB, ProductoDB } from '../../types'
 import { RegistroIlegiblesContext, useRegistroIlegibles } from '../../hooks/useRegistroIlegibles'
 import { AvisoCamposEnRojo } from '../ui/AvisoCamposEnRojo'
@@ -83,10 +84,6 @@ export interface ModalCambioProductoProps {
   clienteFijo?: ClienteDB | null
 }
 
-function normalizar(s: string | null | undefined): string {
-  return (s || '').replace(/[\s\u00A0]+/g, ' ').trim().toLowerCase()
-}
-
 export default function ModalCambioProducto({
   clientes,
   productos,
@@ -137,16 +134,8 @@ export default function ModalCambioProducto({
   )
 
   const clientesFiltrados = useMemo<ClienteDB[]>(() => {
-    if (busquedaCliente.length < 2) return []
-    const q = normalizar(busquedaCliente)
-    const cuit = busquedaCliente.replace(/[-\s]/g, '')
-    return clientes.filter(c =>
-      normalizar(c.nombre_fantasia).includes(q) ||
-      normalizar(c.razon_social).includes(q) ||
-      normalizar(c.direccion).includes(q) ||
-      (c.cuit || '').includes(cuit) ||
-      String(c.codigo || '').includes(busquedaCliente.trim())
-    ).slice(0, 8)
+    if (busquedaCliente.length < 2 || !busquedaCliente.trim()) return []
+    return buscarClientes(clientes, busquedaCliente).slice(0, 8)
   }, [clientes, busquedaCliente])
 
   // Se permite el MISMO producto en ambos lados (caso vencimiento: el cliente
@@ -155,15 +144,9 @@ export default function ModalCambioProducto({
   // desactivado no se ofrece). El DEVUELTO puede ser uno desactivado: es lo que
   // el cliente ya tiene, y rechazarlo sería rechazar la devolución.
   const filtrarProductos = (busqueda: string, soloOperativos: boolean): ProductoDB[] => {
-    const termino = normalizar(busqueda)
-    if (!termino) return []
-    return productos
-      .filter(p => !soloOperativos || esProductoOperativo(p))
-      .filter(p =>
-        normalizar(p.nombre).includes(termino) ||
-        normalizar(p.codigo).includes(termino),
-      )
-      .slice(0, 8)
+    if (!busqueda.trim()) return []
+    const candidatos = soloOperativos ? productos.filter(esProductoOperativo) : productos
+    return buscarProductos(candidatos, busqueda).slice(0, 8)
   }
 
   const productosDevueltoFiltrados = useMemo(

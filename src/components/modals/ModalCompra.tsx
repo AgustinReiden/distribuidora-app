@@ -95,6 +95,7 @@ import type {
 } from './ModalCompra.reducer'
 import VencimientosLineaCompra from '../vencimientos/VencimientosLineaCompra'
 import { validarVencimientosLineas } from '../../utils/vencimientos'
+import { buscarProductos } from '../../utils/buscarEntidades'
 import { compraTieneCambios } from '../../utils/compraTieneCambios'
 import { diceQueNoEntro, huellaCompra } from '../../utils/claveCompra'
 import ModalBase from './ModalBase'
@@ -515,15 +516,14 @@ function useCatalogoAltaRapida(
   }), [categorias, marcas, proveedores, proveedorFactura, catalogoII])
 }
 
-/** Los diez primeros productos que matchean el buscador (nombre o código). */
+/** Cuántos resultados lista el buscador de productos. */
+const TOPE_BUSCADOR = 10
+
+/** Con búsqueda, TODOS los que matchean (la lista muestra el tope y dice cuántos quedan); sin ella, los primeros. */
 function useProductosFiltrados(productos: ProductoDB[], busqueda: string): ProductoDB[] {
   return useMemo(() => {
-    if (!busqueda.trim()) return productos.slice(0, 10)
-    const termino = busqueda.toLowerCase()
-    return productos.filter(p =>
-      p.nombre?.toLowerCase().includes(termino) ||
-      p.codigo?.toLowerCase().includes(termino)
-    ).slice(0, 10)
+    if (!busqueda.trim()) return productos.slice(0, TOPE_BUSCADOR)
+    return buscarProductos(productos, busqueda)
   }, [productos, busqueda])
 }
 
@@ -2745,6 +2745,23 @@ function ProductosSection({ state, dispatch, productosFiltrados, condicionMaster
   const [clasificacion, setClasificacion] = useState<ClasificacionRapida>(CLASIFICACION_VACIA)
   const [creandoItem, setCreandoItem] = useState(false)
   const buscadorRef = useRef<HTMLDivElement>(null)
+  const seccionRef = useRef<HTMLDivElement>(null)
+  // Los renglones que había al apretar Enter en el buscador: el que cambió es el que lleva el foco.
+  const renglonesAntesDeEnter = useRef<CompraItemForm[] | null>(null)
+  const resultados = productosFiltrados.slice(0, TOPE_BUSCADOR)
+  const resultadosDeMas = productosFiltrados.length - resultados.length
+
+  useEffect(() => {
+    const antes = renglonesAntesDeEnter.current
+    if (!antes) return
+    renglonesAntesDeEnter.current = null
+    const index = state.items.findIndex(item => !antes.includes(item))
+    // El campo está dos veces (celular y escritorio): el foco sólo entra en el que se ve.
+    for (const campo of seccionRef.current?.querySelectorAll<HTMLInputElement>(`[data-renglon="${index}"] [data-cantidad-renglon]`) ?? []) {
+      campo.focus()
+      if (document.activeElement === campo) break
+    }
+  }, [state.items])
 
   // Cerrar dropdown al hacer click fuera. En fase de CAPTURA: el contenido de
   // ModalBase corta la propagación de `mousedown` (para que Radix no tome un
@@ -2791,7 +2808,7 @@ function ProductosSection({ state, dispatch, productosFiltrados, condicionMaster
   }
 
   return (
-    <div className="bg-gray-50 dark:bg-gray-900 rounded-lg p-3 sm:p-4 space-y-3">
+    <div ref={seccionRef} className="bg-gray-50 dark:bg-gray-900 rounded-lg p-3 sm:p-4 space-y-3">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <Package className="w-5 h-5 text-gray-500" />
@@ -2823,6 +2840,15 @@ function ProductosSection({ state, dispatch, productosFiltrados, condicionMaster
               onChange={(e: ChangeEvent<HTMLInputElement>) => dispatch({ type: 'SET_BUSQUEDA', payload: e.target.value })}
               onFocus={() => dispatch({ type: 'SET_MOSTRAR_BUSCADOR', payload: true })}
               onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  // Nunca sigue al formulario: Enter en el buscador no guarda la compra.
+                  e.preventDefault()
+                  const primero = resultados[0]
+                  if (e.nativeEvent.isComposing || !state.mostrarBuscador || !state.busquedaProducto.trim() || !primero) return
+                  renglonesAntesDeEnter.current = state.items
+                  onAgregarItem(primero)
+                  return
+                }
                 if (e.key !== 'Escape') return
                 // Este Escape es de la lista, no del modal. El stopPropagation
                 // no alcanza para frenar a Radix, que lo escucha en captura
@@ -2851,11 +2877,16 @@ function ProductosSection({ state, dispatch, productosFiltrados, condicionMaster
           )}
         </div>
 
+        {/* Fuera de la lista con scroll, para que se vea sin bajar; siempre montado, para que se anuncie. */}
+        <p aria-live="polite" aria-atomic="true" className={state.mostrarBuscador && resultadosDeMas > 0 ? 'mt-1 text-xs text-gray-500' : undefined}>
+          {state.mostrarBuscador && resultadosDeMas > 0 ? `Hay ${resultadosDeMas} más, seguí escribiendo` : ''}
+        </p>
+
         {/* Dropdown de resultados */}
         {state.mostrarBuscador && (
           <div className="absolute z-10 w-full mt-1 bg-white dark:bg-gray-800 border dark:border-gray-600 rounded-lg shadow-lg max-h-48 overflow-y-auto">
-            {productosFiltrados.length > 0 ? (
-              productosFiltrados.map(p => (
+            {resultados.length > 0 ? (
+              resultados.map(p => (
                 <button
                   key={p.id}
                   type="button"
@@ -3087,6 +3118,7 @@ function ItemRow({ item, index, onActualizarItem, onCondicionItem, onEliminarIte
   const multiplo = multiploFactura(item.razon)
   const campoCantidad = conRazon ? (
     <NumberInput
+      data-cantidad-renglon
       integer
       min={1}
       motivoVacio="Poné una cantidad"
@@ -3101,6 +3133,7 @@ function ItemRow({ item, index, onActualizarItem, onCondicionItem, onEliminarIte
     />
   ) : (
     <NumberInput
+      data-cantidad-renglon
       integer
       min={1}
       motivoVacio="Poné una cantidad"
@@ -3149,7 +3182,7 @@ function ItemRow({ item, index, onActualizarItem, onCondicionItem, onEliminarIte
     </select>
   )
   return (
-    <div className={`bg-white dark:bg-gray-800 p-3 rounded-lg border ${productoNoVigente ? 'border-red-400 dark:border-red-600' : condDifiere ? 'border-amber-400 dark:border-amber-600' : 'dark:border-gray-600'}`}>
+    <div data-renglon={index} className={`bg-white dark:bg-gray-800 p-3 rounded-lg border ${productoNoVigente ? 'border-red-400 dark:border-red-600' : condDifiere ? 'border-amber-400 dark:border-amber-600' : 'dark:border-gray-600'}`}>
       {/* Línea de un borrador retomado: el producto se borró o se dio de baja
           desde que se guardó. Se marca y no se quita: decide quien carga. */}
       {productoNoVigente && (
