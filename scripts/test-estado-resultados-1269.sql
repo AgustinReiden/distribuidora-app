@@ -29,7 +29,8 @@
 --   E4  Personal es sólo el sueldo: la comisión liquidada no entra, y el sueldo de «las dos» va a
 --       lo compartido
 --   E5  ingresos brutos: alícuota × venta, y 0 en la sucursal que cargó el pago real
---   E6  el resultado y la ganancia cierran con sus renglones, y la Red es la suma de las dos
+--   E6  el resultado y la ganancia cierran con sus renglones (con el IVA de las compras y el consumo
+--       interno, que se prueban en test-estado-resultados-iva-y-consumo.sql), y la Red es la suma
 --   E7  el aviso: el rubro con gasto el mes anterior y no en éste, y el empleado sin sueldo
 --   E8  permisos: sólo admin, sólo sus sucursales, ni un mes futuro; nadie ve la venta de la otra
 --       sucursal en lo compartido, y el admin de una sola no ve el nombre del empleado de las dos;
@@ -612,7 +613,8 @@ BEGIN
   FOREACH x IN ARRAY ARRAY[r1->'actual', r2->'actual', rr->'actual', r1->'anterior', rr->'anterior'] LOOP
     v_fallas := v_fallas || pg_temp.chk(
       (x->'contribucion'->>'total')::numeric + (x->>'envios')::numeric - (x->'ingresos_brutos'->>'total')::numeric
-        - (x->'gastos'->>'total')::numeric - (x->'personal'->>'total')::numeric = (x->>'resultado_sucursal')::numeric
+        - (x->'gastos'->>'total')::numeric - (x->'personal'->>'total')::numeric
+        - (x->'iva_compras'->>'total')::numeric - (x->'consumo_interno'->>'total')::numeric = (x->>'resultado_sucursal')::numeric
       AND (x->>'resultado_sucursal')::numeric - (x->'compartidos'->>'parte')::numeric = (x->>'ganancia')::numeric,
       format('E6: el resultado o la ganancia no cierran: %s', x));
   END LOOP;
