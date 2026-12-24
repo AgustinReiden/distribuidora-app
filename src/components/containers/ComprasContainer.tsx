@@ -484,6 +484,7 @@ export default function ComprasContainer(): React.ReactElement {
           onEditarCompra={puedeOfrecerEditar ? handleEditarCompra : undefined}
           ncResumen={ncResumen}
           transferenciasNetas={transferenciasNetas ?? null}
+          ambito={{ usuarioId: user?.id, sucursalId: currentSucursalId }}
         />
       </Suspense>
 

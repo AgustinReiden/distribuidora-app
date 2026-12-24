@@ -40,6 +40,7 @@ vi.mock('../hooks/supabase/base', () => ({
 
 import { supabase } from '../lib/supabase'
 import { SucursalProvider, useSucursal } from './SucursalContext'
+import { olvidarFiltrosRecordados, useFiltrosRecordados } from '../hooks/useFiltrosRecordados'
 
 const USER = 'user-1'
 
@@ -278,5 +279,61 @@ describe('SucursalContext.switchSucursal', () => {
     vi.mocked(supabase.rpc).mockResolvedValue({ data: { success: true, sucursal_id: 4 }, error: null } as never)
     await act(async () => { resultado = await result.current.switchSucursal(4) })
     expect(resultado).toBe('ok')
+  })
+})
+
+describe('SucursalContext: los filtros recordados (16-2)', () => {
+  const fabrica = () => ({ estado: 'todos' })
+  const guardar = (sucursalId: number) => {
+    const vista = renderHook(() => useFiltrosRecordados('prueba', { usuarioId: USER, sucursalId }, fabrica))
+    act(() => vista.result.current.cambiar({ estado: 'pendientes' }))
+    vista.unmount()
+  }
+  const leido = (sucursalId: number) =>
+    renderHook(() => useFiltrosRecordados('prueba', { usuarioId: USER, sucursalId }, fabrica)).result.current.filtros.estado
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localStorage.clear()
+    olvidarFiltrosRecordados()
+    responder({ usuario_sucursales: [filaSucursal], perfil_roles: [] })
+  })
+
+  it('cambiar de sucursal los olvida aunque no se abra ninguna pantalla con filtros en la otra', async () => {
+    vi.mocked(supabase.rpc).mockResolvedValue({ data: { success: true }, error: null } as never)
+    const { result } = renderHook(() => useSucursal(), { wrapper })
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    guardar(3)
+
+    await act(async () => { await result.current.switchSucursal(4) })
+    expect(leido(3)).toBe('todos')
+  })
+
+  it('un cambio rechazado no los toca', async () => {
+    vi.mocked(supabase.rpc).mockResolvedValue({ data: { success: false }, error: null } as never)
+    const { result } = renderHook(() => useSucursal(), { wrapper })
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    guardar(3)
+
+    await act(async () => { await result.current.switchSucursal(4) })
+    expect(leido(3)).toBe('pendientes')
+  })
+
+  it('al cerrar la sesión se olvidan', async () => {
+    const qc = new QueryClient()
+    let usuario: string | null = USER
+    const vista = renderHook(() => useSucursal(), {
+      wrapper: ({ children }: { children: React.ReactNode }) => (
+        <QueryClientProvider client={qc}>
+          <SucursalProvider userId={usuario} globalRol="preventista">{children}</SucursalProvider>
+        </QueryClientProvider>
+      ),
+    })
+    await waitFor(() => expect(vista.result.current.loading).toBe(false))
+    guardar(3)
+
+    usuario = null
+    vista.rerender()
+    expect(leido(3)).toBe('todos')
   })
 })

@@ -11,7 +11,8 @@ import { registrarAtrasModal } from '../utils/atrasModales'
  * desde la pantalla nueva vuelve bien, pero el siguiente no hace nada, y si ahí se abre otra ventana con la
  * misma profundidad, el primer «atrás» no la cierra (la marca vieja se toma por un «adelante»). Los `navigate()`
  * de la app salen de pantallas que no son ventanas. Quien ponga un `Link` o un `navigate()` DENTRO de una
- * ventana tiene que cerrarla antes o marcar las entradas con un id de sesión (ver `utils/atrasModales.ts`).
+ * ventana tiene que cerrarla antes (como `EnlacePedido`, que además espera `atrasQuieto()`) o marcar las
+ * entradas con un id de sesión (ver `utils/atrasModales.ts`).
  */
 export function useAtrasCierraModal(pedirCierre: () => void, activo = true): void {
   // Siempre el último: el «atrás» llama al cierre de HOY, no al del render en que se abrió.

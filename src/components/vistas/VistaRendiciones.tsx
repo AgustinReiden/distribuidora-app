@@ -29,7 +29,7 @@ import {
   Users,
   IdCard
 } from 'lucide-react'
-import { diaArgentino, fechaLocalISO, formatDateTime, formatPrecio } from '../../utils/formatters'
+import { diaArgentino, fechaHaceDias, fechaLocalISO, formatDateTime, formatPrecio } from '../../utils/formatters'
 
 /** Ola 3 (#1730, decisión del dueño 01/12): el encargado reabre hasta 7 días después del día de la rendición. */
 const DIAS_ENCARGADO_REABRE = 7
@@ -60,6 +60,9 @@ import RedondeosDeRendicion from '../rendiciones/RedondeosDeRendicion'
 import type { PersonaQueCobra } from '../rendiciones/CampoQuienCobro'
 import { errorDeSupabase } from '../../utils/errorDeSupabase'
 import { SinVidrio } from '../ui/vidrio'
+import EnlacePedido from '../enlaces/EnlacePedido'
+import BotonLimpiar from '../ui/BotonLimpiar'
+import { useFiltrosRecordados, useSoltarFiltroHuerfano } from '../../hooks/useFiltrosRecordados'
 
 const SIN_CONEXION_DETALLE = 'Sin conexión. Revisá la señal e intentá de nuevo.'
 
@@ -890,7 +893,8 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
                                               <span className="text-gray-500"> · {formaPagoLabel(p.forma_pago)}</span>
                                               <span className="text-gray-400"> · {formatDateTime(p.created_at)}</span>
                                               {p.pedido_id && (
-                                                <span className="text-gray-500"> · Pedido #{p.pedido_id}
+                                                <span className="text-gray-500"> · {/* La oficina llega al pedido desde acá (16-6). */}
+                                                  <EnlacePedido pedidoId={p.pedido_id} puede={!soloLectura}>Pedido #{p.pedido_id}</EnlacePedido>
                                                   {p.pedido_fecha ? ` (${formatFechaCorta(p.pedido_fecha)})` : ''}
                                                 </span>
                                               )}
@@ -996,6 +1000,16 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
   )
 }
 
+type EstadoFiltro = 'todas' | 'pendientes' | 'confirmadas' | 'disconformidad' | 'resueltas'
+
+/** Los últimos 7 días, todos los choferes y todos los estados. */
+const filtrosDeFabrica = () => ({
+  fechaDesde: fechaHaceDias(7),
+  fechaHasta: fechaLocalISO(),
+  transportistaFiltro: '',
+  estadoFiltro: 'todas' as EstadoFiltro,
+})
+
 export default function VistaRendiciones(): React.ReactElement {
   const notify = useNotification()
   // La guarda de /rendiciones deja entrar a admin, encargado y transportista
@@ -1018,18 +1032,6 @@ export default function VistaRendiciones(): React.ReactElement {
   const encargados = useMemo(() => new Set(usuarios.filter(u => u.rol === 'encargado').map(u => u.id)), [usuarios])
   const personasQueCobran = useMemo(() => (isAdmin ? quienesCobranDe(usuarios) : []), [isAdmin, usuarios])
 
-  const hoy = fechaLocalISO()
-  const haceUnaSemana = useMemo(() => {
-    const d = new Date()
-    d.setDate(d.getDate() - 7)
-    return fechaLocalISO(d)
-  }, [])
-
-  const [fechaDesde, setFechaDesde] = useState<string>(haceUnaSemana)
-  const [fechaHasta, setFechaHasta] = useState<string>(hoy)
-  const [transportistaFiltro, setTransportistaFiltro] = useState<string>('')
-  const [estadoFiltro, setEstadoFiltro] = useState<'todas' | 'pendientes' | 'confirmadas' | 'disconformidad' | 'resueltas'>('todas')
-
   const [cerrarResumen, setCerrarResumen] = useState<ResumenRendicionDiaria | null>(null)
   const [resolverResumen, setResolverResumen] = useState<ResumenRendicionDiaria | null>(null)
   const [deshacerResumen, setDeshacerResumen] = useState<ResumenRendicionDiaria | null>(null)
@@ -1044,6 +1046,16 @@ export default function VistaRendiciones(): React.ReactElement {
   const { data: clienteFicha = null } = useClienteQuery(clienteFichaId == null ? '' : String(clienteFichaId))
   const queryClient = useQueryClient()
   const { currentSucursalId } = useSucursal()
+
+  // Los filtros sobreviven a salir de la pantalla (16-2).
+  const { filtros, cambiar, limpiar, hayCambios } = useFiltrosRecordados(
+    'rendiciones', { usuarioId: user?.id, sucursalId: currentSucursalId }, filtrosDeFabrica)
+  const { fechaDesde, fechaHasta, transportistaFiltro, estadoFiltro } = filtros
+  useSoltarFiltroHuerfano(
+    esOficina ? transportistaFiltro : '',
+    transportistas.map((t: PerfilDB) => String(t.id)),
+    () => cambiar({ transportistaFiltro: '' }),
+  )
 
   const cargar = useCallback(async (): Promise<void> => {
     await fetchResumen(fechaDesde, fechaHasta, transportistaFiltro || null)
@@ -1243,6 +1255,7 @@ export default function VistaRendiciones(): React.ReactElement {
         <div className="flex items-center gap-2 mb-3">
           <Filter className="w-4 h-4 text-gray-500" />
           <h3 className="text-sm font-medium text-gray-700 dark:text-gray-300">Filtros</h3>
+          {hayCambios && <BotonLimpiar onClick={limpiar} className="ml-auto -my-3 sm:-my-2" />}
         </div>
         <div className={`grid grid-cols-1 sm:grid-cols-2 ${esOficina ? 'md:grid-cols-4' : 'md:grid-cols-3'} gap-3`}>
           <div>
@@ -1250,7 +1263,7 @@ export default function VistaRendiciones(): React.ReactElement {
             <input
               type="date"
               value={fechaDesde}
-              onChange={(e) => setFechaDesde(e.target.value)}
+              onChange={(e) => cambiar({ fechaDesde: e.target.value })}
               className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-700 text-sm"
             />
           </div>
@@ -1259,7 +1272,7 @@ export default function VistaRendiciones(): React.ReactElement {
             <input
               type="date"
               value={fechaHasta}
-              onChange={(e) => setFechaHasta(e.target.value)}
+              onChange={(e) => cambiar({ fechaHasta: e.target.value })}
               className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-700 text-sm"
             />
           </div>
@@ -1268,7 +1281,7 @@ export default function VistaRendiciones(): React.ReactElement {
               <label className="block text-xs text-gray-600 dark:text-gray-400 mb-1">Transportista</label>
               <select
                 value={transportistaFiltro}
-                onChange={(e) => setTransportistaFiltro(e.target.value)}
+                onChange={(e) => cambiar({ transportistaFiltro: e.target.value })}
                 className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-700 text-sm"
               >
                 <option value="">Todos</option>
@@ -1282,7 +1295,7 @@ export default function VistaRendiciones(): React.ReactElement {
             <label className="block text-xs text-gray-600 dark:text-gray-400 mb-1">Estado</label>
             <select
               value={estadoFiltro}
-              onChange={(e) => setEstadoFiltro(e.target.value as typeof estadoFiltro)}
+              onChange={(e) => cambiar({ estadoFiltro: e.target.value as EstadoFiltro })}
               className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-700 text-sm"
             >
               <option value="todas">Todas</option>

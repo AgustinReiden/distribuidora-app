@@ -2,7 +2,7 @@
  * Vista de salvedades para admin
  * Permite ver y resolver salvedades pendientes de items
  */
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useMemo } from 'react'
 import {
   AlertTriangle,
   Calendar,
@@ -41,6 +41,10 @@ import ModalAnularSalvedad from '../modals/ModalAnularSalvedad'
 import ModalCerrarSalvedadesEnLote from '../modals/ModalCerrarSalvedadesEnLote'
 import type { SalvedadItemDBExtended, MotivoSalvedad, EstadoResolucionSalvedad, DestinoCobroSalvedad } from '../../types'
 import type { CargoRotura } from '../../types/personal'
+import BotonLimpiar from '../ui/BotonLimpiar'
+import EnlaceCliente from '../enlaces/EnlaceCliente'
+import EnlacePedido from '../enlaces/EnlacePedido'
+import { useFiltrosRecordados, usePaginaPorAmbito, useSoltarFiltroHuerfano } from '../../hooks/useFiltrosRecordados'
 
 interface SalvedadCardProps {
   salvedad: SalvedadItemDBExtended;
@@ -48,6 +52,8 @@ interface SalvedadCardProps {
   onAnular: (salvedad: SalvedadItemDBExtended) => void;
   puedeAnular: boolean;
   puedeResolver: boolean;
+  /** El cliente y el pedido como accesos (16-6): sólo admin y encargado. */
+  enlaces?: boolean;
 }
 
 interface EstadoResolucionStyle {
@@ -109,7 +115,7 @@ const ESTADO_RESOLUCION_STYLE_NEUTRAL: EstadoResolucionStyle = {
   badge: 'bg-gray-100 text-gray-700 dark:bg-gray-900/30 dark:text-gray-400'
 }
 
-export function SalvedadCard({ salvedad, onResolver, onAnular, puedeAnular, puedeResolver }: SalvedadCardProps) {
+export function SalvedadCard({ salvedad, onResolver, onAnular, puedeAnular, puedeResolver, enlaces = false }: SalvedadCardProps) {
   const [expandido, setExpandido] = useState(false)
 
   const formatDate = (dateStr: string | undefined): string => {
@@ -148,7 +154,12 @@ export function SalvedadCard({ salvedad, onResolver, onAnular, puedeAnular, pued
               <div className="flex items-center gap-4 text-sm text-gray-500 mt-1 flex-wrap">
                 <span className="flex items-center gap-1">
                   <User className="w-3 h-3" />
-                  {salvedad.cliente_nombre || '-'}
+                  {salvedad.cliente_nombre
+                    ? <EnlaceCliente puede={enlaces} pedidoId={salvedad.pedido_id} nombre={salvedad.cliente_nombre} />
+                    : '-'}
+                </span>
+                <span>
+                  <EnlacePedido puede={enlaces} pedidoId={salvedad.pedido_id}>Pedido #{salvedad.pedido_id}</EnlacePedido>
                 </span>
                 <span className="flex items-center gap-1">
                   <Truck className="w-3 h-3" />
@@ -311,34 +322,44 @@ function rangoDePreset(preset: PresetPeriodo): { desde: string; hasta: string } 
   }
 }
 
+/** Solo pendientes, de cualquier motivo y chofer; el período, los últimos 7 días. */
+const filtrosDeFabrica = (): SalvedadesFiltros & { preset: PresetPeriodo | null } => ({
+  estado: 'pendientes',
+  motivo: 'todos',
+  ...rangoDePreset('7d'),
+  transportistaId: null,
+  preset: '7d',
+})
+
 const CLASES_SELECT = 'h-10 px-3 border dark:border-gray-600 rounded-lg dark:bg-gray-700 dark:text-white'
 
 export default function VistaSalvedades(): React.ReactElement {
+  const { currentSucursalId } = useSucursal()
+  const { perfil, user } = useAuthData()
+  const ambito = { usuarioId: user?.id, sucursalId: currentSucursalId }
+
   // Filtros y página. Cambiar cualquier filtro vuelve a la página 1: la página
-  // 3 de otra lista no es nada.
-  const [filtros, setFiltros] = useState<SalvedadesFiltros>(() => ({
-    estado: 'pendientes',
-    motivo: 'todos',
-    ...rangoDePreset('7d'),
-    transportistaId: null,
-  }))
-  const [preset, setPreset] = useState<PresetPeriodo | null>('7d')
-  const [pagina, setPagina] = useState(1)
-
-  const cambiarFiltros = (cambio: Partial<SalvedadesFiltros>) => {
-    setFiltros(prev => ({ ...prev, ...cambio }))
-    setPagina(1)
-  }
-
+  // 3 de otra lista no es nada. Los filtros sobreviven a salir de la pantalla (16-2).
   // Cambiar de sucursal no remonta la vista. Los transportistas son por
   // sucursal: el elegido no está en el selector de la nueva, que mostraría
   // "Todos" mientras la consulta sigue filtrando por él. Se suelta, y la
   // página vuelve a 1; estado, motivo y período siguen valiendo.
-  const { currentSucursalId } = useSucursal()
-  const [sucursalVista, setSucursalVista] = useState(currentSucursalId)
-  if (sucursalVista !== currentSucursalId) {
-    setSucursalVista(currentSucursalId)
-    setFiltros(prev => ({ ...prev, transportistaId: null }))
+  const { filtros: conPreset, cambiar, limpiar, hayCambios } = useFiltrosRecordados(
+    'salvedades', ambito, filtrosDeFabrica,
+    { alCambiarDeSucursal: ({ transportistaId: _chofer, ...resto }) => resto },
+  )
+  const { preset } = conPreset
+  const filtros = useMemo((): SalvedadesFiltros => ({
+    estado: conPreset.estado,
+    motivo: conPreset.motivo,
+    desde: conPreset.desde,
+    hasta: conPreset.hasta,
+    transportistaId: conPreset.transportistaId,
+  }), [conPreset])
+  const [pagina, setPagina] = usePaginaPorAmbito(ambito)
+
+  const cambiarFiltros = (cambio: Partial<SalvedadesFiltros & { preset: PresetPeriodo | null }>) => {
+    cambiar(cambio)
     setPagina(1)
   }
 
@@ -347,7 +368,6 @@ export default function VistaSalvedades(): React.ReactElement {
   // #1198: el cierre en lote del atraso (sólo admin).
   const [cierreEnLote, setCierreEnLote] = useState(false)
 
-  const { perfil, user } = useAuthData()
   // Espejo de los gates de los RPCs (mig 252). La vista la ven admin y
   // encargado (App.tsx); resolver, los dos; anular, sólo admin. Qué salvedades
   // ve cada uno lo decide la RLS (mig 346: admin y encargado, toda la sucursal).
@@ -359,6 +379,11 @@ export default function VistaSalvedades(): React.ReactElement {
   const lista = useSalvedadesQuery(filtros, pagina)
   const kpis = useEstadisticasSalvedadesQuery(filtros)
   const { data: transportistas = [] } = useTransportistasQuery()
+  useSoltarFiltroHuerfano(
+    filtros.transportistaId,
+    transportistas.map(t => String(t.id)),
+    () => cambiar({ transportistaId: null }),
+  )
   const resolverMutation = useResolverSalvedadMutation()
   const anularMutation = useAnularSalvedadMutation()
   const anularSoloMarcaMutation = useAnularSalvedadSoloMarcaMutation()
@@ -376,7 +401,7 @@ export default function VistaSalvedades(): React.ReactElement {
     if (isSuccess && !isPlaceholderData && pagina > Math.max(1, totalPaginas)) {
       setPagina(Math.max(1, totalPaginas))
     }
-  }, [isSuccess, isPlaceholderData, pagina, totalPaginas])
+  }, [isSuccess, isPlaceholderData, pagina, totalPaginas, setPagina])
 
   const actualizar = () => {
     void lista.refetch()
@@ -451,6 +476,14 @@ export default function VistaSalvedades(): React.ReactElement {
             </select>
           </div>
 
+          {/* En el celular entra al lado de «Estado» sin sumar una fila; desde `sm`, al final. */}
+          {hayCambios && (
+            <BotonLimpiar
+              onClick={() => { limpiar(); setPagina(1) }}
+              className="ml-auto sm:ml-0 sm:order-last"
+            />
+          )}
+
           <select
             aria-label="Motivo"
             value={filtros.motivo}
@@ -484,18 +517,15 @@ export default function VistaSalvedades(): React.ReactElement {
             presets={PRESETS_PERIODO}
             activePresetId={preset}
             onSelectPreset={(id) => {
-              setPreset(id)
-              cambiarFiltros(rangoDePreset(id))
+              cambiarFiltros({ preset: id, ...rangoDePreset(id) })
             }}
             desde={filtros.desde}
             hasta={filtros.hasta}
             onDesdeChange={(desde) => {
-              setPreset(null)
-              cambiarFiltros({ desde })
+              cambiarFiltros({ preset: null, desde })
             }}
             onHastaChange={(hasta) => {
-              setPreset(null)
-              cambiarFiltros({ hasta })
+              cambiarFiltros({ preset: null, hasta })
             }}
             desdeMax={filtros.hasta || undefined}
             hastaMin={filtros.desde || undefined}
@@ -564,6 +594,7 @@ export default function VistaSalvedades(): React.ReactElement {
                 onAnular={setSalvedadAnular}
                 puedeAnular={puedeAnular}
                 puedeResolver={puedeResolver}
+                enlaces={perfil?.rol === 'admin' || perfil?.rol === 'encargado'}
               />
             ))}
           </div>

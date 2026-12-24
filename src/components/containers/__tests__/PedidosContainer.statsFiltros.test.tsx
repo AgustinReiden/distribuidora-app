@@ -213,6 +213,7 @@ vi.mock('../../rutaActiva/RutaActivaTransportista', () => ({
 }))
 
 import PedidosContainer from '../PedidosContainer'
+import { olvidarFiltrosRecordados } from '../../../hooks/useFiltrosRecordados'
 
 /** Los filtros con los que se llamó por última vez a cada query. */
 function ultimosFiltros() {
@@ -245,6 +246,8 @@ beforeAll(async () => {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // La búsqueda y los filtros se recuerdan entre montajes (16-2): cada test arranca limpio.
+  olvidarFiltrosRecordados()
   auth.deposito = false
   rpc.mockResolvedValue({ data: { success: true }, error: null })
 })

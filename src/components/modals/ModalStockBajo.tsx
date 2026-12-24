@@ -14,7 +14,7 @@
  * No hace nuevos queries — recibe `productos` ya filtrados desde el container.
  */
 import React, { memo, useMemo, useState } from 'react';
-import { Edit2, Search, X, AlertTriangle, ChevronDown } from 'lucide-react';
+import { Edit2, Search, X, AlertTriangle } from 'lucide-react';
 import ModalBase from './ModalBase';
 import { Button } from '../ui/Button';
 import { cn } from '../../lib/utils';
@@ -147,7 +147,7 @@ const ModalStockBajo = memo(function ModalStockBajo({
               value={filtroCategoria}
               onChange={e => setFiltroCategoria(e.target.value)}
               className={cn(
-                'h-9 pl-3 pr-9 rounded-lg border text-sm appearance-none cursor-pointer',
+                'h-9 pl-3 rounded-lg border text-sm cursor-pointer',
                 'bg-white dark:bg-gray-800 text-stone-700 dark:text-gray-200',
                 'border-stone-200 dark:border-gray-700',
                 'focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:border-blue-400',
@@ -158,7 +158,6 @@ const ModalStockBajo = memo(function ModalStockBajo({
                 <option key={c} value={c}>{c === 'todas' ? 'Todas las categorías' : c}</option>
               ))}
             </select>
-            <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400 pointer-events-none" aria-hidden="true" />
           </div>
         )}
       </div>

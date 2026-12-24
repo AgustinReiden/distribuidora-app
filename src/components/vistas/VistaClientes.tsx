@@ -1,4 +1,5 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
+import { useInRouterContext, useLocation } from 'react-router-dom';
 import type { ChangeEvent } from 'react';
 import { Users, Plus, Edit2, Trash2, Search, MapPin, Phone, FileText, Tag, Building2, AlertTriangle, RotateCcw, Download, UserX } from 'lucide-react';
 import LoadingSpinner from '../layout/LoadingSpinner';
@@ -14,6 +15,14 @@ import { cn } from '../../lib/utils';
 import { Button } from '../ui/Button';
 import type { ClienteDB } from '../../types';
 import { buscarClientes } from '../../utils/buscarEntidades';
+import BotonLimpiar from '../ui/BotonLimpiar';
+import {
+  useFiltrosRecordados,
+  usePaginaPorAmbito,
+  useSoltarFiltroHuerfano,
+  SIN_AMBITO,
+  type AmbitoFiltros,
+} from '../../hooks/useFiltrosRecordados';
 
 const ITEMS_PER_PAGE = 18;
 
@@ -22,6 +31,30 @@ const ITEMS_PER_PAGE = 18;
  * No puede chocar con un id de zona real (son numéricos).
  */
 const SIN_ZONA = '__sin_zona__';
+
+const filtrosDeFabrica = () => ({
+  busqueda: '',
+  filtroRubro: 'todos',
+  // '' = todas las zonas (incluye clientes sin zona). Filtramos por id de zona
+  // estandarizada — ignoramos el campo legado `zona` (texto).
+  filtroZonaId: '',
+  filtroSaldo: 'todos' as 'todos' | 'deben' | 'no_deben',
+});
+
+/** Llegadas desde un aviso ya atendidas: volver a esa entrada con «atrás» no borra lo que se filtró después. */
+const llegadasAtendidas = new Set<string>();
+
+/** Tocar el aviso de un cliente manda sobre lo guardado: un filtro puesto lo escondería. */
+function AlLlegarDesdeAviso({ alLlegar }: { alLlegar: () => void }) {
+  const location = useLocation();
+  const llegada = (location.state as { desdeAviso?: boolean } | null)?.desdeAviso ? location.key : null;
+  useEffect(() => {
+    if (!llegada || llegadasAtendidas.has(llegada)) return;
+    llegadasAtendidas.add(llegada);
+    alLlegar();
+  }, [llegada, alLlegar]);
+  return null;
+}
 
 // =============================================================================
 // INTERFACES DE PROPS
@@ -53,6 +86,8 @@ export interface VistaClientesProps {
   onGestionarZonas?: () => void;
   /** Abre el panel de deudores en mora. Solo se pasa a admin/encargado. */
   onVerDeudores?: () => void;
+  /** Quién mira y dónde: con esto la búsqueda y los filtros se recuerdan al volver (16-2). */
+  ambito?: AmbitoFiltros;
 }
 
 // =============================================================================
@@ -77,24 +112,23 @@ export default function VistaClientes({
   puedeDesactivar,
   onVerFichaCliente,
   onGestionarZonas,
-  onVerDeudores
+  onVerDeudores,
+  ambito = SIN_AMBITO
 }: VistaClientesProps) {
-  const [busqueda, setBusqueda] = useState<string>('');
-  const [paginaActual, setPaginaActual] = useState(1);
+  const { filtros, cambiar, limpiar, hayCambios } = useFiltrosRecordados('clientes', ambito, filtrosDeFabrica);
+  const { busqueda, filtroRubro, filtroZonaId, filtroSaldo } = filtros;
+  const [paginaActual, setPaginaActual] = usePaginaPorAmbito(ambito);
+  const conRouter = useInRouterContext();
 
   const rubros = useMemo((): string[] => {
     const rubrosSet = new Set<string>(clientes.map(c => c.rubro).filter((r): r is string => Boolean(r)));
     return ['todos', ...Array.from(rubrosSet).sort()];
   }, [clientes]);
 
-  const [filtroRubro, setFiltroRubro] = useState<string>('todos');
-  // '' = todas las zonas (incluye clientes sin zona). Filtramos por id de zona
-  // estandarizada — ignoramos el campo legado `zona` (texto).
-  const [filtroZonaId, setFiltroZonaId] = useState<string>('');
-  const [filtroSaldo, setFiltroSaldo] = useState<'todos' | 'deben' | 'no_deben'>('todos');
-
   const { data: zonas = [] } = useZonasEstandarizadasQuery();
   const { data: usuarios = [] } = useUsuariosQuery();
+  useSoltarFiltroHuerfano(filtroRubro, rubros.slice(1), () => cambiar({ filtroRubro: 'todos' }), ['todos']);
+  useSoltarFiltroHuerfano(filtroZonaId, zonas.map(z => String(z.id)), () => cambiar({ filtroZonaId: '' }), [SIN_ZONA]);
   const { currentSucursalNombre } = useSucursal();
   const notify = useNotification();
   const [exportando, setExportando] = useState(false);
@@ -135,13 +169,18 @@ export default function VistaClientes({
     return clientesFiltrados.slice(inicio, inicio + ITEMS_PER_PAGE);
   }, [clientesFiltrados, paginaActual]);
 
-  const handleBusqueda = (e: ChangeEvent<HTMLInputElement>) => { setBusqueda(e.target.value); setPaginaActual(1); };
-  const handleRubro = (e: ChangeEvent<HTMLSelectElement>) => { setFiltroRubro(e.target.value); setPaginaActual(1); };
-  const handleZona = (e: ChangeEvent<HTMLSelectElement>) => { setFiltroZonaId(e.target.value); setPaginaActual(1); };
-  const handleSaldo = (e: ChangeEvent<HTMLSelectElement>) => {
-    setFiltroSaldo(e.target.value as 'todos' | 'deben' | 'no_deben');
+  const filtrar = (parche: Partial<typeof filtros>) => { cambiar(parche); setPaginaActual(1); };
+  const handleBusqueda = (e: ChangeEvent<HTMLInputElement>) => filtrar({ busqueda: e.target.value });
+  const handleRubro = (e: ChangeEvent<HTMLSelectElement>) => filtrar({ filtroRubro: e.target.value });
+  const handleZona = (e: ChangeEvent<HTMLSelectElement>) => filtrar({ filtroZonaId: e.target.value });
+  const handleSaldo = (e: ChangeEvent<HTMLSelectElement>) =>
+    filtrar({ filtroSaldo: e.target.value as 'todos' | 'deben' | 'no_deben' });
+  const handleLimpiar = () => {
+    limpiar();
     setPaginaActual(1);
+    if (verInactivos) onVerInactivosChange(false);
   };
+  const hayAlgoPuesto = hayCambios || verInactivos;
 
   // Exporta lo que el panel muestra (filtros + "Ver inactivos"). El botón y el
   // saldo son sólo de admin/encargado: es la cartera entera con plata.
@@ -206,6 +245,7 @@ export default function VistaClientes({
 
   return (
     <div className="space-y-4">
+      {conRouter && <AlLlegarDesdeAviso alLlegar={handleLimpiar} />}
       {/* Header editorial */}
       <ClientesViewHeader
         totalClientes={clientes.length}
@@ -356,9 +396,14 @@ export default function VistaClientes({
       )}
 
       {/* Contador de resultados (solo si hay filtros activos) */}
-      {filtrosActivos && (
-        <div className="text-xs font-medium tracking-[0.1em] text-stone-500 dark:text-stone-400">
-          Mostrando {clientesFiltrados.length.toLocaleString('es-AR')} de {clientes.length.toLocaleString('es-AR')} clientes
+      {(filtrosActivos || hayAlgoPuesto) && (
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-xs font-medium tracking-[0.1em] text-stone-500 dark:text-stone-400">
+            {filtrosActivos && (
+              <>Mostrando {clientesFiltrados.length.toLocaleString('es-AR')} de {clientes.length.toLocaleString('es-AR')} clientes</>
+            )}
+          </div>
+          {hayAlgoPuesto && <BotonLimpiar onClick={handleLimpiar} className="-my-3 sm:-my-2" />}
         </div>
       )}
 

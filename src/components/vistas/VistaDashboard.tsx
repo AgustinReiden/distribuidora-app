@@ -370,13 +370,13 @@ export default function VistaDashboard({
 
       {/* Alerta de stock bajo: chip compacto (no banner) */}
       {productosStockBajo.length > 0 && (
-        <div className="inline-flex items-start gap-2.5 bg-amber-50 dark:bg-amber-900/15 border border-amber-200 dark:border-amber-800/40 rounded-lg px-3.5 py-2.5 text-sm">
+        <div className="inline-flex max-w-full items-start gap-2.5 bg-amber-50 dark:bg-amber-900/15 border border-amber-200 dark:border-amber-800/40 rounded-lg px-3.5 py-2.5 text-sm">
           <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" aria-hidden="true" />
           <div className="min-w-0">
             <p className="font-medium text-amber-800 dark:text-amber-200">
               {productosStockBajo.length} producto{productosStockBajo.length === 1 ? '' : 's'} con stock bajo
             </p>
-            <p className="text-xs text-amber-700/80 dark:text-amber-300/80 mt-0.5 truncate">
+            <p className="text-xs text-amber-700/80 dark:text-amber-300/80 mt-0.5 break-words">
               {productosStockBajo.slice(0, 3).map(p => p.nombre).join(' · ')}
               {productosStockBajo.length > 3 && ` · +${productosStockBajo.length - 3} más`}
             </p>

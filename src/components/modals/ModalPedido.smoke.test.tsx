@@ -1011,7 +1011,7 @@ describe('ModalPedido — guardas del confirmar', () => {
       await agregarProducto(user, 'Agua Saborizada')
       expect(botonCarrito()).toHaveAccessibleName(/3 unidades/)
       // Tocar otra vez el producto suma un paso, no una unidad.
-      await user.click(screen.getByText('+ Mas'))
+      await user.click(screen.getByText('3 en el pedido'))
       expect(botonCarrito()).toHaveAccessibleName(/6 unidades/)
 
       await user.click(botonCarrito())
@@ -1092,8 +1092,10 @@ describe('ModalPedido — guardas del confirmar', () => {
     // `pedidos.usuario_id` y elegir mal carga a un vendedor lo que vendió otro.
     const selector = screen.getByDisplayValue('— Elegí quién vende —')
     expect(screen.getByRole('option', { name: 'Ana Admin (vos)' })).toBeInTheDocument()
+    // En el carrito, junto al selector (la barra de abajo repite la frase, 01-3).
     expect(
-      screen.getByText('Elegí a quién se le acredita la venta (a vos o al preventista que la hizo).'),
+      within(document.getElementById('carrito-drawer')!)
+        .getByText('Elegí a quién se le acredita la venta (a vos o al preventista que la hizo).'),
     ).toBeInTheDocument()
     expect(botonConfirmar()).toBeDisabled()
 

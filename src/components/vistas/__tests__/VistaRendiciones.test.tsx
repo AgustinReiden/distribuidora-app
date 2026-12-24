@@ -16,7 +16,8 @@
  */
 import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { olvidarFiltrosRecordados } from '../../../hooks/useFiltrosRecordados'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
@@ -933,6 +934,23 @@ describe('VistaRendiciones — ficha del cliente (#1315)', () => {
     expect(await screen.findByRole('dialog', { name: 'Ficha cliente' })).toBeInTheDocument()
     expect(useClienteQueryMock).toHaveBeenLastCalledWith('7')
   })
+
+  it('el pedido de cada pago lleva a ese pedido (16-6)', async () => {
+    const pago = {
+      pago_id: 91, created_at: '2026-10-05T15:00:00Z', monto: 50000, forma_pago: 'efectivo',
+      pedido_id: 501, pedido_fecha: '2026-10-04', cobrado_por: 'Tito Transportista', es_entrega_del_dia: true,
+    }
+    const base = rpcMock.getMockImplementation()!
+    rpcMock.mockImplementation((nombre: string) =>
+      nombre === 'obtener_pagos_rendicion_cliente' ? Promise.resolve({ data: [pago], error: null }) : base(nombre))
+    const user = userEvent.setup()
+    await renderVista()
+    await screen.findAllByText('Tito Transportista', { selector: 'span' })
+
+    await user.click(within(tarjeta('Tito Transportista', '2026-10-05')).getByRole('button', { name: /Detalle/ }))
+    await user.click(await screen.findByText('Kiosco El Sol'))
+    expect(await screen.findByRole('link', { name: 'Pedido #501' })).toHaveAttribute('href', '/pedidos?pedido=501')
+  })
 })
 
 describe('VistaRendiciones — transportista (#724)', () => {
@@ -988,6 +1006,17 @@ describe('VistaRendiciones — transportista (#724)', () => {
     expect(screen.queryByRole('button', { name: 'Cerrar rendición' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Editar cierre' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Resolver' })).toBeNull()
+  })
+
+  it('el pedido de un pago es texto, no un enlace (16-6)', async () => {
+    const user = userEvent.setup()
+    await renderVista('Mis cobros')
+    await screen.findAllByText('Tito Transportista', { selector: 'span' })
+
+    await user.click(within(tarjeta('Tito Transportista', '2026-10-05')).getByRole('button', { name: /Detalle/ }))
+    await user.click(await screen.findByText('Kiosco El Sol'))
+    expect(await screen.findByText(/Pedido #501/)).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /501/ })).not.toBeInTheDocument()
   })
 
   it('abre el detalle de su día con su id, y los pagos de un cliente, sin "Ver ficha del cliente"', async () => {
@@ -1524,5 +1553,37 @@ describe('VistaRendiciones — diferencias de caja del mes', () => {
     await screen.findAllByText('Tito Transportista', { selector: 'span' })
     expect(llamadas('diferencias_caja_mes')).toHaveLength(0)
     expect(screen.queryByText(/Faltantes sin imputar:/)).toBeNull()
+  })
+})
+
+// 16-2: volver a la pantalla y encontrar los filtros como estaban.
+describe('VistaRendiciones — los filtros al volver', () => {
+  const ultimoResumen = () => llamadas('obtener_resumen_rendiciones').slice(-1)[0][1] as
+    { p_fecha_desde: string; p_fecha_hasta: string; p_transportista_id: string | null }
+
+  beforeEach(() => {
+    olvidarFiltrosRecordados()
+    roles.user = { id: 'u-oficina' }
+  })
+
+  it('siguen puestos, la primera consulta ya va con ellos y «Limpiar» los devuelve a fábrica', async () => {
+    const user = userEvent.setup()
+    await renderVista()
+    const fabrica = ultimoResumen()
+    expect(screen.queryByRole('button', { name: 'Limpiar' })).toBeNull()
+    await user.selectOptions(filtroTransportista(), 'tr-2')
+    await user.selectOptions(filtroEstado(), 'pendientes')
+    cleanup()
+    rpcMock.mockClear()
+
+    await renderVista()
+    expect(filtroTransportista()).toHaveValue('tr-2')
+    expect(filtroEstado()).toHaveValue('pendientes')
+    expect((llamadas('obtener_resumen_rendiciones')[0][1] as { p_transportista_id: string }).p_transportista_id).toBe('tr-2')
+
+    await user.click(screen.getByRole('button', { name: 'Limpiar' }))
+    expect(filtroEstado()).toHaveValue('todas')
+    await waitFor(() => expect(ultimoResumen()).toEqual(fabrica))
+    expect(screen.queryByRole('button', { name: 'Limpiar' })).toBeNull()
   })
 })

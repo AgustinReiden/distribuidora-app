@@ -15,7 +15,7 @@ import React, { useId, useMemo, useState } from 'react'
 import { useCambiosDesdeApertura } from '../../hooks/useCambiosDesdeApertura'
 import type { FormEvent, ReactNode, SelectHTMLAttributes } from 'react'
 import { z } from 'zod'
-import { AlertTriangle, CalendarRange, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
+import { AlertTriangle, CalendarRange, ChevronLeft, ChevronRight } from 'lucide-react'
 import ModalBase from './ModalBase'
 import { Button } from '../ui/Button'
 import { Combobox } from '../ui/Combobox'
@@ -318,14 +318,13 @@ function Pastilla({
   )
 }
 
-/** Un select con la flecha de los demás campos: el CSS global le saca la del navegador. */
+/** Un select en su contenedor; la flecha la pone `index.css`, como a todos. */
 function Lista({ contenedor, className, children, ...resto }: SelectHTMLAttributes<HTMLSelectElement> & { contenedor?: string }) {
   return (
-    <div className={cn('relative', contenedor)}>
-      <select {...resto} className={cn(className, 'pr-9')}>
+    <div className={contenedor}>
+      <select {...resto} className={className}>
         {children}
       </select>
-      <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
     </div>
   )
 }

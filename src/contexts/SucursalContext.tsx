@@ -8,6 +8,7 @@ import { logger } from '../utils/logger'
 import { esFalloDeRed } from '../utils/falloDeRed'
 import { EVENTO_SESION_RENOVADA } from '../lib/sesionGuardada'
 import { SUCURSAL_STORAGE_KEY, SUCURSALES_CACHEADAS_STORAGE_KEY } from '../lib/sucursalStorageKey'
+import { olvidarFiltrosRecordados } from '../hooks/useFiltrosRecordados'
 
 /** Exportada para que `useAuth` pueda leer la sucursal activa al hacer logout. */
 export { SUCURSAL_STORAGE_KEY }
@@ -146,6 +147,8 @@ export function SucursalProvider({ children, userId, globalRol }: SucursalProvid
 
   // Load usuario_sucursales when userId changes
   useEffect(() => {
+    // Se cerró la sesión: los filtros recordados no esperan a que se abra otra pantalla.
+    if (!userId) olvidarFiltrosRecordados()
     if (!userId || !globalRol) {
       setSucursales([])
       setCurrentSucursalId(null)
@@ -355,6 +358,7 @@ export function SucursalProvider({ children, userId, globalRol }: SucursalProvid
         return 'rechazado'
       }
 
+      olvidarFiltrosRecordados()
       setCurrentSucursalId(sucursalId)
       setSucursalHeader(sucursalId)
       activaRef.current = { userId, id: sucursalId }

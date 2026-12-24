@@ -12,6 +12,8 @@
 import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, Download, Loader2, Users, FileText, Clock } from 'lucide-react'
 import ModalBase from './ModalBase'
+import EnlaceCliente from '../enlaces/EnlaceCliente'
+import EnlacePedido from '../enlaces/EnlacePedido'
 import { Button } from '../ui/Button'
 import { NumberInput } from '../ui/NumberInput'
 import { supabase } from '../../hooks/supabase/base'
@@ -296,14 +298,16 @@ function ModalCtaCtePendiente({
                 {filasVisibles.map(f => (
                   <tr key={f.pedido_id} className="border-b border-gray-100 dark:border-gray-700/50">
                     <td className="py-2 pr-2 text-gray-800 dark:text-gray-200">
-                      {f.cliente_nombre}
+                      <EnlaceCliente clienteId={f.cliente_id} nombre={f.cliente_nombre} />
                       {f.estado_pago === 'parcial' && (
                         <span className="ml-1.5 px-1.5 py-0.5 rounded text-xs bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">
                           parcial
                         </span>
                       )}
                     </td>
-                    <td className="py-2 px-2 text-gray-500">#{f.pedido_id}</td>
+                    <td className="py-2 px-2 text-gray-500">
+                      <EnlacePedido pedidoId={f.pedido_id} cerrarAntes={onClose}>#{f.pedido_id}</EnlacePedido>
+                    </td>
                     <td className="py-2 px-2 text-gray-500">{formatFechaCorta(f.fecha_entrega)}</td>
                     <td className="py-2 px-2 text-right text-gray-500">{f.dias}</td>
                     <td className="py-2 px-2 text-right text-gray-700 dark:text-gray-300">{formatPrecio(f.total)}</td>

@@ -12,7 +12,7 @@
  */
 import React, { useEffect, useId, useMemo, useState } from 'react'
 import type { SelectHTMLAttributes } from 'react'
-import { AlertTriangle, ChevronDown, X } from 'lucide-react'
+import { AlertTriangle, X } from 'lucide-react'
 import { InputMonto } from '../ui/InputMonto'
 import { cn } from '../../lib/utils'
 import { useEmpleadosParaElegirQuery } from '../../hooks/queries/usePersonalQuery'
@@ -35,14 +35,13 @@ export interface CargoEmpleadosProps {
 const CLASE_INPUT =
   'w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-brand-500 dark:bg-gray-700 dark:text-white'
 
-/** Un select con la flecha de los demás campos: el CSS global le saca la del navegador. */
+/** Un select en su contenedor; la flecha la pone `index.css`, como a todos. */
 function Lista({ contenedor, className, children, ...resto }: SelectHTMLAttributes<HTMLSelectElement> & { contenedor?: string }) {
   return (
-    <div className={cn('relative', contenedor)}>
-      <select {...resto} className={cn(className, 'pr-9')}>
+    <div className={contenedor}>
+      <select {...resto} className={className}>
         {children}
       </select>
-      <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
     </div>
   )
 }

@@ -8,6 +8,7 @@ import { supabase } from '../../lib/supabase'
 import type { EstadisticasRecorridos } from '../../types'
 import { lazyWithReload } from '../../utils/lazyWithReload'
 import { errorDeSupabase } from '../../utils/errorDeSupabase'
+import { useFiltrosRecordados } from '../../hooks/useFiltrosRecordados'
 
 const VistaRecorridos = lazyWithReload(() => import('../vistas/VistaRecorridos'))
 
@@ -23,8 +24,11 @@ function getToday(): string {
   return fechaLocalISO()
 }
 
+const diaDeFabrica = () => ({ fecha: getToday() })
+
 export default function RecorridosContainer(): React.ReactElement {
-  const { isAdmin } = useAuthData()
+  const { isAdmin, user, currentSucursalId } = useAuthData()
+  const ambito = { usuarioId: user?.id, sucursalId: currentSucursalId }
   const notify = useNotification()
   const {
     recorridos,
@@ -35,7 +39,9 @@ export default function RecorridosContainer(): React.ReactElement {
     getEstadisticasRecorridos
   } = useRecorridos()
 
-  const [fechaSeleccionada, setFechaSeleccionada] = useState(getToday)
+  // El día elegido sobrevive a salir de la pantalla (16-2).
+  const { filtros: { fecha: fechaSeleccionada }, cambiar: cambiarDia } =
+    useFiltrosRecordados('recorridos', ambito, diaDeFabrica)
   const [estadisticas, setEstadisticas] = useState<EstadisticasRecorridos | null>(null)
   const [loadingStats, setLoadingStats] = useState(false)
 
@@ -66,8 +72,8 @@ export default function RecorridosContainer(): React.ReactElement {
   }, [cargarRecorridos, fechaSeleccionada])
 
   const handleFechaChange = useCallback(async (fecha: string) => {
-    setFechaSeleccionada(fecha)
-  }, [])
+    cambiarDia({ fecha })
+  }, [cambiarDia])
 
   // Reparar una ruta vieja. Hasta la mig 234 el trigger de entrega no miraba
   // `pedidos.total`, asi que toda ruta con una salvedad quedo con
@@ -105,6 +111,7 @@ export default function RecorridosContainer(): React.ReactElement {
         onRefresh={handleRefresh}
         onFechaChange={handleFechaChange}
         onRecalcular={isAdmin ? handleRecalcular : undefined}
+        ambito={ambito}
       />
     </Suspense>
   )
