@@ -15,10 +15,14 @@
 --   M · lo que se movió desde la descarga: una venta, su edición o su cancelación no piden recontar; una compra,
 --       una rotura o el camión sí ('se_movio'), sólo ese producto, y también si lo contado coincide con la planilla.
 --   K · p_camiones_salieron: false suma lo de hoy; true, NULL y no mandarlo valen «ya salieron».
+--   R · más de los camiones de hoy: una boleta que vuelve sin entregar, la que se entrega en el medio, el regalo que
+--       baja stock, y la ruta de mañana cuando la planilla se sube al otro día (la app ya no manda «todavía no»).
 --   N · de noche en el servidor ya es otro día: manda el argentino.
 --   A · sin tiene_que_haber (la app de antes) no se aplica nada ni queda sesión; roto, tampoco; una lista vacía pasa.
 --   L · lo que falta sale de los sueltos y después del lote, lo que sobra va sin vencimiento, y la venta conserva su lote.
---   P · quién descarga la planilla, de qué sucursal, sin costos; la función de adentro es sólo de server; una sola firma.
+--   H · el ajuste deja un movimiento con quién y en qué control, y no toca el costo promedio ni crea una merma;
+--       también en un producto dado de baja que todavía tiene fardos.
+--   P · quién descarga la planilla, de qué sucursal, sin costos; aplicarla es sólo del admin, en su sucursal; la función de adentro es sólo de server; una sola firma.
 --   B · 500 renglones leen los pedidos lo mismo que 20 (una pasada, no una consulta por producto). Cuenta bloques, no tiempo.
 
 DO $ensayo$
@@ -321,6 +325,54 @@ BEGIN
     PERFORM set_config('timezone', v_tz, true);
   END LOOP;
 
+  -- 100 en el piso y la planilla bajada con «todavía no».
+  FOR c IN SELECT * FROM (VALUES
+      ('R1 una de las dos de hoy vuelve sin entregar: cuenta una vez, como pendiente', '50+10=60, hoy 40', false, 100, 50, 'aplicado'),
+      ('R2 se entrega la de hoy en el medio',                                          '60+0=60, hoy 40',  false, 60,  60, 'se_movio'),
+      ('R3 el regalo que baja stock va en el camión de hoy',                           '88+0=88, hoy 12',  false, 100, 88, 'aplicado'),
+      ('R4 la ruta era de mañana y se sube al otro día',                               '80+20=100, hoy 0', true,  80,  80, 'se_movio')
+    ) t(caso, dice, salieron, contado, espera, motivo)
+  LOOP
+    BEGIN
+      v_p := pg_temp.prod('R', 100);
+      v_txt := split_part(c.caso, ' ', 1);
+      IF v_txt = 'R1' THEN
+        PERFORM pg_temp.ruta(pg_temp.vender(v_p, 40), 0, v_c1);
+        v_ped := pg_temp.vender(v_p, 10);
+        PERFORM pg_temp.ruta(v_ped, 0, v_c2);
+        PERFORM pg_temp.app(format('SELECT public.marcar_no_entregado(%s, ''cerrado'')', v_ped));
+      ELSIF v_txt = 'R3' THEN
+        INSERT INTO promociones (nombre, tipo, activo, fecha_inicio, producto_regalo_id, sucursal_id, regalo_mueve_stock)
+        VALUES (v_tag, 'bonificacion', true, public._tablero_hoy() - 1, v_p, v_suc, true) RETURNING id INTO v_promo;
+        INSERT INTO promocion_productos (promocion_id, producto_id, sucursal_id) VALUES (v_promo, v_p, v_suc);
+        INSERT INTO promocion_reglas (promocion_id, clave, valor, sucursal_id)
+        VALUES (v_promo, 'cantidad_compra', 10, v_suc), (v_promo, 'cantidad_bonificacion', 2, v_suc);
+        PERFORM pg_temp.ruta(pg_temp.vender_lineas(jsonb_build_array(pg_temp.linea(v_p, 10),
+          jsonb_build_object('producto_id', v_p, 'cantidad', 2, 'precio_unitario', 0, 'es_bonificacion', true, 'promocion_id', v_promo))), 0, v_c1);
+      ELSE
+        v_ped := pg_temp.vender(v_p, CASE v_txt WHEN 'R2' THEN 40 ELSE 20 END);
+        PERFORM pg_temp.ruta(v_ped, CASE v_txt WHEN 'R2' THEN 0 ELSE 1 END, v_c1);
+      END IF;
+      v_pl := pg_temp.planilla(v_p);
+      IF pg_temp.dice(v_pl) <> c.dice THEN
+        v_fallas := v_fallas || format('%s · la planilla dice «%s» y tiene que decir «%s»', c.caso, pg_temp.dice(v_pl), c.dice);
+      END IF;
+      IF v_txt = 'R2' THEN
+        PERFORM pg_temp.app(format('SELECT to_jsonb(public.marcar_entregas_masivo(ARRAY[%s]::bigint[], %L::uuid))', v_ped, v_c1));
+      ELSIF v_txt = 'R4' THEN
+        UPDATE recorridos SET fecha = fecha - 1 WHERE id = (SELECT recorrido_id FROM recorrido_pedidos WHERE pedido_id = v_ped);
+      END IF;
+      v_res := pg_temp.app(format('SELECT public.aplicar_control_stock(%L::jsonb, NULL, gen_random_uuid(), %L::boolean)',
+        jsonb_build_array(pg_temp.renglon(v_pl, c.contado, true)), c.salieron));
+      IF pg_temp.st(v_p) <> c.espera OR pg_temp.motivo(v_res, v_p) <> c.motivo THEN
+        v_fallas := v_fallas || format('%s · quedó en %s (%s) y tiene que quedar en %s (%s)', c.caso, pg_temp.st(v_p), pg_temp.motivo(v_res, v_p), c.espera, c.motivo);
+      END IF;
+      RAISE EXCEPTION USING ERRCODE = 'ZZ001';
+    EXCEPTION WHEN SQLSTATE 'ZZ001' THEN NULL;
+      WHEN OTHERS THEN v_fallas := v_fallas || format('%s · error: %s', c.caso, SQLERRM);
+    END;
+  END LOOP;
+
   -- ------------------------------------------------- A · la app de antes y lo que viene roto -
   FOR c IN SELECT * FROM (VALUES
       ('A1 sin tiene_que_haber (la app de antes)', '{}'::jsonb,                          'Actualizá la app, descargá una planilla nueva'),
@@ -388,7 +440,50 @@ BEGIN
     END;
   END LOOP;
 
+  -- ---------------------------------------------- H · qué deja escrito el ajuste -
+  FOR c IN SELECT * FROM (VALUES ('H1 faltan 10', true), ('H2 faltan 10 y está dado de baja', false)) t(caso, activo) LOOP
+    BEGIN
+      v_p := pg_temp.prod('H', 100);
+      UPDATE productos SET activo = c.activo WHERE id = v_p;
+      SELECT COALESCE(max(id), 0) INTO v_antes FROM stock_historico WHERE producto_id = v_p;
+      v_res := pg_temp.aplicar(jsonb_build_array(pg_temp.renglon(pg_temp.planilla(v_p), 90)));
+      SELECT string_agg(format('%s %s de %s en %s', h.origen, h.diferencia, h.usuario_id, h.referencia_id), ' | ') INTO v_txt
+        FROM stock_historico h WHERE h.producto_id = v_p AND h.id > v_antes;
+      IF pg_temp.st(v_p) <> 90 OR v_txt IS DISTINCT FROM format('control_stock -10 de %s en %s', v_ad, v_res->>'sesion_id') THEN
+        v_fallas := v_fallas || format('%s · quedó en %s y el historial dice «%s»', c.caso, pg_temp.st(v_p), v_txt);
+      END IF;
+      IF (SELECT (costo_promedio, costo_real) IS DISTINCT FROM (1000::numeric, 1000::numeric) FROM productos WHERE id = v_p)
+         OR EXISTS (SELECT 1 FROM mermas_stock WHERE producto_id = v_p) THEN
+        v_fallas := v_fallas || format('%s · cambió un costo o se creó una merma', c.caso);
+      END IF;
+      RAISE EXCEPTION USING ERRCODE = 'ZZ001';
+    EXCEPTION WHEN SQLSTATE 'ZZ001' THEN NULL;
+      WHEN OTHERS THEN v_fallas := v_fallas || format('%s · error: %s', c.caso, SQLERRM);
+    END;
+  END LOOP;
+
   -- ------------------------------------------------------------------ P · quién -
+  BEGIN
+    v_p := pg_temp.prod('P aplicar', 100);
+    v_pl := jsonb_build_array(pg_temp.renglon(pg_temp.planilla(v_p), 90));
+    FOR c IN SELECT * FROM (VALUES ('el encargado', v_en), ('un preventista', v_pv), ('un chofer', v_c1), ('el depósito', v_de)) t(quien, uid) LOOP
+      PERFORM pg_temp.soy(c.uid, v_suc);
+      v_err := NULL;
+      BEGIN PERFORM pg_temp.aplicar(v_pl); EXCEPTION WHEN OTHERS THEN v_err := SQLERRM; END;
+      IF v_err IS NULL OR position('Solo un administrador' IN v_err) = 0 THEN
+        v_fallas := v_fallas || format('P · aplicar la planilla como %s dio: %s', c.quien, COALESCE(v_err, 'OK'));
+      END IF;
+    END LOOP;
+    PERFORM pg_temp.soy(v_ad2, 2);
+    v_res := pg_temp.aplicar(v_pl);
+    IF pg_temp.st(v_p) <> 100 OR (v_res->>'total_items')::int <> 0 THEN
+      v_fallas := v_fallas || format('P · el admin de la sucursal 2 movió un producto de la 1: %s', v_res);
+    END IF;
+    RAISE EXCEPTION USING ERRCODE = 'ZZ001';
+  EXCEPTION WHEN SQLSTATE 'ZZ001' THEN NULL;
+    WHEN OTHERS THEN v_fallas := v_fallas || format('P · aplicar, error: %s', SQLERRM);
+  END;
+  PERFORM pg_temp.soy(v_ad, v_suc);
   BEGIN
     v_p := pg_temp.prod('P', 100);
     UPDATE productos SET activo = false WHERE id = v_p;
