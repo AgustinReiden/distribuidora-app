@@ -8,8 +8,10 @@ import React from 'react'
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, waitFor, fireEvent, cleanup } from '@testing-library/react'
 
+// La fecha mínima de cada caja: el día siguiente al último que se le cerró.
+const minimas = vi.hoisted(() => ({ de: {} as Record<string, string> }))
 vi.mock('../../hooks/queries/useUltimaFechaCajaCerradaQuery', () => ({
-  useFechaMinimaPago: () => undefined,
+  useFechaMinimaPago: (activa: boolean, de?: string | null) => (activa ? minimas.de[de ?? ''] : undefined),
   useFechasMinimasPorCobrador: () => new Map(),
 }))
 
@@ -47,7 +49,7 @@ function renderModal(extra: Partial<ModalPagoPedidoProps> = {}) {
 }
 const inputMonto = (): HTMLInputElement => screen.getAllByPlaceholderText(/0[.,]00/i)[0] as HTMLInputElement
 
-afterEach(() => { cleanup(); caja.cerrada = false; caja.controlada = false; window.localStorage.clear() })
+afterEach(() => { cleanup(); caja.cerrada = false; caja.controlada = false; minimas.de = {}; window.localStorage.clear() })
 
 describe('ModalPagoPedido — quién cobró (T4)', () => {
   it('sin la lista (no es admin) no hay selector ni se manda quién cobró', async () => {
@@ -109,7 +111,7 @@ describe('ModalPagoPedido — quién cobró (T4)', () => {
     expect(screen.queryByText(/^Entra en/)).toBeNull()
   })
 
-  it('un cobro sin confirmar que viajó sin nadie vuelve en «Yo» y con su clave; a la caja del chofer es otro', async () => {
+  it('un cobro sin confirmar que viajó sin nadie vuelve en «Yo» y con su clave; cambiarle la caja no lo hace otro cobro', async () => {
     fijarUsuarioRequestIds('admin-1')
     guardarCobroSinConfirmar({
       pedidoId: '4625', fechaPago: fechaLocalISO(), observaciones: '', pagos: [{ formaPago: 'efectivo', monto: 10000 }],
@@ -127,9 +129,85 @@ describe('ModalPagoPedido — quién cobró (T4)', () => {
     await waitFor(() => expect(inputMonto().value).toBe('10.000'))
     expect(await cobrar(1)).toMatchObject({ cobradoPor: null, clientRequestIds: ['clave-1'] })
     fireEvent.change(select, { target: { value: 'chofer-a' } })
+    // Con la misma clave, si el primero había entrado el server rechaza éste en vez de cobrar dos veces.
+    expect(await cobrar(2)).toMatchObject({ cobradoPor: 'chofer-a', clientRequestIds: ['clave-1'] })
+  })
+
+  it('un cobro parcial cortado se repite con la misma clave aunque se cambie quién cobró', async () => {
+    fijarUsuarioRequestIds('admin-1')
+    const onConfirmar = vi.fn().mockRejectedValue(new Error('Sin conexión'))
+    renderModal({ onConfirmar, isAdmin: true, quienesCobran: personas, yoId: 'admin-1' })
+    await waitFor(() => expect(inputMonto().value).toBe('10.000'))
+    fireEvent.change(inputMonto(), { target: { value: '3000' } })
+    const cobrar = async (veces: number) => {
+      fireEvent.click(screen.getByRole('button', { name: /registrar pago/i }))
+      await waitFor(() => expect(onConfirmar).toHaveBeenCalledTimes(veces))
+      return onConfirmar.mock.calls[veces - 1][0]
+    }
+    const uno = await cobrar(1)
+    fireEvent.change(screen.getByLabelText(/quién cobró/i), { target: { value: '' } })
     const otro = await cobrar(2)
-    expect(otro.cobradoPor).toBe('chofer-a')
-    expect(otro.clientRequestIds[0]).not.toBe('clave-1')
+    expect([uno.cobradoPor, otro.cobradoPor]).toEqual(['chofer-a', null])
+    expect(otro.clientRequestIds).toEqual(uno.clientRequestIds)
+  })
+
+  describe('un adelanto de sueldo no es de ninguna caja', () => {
+    const forma = () => screen.getAllByRole('combobox')
+      .find(c => (c as HTMLSelectElement).querySelector('option[value="adelanto_sueldo"]')) as HTMLSelectElement
+    const conAdelanto = async (extra: Partial<ModalPagoPedidoProps> = {}) => {
+      const onConfirmar = vi.fn().mockResolvedValue(undefined)
+      renderModal({ onConfirmar, isAdmin: true, quienesCobran: personas, yoId: 'admin-1', admiteAdelantoSueldo: true, ...extra })
+      await waitFor(() => expect(inputMonto().value).toBe('10.000'))
+      fireEvent.change(forma(), { target: { value: 'adelanto_sueldo' } })
+      return onConfirmar
+    }
+
+    it('no se le pone al chofer ni lo frena su caja cerrada: va a nombre de quien lo carga y no se pregunta', async () => {
+      minimas.de = { 'chofer-a': '2099-01-02' }
+      const onConfirmar = await conAdelanto()
+      expect(screen.queryByLabelText(/quién cobró/i)).toBeNull()
+      expect(screen.getByText(/no es plata de ninguna caja/)).toBeInTheDocument()
+      expect(document.querySelector('input[type="date"][min="2099-01-02"]')).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: /registrar pago/i }))
+      await waitFor(() => expect(onConfirmar).toHaveBeenCalledTimes(1))
+      expect(onConfirmar.mock.calls[0][0]).toMatchObject({ cobradoPor: null, pagos: [{ formaPago: 'adelanto_sueldo' }] })
+    })
+
+    it('partido con efectivo sí es de una caja: vuelve a proponer al chofer', async () => {
+      const onConfirmar = await conAdelanto()
+      fireEvent.change(inputMonto(), { target: { value: '4000' } })
+      fireEvent.click(screen.getByRole('button', { name: /agregar/i }))
+      expect((screen.getByLabelText(/quién cobró/i) as HTMLSelectElement).value).toBe('chofer-a')
+      fireEvent.click(screen.getByRole('button', { name: /registrar pago/i }))
+      await waitFor(() => expect(onConfirmar).toHaveBeenCalledTimes(1))
+      expect(onConfirmar.mock.calls[0][0].cobradoPor).toBe('chofer-a')
+    })
+
+    it('uno sin confirmar se repite como viajó', async () => {
+      fijarUsuarioRequestIds('admin-1')
+      guardarCobroSinConfirmar({
+        pedidoId: '4625', fechaPago: fechaLocalISO(), observaciones: '', pagos: [{ formaPago: 'adelanto_sueldo', monto: 10000 }],
+        clientRequestId: 'clave-1', pagadoAntes: 0, cobradoPor: 'chofer-a',
+      })
+      const onConfirmar = await conAdelanto()
+      fireEvent.click(screen.getByRole('button', { name: /registrar pago/i }))
+      await waitFor(() => expect(onConfirmar).toHaveBeenCalledTimes(1))
+      expect(onConfirmar.mock.calls[0][0]).toMatchObject({ cobradoPor: 'chofer-a', clientRequestIds: ['clave-1'] })
+    })
+  })
+
+  it('sin la lista de personas, un cobro sin confirmar no cambia de persona', async () => {
+    fijarUsuarioRequestIds('admin-1')
+    guardarCobroSinConfirmar({
+      pedidoId: '4625', fechaPago: fechaLocalISO(), observaciones: '', pagos: [{ formaPago: 'efectivo', monto: 10000 }],
+      clientRequestId: 'clave-1', pagadoAntes: 0, cobradoPor: 'encargada',
+    })
+    const onConfirmar = vi.fn().mockResolvedValue(undefined)
+    renderModal({ onConfirmar, isAdmin: true, quienesCobran: [], yoId: 'admin-1' })
+    await waitFor(() => expect(inputMonto().value).toBe('10.000'))
+    fireEvent.click(screen.getByRole('button', { name: /registrar pago/i }))
+    await waitFor(() => expect(onConfirmar).toHaveBeenCalledTimes(1))
+    expect(onConfirmar.mock.calls[0][0]).toMatchObject({ cobradoPor: 'encargada', clientRequestIds: ['clave-1'] })
   })
 
   it('una boleta sin chofer, desde la oficina, arranca en «Yo» (null)', async () => {

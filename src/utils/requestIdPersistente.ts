@@ -152,19 +152,20 @@ export function cobroPudoHaberEntrado(error: unknown): boolean {
   return esErrorReintentable(error)
 }
 
-/** Huella del cobro de una boleta: todo lo que lo hace "este cobro y no otro". */
+/**
+ * Huella del cobro de una boleta: todo lo que lo hace "este cobro y no otro". Quién cobró no entra: un cobro
+ * cortado que se repite cambiándole la caja lleva la misma clave, y si el primero había entrado el server lo
+ * rechaza (22023) en vez de cobrar dos veces. Si no había entrado, entra con la caja nueva.
+ */
 export function huellaCobroPedido(c: {
   pedidoId: string
   fechaPago: string
   observaciones?: string | null
   pagos: ReadonlyArray<{ formaPago: string; monto: number }>
-  /** De qué caja: con otra es otro cobro, y el server rechaza la clave repetida. Sin nadie, de quien carga. */
-  cobradoPor?: string | null
 }): string {
   return [
     'pedido', c.pedidoId, c.fechaPago, (c.observaciones ?? '').trim(),
     c.pagos.map(p => `${p.monto}@${p.formaPago}`).join(','),
-    ...(c.cobradoPor ? [c.cobradoPor] : []),
   ].join('|')
 }
 

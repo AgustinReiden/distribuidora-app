@@ -706,8 +706,11 @@ suelta en `sucursales`.
   función, `quienCobroDe` (`src/utils/quienCobro.ts`): si todo es de una sola persona, se la propone; si
   es de más de una, hay que elegir, y una boleta sin chofer cuenta como «Yo». El encargado elige entre
   «Yo» y el chofer de esas boletas. Una pantalla de cobro nueva usa esa función y `CampoQuienCobro`, dice
-  en qué caja entra antes de cobrar, y pone quién cobró en la huella del cobro: con otra caja es otro
-  cobro y lleva otra clave.
+  en qué caja entra antes de cobrar (`useCajaDelCobro`: cerrada es hasta el último día que se le cerró a esa
+  persona, no sólo ese día), y no pone quién cobró en la huella del cobro de una boleta o de la ficha: un
+  cobro cortado que se repite cambiándole la caja lleva la misma clave, y si había entrado el server lo
+  rechaza en vez de cobrar dos veces. Las masivas sí lo ponen, porque cobran sólo lo que cada boleta debe. Un
+  adelanto de sueldo no es de ninguna caja: va a nombre de quien lo carga.
 - **Cada sucursal tiene la fecha desde la que cierra sus cajas**, `politicas_comerciales.cierra_cajas_desde`
   (decisión del dueño del 24/12; reservada, la cambia sólo el admin). Con fecha, las cajas sin cerrar se
   cuentan desde ese día y no dejan de avisarse a la semana (cambia el #1455 sólo para esas sucursales), y

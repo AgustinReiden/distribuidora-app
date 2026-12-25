@@ -8,21 +8,26 @@ import CampoQuienCobro from './CampoQuienCobro'
 import { useCajaDelCobro } from '../../hooks/useCajaDelCobro'
 import { textoDeLaCaja, type QuienCobroResuelto } from '../../utils/quienCobro'
 
-export default function QuienCobroEnSuCaja({ id, quien, yoId, fecha, sinCaja = null, onChange }: {
+export default function QuienCobroEnSuCaja({ id, quien, yoId, fecha, sinCaja = null, soloAdelanto = false, onChange }: {
   id: string
   quien: QuienCobroResuelto
   yoId?: string | null
   /** La fecha del cobro (YYYY-MM-DD). */
   fecha: string
-  /** Por qué no se dice en qué caja entra (no entra en ninguna, o todavía no se sabe): va en su lugar. */
+  /** Por qué no se dice en qué caja entra (todavía no se sabe): va en su lugar. */
   sinCaja?: string | null
+  /** Todo es adelanto de sueldo: no entra en ninguna caja, así que no se pregunta de quién es. */
+  soloAdelanto?: boolean
   onChange: (id: string | null) => void
 }): React.ReactElement {
   const { opciones, cobradoPor, faltaElegir } = quien
-  const caja = useCajaDelCobro(cobradoPor, yoId, fecha, !sinCaja)
+  const caja = useCajaDelCobro(cobradoPor, yoId, fecha, !sinCaja && !soloAdelanto)
   const texto = cobradoPor === undefined || sinCaja || !fecha
     ? undefined
     : textoDeLaCaja({ cobradoPor, personas: opciones, yoId, fecha, caja })
+  if (soloAdelanto) {
+    return <p role="status" className="text-xs text-gray-500 dark:text-gray-400">Un adelanto de sueldo no es plata de ninguna caja.</p>
+  }
   return (
     <CampoQuienCobro
       id={id}

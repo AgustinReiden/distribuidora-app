@@ -137,7 +137,14 @@ export function quienCobroDe(args: {
   // sin nombre, y el server valida que siga activo. Con más de uno no hay cómo distinguirlos.
   const sinLista = args.personas.length === 0
   const repartieron = [...new Set([...choferes, entrega])].filter((id): id is string => !!id && id !== yoId)
-  const personas = sinLista ? repartieron.map(id => ({ id, nombre: 'quien repartió', deposito: false })) : args.personas
+  // Lo ya elegido (un cobro sin confirmar que se repite) también queda: si no, viajaba a nombre de otro.
+  const personas = sinLista
+    ? [
+        ...repartieron.map(id => ({ id, nombre: 'quien repartió', deposito: false })),
+        ...(elegido && elegido !== yoId && !repartieron.includes(elegido)
+          ? [{ id: elegido, nombre: 'quien habías elegido', deposito: false }] : []),
+      ]
+    : args.personas
   const noSeSabe = sinLista && repartieron.length > 1
   const persona = (id: string | null | undefined): string | null =>
     id && id !== yoId && personas.some(p => p.id === id) ? id : null

@@ -176,7 +176,6 @@ const FORMAS_PAGO_OPCIONES: Array<{ value: string; label: string }> =
   FORMAS_PAGO_SELECCIONABLES.map(m => ({ value: m.value, label: m.label }))
 
 const FORMA_ADELANTO_SUELDO = { value: 'adelanto_sueldo', label: 'Adelanto de sueldo' }
-const SIN_CAJA_ADELANTO = 'Un adelanto de sueldo no es plata de ninguna caja.'
 
 const ModalPagoPedido = memo(function ModalPagoPedido({
   pedido,
@@ -300,9 +299,15 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
     esAdmin: isAdmin,
     elegido: cobradoPorElegido,
   })
+  // Un adelanto de sueldo no es de ninguna caja: va a nombre de quien lo carga, y la caja cerrada del chofer
+  // no lo frena. Uno sin confirmar se repite como viajó.
+  const esAdelanto = (l: { formaPago: string }): boolean => l.formaPago === FORMA_ADELANTO_SUELDO.value
+  const soloAdelanto = lineas.every(esAdelanto)
   // Quien no es de la oficina no elige: en la entrega, la caja es la del chofer; si no, la propia.
   const cobradoPorVisible: QuienCobro = quienesCobran
-    ? quien.cobradoPor
+    ? soloAdelanto
+      ? (sinConfirmar?.pagos.every(esAdelanto) ? sinConfirmar.cobradoPor : null) ?? null
+      : quien.cobradoPor
     : cobradoPorElegido !== undefined
       ? cobradoPorElegido
       : modoEntregaTransportista ? choferDeLaBoleta : null
@@ -445,10 +450,10 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
       .filter(l => parsePrecio(l.monto) > 0)
       .map(l => ({ formaPago: l.formaPago, monto: parsePrecio(l.monto) }))
 
-    // Huella: todo lo que define "este cobro y no otro". Cambiar un monto, una
-    // forma de pago o quién cobró acuña UUIDs nuevos; reintentar lo mismo reusa los de antes.
+    // Huella: todo lo que define "este cobro y no otro". Cambiar un monto o una forma de pago
+    // acuña UUIDs nuevos; reintentar lo mismo, aunque se cambie quién cobró, reusa los de antes.
     const cobradoPor = quienesCobran ? cobradoPorVisible : sinConfirmar?.cobradoPor
-    const huella = huellaCobroPedido({ pedidoId: String(pedido.id), fechaPago, observaciones, pagos, cobradoPor })
+    const huella = huellaCobroPedido({ pedidoId: String(pedido.id), fechaPago, observaciones, pagos })
     const huellas = pagos.map((_, i) => `${huella}#${i}`)
     // El cobro sin confirmar viajó con su clave (la del alta no sale de esta
     // huella): si se reintenta igual, va con esa.
@@ -734,9 +739,8 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
             quien={quien}
             yoId={yoId}
             fecha={fechaPago}
-            sinCaja={faltaChofer
-              ? 'Elegí quién repartió y te propone su caja.'
-              : lineas.every(l => l.formaPago === FORMA_ADELANTO_SUELDO.value) ? SIN_CAJA_ADELANTO : null}
+            sinCaja={faltaChofer ? 'Elegí quién repartió y te propone su caja.' : null}
+            soloAdelanto={soloAdelanto}
             onChange={setCobradoPorElegido}
           />
         )}
