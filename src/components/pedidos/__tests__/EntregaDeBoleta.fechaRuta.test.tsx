@@ -4,14 +4,18 @@
  */
 import React from 'react'
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { PedidoDB } from '../../../types'
+import { motivosDeTrabajoEnCurso } from '../../../utils/trabajoEnCurso'
 
-const { cambiarEstado, cobrar, quien, notify } = vi.hoisted(() => ({
+const { cambiarEstado, completarCambio, cobrar, quien, caja, notify } = vi.hoisted(() => ({
   cambiarEstado: vi.fn(),
+  completarCambio: vi.fn(),
   cobrar: vi.fn(),
   quien: { admin: true },
+  /** El último día que se le cerró la caja al chofer, y desde cuándo se le puede cobrar. */
+  caja: { cerrada: undefined as string | undefined, desde: undefined as string | undefined },
   notify: { error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn() },
 }))
 
@@ -21,17 +25,17 @@ vi.mock('@tanstack/react-query', async (importOriginal) => ({
 }))
 vi.mock('../../../hooks/queries', () => ({
   useCambiarEstadoMutation: () => ({ mutateAsync: cambiarEstado }),
-  useCompletarCambioParadaMutation: () => ({ mutateAsync: vi.fn() }),
+  useCompletarCambioParadaMutation: () => ({ mutateAsync: completarCambio }),
   useTransportistasQuery: () => ({ data: [] }),
   useUsuariosQuery: () => ({ data: [] }),
   useControlRendicionCerradoQuery: () => ({ data: undefined }),
-  useRendicionCerradaQuery: () => ({ data: undefined }),
+  useRendicionCerradaQuery: (fecha: string) => ({ data: fecha === caja.cerrada }),
 }))
 vi.mock('../../../hooks/queries/usePoliticasComercialesQuery', () => ({
   usePoliticasComercialesQuery: () => ({ politicas: { diasAtrasFechaPedido: 7 } }),
 }))
 vi.mock('../../../hooks/queries/useUltimaFechaCajaCerradaQuery', () => ({
-  useFechaMinimaPago: () => undefined,
+  useFechaMinimaPago: () => caja.desde,
   useFechasMinimasPorCobrador: () => new Map(),
 }))
 vi.mock('../../../hooks/supabase/usePagos', () => ({
@@ -66,6 +70,9 @@ beforeEach(() => {
   localStorage.clear()
   vi.useFakeTimers({ toFake: ['Date'], now: AHORA })
   quien.admin = true
+  caja.cerrada = undefined
+  caja.desde = undefined
+  completarCambio.mockResolvedValue(1)
   cambiarEstado.mockResolvedValue({})
   cobrar.mockResolvedValue({ idempotentReplay: false })
 })
@@ -122,5 +129,77 @@ describe('EntregaDeBoleta con la fecha de la ruta', () => {
     render(<EntregaDeBoleta pedido={boleta({ estado_pago: 'pagado' })} onCerrar={vi.fn()} />)
 
     expect(await screen.findByLabelText('Fecha de entrega')).toHaveValue('2026-12-16')
+  })
+
+  it('si la caja de ese día ya está cerrada, dice el motivo del server', async () => {
+    cambiarEstado.mockRejectedValue(new Error('La rendición de ese día ya está cerrada'))
+    const user = userEvent.setup()
+    render(<EntregaDeBoleta pedido={boleta({ estado_pago: 'pagado' })} fechaInicial="2026-12-15" onCerrar={vi.fn()} />)
+
+    await user.click(await screen.findByRole('button', { name: 'Confirmar' }))
+
+    await waitFor(() => expect(notify.error).toHaveBeenCalledWith('La rendición de ese día ya está cerrada'))
+    expect(notify.success).not.toHaveBeenCalled()
+  })
+
+  it('un canje se completa con la fecha de la ruta', async () => {
+    const user = userEvent.setup()
+    render(<EntregaDeBoleta pedido={boleta({ canal: 'cambio', total: 0 })} fechaInicial="2026-12-15" onCerrar={vi.fn()} />)
+
+    await user.click(await screen.findByRole('button', { name: 'Confirmar' }))
+
+    await waitFor(() => expect(completarCambio).toHaveBeenCalledWith({
+      pedidoId: '42', transportistaId: 't-1', fecha: '2026-12-15',
+    }))
+  })
+
+  it('con la caja de hoy ya cerrada, el cobro queda en hoy y lo dice: nunca una fecha futura', async () => {
+    caja.cerrada = '2026-12-16'
+    caja.desde = '2026-12-17'
+    render(<EntregaDeBoleta pedido={boleta()} fechaInicial="2026-12-15" onCerrar={vi.fn()} />)
+
+    const entrega = await screen.findByLabelText('Fecha de la entrega')
+    expect(screen.getByLabelText('Fecha del cobro')).toHaveValue('2026-12-16')
+    expect(screen.getByText(/este cobro se va a rechazar/)).toBeInTheDocument()
+
+    fireEvent.change(entrega, { target: { value: '2026-12-14' } })
+    expect(entrega).toHaveValue('2026-12-14')
+    expect(screen.getByLabelText('Fecha del cobro')).toHaveValue('2026-12-16')
+  })
+})
+
+describe('EntregaDeBoleta abierta un rato largo', () => {
+  it('pasada la medianoche, la fecha elegida a mano queda como estaba', async () => {
+    const ventana = () => <EntregaDeBoleta pedido={boleta({ estado_pago: 'pagado' })} onCerrar={vi.fn()} />
+    const { rerender } = render(ventana())
+    const fecha = await screen.findByLabelText('Fecha de entrega')
+    fireEvent.change(fecha, { target: { value: '2026-12-14' } })
+
+    // 00:02 del 17/12 en Argentina.
+    vi.setSystemTime(new Date('2026-12-17T03:02:00Z'))
+    rerender(ventana())
+
+    expect(screen.getByLabelText('Fecha de entrega')).toHaveValue('2026-12-14')
+  })
+
+  it('mientras guarda la entrega y el cobro no se cierra, y la app sabe que hay un cobro en curso', async () => {
+    let entregar: (v: unknown) => void = () => {}
+    cambiarEstado.mockReturnValue(new Promise(ok => { entregar = ok }))
+    const onCerrar = vi.fn()
+    const user = userEvent.setup()
+    render(<EntregaDeBoleta pedido={boleta()} onCerrar={onCerrar} />)
+
+    const guardar = await screen.findByRole('button', { name: 'Entregar y registrar pago' })
+    await waitFor(() => expect(guardar).toBeEnabled())
+    await user.click(guardar)
+    await waitFor(() => expect(cambiarEstado).toHaveBeenCalled())
+    await user.click(screen.getByRole('button', { name: 'Cancelar' }))
+
+    expect(onCerrar).not.toHaveBeenCalled()
+    expect(motivosDeTrabajoEnCurso()).toContain('alta o cobro en curso')
+
+    entregar({})
+    await waitFor(() => expect(onCerrar).toHaveBeenCalledTimes(1))
+    expect(cobrar).toHaveBeenCalledTimes(1)
   })
 })

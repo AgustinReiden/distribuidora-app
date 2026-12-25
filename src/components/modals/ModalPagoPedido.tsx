@@ -316,11 +316,13 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
   // día siguiente a su último cierre. Los cobros ya hechos miran la de quien los cobró (`cajaCerradaDe`).
   const fechaMinimaCobro = useFechaMinimaPago(true, cobradoPorVisible ?? yoId)
   // FRV-2: el server sólo deja a un admin cobrar con otra fecha que hoy. Para el
-  // resto la fecha del cobro es la de hoy. La propuesta que nadie tocó respeta la caja cerrada.
+  // resto la fecha del cobro es la de hoy. La propuesta que nadie tocó respeta la caja cerrada, sin
+  // pasar de hoy: con la de hoy ya cerrada, queda en hoy y «Quién cobró» dice que se va a rechazar.
+  const cobroPropuesto = fechaMinimaCobro && fechaElegida < fechaMinimaCobro ? fechaMinimaCobro : fechaElegida
   const fechaPago = !isAdmin
     ? hoy
-    : fechaPropuesta && !cobroTocado && fechaMinimaCobro && fechaElegida < fechaMinimaCobro
-      ? fechaMinimaCobro
+    : fechaPropuesta && !cobroTocado
+      ? (cobroPropuesto > hoy ? hoy : cobroPropuesto)
       : fechaElegida
   // pagoId en curso de edicion de forma_pago (para mostrar spinner inline).
   const [editandoPagoId, setEditandoPagoId] = useState<string | null>(null)

@@ -95,9 +95,10 @@ export default function EntregaDeBoleta({ pedido, fechaInicial, onCerrar }: Entr
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  /** El campo se arma al pintar: `fechaLocalISO()` cambia a medianoche. */
+  // Hoy es el de cuando se abrió: recalculado al pintar, pasada la medianoche pisaba la fecha elegida.
+  const [hoy] = useState(fechaLocalISO)
   const campoFecha = () => {
-    const campo = campoFechaDeEntrega({ esAdmin: isAdmin, diasAtras: politicas.diasAtrasFechaPedido })
+    const campo = campoFechaDeEntrega({ esAdmin: isAdmin, diasAtras: politicas.diasAtrasFechaPedido, hoy })
     return fechaInicial ? { ...campo, valorInicial: fechaInicial } : campo
   }
 
@@ -277,7 +278,8 @@ export default function EntregaDeBoleta({ pedido, fechaInicial, onCerrar }: Entr
           permitirRetiro={isAdmin || isEncargado}
           quienesCobran={quienesCobran}
           yoId={user?.id ?? null}
-          onClose={onCerrar}
+          // Cerrarla a mitad de camino bajaba la marca de cobro en curso entre la entrega y el cobro.
+          onClose={() => { if (!guardando) onCerrar() }}
           guardando={guardando}
         />
       )}
