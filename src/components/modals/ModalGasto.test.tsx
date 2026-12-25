@@ -211,6 +211,26 @@ describe('ModalGasto — factura A', () => {
   })
 })
 
+describe('ModalGasto — lo que va al resultado (decisión del dueño, 24/12)', () => {
+  it('con factura A dice que va con el IVA, y la cuota mensual lo lleva', async () => {
+    const { user } = renderModal()
+    await elegirRubro(user, 'Seguro')
+    await user.selectOptions(screen.getByLabelText(/^Comprobante/), 'Factura A')
+    poner(/Monto total/, '1452000')
+
+    expect(screen.getByText(/Al resultado va el gasto con su IVA; las percepciones quedan afuera/)).toBeInTheDocument()
+    // 1.200.000 + 252.000 de IVA, en 12 meses.
+    expect(screen.getByText(/121\.000,00 por mes al resultado/)).toBeInTheDocument()
+  })
+
+  it('un compartido no dice que se reparte según las ventas', async () => {
+    const { user } = renderModal()
+    await user.click(screen.getByRole('checkbox', { name: 'Es compartido con Taco Pozo' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Se reparte con el porcentaje de abajo')
+    expect(document.body).not.toHaveTextContent(/según lo que vendió/)
+  })
+})
+
 describe('ModalGasto — rubros que cambian el formulario', () => {
   it('Combustible pide vehículo y ofrece litros y km', async () => {
     const { user } = renderModal()

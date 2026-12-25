@@ -76,7 +76,7 @@ export function ivaDesdeNeto(total: number, neto: number, percepciones: number, 
   return round2(total - percepciones - otros - neto)
 }
 
-/** Lo que va al resultado: el IVA y las percepciones son crédito, no costo. */
+/** El costo que se guarda (columna `costo`): sin el IVA ni las percepciones, que son crédito. */
 export function costoDeGasto(g: {
   monto_total: number
   iva: number
@@ -84,6 +84,14 @@ export function costoDeGasto(g: {
   percepcion_iibb: number
 }): number {
   return round2(g.monto_total - g.iva - g.percepcion_iva - g.percepcion_iibb)
+}
+
+/**
+ * Lo que el gasto le resta al estado de resultados: el costo más el IVA de la factura A o M (decisión
+ * del dueño del 24/12). Las percepciones quedan afuera. No es lo que se guarda en `costo`.
+ */
+export function montoAlResultado(g: Pick<Gasto, 'costo' | 'iva' | 'comprobante'>): number {
+  return daCreditoFiscal(g.comprobante) ? round2(g.costo + g.iva) : g.costo
 }
 
 export function netoDeGasto(g: {
@@ -184,6 +192,14 @@ export function cuotaDelMes(
   const k = diff + 1
   if (k < 1 || k > g.repartir_meses) return null
   return { k, n: g.repartir_meses, monto: cuotaDeGasto(g.costo, g.repartir_meses, k) }
+}
+
+/** La cuota del mes de lo que va al resultado: el IVA se reparte junto con el costo. */
+export function cuotaAlResultado(
+  g: Pick<Gasto, 'costo' | 'iva' | 'comprobante' | 'mes_imputado' | 'repartir_meses'>,
+  mesISO: string,
+): { k: number; n: number; monto: number } | null {
+  return cuotaDelMes({ ...g, costo: montoAlResultado(g) }, mesISO)
 }
 
 export function normalizarPatente(s: string): string {
