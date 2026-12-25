@@ -241,3 +241,33 @@ Deno.test("plantilla admin: ayer se tomaron pedidos y no se entregó ninguno →
   assertStringIncludes(t, "\n• Entregado ayer: nada.");
   assert(!t.includes("$ 0"), t);
 });
+
+// La sucursal con fecha de arranque (politicas_comerciales.cierra_cajas_desde) dice que no cierra.
+Deno.test("plantilla admin: la sucursal que no cierra sus cajas se nombra, con desde cuándo y la última cerrada", () => {
+  const t = formatMetricasAdmin({
+    rendiciones_pendientes: {
+      count: 5,
+      dias_mas_vieja: 12,
+      sucursales: [
+        { sucursal: "Norte ", cantidad: "4", mas_vieja: "2027-01-04", ultima_cerrada: null },
+        { sucursal: "Sur", cantidad: 1, mas_vieja: "2027-01-31", ultima_cerrada: "2026-12-31" },
+      ],
+    },
+  });
+  assertEquals(
+    t,
+    "📋 Norte: 4 cajas sin cerrar desde el 04/01/2027 · última cerrada: nunca\n" +
+      "📋 Sur: 1 caja sin cerrar desde el 31/01/2027 · última cerrada: 31/12/2026",
+  );
+});
+
+Deno.test("plantilla admin: sin fecha de arranque (o con la base de antes) las rendiciones se leen como siempre", () => {
+  const siempre = "📋 Rendiciones sin controlar: 2. La más vieja es de hace 4 días.";
+  for (const extra of [{}, { sucursales: [] }, { sucursales: null }]) {
+    assertEquals(formatMetricasAdmin({ rendiciones_pendientes: { count: 2, dias_mas_vieja: 4, ...extra } }), siempre);
+  }
+  assertEquals(
+    formatMetricasAdmin({ rendiciones_pendientes: { count: 0, dias_mas_vieja: 0, sucursales: [] } }),
+    "",
+  );
+});
