@@ -36,6 +36,7 @@ describe('ModalMovimientoEmpleado', () => {
     expect(
       screen.getByText('Plata que se le da a cuenta del sueldo. Sale de la oficina y se descuenta al liquidar.'),
     ).toBeInTheDocument()
+    expect(screen.queryByText(/aguinaldo/)).not.toBeInTheDocument()
     const fecha = screen.getByLabelText(/^Fecha/) as HTMLInputElement
     expect(fecha.value).toBe('2026-10-29')
     expect(fecha.max).toBe('2026-10-29')
@@ -53,6 +54,8 @@ describe('ModalMovimientoEmpleado', () => {
     expect(
       screen.getByText('A su favor suma a lo que la empresa le debe; en contra, a lo que él le debe a la empresa.'),
     ).toBeInTheDocument()
+    // No es un gasto del mes: el que carga ahí el aguinaldo no lo ve en el estado de resultados.
+    expect(screen.getByText(/no cuenta como gasto del mes\. El aguinaldo va al liquidar/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'En contra' }))
     await user.type(screen.getByLabelText(/^Monto/), '3000')
 

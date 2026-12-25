@@ -18,10 +18,11 @@ import { cn } from '../../lib/utils'
 import { formatPrecio } from '../../utils/formatters'
 import {
   GRUPOS_GASTO,
-  cuotaDelMes,
+  cuotaAlResultado,
   etiquetaComprobante,
   etiquetaGrupo,
   etiquetaMes,
+  montoAlResultado,
   puedeTocarGasto,
   sumarMeses,
 } from '../../utils/gastos'
@@ -101,7 +102,7 @@ export default function VistaGastos({
   // ventana) no se muestra: no es de este mes.
   const lineas = useMemo(
     () => gastos.flatMap(g => {
-      const cuota = cuotaDelMes(g, mes)
+      const cuota = cuotaAlResultado(g, mes)
       return cuota ? [{ gasto: g, cuota, grupo: grupoDe(g) }] : []
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -319,10 +320,10 @@ export default function VistaGastos({
                     {cuota.n > 1 && (
                       <>
                         <p className="text-xs text-gray-500">{`cuota ${cuota.k} de ${cuota.n}`}</p>
-                        <p className="text-xs text-gray-400">{`de ${formatPrecio(g.costo)}`}</p>
+                        <p className="text-xs text-gray-400">{`de ${formatPrecio(montoAlResultado(g))}`}</p>
                       </>
                     )}
-                    {cuota.n === 1 && g.monto_total !== g.costo && (
+                    {cuota.n === 1 && g.monto_total !== cuota.monto && (
                       <p className="text-xs text-gray-400">{`Total ${formatPrecio(g.monto_total)}`}</p>
                     )}
                   </div>

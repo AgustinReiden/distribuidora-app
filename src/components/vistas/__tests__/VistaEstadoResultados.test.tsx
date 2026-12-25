@@ -1,0 +1,116 @@
+/**
+ * VistaEstadoResultados: lo que se lee en la pantalla. Las reglas (qué dice el último renglón, qué
+ * avisos salen) están en `utils/estadoResultados.test.ts`; acá, que se vean juntas y donde van.
+ */
+import { describe, expect, it, vi } from 'vitest'
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router-dom'
+import VistaEstadoResultados from '../VistaEstadoResultados'
+import type { EerrPeriodo, EstadoResultados } from '../../../utils/estadoResultados'
+
+const AVISO = 'Antes de confiar en el número'
+
+/** Vende $ 15.000 que costaron $ 10.000. Con `nuevo`, además $ 2.100 de IVA de compras y $ 2.000 de consumo interno. */
+function periodo(mes: string, { gasto = 0, sueldo = 0, nuevo = true } = {}): EerrPeriodo {
+  const resultado = 5000 - gasto - sueldo - (nuevo ? 4100 : 0)
+  return {
+    mes, desde: mes, hasta: mes,
+    ingresos: { venta_bruta: 15000, notas_credito: 0, notas_credito_n: 0, venta: 15000, pedidos: 3 },
+    margen_bruto: { sin_costo: 0, cmv: 10000, bonificaciones: 0, descuentos_proveedores: 0, total: 5000, categorias: [], bonif_promos: [] },
+    contribucion: { mermas: 0, comisiones: 0, total: 5000, mermas_motivo: [], comisiones_por_vendedor: [] },
+    envios: 0,
+    ingresos_brutos: { total: 0, sucursales: [] },
+    gastos: {
+      total: gasto,
+      grupos: gasto ? [{ grupo: 'inmueble', total: gasto, rubros: [{ rubro_id: 6, rubro: 'Alquiler', total: gasto, gastos: [] }] }] : [],
+    },
+    personal: { total: sueldo, empleados: [] },
+    ...(nuevo ? { iva_compras: { total: 2100 }, consumo_interno: { total: 2000, pedidos: 1 } } : {}),
+    resultado_sucursal: resultado,
+    compartidos: { total: 0, parte: 0, items: [] },
+    ganancia: resultado,
+  }
+}
+
+function pantalla(actual: EerrPeriodo, anterior: EerrPeriodo, aviso: Partial<EstadoResultados['aviso']> = {}, parcial = false) {
+  render(
+    <MemoryRouter>
+      <VistaEstadoResultados
+        datos={{
+          meta: { sucursal_id: 1, sucursal_nombre: 'Tucumán', sucursales: [1], mes: actual.mes, mes_anterior: anterior.mes, parcial, generado_at: '' },
+          actual, anterior, aviso: { gastos: [], personal: [], ...aviso },
+        }}
+        cargando={false} error={null} mes={actual.mes} meses={[actual.mes]} onMes={vi.fn()}
+        sucursalId={1} opcionesSucursal={[{ id: 1, nombre: 'Tucumán' }]} onSucursal={vi.fn()}
+      />
+    </MemoryRouter>,
+  )
+  return userEvent.setup()
+}
+
+const NOV = '2026-11-01'
+const OCT = '2026-10-01'
+const ultima = (): HTMLElement => within(screen.getByRole('table')).getAllByRole('row').slice(-1)[0]
+
+describe('VistaEstadoResultados', () => {
+  it('sin gastos ni sueldos: el último renglón lo dice, con el IVA y el consumo interno restados', () => {
+    pantalla(periodo(NOV), periodo(OCT))
+    expect(ultima()).toHaveTextContent('Antes de gastos y sueldos')
+    expect(ultima()).toHaveTextContent(/900/)
+    expect(screen.queryByText('Ganancia')).not.toBeInTheDocument()
+    expect(screen.getByText('IVA de las compras (estimado)')).toBeInTheDocument()
+    expect(screen.getByText('Consumo interno')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('comparado con un mes que sí los tiene, lo dice en ese mismo renglón', () => {
+    pantalla(periodo(NOV), periodo(OCT, { gasto: 800, sueldo: 1200 }))
+    expect(ultima()).toHaveTextContent('En octubre 2026 ya están restados los gastos y sueldos')
+  })
+
+  it('lo que falta y lo que estaba el mes anterior van en un solo cartel, lo que falta primero', () => {
+    pantalla(periodo(NOV), periodo(OCT, { gasto: 800 }), {
+      sin_gastos: true, empleados: { con_sueldo: 8, sin_liquidar: 8 },
+      gastos: [{ rubro_id: 6, rubro: 'Alquiler', grupo: 'inmueble', compartido: false, sucursal_id: 1, sucursal: 'Tucumán', monto_anterior: 800, gastos_anteriores: [1] }],
+    })
+    const items = within(screen.getByRole('region', { name: AVISO })).getAllByRole('listitem').map(li => li.textContent)
+    expect(items).toHaveLength(3)
+    expect(items[0]).toMatch(/^Ningún gasto cargado/)
+    expect(items[1]).toMatch(/^8 empleados con sueldo sin liquidar/)
+    expect(items[2]).toMatch(/^Alquiler/)
+  })
+
+  it('en la Red, el cartel dice a qué sucursal no se le cargó nada', () => {
+    pantalla(periodo(NOV, { gasto: 800, sueldo: 1200 }), periodo(OCT, { gasto: 800, sueldo: 1200 }), {
+      sin_gastos: false, empleados: { con_sueldo: 8, sin_liquidar: 0 },
+      sucursales: [{ sucursal_id: 2, sucursal: 'Taco Pozo', sin_gastos: true, sin_sueldos: true }],
+    })
+    const items = within(screen.getByRole('region', { name: AVISO })).getAllByRole('listitem').map(li => li.textContent)
+    expect(items).toEqual(['Taco Pozo: ningún gasto cargado en noviembre 2026.', 'Taco Pozo: no hay empleados cargados con sueldo en noviembre 2026.'])
+  })
+
+  it('en el mes en curso los sueldos van en la línea de arriba, sin cartel', () => {
+    pantalla(periodo(NOV, { gasto: 800 }), periodo(OCT, { gasto: 800 }),
+      { sin_gastos: false, empleados: { con_sueldo: 8, sin_liquidar: 8 } }, true)
+    expect(screen.getByText(/está en curso/)).toHaveTextContent('Los sueldos de noviembre entran cuando los liquides')
+    expect(screen.queryByRole('region', { name: AVISO })).not.toBeInTheDocument()
+  })
+
+  it('avisa que los meses anteriores cambiaron, y al abrir un gasto dice que va con el IVA', async () => {
+    const user = pantalla(periodo(NOV, { gasto: 800, sueldo: 100 }), periodo(OCT, { gasto: 800, sueldo: 100 }))
+    expect(screen.getByText(/los números de los meses anteriores también cambiaron/)).toHaveTextContent('Si corregís una compra, cambia el IVA')
+    await user.click(screen.getByRole('button', { name: 'Inmueble' }))
+    expect(screen.getByText(/van con su IVA y sin las percepciones/)).toBeInTheDocument()
+  })
+
+  it('con el server de antes cierra igual y no habla del IVA ni de lo que no sabe', async () => {
+    const viejo = { nuevo: false, gasto: 800, sueldo: 100 }
+    const user = pantalla(periodo(NOV, viejo), periodo(OCT, viejo))
+    expect(ultima()).toHaveTextContent('Ganancia')
+    await user.click(screen.getByRole('button', { name: 'Inmueble' }))
+    expect(document.body).not.toHaveTextContent(/IVA|consumo interno|meses anteriores/i)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: AVISO })).not.toBeInTheDocument()
+  })
+})

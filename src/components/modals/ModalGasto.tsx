@@ -42,6 +42,7 @@ import {
   ivaDesdeNeto,
   ivaSugerido,
   mesSugerido,
+  montoAlResultado,
   netoDeGasto,
   rangoMesImputado,
   renglonesParaIva,
@@ -700,7 +701,7 @@ export default function ModalGasto({
     }
   }
 
-  const cuotaMensual = repartir && mesesValidos ? cuotaDeGasto(costo, repartirMeses, 1) : null
+  const cuotaMensual = repartir && mesesValidos ? cuotaDeGasto(montoAlResultado({ costo, iva, comprobante }), repartirMeses, 1) : null
 
   return (
     <ModalBase
@@ -906,7 +907,7 @@ export default function ModalGasto({
                 className="w-full px-3 py-1.5 border border-gray-300 dark:border-gray-600 rounded-lg font-mono text-sm dark:bg-gray-700 dark:text-white"
               />
               <p className="text-xs text-gray-500">
-                El IVA y las percepciones suman a la posición fiscal; al resultado va el costo sin ellos.
+                El IVA y las percepciones suman a la posición fiscal. Al resultado va el gasto con su IVA; las percepciones quedan afuera.
                 Si la factura está a nombre de otra empresa del grupo, cargala como Sin comprobante: su IVA no es de la distribuidora.
               </p>
             </div>
@@ -1043,7 +1044,7 @@ export default function ModalGasto({
             <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-amber-600" aria-hidden="true" />
             <div className="text-sm text-amber-800 dark:text-amber-200 space-y-1">
               <p>
-                <b>Gasto compartido entre {nombresActivas}.</b> Se reparte entre las dos según lo que vendió cada una en el mes, y lo ven los admins de las dos. Usalo sólo para lo que es de las dos, como la oficina o el contador.
+                <b>Gasto compartido entre {nombresActivas}.</b> Se reparte con el porcentaje de abajo, y lo ven los admins de las dos. Usalo sólo para lo que es de las dos, como la oficina o el contador.
               </p>
               {conCredito && (
                 <p>
