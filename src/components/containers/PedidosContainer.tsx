@@ -192,7 +192,6 @@ const VENTANA_DEFAULT_DIAS = 30
 
 // #1318: las entregas masivas saltean lo que ya estaba entregado (por ejemplo,
 // lo entregó el chofer con el modal abierto), lo dado de baja y los canjes.
-/** El server reconoció la clave del cobro y devolvió el de un intento anterior (#1410). */
 
 /** Lo que se le manda a `aplicar_ordenes_rutas` para la ruta de un chofer. */
 interface OrdenAGuardar {
