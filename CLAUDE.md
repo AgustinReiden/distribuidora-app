@@ -701,6 +701,20 @@ suelta en `sucursales`.
   dos se ven en el resumen del mes de Rendiciones (`diferencias_caja_mes`, admin y encargado). Una
   disconformidad sin número (de antes) se
   resuelve como siempre.
+- **Lo que cobra la oficina se propone a la caja del chofer** (decisión del dueño del 24/12, que cambia el
+  valor propuesto del #1710; quién puede poner a quién sigue igual y lo valida el server). Lo decide una
+  función, `quienCobroDe` (`src/utils/quienCobro.ts`): si todo es de una sola persona, se la propone; si
+  es de más de una, hay que elegir, y una boleta sin chofer cuenta como «Yo». El encargado elige entre
+  «Yo» y el chofer de esas boletas. Una pantalla de cobro nueva usa esa función y `CampoQuienCobro`, dice
+  en qué caja entra antes de cobrar, y pone quién cobró en la huella del cobro: con otra caja es otro
+  cobro y lleva otra clave.
+- **Cada sucursal tiene la fecha desde la que cierra sus cajas**, `politicas_comerciales.cierra_cajas_desde`
+  (decisión del dueño del 24/12; reservada, la cambia sólo el admin). Con fecha, las cajas sin cerrar se
+  cuentan desde ese día y no dejan de avisarse a la semana (cambia el #1455 sólo para esas sucursales), y
+  una pendiente anterior es «Sin controlar» (`quedaSinControlar`): no se pide ni se cuenta, pero se puede
+  cerrar. En NULL siguen los últimos 7 días, sin aviso en la app. En las dos se esperan más de 2 días. La
+  cuenta es una, `_cajas_sin_cerrar` (sólo de server): la usan `cajas_sin_cerrar()`, para admin y
+  encargado, y `bot_metricas_admin_dia`. Un aviso nuevo sale de ahí.
 - **Un cobro por transferencia nace «a verificar»** (ola 3, #1730; decisiones del dueño del 30/11 al
   02/12). Lo pone `trg_pagos_transferencia_a_verificar` en `transferencias_verificacion` (sólo de server),
   sólo para pagos posteriores a la migración (`_transferencias_corte_pago_id`): los pagos raíz de una

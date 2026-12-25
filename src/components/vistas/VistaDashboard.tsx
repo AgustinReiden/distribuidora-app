@@ -371,9 +371,9 @@ export default function VistaDashboard({
         <PanelMisMetas avance={avanceMetas} />
       )}
 
-      {/* Alerta de stock bajo: chip compacto (no banner) */}
       {avisoCajas}
 
+      {/* Alerta de stock bajo: chip compacto (no banner) */}
       {productosStockBajo.length > 0 && (
         <div className="inline-flex max-w-full items-start gap-2.5 bg-amber-50 dark:bg-amber-900/15 border border-amber-200 dark:border-amber-800/40 rounded-lg px-3.5 py-2.5 text-sm">
           <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" aria-hidden="true" />
