@@ -15,6 +15,7 @@ const pedidos = [
   // Ya entregado: sólo se cobra.
   { id: '3', estado: 'entregado', estado_pago: 'pendiente', total: 400, monto_pagado: 0, cliente: { nombre_fantasia: 'Despensa Este', direccion: 'Calle 3' } },
 ]
+vi.mock('../../hooks/queries/useUltimaFechaCajaCerradaQuery', () => ({ useFechaMinimaPago: () => undefined }))
 vi.mock('../../hooks/queries', () => ({
   usePedidosParaEntregaYPagoQuery: () => ({ data: pedidos, isLoading: false }),
   useRendicionCerradaQuery: () => ({ data: false }),

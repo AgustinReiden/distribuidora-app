@@ -168,6 +168,15 @@ export function quienCobroDe(args: {
 /** Cómo está la caja de esa persona ese día. En disconformidad ya se controló, pero falta resolverla. */
 export type EstadoDeLaCaja = 'abierta' | 'disconformidad' | 'cerrada'
 
+/** Lo que da `useCajaDelCobro`. */
+export interface CajaDelCobro {
+  estado: EstadoDeLaCaja
+  /** Con la caja cerrada, el último día que se le cerró: hasta ahí se rechaza todo cobro. `null`: no se sabe. */
+  cerradaHasta: string | null
+  /** Ese mismo día ya se controló (cerrada o en disconformidad): es lo que frena una entrega. */
+  controladaEseDia: boolean
+}
+
 /**
  * En qué caja entra el cobro, para leerlo antes de cobrar. Con la caja en disconformidad no entra en
  * ésa sino en la siguiente de esa persona; con la caja cerrada el server lo rechaza.
@@ -177,15 +186,14 @@ export function textoDeLaCaja(args: {
   personas: ReadonlyArray<PersonaQueCobra>
   yoId?: string | null
   fecha: string
-  estado?: EstadoDeLaCaja
+  caja?: Pick<CajaDelCobro, 'estado' | 'cerradaHasta'>
 }): string {
-  const { cobradoPor, personas, yoId, fecha, estado = 'abierta' } = args
+  const { cobradoPor, personas, yoId, fecha, caja: { estado, cerradaHasta } = { estado: 'abierta', cerradaHasta: null } } = args
   const mia = !cobradoPor || cobradoPor === yoId
   const nombre = personas.find(p => p.id === cobradoPor)?.nombre || 'quien cobró'
   const dia = formatDate(fecha)
   if (estado === 'abierta') return `Entra en ${mia ? 'tu caja' : `la caja de ${nombre}`} del ${dia}`
-  const caja = `${mia ? 'Tu caja' : `La caja de ${nombre}`} del ${dia}`
-  return estado === 'cerrada'
-    ? `${caja} ya está cerrada: este cobro se va a rechazar`
-    : `${caja} ya se controló: este cobro entra en la siguiente`
+  const caja = mia ? 'Tu caja' : `La caja de ${nombre}`
+  if (estado === 'disconformidad') return `${caja} del ${dia} ya se controló: este cobro entra en la siguiente`
+  return `${caja} ${cerradaHasta ? `está cerrada hasta el ${formatDate(cerradaHasta)}` : `del ${dia} ya está cerrada`}: este cobro se va a rechazar`
 }

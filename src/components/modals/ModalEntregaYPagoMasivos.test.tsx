@@ -11,6 +11,7 @@ import type { PerfilDB } from '../../types'
 const pedidos = [{ id: '7', estado: 'asignado', estado_pago: 'pendiente', total: 100, monto_pagado: 0, cliente: { nombre_fantasia: 'Kiosco' } }]
 // D8 (T5): el control del chofer elegido ese día (confirmado, resuelto o en disconformidad).
 const control = vi.hoisted(() => ({ cerrado: false, pedidos: [] as unknown[] }))
+vi.mock('../../hooks/queries/useUltimaFechaCajaCerradaQuery', () => ({ useFechaMinimaPago: () => undefined }))
 vi.mock('../../hooks/queries', () => ({
   usePedidosParaEntregaYPagoQuery: () => ({ data: pedidos, isLoading: false }),
   useRendicionCerradaQuery: () => ({ data: false }),

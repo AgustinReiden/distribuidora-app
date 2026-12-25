@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { fechaLocalISO, formatDate } from '../../utils/formatters'
+import { fechaLocalISO, formatDate, sumarDiasAFechaISO } from '../../utils/formatters'
 
 const hoy = fechaLocalISO()
 const boleta = (id: string, cliente: string, transportista_id: string | null) => ({
@@ -13,6 +13,11 @@ const boleta = (id: string, cliente: string, transportista_id: string | null) =>
 })
 const pedidos = [boleta('1', 'Kiosco Norte', 'c-raul'), boleta('2', 'Almacén Sur', 'c-raul'), boleta('3', 'Despensa Este', 'c-beto')]
 const cerradas = vi.hoisted(() => ({ de: [] as string[] }))
+// La fecha mínima de cada caja: el día siguiente al último que se le cerró.
+const minimas = vi.hoisted(() => ({ de: {} as Record<string, string> }))
+vi.mock('../../hooks/queries/useUltimaFechaCajaCerradaQuery', () => ({
+  useFechaMinimaPago: (activa: boolean, de?: string | null) => (activa ? minimas.de[de ?? ''] : undefined),
+}))
 vi.mock('../../hooks/queries', () => ({
   usePedidosNoPagadosQuery: () => ({ data: pedidos, isLoading: false }),
   useRendicionCerradaQuery: (_f: string, activa: boolean, de?: string | null) => ({ data: activa && cerradas.de.includes(de ?? '') }),
@@ -34,7 +39,7 @@ const tildar = (cliente: string) => fireEvent.click(screen.getByText(cliente))
 const quien = () => screen.getByLabelText(/quién cobró/i) as HTMLSelectElement
 const cobrar = () => screen.getByRole('button', { name: 'Marcar como Pagados' })
 
-afterEach(() => { cleanup(); cerradas.de = [] })
+afterEach(() => { cleanup(); cerradas.de = []; minimas.de = {} })
 
 describe('ModalPagosMasivos · quién cobró', () => {
   it('todo de Raúl: lo propone, la confirmación nombra su caja y el cobro va con él', async () => {
@@ -70,5 +75,18 @@ describe('ModalPagosMasivos · quién cobró', () => {
     expect(document.body).toHaveTextContent(/rendición.*(cerrada|confirmada)/i)
     fireEvent.change(quien(), { target: { value: '' } })
     expect(cobrar()).toBeEnabled()
+  })
+
+  it('ese día quedó abierto pero se cerró uno posterior: no promete que entra, y dice hasta qué día está cerrada', () => {
+    minimas.de = { 'c-raul': hoy }
+    montar()
+    tildar('Kiosco Norte')
+    const antes = sumarDiasAFechaISO(hoy, -3)
+    fireEvent.change(document.querySelector('input[type="date"]:not([aria-label])') as HTMLInputElement, { target: { value: antes } })
+    expect(screen.getByText(`La caja de Raúl está cerrada hasta el ${formatDate(sumarDiasAFechaISO(hoy, -1))}: este cobro se va a rechazar`))
+      .toBeInTheDocument()
+    expect(screen.queryByText(/^Entra en/)).toBeNull()
+    fireEvent.change(quien(), { target: { value: '' } })
+    expect(screen.getByText(`Entra en tu caja del ${formatDate(antes)}`)).toBeInTheDocument()
   })
 })

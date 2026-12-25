@@ -19,6 +19,7 @@ const lectura = {
 vi.mock('../../hooks/queries/usePoliticasComercialesQuery', () => ({
   usePoliticasComercialesQuery: () => ({ politicas: { diasAtrasFechaPedido: 5 } }),
 }))
+vi.mock('../../hooks/queries/useUltimaFechaCajaCerradaQuery', () => ({ useFechaMinimaPago: () => undefined }))
 vi.mock('../../hooks/queries', () => ({
   usePedidosNoEntregadosQuery: () => lectura.valor,
   usePedidosParaEntregaYPagoQuery: () => lectura.valor,

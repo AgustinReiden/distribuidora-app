@@ -162,10 +162,16 @@ const ModalEntregaYPagoMasivos = memo(function ModalEntregaYPagoMasivos({
   const cajaCobro = useCajaDelCobro(cobradoPor, yoId, fecha, hayYaEntregadas)
   const cajaChofer = useCajaDelCobro(selectedTransportista || undefined, yoId, fecha, requiereTransportista)
   // D6 (T5): la rendición de quien cobra cada parte, no la de cualquiera de la sucursal.
-  const bloqueadoPorRendicion = fechaBloqueada && (cajaCobro === 'cerrada' || cajaChofer === 'cerrada')
+  // La entrega y el cobro son dos llamadas: con la caja del cobro cerrada, la entrega entraría y el cobro
+  // no. Con sólo cobros, al admin lo frena el server entero y no hay nada a medias.
+  const cobroCerrado = cajaCobro.estado === 'cerrada' && (fechaBloqueada || (requiereTransportista && montoCobrar > 0))
   // D8 (T5): el control del chofer ese día ya está cerrado (confirmado, resuelto o en
   // disconformidad): el server rechaza la entrega, así que se avisa y no se manda.
-  const bloqueadoPorControl = cajaChofer !== 'abierta'
+  const bloqueadoPorControl = cajaChofer.controladaEseDia
+  // Ese día quedó abierto, pero se le cerró uno posterior: la entrega sola entra; con cobro, no.
+  const cobroDelChoferCerrado = cajaChofer.estado === 'cerrada' &&
+    (fechaBloqueada || (!bloqueadoPorControl && montoEntregar > 0))
+  const bloqueadoPorRendicion = cobroCerrado || cobroDelChoferCerrado
 
   // GTO-15 / 1598-b2: el admin fecha la entrega hasta 60 días atrás y nunca después de hoy
   // (el encargado ya va fijo en hoy). Rige si hay algo que entregar: el solo cobro sigue la
@@ -195,16 +201,16 @@ const ModalEntregaYPagoMasivos = memo(function ModalEntregaYPagoMasivos({
   // son dos, con cuánto va a cada una.
   const textosDeCaja = (): string[] => {
     if (!quienesCobran || !fecha) return []
-    const texto = (id: string | null, estado: typeof cajaCobro): string => textoDeLaCaja({
-      cobradoPor: id, personas: id ? [{ id, nombre: nombreDe(id) ?? '' }] : [], yoId, fecha, estado,
+    const texto = (id: string | null, caja: typeof cajaCobro): string => textoDeLaCaja({
+      cobradoPor: id, personas: id ? [{ id, nombre: nombreDe(id) ?? '' }] : [], yoId, fecha, caja,
     })
     const partes = [
-      ...(montoEntregar > 0 ? [{ quien: selectedTransportista, estado: cajaChofer, monto: montoEntregar }] : []),
-      ...(montoCobrar > 0 ? [{ quien: cobradoPor ?? yoId ?? null, estado: cajaCobro, monto: montoCobrar }] : []),
+      ...(montoEntregar > 0 ? [{ quien: selectedTransportista, caja: cajaChofer, monto: montoEntregar }] : []),
+      ...(montoCobrar > 0 ? [{ quien: cobradoPor ?? yoId ?? null, caja: cajaCobro, monto: montoCobrar }] : []),
     ]
     return partes.length === 2 && partes[0].quien !== partes[1].quien
-      ? partes.map(p => `${texto(p.quien, p.estado)}: ${formatPrecio(p.monto)}`)
-      : partes.slice(0, 1).map(p => texto(p.quien, p.estado))
+      ? partes.map(p => `${texto(p.quien, p.caja)}: ${formatPrecio(p.monto)}`)
+      : partes.slice(0, 1).map(p => texto(p.quien, p.caja))
   }
 
   // Entrega + cobro en un solo paso: mueve stock, fecha contable y plata. Se
@@ -326,15 +332,18 @@ const ModalEntregaYPagoMasivos = memo(function ModalEntregaYPagoMasivos({
             ayuda={faltaElegir ?? `Por lo ya entregado (${formatPrecio(montoCobrar)}). ${
               cobradoPor === undefined || !fecha
                 ? ''
-                : textoDeLaCaja({ cobradoPor, personas: quien.opciones, yoId, fecha, estado: cajaCobro })}`}
-            aviso={cajaCobro !== 'abierta'}
+                : textoDeLaCaja({ cobradoPor, personas: quien.opciones, yoId, fecha, caja: cajaCobro })}`}
+            aviso={cajaCobro.estado !== 'abierta'}
           />
         )}
 
         {bloqueadoPorRendicion && (
           <AvisoRendicionCerrada
-            de={nombreDe(cajaCobro === 'cerrada' ? cobradoPor : selectedTransportista)}
-            puedeSerMio={cajaCobro === 'cerrada' && !!cobradoPor}
+            de={nombreDe(cobroCerrado ? cobradoPor : selectedTransportista)}
+            puedeSerMio={cobroCerrado && !!cobradoPor}
+            esAdmin={!fechaBloqueada}
+            hasta={(cobroCerrado ? cajaCobro : cajaChofer).cerradaHasta}
+            sePuedeElegir={cobroCerrado}
           />
         )}
 

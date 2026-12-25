@@ -122,10 +122,10 @@ const ModalPagosMasivos = memo(function ModalPagosMasivos({
   const caja = useCajaDelCobro(cobradoPor, yoId, fechaPago)
   const textoCaja = cobradoPor === undefined || !fechaPago
     ? null
-    : textoDeLaCaja({ cobradoPor, personas: quien.opciones, yoId, fecha: fechaPago, estado: caja })
+    : textoDeLaCaja({ cobradoPor, personas: quien.opciones, yoId, fecha: fechaPago, caja })
 
   const allSelected = pedidosFiltrados.length > 0 && selectedIds.size === pedidosFiltrados.length
-  const bloqueadoPorRendicion = fechaBloqueada && caja === 'cerrada'
+  const bloqueadoPorRendicion = fechaBloqueada && caja.estado === 'cerrada'
   const canConfirm =
     !!selectedFormaPago &&
     selectedIds.size > 0 &&
@@ -208,7 +208,7 @@ const ModalPagosMasivos = memo(function ModalPagosMasivos({
               yoId={yoId}
               onChange={setCobradoPorElegido}
               ayuda={faltaElegir ?? (selectedIds.size > 0 ? textoCaja ?? undefined : undefined)}
-              aviso={selectedIds.size > 0 && caja !== 'abierta'}
+              aviso={selectedIds.size > 0 && caja.estado !== 'abierta'}
             />
           )}
 

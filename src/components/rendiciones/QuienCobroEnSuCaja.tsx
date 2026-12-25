@@ -19,10 +19,10 @@ export default function QuienCobroEnSuCaja({ id, quien, yoId, fecha, sinCaja = n
   onChange: (id: string | null) => void
 }): React.ReactElement {
   const { opciones, cobradoPor, faltaElegir } = quien
-  const estado = useCajaDelCobro(cobradoPor, yoId, fecha, !sinCaja)
-  const caja = cobradoPor === undefined || sinCaja || !fecha
+  const caja = useCajaDelCobro(cobradoPor, yoId, fecha, !sinCaja)
+  const texto = cobradoPor === undefined || sinCaja || !fecha
     ? undefined
-    : textoDeLaCaja({ cobradoPor, personas: opciones, yoId, fecha, estado })
+    : textoDeLaCaja({ cobradoPor, personas: opciones, yoId, fecha, caja })
   return (
     <CampoQuienCobro
       id={id}
@@ -30,8 +30,8 @@ export default function QuienCobroEnSuCaja({ id, quien, yoId, fecha, sinCaja = n
       value={cobradoPor}
       yoId={yoId}
       onChange={onChange}
-      ayuda={faltaElegir ?? sinCaja ?? caja}
-      aviso={!!caja && estado !== 'abierta'}
+      ayuda={faltaElegir ?? sinCaja ?? texto}
+      aviso={!!texto && caja.estado !== 'abierta'}
     />
   )
 }
