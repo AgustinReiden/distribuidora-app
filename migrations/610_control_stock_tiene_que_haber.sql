@@ -1,5 +1,5 @@
 -- =========================================================================
--- NNN · CONTAR EL STOCK SIN INVENTAR SOBRANTES (auditoría 2026-12, puntos 06-1, 06-2, 06-3 y 08-3)
+-- 610 · CONTAR EL STOCK SIN INVENTAR SOBRANTES (auditoría 2026-12, puntos 06-1, 06-2, 06-3 y 08-3)
 --
 -- Ensayos: scripts/test-control-stock-tiene-que-haber.sql (falla sin esta migración) y
 -- scripts/concurrencia/conteo-y-venta.sh (una venta a la vez que la planilla).
@@ -54,11 +54,11 @@ BEGIN
   END IF;
   IF to_regprocedure('public.aplicar_control_stock(jsonb,text,uuid)') IS NULL
      OR (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname = 'aplicar_control_stock') <> 1 THEN
-    RAISE EXCEPTION 'mig NNN · aplicar_control_stock no es una sola, de (jsonb, text, uuid): rehacer sobre lo vigente';
+    RAISE EXCEPTION 'mig 610 · aplicar_control_stock no es una sola, de (jsonb, text, uuid): rehacer sobre lo vigente';
   END IF;
   SELECT md5(prosrc) INTO v FROM pg_proc WHERE oid = 'public.aplicar_control_stock(jsonb,text,uuid)'::regprocedure;
   IF v IS DISTINCT FROM '1de7b4e2272118f1abcf2c6e5f629c5e' THEN
-    RAISE EXCEPTION 'mig NNN · aplicar_control_stock cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', v;
+    RAISE EXCEPTION 'mig 610 · aplicar_control_stock cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', v;
   END IF;
 END
 $premisas$;
@@ -251,7 +251,7 @@ BEGIN
         v_ajuste->>'producto_id', v_num;
     END IF;
 
-    /* mig NNN · Lo que tiene que haber en el piso, según la planilla: contra eso se mide lo
+    /* mig 610 · Lo que tiene que haber en el piso, según la planilla: contra eso se mide lo
        contado. La app de antes no lo manda (medía contra el stock libre, y lo vendido que
        seguía en el depósito entraba como sobrante): se rechaza todo, sin sesión. */
     IF jsonb_typeof(v_ajuste->'tiene_que_haber') IS DISTINCT FROM 'number' THEN
@@ -336,7 +336,7 @@ BEGIN
     ORDER BY id
       FOR UPDATE;
 
-  /* mig NNN · Con los productos ya tomados, y recién ahora, lo que tiene que haber de cada uno:
+  /* mig 610 · Con los productos ya tomados, y recién ahora, lo que tiene que haber de cada uno:
      una venta que se estaba guardando ya confirmó, y sus líneas se ven junto con el stock que
      bajó. Es una sola consulta para toda la planilla (el ORDER BY la arma entera antes de la
      primera vuelta, así que los UPDATE de abajo no la cambian). */
@@ -366,7 +366,7 @@ BEGIN
       CONTINUE;
     END IF;
 
-    /* mig NNN · Una venta baja el stock y sube lo vendido: lo que tiene que haber no cambia. Si
+    /* mig 610 · Una venta baja el stock y sube lo vendido: lo que tiene que haber no cambia. Si
        cambió, algo entró al piso o salió de él (una compra, una rotura, el camión) y no se sabe
        si se contó antes o después: ese producto se cuenta de nuevo, aunque lo contado coincida
        con la planilla. */
@@ -384,7 +384,7 @@ BEGIN
     END IF;
 
     /* #1254 · El conteo entra como DIFERENCIA, sobre el stock de ahora: lo vendido desde la
-       descarga ya bajó el stock y no vuelve. mig NNN: la diferencia es contra lo que tiene que
+       descarga ya bajó el stock y no vuelve. mig 610: la diferencia es contra lo que tiene que
        haber en el piso, no contra el stock libre. */
     v_diferencia := v_stock_real - v_haber_planilla;
     CONTINUE WHEN v_diferencia = 0;
@@ -462,11 +462,11 @@ BEGIN
        OR has_function_privilege('anon', r.f, 'EXECUTE')
        OR has_function_privilege('authenticated', r.f, 'EXECUTE') IS DISTINCT FROM r.app
        OR NOT has_function_privilege('service_role', r.f, 'EXECUTE') THEN
-      RAISE EXCEPTION 'mig NNN · % no quedó con sus permisos', r.f;
+      RAISE EXCEPTION 'mig 610 · % no quedó con sus permisos', r.f;
     END IF;
   END LOOP;
   IF (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname = 'aplicar_control_stock') <> 1 THEN
-    RAISE EXCEPTION 'mig NNN · quedó más de una aplicar_control_stock';
+    RAISE EXCEPTION 'mig 610 · quedó más de una aplicar_control_stock';
   END IF;
 END
 $post$;
