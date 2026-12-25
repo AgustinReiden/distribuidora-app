@@ -17,6 +17,8 @@ export interface ConteoAvisosPedidos {
   trabados: number
   /** Pedidos del preventista atrasados: ya tendrían que haber salido y siguen sin entregar ni cancelar. */
   noEntregados: number
+  /** Rutas de días anteriores que quedaron abiertas (admin y encargado). */
+  rutasAbiertas?: number
 }
 
 export interface ResumenAvisosPedidos {
@@ -30,8 +32,14 @@ export interface ResumenAvisosPedidos {
 export function resumenAvisosPedidos({
   trabados,
   noEntregados,
+  rutasAbiertas = 0,
 }: ConteoAvisosPedidos): ResumenAvisosPedidos | null {
   const partes: string[] = []
+
+  // Primero: es lo que hay que marcar para no perder de vista una entrega.
+  if (rutasAbiertas > 0) {
+    partes.push(rutasAbiertas === 1 ? '1 ruta quedó abierta' : `${rutasAbiertas} rutas quedaron abiertas`)
+  }
 
   if (trabados > 0) {
     partes.push(

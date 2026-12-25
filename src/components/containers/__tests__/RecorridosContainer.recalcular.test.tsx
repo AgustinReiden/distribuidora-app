@@ -45,6 +45,8 @@ vi.mock('../../vistas/VistaRecorridos', () => ({
     <button type="button" onClick={() => void onRecalcular?.('15')}>Recalcular</button>
   ),
 }))
+// El aviso de rutas abiertas tiene sus propios tests; acá no se mira (y pide proveedores).
+vi.mock('../../recorridos/RutasAbiertasEnRecorridos', () => ({ default: () => null }))
 
 import RecorridosContainer from '../RecorridosContainer'
 

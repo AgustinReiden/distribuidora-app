@@ -1,0 +1,60 @@
+/**
+ * La ruta que quedó abierta: es de un día anterior, sigue «en curso» y tiene boletas sin marcar.
+ *
+ * El corte es el mismo que el del cierre de la noche (`cerrar_recorridos_vencidos`): lo que la deja
+ * abierta es una boleta `asignado` cuya parada no es «reasignado». Una parada «no entregado» que
+ * volvió a quedar en camino sin otra ruta también cuenta.
+ */
+import type { PedidoDB } from '../types'
+
+/** Lo que trae `useRutasAbiertasQuery` de cada ruta. */
+export interface FilaRutaEnCurso {
+  id: number | string
+  /** 'YYYY-MM-DD'. */
+  fecha: string
+  transportista?: { nombre?: string | null } | null
+  recorrido_pedidos?: Array<{
+    orden_entrega?: number | null
+    estado_entrega?: string | null
+    pedido?: PedidoDB | null
+  }> | null
+}
+
+export interface BoletaSinMarcar {
+  pedido: PedidoDB
+  cliente: string
+}
+
+export interface RutaAbierta {
+  id: string
+  fecha: string
+  chofer: string
+  boletas: BoletaSinMarcar[]
+}
+
+export function nombreDeCliente(pedido: Pick<PedidoDB, 'id' | 'cliente'>): string {
+  return pedido.cliente?.nombre_fantasia || pedido.cliente?.razon_social || `Pedido #${pedido.id}`
+}
+
+/** 'YYYY-MM-DD' → 'dd/mm'. */
+export function diaMes(fecha: string): string {
+  const [, m, d] = fecha.split('-')
+  return `${d}/${m}`
+}
+
+/** Las rutas anteriores a `hoy` (día argentino) con algo sin marcar, la más vieja primero. */
+export function rutasQueQuedaronAbiertas(filas: FilaRutaEnCurso[], hoy: string): RutaAbierta[] {
+  return filas
+    .filter(fila => fila.fecha < hoy)
+    .map(fila => ({
+      id: String(fila.id),
+      fecha: fila.fecha,
+      chofer: fila.transportista?.nombre || 'Sin chofer',
+      boletas: (fila.recorrido_pedidos ?? [])
+        .filter(p => p.estado_entrega !== 'reasignado' && p.pedido?.estado === 'asignado')
+        .sort((a, b) => (a.orden_entrega ?? 0) - (b.orden_entrega ?? 0))
+        .map(p => ({ pedido: p.pedido as PedidoDB, cliente: nombreDeCliente(p.pedido as PedidoDB) })),
+    }))
+    .filter(ruta => ruta.boletas.length > 0)
+    .sort((a, b) => a.fecha.localeCompare(b.fecha) || a.chofer.localeCompare(b.chofer))
+}

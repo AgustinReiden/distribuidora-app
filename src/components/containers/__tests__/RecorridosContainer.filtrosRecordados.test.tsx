@@ -23,6 +23,8 @@ vi.mock('../../vistas/VistaRecorridos', () => ({
     <button type="button" onClick={() => onFechaChange('2020-01-02')}>{fechaSeleccionada}</button>
   ),
 }))
+// El aviso de rutas abiertas tiene sus propios tests; acá no se mira (y pide proveedores).
+vi.mock('../../recorridos/RutasAbiertasEnRecorridos', () => ({ default: () => null }))
 
 import RecorridosContainer from '../RecorridosContainer'
 import { olvidarFiltrosRecordados } from '../../../hooks/useFiltrosRecordados'
