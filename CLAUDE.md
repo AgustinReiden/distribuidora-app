@@ -752,14 +752,16 @@ suelta en `sucursales`.
   `_empleado_comision_sin_liquidar`.
 - **El IVA de lo comprado con factura es costo sólo en el estado de resultados** (decisión del dueño del
   24/12). Ahí restan, después de la contribución: el IVA de la mercadería que SALIÓ en el mes
-  (`_eerr_iva_compras`: en promedio con lo que había en el depósito, no el de las facturas del mes), el de
+  (`_eerr_iva_compras`: en promedio con lo que había en el depósito cuando la línea tomó su costo, no el de
+  las facturas del mes), el de
   los gastos con factura A o M (`_eerr_gastos_por_mes`) y el consumo interno, el mismo monto del gerencial.
   El margen y la contribución siguen siendo los del gerencial, y el costo de los productos, `gastos.costo`,
   `gastos_por_mes` y la posición fiscal van sin ese IVA. Las percepciones, de compras y de gastos, quedan
   afuera. Una pantalla que diga cuánto va al resultado de un gasto usa `montoAlResultado` o
   `cuotaAlResultado` (`src/utils/gastos.ts`), nunca `costo`. Una compra, una devolución al proveedor o una
   anulación de hoy no cambian un mes cerrado; editar la compra sí. El último renglón dice «Ganancia» sólo
-  si el mes ya restó gastos y sueldos (`rotuloUltimoRenglon`).
+  si el mes ya restó gastos y sueldos (`rotuloUltimoRenglon`), y en la Red el aviso dice a qué sucursal no
+  se le cargó nada (`aviso.sucursales`).
 - **Un vale blanco está saldado por naturaleza** (migs 317/318): `tipo_factura = 'VB'` ⇒
   `monto_pagado = total`, `estado_pago = 'pagado'` y **cero** filas en `pagos` (lo fuerza
   `actualizar_estado_pago_pedido` y el CHECK `pedidos_vb_coherente`). No es deuda, no se

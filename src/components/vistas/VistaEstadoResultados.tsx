@@ -168,6 +168,7 @@ export default function VistaEstadoResultados({
             <p className="text-xs text-stone-500 dark:text-stone-400">
               El IVA de las compras y de los gastos con factura A o M cuenta como costo sólo en esta pantalla, y el
               consumo interno también resta. Vale para todos los meses: los números de los meses anteriores también cambiaron.
+              Si corregís una compra, cambia el IVA de los meses en que salió esa mercadería.
             </p>
           )}
         </>

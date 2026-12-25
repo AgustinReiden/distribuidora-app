@@ -199,6 +199,26 @@ describe('avisosDeCarga', () => {
     expect(avisosDeCarga(datos(aviso, false, periodo({ personal: 100 }))).faltantes).toEqual([])
   })
 
+  it('la Red dice a qué sucursal le falta, y no lo repite si no hay nada en ninguna', () => {
+    const sucursales = [
+      { sucursal_id: 2, sucursal: 'Taco Pozo', sin_gastos: true, sin_sueldos: true },
+      { sucursal_id: 3, sucursal: 'Otra', sin_gastos: false, sin_sueldos: true },
+    ]
+    const cargado = periodo({ gastos: [{ grupo: 'otros', total: 50 }], personal: 100 })
+    expect(avisosDeCarga(datos({ sin_gastos: false, empleados: { con_sueldo: 8, sin_liquidar: 0 }, sucursales }, false, cargado)).faltantes).toEqual([
+      'Taco Pozo: ningún gasto cargado en noviembre 2026.',
+      'Taco Pozo: no hay empleados cargados con sueldo en noviembre 2026.',
+      'Otra: no hay empleados cargados con sueldo en noviembre 2026.',
+    ])
+    // En el mes en curso los sueldos no son una alarma; que no haya ningún gasto, sí.
+    expect(avisosDeCarga(datos({ sin_gastos: false, empleados: { con_sueldo: 8, sin_liquidar: 3 }, sucursales: sucursales.slice(0, 1) }, true, cargado))).toEqual({
+      faltantes: ['Taco Pozo: ningún gasto cargado en noviembre 2026.'],
+      enCurso: 'Los sueldos de noviembre entran cuando los liquides: faltan 3 de 8 empleados. Taco Pozo: no hay empleados cargados con sueldo en noviembre 2026.',
+    })
+    expect(avisosDeCarga(datos({ sin_gastos: true, empleados: { con_sueldo: 0, sin_liquidar: 0 }, sucursales })).faltantes)
+      .toEqual(['Ningún gasto cargado en noviembre 2026.', 'No hay empleados cargados con sueldo en noviembre 2026.'])
+  })
+
   it('con todo cargado, o con un server anterior, no dice nada', () => {
     const nada = { faltantes: [], enCurso: null }
     expect(avisosDeCarga(datos({ sin_gastos: false, empleados: { con_sueldo: 8, sin_liquidar: 0 } }))).toEqual(nada)

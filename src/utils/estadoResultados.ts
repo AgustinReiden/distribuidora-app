@@ -164,6 +164,8 @@ export interface EstadoResultados {
     sin_gastos?: boolean
     /** Los que tienen sueldo vigente en el mes, y cuántos de ellos no tienen ninguna liquidación de sueldo. */
     empleados?: { con_sueldo: number; sin_liquidar: number }
+    /** En la Red, a qué sucursal no se le cargó ningún gasto o ningún sueldo. Vacía si no falta en ninguna o es una sola. */
+    sucursales?: Array<{ sucursal_id: number; sucursal: string; sin_gastos: boolean; sin_sueldos: boolean }>
   }
 }
 
@@ -366,29 +368,33 @@ export function restaIvaYConsumo(datos: EstadoResultados): boolean {
 /**
  * Lo que falta cargar en el mes, de lo más importante a lo menos. `faltantes` va en «Antes de confiar
  * en el número»; `enCurso`, en la línea que dice que el mes no terminó: los sueldos se liquidan al
- * cerrar, así que ahí no son una alarma. Con un server anterior, que no manda los campos, no dice nada.
+ * cerrar, así que ahí no son una alarma. En la Red dice a qué sucursal le falta: el total no lo deja
+ * ver. Con un server anterior, que no manda los campos, no dice nada.
  */
 export function avisosDeCarga(datos: EstadoResultados): { faltantes: string[]; enCurso: string | null } {
   const { aviso, meta, actual } = datos
   const mes = rotuloMes(meta.mes)
-  const faltantes = aviso.sin_gastos ? [`Ningún gasto cargado en ${mes}.`] : []
-  if (!aviso.empleados) return { faltantes, enCurso: null }
+  const sucursales = aviso.sucursales ?? []
+  const gastos = aviso.sin_gastos
+    ? [`Ningún gasto cargado en ${mes}.`]
+    : sucursales.filter(s => s.sin_gastos).map(s => `${s.sucursal}: ningún gasto cargado en ${mes}.`)
+  if (!aviso.empleados) return { faltantes: gastos, enCurso: null }
 
   const { con_sueldo: total, sin_liquidar: faltan } = aviso.empleados
-  if (total === 0) {
-    if (loCargado(actual).sueldos) return { faltantes, enCurso: null }
-    const texto = `No hay empleados cargados con sueldo en ${mes}.`
-    return meta.parcial ? { faltantes, enCurso: texto } : { faltantes: [...faltantes, texto], enCurso: null }
+  const sueldos: string[] = []
+  if (total === 0 && !loCargado(actual).sueldos) {
+    sueldos.push(`No hay empleados cargados con sueldo en ${mes}.`)
+  } else {
+    if (faltan > 0) {
+      sueldos.push(meta.parcial
+        ? `Los sueldos de ${mes.split(' ')[0]} entran cuando los liquides: ${faltan === 1 ? 'falta' : 'faltan'} ${faltan} de ${total} empleados.`
+        : `${faltan} ${faltan === 1 ? 'empleado' : 'empleados'} con sueldo sin liquidar en ${mes}.`)
+    }
+    sueldos.push(...sucursales.filter(s => s.sin_sueldos).map(s => `${s.sucursal}: no hay empleados cargados con sueldo en ${mes}.`))
   }
-  if (faltan === 0) return { faltantes, enCurso: null }
-  if (meta.parcial) {
-    const cuantos = `${faltan === 1 ? 'falta' : 'faltan'} ${faltan} de ${total} empleados`
-    return { faltantes, enCurso: `Los sueldos de ${mes.split(' ')[0]} entran cuando los liquides: ${cuantos}.` }
-  }
-  return {
-    faltantes: [...faltantes, `${faltan} ${faltan === 1 ? 'empleado' : 'empleados'} con sueldo sin liquidar en ${mes}.`],
-    enCurso: null,
-  }
+  return meta.parcial
+    ? { faltantes: gastos, enCurso: sueldos.join(' ') || null }
+    : { faltantes: [...gastos, ...sueldos], enCurso: null }
 }
 
 /** Cuántas cosas del mes anterior no están en éste (la lista del aviso «Antes de confiar en el número»). */

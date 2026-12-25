@@ -81,6 +81,15 @@ describe('VistaEstadoResultados', () => {
     expect(items[2]).toMatch(/^Alquiler/)
   })
 
+  it('en la Red, el cartel dice a qué sucursal no se le cargó nada', () => {
+    pantalla(periodo(NOV, { gasto: 800, sueldo: 1200 }), periodo(OCT, { gasto: 800, sueldo: 1200 }), {
+      sin_gastos: false, empleados: { con_sueldo: 8, sin_liquidar: 0 },
+      sucursales: [{ sucursal_id: 2, sucursal: 'Taco Pozo', sin_gastos: true, sin_sueldos: true }],
+    })
+    const items = within(screen.getByRole('region', { name: AVISO })).getAllByRole('listitem').map(li => li.textContent)
+    expect(items).toEqual(['Taco Pozo: ningún gasto cargado en noviembre 2026.', 'Taco Pozo: no hay empleados cargados con sueldo en noviembre 2026.'])
+  })
+
   it('en el mes en curso los sueldos van en la línea de arriba, sin cartel', () => {
     pantalla(periodo(NOV, { gasto: 800 }), periodo(OCT, { gasto: 800 }),
       { sin_gastos: false, empleados: { con_sueldo: 8, sin_liquidar: 8 } }, true)
@@ -90,7 +99,7 @@ describe('VistaEstadoResultados', () => {
 
   it('avisa que los meses anteriores cambiaron, y al abrir un gasto dice que va con el IVA', async () => {
     const user = pantalla(periodo(NOV, { gasto: 800, sueldo: 100 }), periodo(OCT, { gasto: 800, sueldo: 100 }))
-    expect(screen.getByText(/los números de los meses anteriores también cambiaron/)).toBeInTheDocument()
+    expect(screen.getByText(/los números de los meses anteriores también cambiaron/)).toHaveTextContent('Si corregís una compra, cambia el IVA')
     await user.click(screen.getByRole('button', { name: 'Inmueble' }))
     expect(screen.getByText(/van con su IVA y sin las percepciones/)).toBeInTheDocument()
   })
