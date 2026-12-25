@@ -156,7 +156,7 @@ REVOKE ALL ON FUNCTION public.planilla_control_stock() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.planilla_control_stock() TO authenticated, service_role;
 
 -- -------------------------------------------------------------------------
--- 3 · Aplicarla: el cuerpo de la 517 con lo marcado «mig NNN»
+-- 3 · Aplicarla: el cuerpo de la 517 con lo marcado «mig 610»
 -- -------------------------------------------------------------------------
 DROP FUNCTION public.aplicar_control_stock(jsonb, text, uuid);
 
