@@ -1,8 +1,8 @@
 /**
  * AvisosPedidos
  *
- * Los dos paneles de alerta de /pedidos —`PanelPedidosNoEntregados` y
- * `PanelPedidosTrabados`— plegados detrás de una línea de resumen (#714). Iban
+ * Los paneles de alerta de /pedidos —las rutas que quedaron abiertas,
+ * `PanelPedidosNoEntregados` y `PanelPedidosTrabados`— plegados detrás de una línea de resumen (#714). Iban
  * antes del título de la vista y ocupaban varias líneas cada vez que tenían
  * datos; ahora se ve "2 avisos: …" y un clic los despliega tal cual son.
  *
@@ -15,7 +15,9 @@
 import { useId, useState } from 'react'
 import { AlertTriangle, ChevronDown } from 'lucide-react'
 import { usePedidosTrabadosQuery } from '../../hooks/queries/usePedidosTrabadosQuery'
+import { useRutasAbiertasQuery } from '../../hooks/queries/useRutasAbiertasQuery'
 import { usePedidosSinResolverQuery } from '../../hooks/queries'
+import AvisoRutasAbiertas, { type AvisoRutasAbiertasProps } from '../recorridos/AvisoRutasAbiertas'
 import { resumenAvisosPedidos, etiquetaTotalAvisos } from '../../utils/resumenAvisosPedidos'
 import { cn } from '../../lib/utils'
 import Card from '../ui/Card'
@@ -23,9 +25,14 @@ import { IconBadge } from '../ui/IconBadge'
 import PanelPedidosNoEntregados from './PanelPedidosNoEntregados'
 import PanelPedidosTrabados, { type PanelPedidosTrabadosProps } from './PanelPedidosTrabados'
 
+/** `enabled` es admin o encargado: con eso se ven los trabados y las rutas abiertas. */
 export type AvisosPedidosProps = PanelPedidosTrabadosProps
+  & Pick<AvisoRutasAbiertasProps, 'onSeEntrego' | 'onNoSeEntrego'>
 
-export default function AvisosPedidos({ enabled, onVolverAPendiente }: AvisosPedidosProps) {
+export default function AvisosPedidos({ enabled, onVolverAPendiente, onSeEntrego, onNoSeEntrego }: AvisosPedidosProps) {
+  // No entra en `cargando`: sin señal reintenta un rato y taparía los otros dos avisos.
+  const rutasQuery = useRutasAbiertasQuery(enabled)
+  const rutas = enabled ? (rutasQuery.data ?? []) : []
   const trabadosQuery = usePedidosTrabadosQuery(enabled)
   const noEntregadosQuery = usePedidosSinResolverQuery()
   const [expandido, setExpandido] = useState(false)
@@ -39,6 +46,7 @@ export default function AvisosPedidos({ enabled, onVolverAPendiente }: AvisosPed
     // datos (los sembró otro, o quedaron de antes): tampoco se cuentan.
     trabados: enabled ? (trabadosQuery.data?.length ?? 0) : 0,
     noEntregados: noEntregadosQuery.data?.length ?? 0,
+    rutasAbiertas: rutas.length,
   })
 
   if (cargando || !resumen) return null
@@ -78,10 +86,13 @@ export default function AvisosPedidos({ enabled, onVolverAPendiente }: AvisosPed
       </Card>
 
       {/* Los paneles van sin envoltorio: el que no tiene datos devuelve null y
-          no deja un hueco, y `space-y-3` pone entre los dos el mismo mb-3 que
+          no deja un hueco, y `space-y-3` pone entre ellos el mismo mb-3 que
           tenían sueltos en el container. */}
       {expandido && (
         <div id={idPaneles} className="mt-3 space-y-3">
+          {rutas.length > 0 && (
+            <AvisoRutasAbiertas rutas={rutas} onSeEntrego={onSeEntrego} onNoSeEntrego={onNoSeEntrego} />
+          )}
           <PanelPedidosNoEntregados />
           <PanelPedidosTrabados enabled={enabled} onVolverAPendiente={onVolverAPendiente} />
         </div>

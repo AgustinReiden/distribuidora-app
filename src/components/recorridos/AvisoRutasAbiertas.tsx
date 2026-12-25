@@ -1,0 +1,98 @@
+/**
+ * El aviso de las rutas de días anteriores que quedaron abiertas, con cada boleta sin marcar y sus
+ * dos salidas. Es el mismo en Pedidos y en Recorridos; quien lo usa resuelve qué hace cada botón
+ * y monta las ventanas afuera: el renglón desaparece en cuanto la boleta queda marcada.
+ *
+ * El aviso puede ser viejo: otro usuario marcó esa boleta y la puso en la ruta de hoy, y marcarla
+ * desde acá la sacaría del camión. Por eso cada botón vuelve a leer la ruta antes de abrir nada.
+ */
+import React, { useState } from 'react'
+import { Button } from '../ui/Button'
+import Card from '../ui/Card'
+import { useNotification } from '../../contexts/NotificationContext'
+import { useReleerRutasAbiertas } from '../../hooks/queries/useRutasAbiertasQuery'
+import { diaMes, type RutaAbierta } from '../../utils/rutaAbierta'
+import type { PedidoDB } from '../../types'
+
+export interface AvisoRutasAbiertasProps {
+  /** Con alguna: sin rutas abiertas no se monta. */
+  rutas: RutaAbierta[]
+  /** `fechaRuta` es el día que se propone para la entrega. */
+  onSeEntrego: (pedido: PedidoDB, fechaRuta: string) => void
+  onNoSeEntrego: (pedido: PedidoDB) => void
+}
+
+export default function AvisoRutasAbiertas({
+  rutas,
+  onSeEntrego,
+  onNoSeEntrego,
+}: AvisoRutasAbiertasProps): React.ReactElement {
+  const notify = useNotification()
+  const releer = useReleerRutasAbiertas()
+  /** El botón que está mirando la ruta de nuevo; mientras tanto no entra otro toque. */
+  const [revisando, setRevisando] = useState<string | null>(null)
+
+  const abrir = async (
+    boton: string, rutaId: string, pedidoId: PedidoDB['id'], seguir: (pedido: PedidoDB, fechaRuta: string) => void,
+  ): Promise<void> => {
+    if (revisando) return
+    setRevisando(boton)
+    try {
+      const ruta = (await releer()).find(r => r.id === rutaId)
+      const boleta = ruta?.boletas.find(b => String(b.pedido.id) === String(pedidoId))
+      if (ruta && boleta) seguir(boleta.pedido, ruta.fecha)
+      else notify.warning('Esa boleta ya cambió: la marcaron o la pasaron a otra ruta. El aviso se actualizó.')
+    } catch (e) {
+      notify.error((e as Error).message)
+    } finally {
+      setRevisando(null)
+    }
+  }
+
+  return (
+    <div className="space-y-3">
+      {rutas.map(ruta => (
+        <Card key={ruta.id} as="section" accent="warning" padding="sm">
+          <h2 className="text-sm font-semibold text-amber-800 dark:text-amber-300">
+            La ruta de {ruta.chofer} del {diaMes(ruta.fecha)} quedó abierta
+          </h2>
+          <p className="text-xs text-gray-600 dark:text-gray-400">Marcá qué pasó con cada boleta.</p>
+          <ul className="mt-2 divide-y divide-gray-200 dark:divide-gray-700">
+            {ruta.boletas.map(({ pedido, cliente }) => (
+              <li key={pedido.id} className="py-2 sm:flex sm:items-center sm:gap-3">
+                <div className="min-w-0 sm:flex-1">
+                  <p className="text-sm font-medium text-gray-900 dark:text-white break-words">{cliente}</p>
+                  <p className="text-xs text-gray-500 dark:text-gray-400">Pedido #{pedido.id}</p>
+                </div>
+                <div className="mt-2 flex gap-2 sm:mt-0">
+                  <Button
+                    type="button"
+                    variant="success"
+                    size="touch"
+                    className="flex-1 px-3 sm:flex-none"
+                    aria-label={`Se entregó: ${cliente}`}
+                    loading={revisando === `se-${pedido.id}`}
+                    onClick={() => { void abrir(`se-${pedido.id}`, ruta.id, pedido.id, onSeEntrego) }}
+                  >
+                    Se entregó
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="touch"
+                    className="flex-1 px-3 sm:flex-none"
+                    aria-label={`No se entregó: ${cliente}`}
+                    loading={revisando === `no-${pedido.id}`}
+                    onClick={() => { void abrir(`no-${pedido.id}`, ruta.id, pedido.id, p => onNoSeEntrego(p)) }}
+                  >
+                    No se entregó
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      ))}
+    </div>
+  )
+}

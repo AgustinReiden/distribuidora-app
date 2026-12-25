@@ -13,6 +13,14 @@ import { MemoryRouter } from 'react-router-dom'
 
 const usePedidosTrabadosQuery = vi.fn()
 const usePedidosSinResolverQuery = vi.fn()
+const useRutasAbiertasQuery = vi.fn()
+const { releer } = vi.hoisted(() => ({ releer: vi.fn() }))
+
+vi.mock('../../../hooks/queries/useRutasAbiertasQuery', () => ({
+  useRutasAbiertasQuery: (...args: unknown[]) => useRutasAbiertasQuery(...args),
+  useReleerRutasAbiertas: () => releer,
+}))
+vi.mock('../../../contexts/NotificationContext', () => ({ useNotification: () => ({ warning: vi.fn(), error: vi.fn() }) }))
 
 vi.mock('../../../hooks/queries/usePedidosTrabadosQuery', () => ({
   usePedidosTrabadosQuery: (...args: unknown[]) => usePedidosTrabadosQuery(...args),
@@ -37,7 +45,12 @@ const sinResolver = [
 function renderAvisos(props: Partial<AvisosPedidosProps> = {}) {
   return render(
     <MemoryRouter>
-      <AvisosPedidos enabled={props.enabled ?? true} onVolverAPendiente={props.onVolverAPendiente ?? vi.fn()} />
+      <AvisosPedidos
+        enabled={props.enabled ?? true}
+        onVolverAPendiente={props.onVolverAPendiente ?? vi.fn()}
+        onSeEntrego={props.onSeEntrego ?? vi.fn()}
+        onNoSeEntrego={props.onNoSeEntrego ?? vi.fn()}
+      />
     </MemoryRouter>,
   )
 }
@@ -45,6 +58,8 @@ function renderAvisos(props: Partial<AvisosPedidosProps> = {}) {
 beforeEach(() => {
   usePedidosTrabadosQuery.mockReset()
   usePedidosSinResolverQuery.mockReset()
+  useRutasAbiertasQuery.mockReset()
+  useRutasAbiertasQuery.mockReturnValue({ data: [] })
 })
 
 describe('AvisosPedidos', () => {
@@ -159,5 +174,40 @@ describe('AvisosPedidos', () => {
     expect(usePedidosTrabadosQuery.mock.calls.every(args => args.length === 1 && args[0] === true)).toBe(true)
     expect(usePedidosSinResolverQuery.mock.calls.length).toBeGreaterThanOrEqual(2)
     expect(usePedidosSinResolverQuery.mock.calls.every(args => args.length === 0)).toBe(true)
+  })
+})
+
+// 03-6: la ruta de un día anterior que quedó abierta.
+describe('AvisosPedidos · ruta que quedó abierta', () => {
+  const boleta = { id: '42', cliente: { nombre_fantasia: 'Kiosco de prueba' } }
+  const rutas = [{ id: '7', fecha: '2026-12-15', chofer: 'Chofer Uno', boletas: [{ pedido: boleta, cliente: 'Kiosco de prueba' }] }]
+
+  beforeEach(() => {
+    usePedidosTrabadosQuery.mockReturnValue({ data: [], isLoading: false })
+    usePedidosSinResolverQuery.mockReturnValue({ data: [], isLoading: false })
+    useRutasAbiertasQuery.mockReturnValue({ data: rutas })
+    releer.mockResolvedValue(rutas)
+  })
+
+  it('la cuenta en la línea y, al desplegar, cada botón lleva su boleta y la fecha de la ruta', async () => {
+    const onSeEntrego = vi.fn()
+    const onNoSeEntrego = vi.fn()
+    const user = userEvent.setup()
+    renderAvisos({ onSeEntrego, onNoSeEntrego })
+
+    await user.click(screen.getByRole('button', { name: '1 aviso: 1 ruta quedó abierta' }))
+    expect(screen.getByRole('heading', { name: 'La ruta de Chofer Uno del 15/12 quedó abierta' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Se entregó: Kiosco de prueba' }))
+    expect(onSeEntrego).toHaveBeenCalledWith(boleta, '2026-12-15')
+    await user.click(screen.getByRole('button', { name: 'No se entregó: Kiosco de prueba' }))
+    expect(onNoSeEntrego).toHaveBeenCalledWith(boleta)
+  })
+
+  it('sin permiso no se muestra ni se cuenta, aunque la cache tenga datos', () => {
+    const { container } = renderAvisos({ enabled: false })
+
+    expect(useRutasAbiertasQuery).toHaveBeenCalledWith(false)
+    expect(container).toBeEmptyDOMElement()
   })
 })

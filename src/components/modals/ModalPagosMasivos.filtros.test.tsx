@@ -18,6 +18,7 @@ const pedidos = [
 vi.mock('../../hooks/queries', () => ({
   usePedidosNoPagadosQuery: () => ({ data: pedidos, isLoading: false }),
   useRendicionCerradaQuery: () => ({ data: false }),
+  useControlRendicionCerradoQuery: () => ({ data: false }),
 }))
 
 import ModalPagosMasivos from './ModalPagosMasivos'

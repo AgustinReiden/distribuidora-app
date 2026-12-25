@@ -105,6 +105,7 @@ export interface PedidoCardProps {
   onVolverAPendiente?: (pedido: PedidoDB) => void;
   onMarcarEntregado?: (pedido: PedidoDB) => void;
   onMarcarEntregadoConSalvedad?: (pedido: PedidoDB) => void;
+  onNoEntregado?: (pedido: PedidoDB) => void;
   onDesmarcarEntregado?: (pedido: PedidoDB) => void;
   /** Anular una salvedad vigente desde el detalle del pedido (sólo admin, #1760). */
   onAnularSalvedad?: (pedido: PedidoDB, salvedad: PedidoSalvedadResumen) => void;
@@ -417,6 +418,7 @@ function PedidoCard({
   onVolverAPendiente,
   onMarcarEntregado,
   onMarcarEntregadoConSalvedad,
+  onNoEntregado,
   onDesmarcarEntregado,
   onAnularSalvedad,
   onCancelarPedido,
@@ -481,6 +483,7 @@ function PedidoCard({
     onVolverAPendiente,
     onEntregado: onMarcarEntregado,
     onEntregadoConSalvedad: onMarcarEntregadoConSalvedad,
+    onNoEntregado,
     onRevertir: onDesmarcarEntregado,
     onCancelarPedido,
     onRevertirCancelacion,

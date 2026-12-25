@@ -1,5 +1,6 @@
 import React, { useState, useRef, FormEvent, ChangeEvent } from 'react'
-import CampoQuienCobro, { type PersonaQueCobra } from '../rendiciones/CampoQuienCobro'
+import QuienCobroEnSuCaja from '../rendiciones/QuienCobroEnSuCaja'
+import { quienCobroDe, type PersonaQueCobra, type QuienCobro } from '../../utils/quienCobro'
 import { z } from 'zod'
 import { X, DollarSign, FileText, AlertCircle, Check, Plus, Trash2, Calendar } from 'lucide-react'
 import { formatPrecio as formatCurrency, fechaLocalISO } from '../../utils/formatters'
@@ -69,7 +70,7 @@ const FORMAS_PAGO_BASE: FormaPagoOption[] = FORMAS_PAGO_SELECCIONABLES.map(m => 
 const FORMA_ADELANTO_SUELDO: FormaPagoOption = { value: 'adelanto_sueldo', label: 'Adelanto de sueldo' }
 
 interface PagoData {
-  /** T4 (#1710): de qué caja es el cobro, si lo eligió el admin (`null` = él mismo). */
+  /** T4 (#1710): de qué caja es el cobro, si carga la oficina (`null` = quien carga). */
   cobradoPor?: string | null;
   clienteId: string;
   pedidoId: string | null;
@@ -91,7 +92,7 @@ interface PagoData {
  * llamada a `registrar_pagos_pedido`, con una sola clave (#1476, COB-F-3).
  */
 export interface PagoDivididoPedidoData {
-  /** T4 (#1710): de qué caja es el cobro, si lo eligió el admin. */
+  /** T4 (#1710): de qué caja es el cobro, si carga la oficina. */
   cobradoPor?: string | null;
   clienteId: string;
   pedidoId: string;
@@ -185,8 +186,8 @@ export interface ModalRegistrarPagoProps {
    */
   clienteEsEmpleado?: boolean | null;
   /**
-   * T4 (#1710): con esto (sólo para el admin) se elige «Quién cobró»: de qué caja es el cobro.
-   * Sin elegir, es de quien lo carga.
+   * Las personas de la sucursal, para «Quién cobró» (admin y encargado): de qué caja es el cobro. Con
+   * una boleta elegida se propone a su chofer; a cuenta es de quien lo carga (`quienCobroDe`).
    */
   quienesCobran?: PersonaQueCobra[];
   /** El id de quien carga (para no repetirlo en «Quién cobró»). */
@@ -309,9 +310,8 @@ export default function ModalRegistrarPago({
   const { validate, getFirstError } = useZodValidation(modalPagoSchema)
 
   const [monto, setMonto] = useState<string>('')
-  // T4: «Quién cobró» (sólo el admin). null = yo.
-  const [cobradoPor, setCobradoPor] = useState<string | null>(null)
-  const quienCobro = quienesCobran && isAdmin ? { cobradoPor } : {}
+  // T4: lo que se eligió en «Quién cobró» (`undefined`: no se tocó el campo).
+  const [cobradoPorElegido, setCobradoPorElegido] = useState<QuienCobro>(undefined)
   // N10 y N11 de la segunda pasada: un preset (Total, 50 %) limpia el borrador en rojo aunque el
   // monto ya fuera ése (vuelve a montar el campo), y «Se registra» no muestra el monto de antes
   // mientras el campo está en rojo.
@@ -349,6 +349,16 @@ export default function ModalRegistrarPago({
   const pedidoElegido = pedidoSeleccionado && !pedidoIdFijo
     ? (pedidos || []).find(p => String(p.id) === pedidoSeleccionado)
     : undefined
+  const quien = quienCobroDe({
+    choferes: pedidoElegido ? [pedidoElegido.transportista_id] : [],
+    personas: quienesCobran ?? [],
+    yoId,
+    esAdmin: isAdmin,
+    elegido: cobradoPorElegido,
+  })
+  const { cobradoPor } = quien
+  const quienCobro = quienesCobran ? { cobradoPor: cobradoPor ?? null } : {}
+  const faltaElegirQuienCobro = quienesCobran ? quien.faltaElegir : null
   const faltaBoleta: number | null = !pedidoSeleccionado
     ? null
     : pedidoElegido
@@ -472,6 +482,10 @@ export default function ModalRegistrarPago({
       setError(adelantoSinEmpleado ? AVISO_NO_ES_EMPLEADO : AVISO_COMPROBANDO_EMPLEADO)
       return
     }
+    if (faltaElegirQuienCobro) {
+      setError(faltaElegirQuienCobro)
+      return
+    }
     if (pasaDeLaBoleta) {
       setError(textoPasaDeLaBoleta)
       return
@@ -488,7 +502,10 @@ export default function ModalRegistrarPago({
 
     // Huella del pago: todo lo que lo hace "este pago y no otro". Mientras no
     // cambie, los reintentos comparten UUID y el server los deduplica.
-    const huellaBase = [cliente!.id, pedidoSeleccionado || 'general', fecha, notas].join('|')
+    // Quién cobró es parte del pago: con otra caja es otro, y el server rechaza la clave repetida.
+    const huellaBase = [
+      cliente!.id, pedidoSeleccionado || 'general', fecha, notas, ...(quienCobro.cobradoPor ? [quienCobro.cobradoPor] : []),
+    ].join('|')
 
     if (usarFIFO) {
       const montoNumero = parsePrecio(monto)
@@ -817,13 +834,14 @@ export default function ModalRegistrarPago({
           </div>
         )}
 
-        {quienesCobran && isAdmin && (
-          <CampoQuienCobro
+        {quienesCobran && (
+          <QuienCobroEnSuCaja
             id="quien-cobro-ficha"
-            personas={quienesCobran}
-            value={cobradoPor}
+            quien={quien}
             yoId={yoId}
-            onChange={setCobradoPor}
+            fecha={fecha}
+            sinCaja={adelantoElegido ? 'Un adelanto de sueldo no es plata de ninguna caja.' : null}
+            onChange={setCobradoPorElegido}
           />
         )}
 

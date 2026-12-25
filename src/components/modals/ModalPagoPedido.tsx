@@ -28,8 +28,8 @@ import NumberInput from '../ui/NumberInput'
 import MontoLeido from '../ui/MontoLeido'
 import { formatPrecio, fechaLocalISO, formatDateTime, getFormaPagoLabel } from '../../utils/formatters'
 import { parsePrecio } from '../../utils/calculations'
-import CampoQuienCobro, { type PersonaQueCobra } from '../rendiciones/CampoQuienCobro'
-import { cobradorDeLaEntrega } from '../../utils/quienCobro'
+import QuienCobroEnSuCaja from '../rendiciones/QuienCobroEnSuCaja'
+import { cobradorDeLaEntrega, quienCobroDe, type PersonaQueCobra, type QuienCobro } from '../../utils/quienCobro'
 import { esSaldoAFavorAplicado, notaCreditoAplicada, saldoAFavorAplicado, textoNotaCreditoAplicada, textoSaldoAFavorAplicado } from '../../utils/saldoAFavor'
 import { FORMAS_PAGO_SELECCIONABLES, esFormaPagoNoDineraria } from '../../constants/formasPago'
 import { useFechaMinimaPago, useFechasMinimasPorCobrador } from '../../hooks/queries/useUltimaFechaCajaCerradaQuery'
@@ -76,8 +76,8 @@ export interface PagoPedidoPayload {
    */
   pagadoAntes: number
   /**
-   * T4 (#1710): quién cobró, sólo si lo eligió el admin (`null` = él mismo). Sin el campo, el
-   * container decide: en modo entrega, el chofer; si no, quien carga.
+   * T4 (#1710): quién cobró, si carga la oficina (`null` = quien carga). Sin el campo, el container
+   * decide: en modo entrega, el chofer; si no, quien carga.
    */
   cobradoPor?: string | null
 }
@@ -132,6 +132,11 @@ export interface ModalPagoPedidoProps {
    * atrás quien no es admin puede fechar una entrega sin cobro (`fechaEntrega.ts`, L6 #1603).
    */
   diasAtrasFechaEntrega?: number | null
+  /**
+   * Modo entrega: la fecha que se propone en vez de hoy (la de la ruta que quedó abierta). No se
+   * acota al rango del rol: si queda afuera, se dice en rojo y no se guarda.
+   */
+  fechaEntregaInicial?: string
   /** Activa el flujo "Entregar sin pago / Entregar y registrar pago". */
   modoEntregaTransportista?: boolean
   /** Solo aplica con modoEntregaTransportista. */
@@ -145,8 +150,8 @@ export interface ModalPagoPedidoProps {
   /** "Retiró en depósito": sólo admin y encargado. */
   permitirRetiro?: boolean
   /**
-   * T4 (#1710): con esto (sólo para el admin) se elige «Quién cobró»: de qué caja es el cobro. En
-   * modo entrega arranca en el chofer de la entrega; si no, en «Yo».
+   * Las personas de la sucursal, para «Quién cobró» (admin y encargado): de qué caja es el cobro. Se
+   * propone al chofer de la boleta, o al que la entrega; sin chofer, «Yo» (`quienCobroDe`).
    */
   quienesCobran?: PersonaQueCobra[]
   /** El id de quien carga (para no repetirlo en «Quién cobró»). */
@@ -176,6 +181,7 @@ const FORMAS_PAGO_OPCIONES: Array<{ value: string; label: string }> =
   FORMAS_PAGO_SELECCIONABLES.map(m => ({ value: m.value, label: m.label }))
 
 const FORMA_ADELANTO_SUELDO = { value: 'adelanto_sueldo', label: 'Adelanto de sueldo' }
+const SIN_CAJA_ADELANTO = 'Un adelanto de sueldo no es plata de ninguna caja.'
 
 const ModalPagoPedido = memo(function ModalPagoPedido({
   pedido,
@@ -190,6 +196,7 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
   soloAnulacion,
   isAdmin = false,
   diasAtrasFechaEntrega,
+  fechaEntregaInicial,
   modoEntregaTransportista,
   onEntregarSinPago,
   pedirChofer,
@@ -232,17 +239,17 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
   // render, un cobro reintentado pasada la medianoche cambiaba de huella y viajaba
   // con otra clave. Si cambió el día, se avisa en vez de cobrar (`handleSubmit`).
   const [hoy] = useState(fechaLocalISO)
-  const [fechaElegida, setFechaPago] = useState<string>(sinConfirmar?.fechaPago ?? hoy)
-  // FRV-2: el server sólo deja a un admin cobrar con otra fecha que hoy. Para el
-  // resto la fecha del cobro es la de hoy.
-  const fechaPago = isAdmin ? fechaElegida : hoy
+  const fechaPropuesta = modoEntregaTransportista ? fechaEntregaInicial : undefined
+  // Las dos fechas van juntas (ver abajo): con una entrega de otro día, el cobro del admin la sigue.
+  const [fechaElegida, setFechaPago] = useState<string>(sinConfirmar?.fechaPago ?? fechaPropuesta ?? hoy)
   // La fecha de la ENTREGA es otra que la del cobro (L6 #1603, 1598): tiene su propio rango
   // (`fechaEntrega.ts`: quien no es admin, hasta N días atrás) y la elige quien entrega. La del
   // cobro sigue la regla de siempre: hoy para quien no es admin.
   const reglaEntrega = { esAdmin: isAdmin, diasAtras: diasAtrasFechaEntrega, hoy }
   const rangoEntrega = rangoFechaEntrega(reglaEntrega)
   const diasEntrega = diasDeLaEntrega(reglaEntrega)
-  const [fechaEntregaElegida, setFechaEntrega] = useState<string>(hoy)
+  const [fechaEntregaElegida, setFechaEntrega] = useState<string>(fechaPropuesta ?? hoy)
+  const errorFechaPropuesta = fechaPropuesta ? errorDeFechaEntrega(fechaEntregaElegida, reglaEntrega) : null
   // Las dos fechas se acompañan por defecto, en los dos sentidos (decisión del dueño, H3): cambio la
   // del cobro y la entrega la sigue, cambio la de la entrega y la del cobro la sigue. Pero pueden
   // ser distintas: un campo que el usuario editó a mano no se vuelve a pisar. Cada una se acota a
@@ -285,18 +292,38 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
   const [confirmConfig, setConfirmConfig] = useState<ModalConfirmacionConfig | null>(null)
   const [eleccionChofer, setEleccionChofer] = useState<EleccionChofer | null>(null)
   const faltaChofer = !!modoEntregaTransportista && !!pedirChofer && !eleccionChofer
-  // T4: lo que eligió el admin en «Quién cobró» (undefined: no tocó el campo).
-  // Un cobro sin confirmar vuelve con la caja con la que viajó.
-  const [cobradoPorElegido, setCobradoPorElegido] = useState<string | null | undefined>(
-    () => leerCobroSinConfirmar(String(pedido.id))?.cobradoPor)
-  const cobradoPorVisible: string | null = cobradoPorElegido !== undefined
-    ? cobradoPorElegido
-    : modoEntregaTransportista
-      ? cobradorDeLaEntrega(undefined, eleccionChofer, pedido.transportista_id)
-      : null
+  // T4: lo que se eligió en «Quién cobró» (undefined: no se tocó el campo). Un cobro sin confirmar
+  // vuelve con la caja con la que viajó; sin el dato, viajó sin nadie: era de quien lo cargó.
+  const [cobradoPorElegido, setCobradoPorElegido] = useState<QuienCobro>(
+    () => (sinConfirmar ? sinConfirmar.cobradoPor ?? null : undefined))
+  const choferDeLaBoleta = modoEntregaTransportista
+    ? cobradorDeLaEntrega(undefined, eleccionChofer, pedido.transportista_id)
+    : pedido.transportista_id
+  const quien = quienCobroDe({
+    choferes: [choferDeLaBoleta],
+    personas: quienesCobran ?? [],
+    yoId,
+    esAdmin: isAdmin,
+    elegido: cobradoPorElegido,
+  })
+  // Quien no es de la oficina no elige: en la entrega, la caja es la del chofer; si no, la propia.
+  const cobradoPorVisible: QuienCobro = quienesCobran
+    ? quien.cobradoPor
+    : cobradoPorElegido !== undefined
+      ? cobradoPorElegido
+      : modoEntregaTransportista ? choferDeLaBoleta : null
   // D6 (T5): la fecha mínima del cobro nuevo es la de la caja de quien cobra (la elegida o la propia): el
   // día siguiente a su último cierre. Los cobros ya hechos miran la de quien los cobró (`cajaCerradaDe`).
   const fechaMinimaCobro = useFechaMinimaPago(true, cobradoPorVisible ?? yoId)
+  // FRV-2: el server sólo deja a un admin cobrar con otra fecha que hoy. Para el
+  // resto la fecha del cobro es la de hoy. La propuesta que nadie tocó respeta la caja cerrada, sin
+  // pasar de hoy: con la de hoy ya cerrada, queda en hoy y «Quién cobró» dice que se va a rechazar.
+  const cobroPropuesto = fechaMinimaCobro && fechaElegida < fechaMinimaCobro ? fechaMinimaCobro : fechaElegida
+  const fechaPago = !isAdmin
+    ? hoy
+    : fechaPropuesta && !cobroTocado
+      ? (cobroPropuesto > hoy ? hoy : cobroPropuesto)
+      : fechaElegida
   // pagoId en curso de edicion de forma_pago (para mostrar spinner inline).
   const [editandoPagoId, setEditandoPagoId] = useState<string | null>(null)
 
@@ -322,6 +349,7 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
     if (estado === 'entro') setCobroQueYaEntro(sinConfirmar.pagos.reduce((s, p) => s + p.monto, 0))
     setFechaPago(fechaLocalISO())
     setObservaciones('')
+    setCobradoPorElegido(undefined)
     setLineas([{ formaPago: 'efectivo', monto: saldoPendiente > 0 ? saldoPendiente.toFixed(2) : '' }])
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pagosConocidos, yaPagado])
@@ -423,14 +451,19 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
       setError('Elegí quién repartió el pedido.')
       return
     }
+    if (quienesCobran && cobradoPorVisible === undefined) {
+      setError(quien.faltaElegir ?? 'Elegí quién cobró.')
+      return
+    }
     const eleccion = modoEntregaTransportista && pedirChofer && eleccionChofer ? eleccionChofer : undefined
     const pagos = lineas
       .filter(l => parsePrecio(l.monto) > 0)
       .map(l => ({ formaPago: l.formaPago, monto: parsePrecio(l.monto) }))
 
-    // Huella: todo lo que define "este cobro y no otro". Cambiar un monto o una
-    // forma de pago acuña UUIDs nuevos; reintentar lo mismo reusa los de antes.
-    const huella = huellaCobroPedido({ pedidoId: String(pedido.id), fechaPago, observaciones, pagos })
+    // Huella: todo lo que define "este cobro y no otro". Cambiar un monto, una
+    // forma de pago o quién cobró acuña UUIDs nuevos; reintentar lo mismo reusa los de antes.
+    const cobradoPor = quienesCobran ? cobradoPorVisible : sinConfirmar?.cobradoPor
+    const huella = huellaCobroPedido({ pedidoId: String(pedido.id), fechaPago, observaciones, pagos, cobradoPor })
     const huellas = pagos.map((_, i) => `${huella}#${i}`)
     // El cobro sin confirmar viajó con su clave (la del alta no sale de esta
     // huella): si se reintenta igual, va con esa.
@@ -450,11 +483,9 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
         clientRequestIds,
         pagadoAntes: yaPagado,
         ...(eleccion ? { eleccionChofer: eleccion } : {}),
-        // T4: el reintento de un cobro sin confirmar va con su caja (es parte de la solicitud:
-        // con otra, el server lo toma por otro cobro y lo rechaza).
-        ...(reintentaSinConfirmar && sinConfirmar!.cobradoPor !== undefined
-          ? { cobradoPor: sinConfirmar!.cobradoPor }
-          : quienesCobran ? { cobradoPor: cobradoPorVisible } : {}),
+        // T4: la caja es parte de la solicitud. Sin el campo, el reintento va con la caja con la que
+        // viajó: con otra, el server lo toma por otro cobro y rechaza la clave.
+        ...(quienesCobran || (reintentaSinConfirmar && cobradoPor !== undefined) ? { cobradoPor } : {}),
       })
       // Que resuelva no prueba que el cobro entró: la entrega con pago cierra el
       // modal sin tirar si el cobro falla. Ese camino guarda el cobro sin
@@ -713,11 +744,14 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
         )}
 
         {quienesCobran && !soloAnulacion && (
-          <CampoQuienCobro
+          <QuienCobroEnSuCaja
             id="quien-cobro-pedido"
-            personas={quienesCobran}
-            value={cobradoPorVisible === yoId ? null : cobradoPorVisible}
+            quien={quien}
             yoId={yoId}
+            fecha={fechaPago}
+            sinCaja={faltaChofer
+              ? 'Elegí quién repartió y te propone su caja.'
+              : lineas.every(l => l.formaPago === FORMA_ADELANTO_SUELDO.value) ? SIN_CAJA_ADELANTO : null}
             onChange={setCobradoPorElegido}
           />
         )}
@@ -750,10 +784,14 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
               }}
               className="w-full px-3 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600 dark:text-white"
             />
-            <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-              La entrega puede ir hasta{' '}
-              {diasEntrega === 0 ? 'hoy' : `${diasEntrega} ${diasEntrega === 1 ? 'día' : 'días'} atrás`}.
-            </p>
+            {errorFechaPropuesta ? (
+              <p role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">{errorFechaPropuesta}</p>
+            ) : (
+              <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                La entrega puede ir hasta{' '}
+                {diasEntrega === 0 ? 'hoy' : `${diasEntrega} ${diasEntrega === 1 ? 'día' : 'días'} atrás`}.
+              </p>
+            )}
           </div>
         )}
 

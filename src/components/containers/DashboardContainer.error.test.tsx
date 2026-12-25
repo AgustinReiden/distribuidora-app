@@ -16,6 +16,7 @@ const m = vi.hoisted(() => ({
   capturarProps: vi.fn(),
 }))
 
+vi.mock('../../lib/supabase', () => ({ supabase: {}, setSucursalHeader: vi.fn(), getSucursalHeader: () => 1 }))
 vi.mock('../../hooks/queries', () => ({
   useMetricasQuery: () => m.query,
   useClientesQuery: () => ({ data: [] }),

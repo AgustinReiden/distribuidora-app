@@ -1,0 +1,45 @@
+/**
+ * Desde qué día una sucursal cierra sus cajas (`politicas_comerciales.cierra_cajas_desde`): lo de antes
+ * queda «Sin controlar» y no se pide; lo de después, sin cerrar, se avisa en el tablero y en Rendiciones.
+ */
+import { formatDate } from './formatters'
+
+/** Lo que da `cajas_sin_cerrar()` de la sucursal activa, sólo a admin y encargado. */
+export interface CajasSinCerrar {
+  sucursal: string
+  /** Sin fecha la sucursal todavía no cierra: no hay aviso. */
+  cierraDesde: string | null
+  cantidad: number
+  masVieja: string | null
+  ultimaCerrada: string | null
+}
+
+const dia = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v.slice(0, 10) : null)
+
+/** La fila de la RPC; `null` si no dio ninguna (no es de la oficina, o una base sin la función). */
+export function leerCajasSinCerrar(data: unknown): CajasSinCerrar | null {
+  const fila = (Array.isArray(data) ? data[0] : data) as Record<string, unknown> | null | undefined
+  if (!fila) return null
+  return {
+    sucursal: String(fila.sucursal ?? ''),
+    cierraDesde: dia(fila.cierra_desde),
+    cantidad: Number(fila.cantidad ?? 0) || 0,
+    masVieja: dia(fila.mas_vieja),
+    ultimaCerrada: dia(fila.ultima_cerrada),
+  }
+}
+
+/** «Tucumán: 4 cajas sin cerrar desde el 04/01/2027 · última cerrada: nunca». `null`: nada que avisar. */
+export function textoCajasSinCerrar(c: CajasSinCerrar | null | undefined): string | null {
+  if (!c || !c.cierraDesde || !c.masVieja || c.cantidad <= 0) return null
+  return `${c.sucursal}: ${c.cantidad} ${c.cantidad === 1 ? 'caja' : 'cajas'} sin cerrar desde el ${formatDate(c.masVieja)}`
+    + ` · última cerrada: ${c.ultimaCerrada ? formatDate(c.ultimaCerrada) : 'nunca'}`
+}
+
+/**
+ * Una caja pendiente de antes de que la sucursal empezara a cerrar: no se pide ni se cuenta. Una con
+ * diferencia no entra: se sigue viendo hasta que se resuelva.
+ */
+export function quedaSinControlar(caja: { estado: string; fecha: string }, cierraDesde: string | null | undefined): boolean {
+  return !!cierraDesde && caja.estado === 'pendiente' && caja.fecha < cierraDesde
+}

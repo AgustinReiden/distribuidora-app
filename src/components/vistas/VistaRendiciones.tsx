@@ -55,6 +55,10 @@ import { faltantesParaMostrar, pendienteDelFaltante, puedeCorregirCobro, quienes
 import CorregirCobro from '../rendiciones/CorregirCobro'
 import CobrarFaltante from '../rendiciones/CobrarFaltante'
 import DiferenciasCajaMes from '../rendiciones/DiferenciasCajaMes'
+import AvisoCajasSinCerrar from '../rendiciones/AvisoCajasSinCerrar'
+import { usePoliticasComercialesQuery } from '../../hooks/queries/usePoliticasComercialesQuery'
+import { cajasSinCerrarKeys } from '../../hooks/queries/useCajasSinCerrarQuery'
+import { quedaSinControlar } from '../../utils/cajasSinCerrar'
 import TransferenciasAVerificar from '../rendiciones/TransferenciasAVerificar'
 import RedondeosDeRendicion from '../rendiciones/RedondeosDeRendicion'
 import type { PersonaQueCobra } from '../rendiciones/CampoQuienCobro'
@@ -114,6 +118,12 @@ const ESTADO_STYLES: Record<EstadoRendicion, { label: string; badge: string }> =
     label: 'Resuelta',
     badge: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
   }
+}
+
+/** Una pendiente de antes de que la sucursal empezara a cerrar cajas (`quedaSinControlar`). */
+const SIN_CONTROLAR_STYLE = {
+  label: 'Sin controlar',
+  badge: 'border border-dashed border-gray-300 text-gray-600 dark:border-gray-600 dark:text-gray-400'
 }
 
 /** Fila del detalle de una rendición: cliente + quién cobró (RPC obtener_detalle_rendicion, migs 135/137/140). */
@@ -186,11 +196,13 @@ interface ResumenCardProps {
   /** Sólo para el admin: a quién le puede pasar un cobro o quién recibió lo que pagó el cliente. */
   personas?: PersonaQueCobra[]
   yoId?: string | null
+  /** Es de antes de que la sucursal empezara a cerrar: no se pide, pero se puede cerrar igual. */
+  sinControlar?: boolean
   /** Algo cambió (un cobro corregido, lo que pagó el cliente): recargar. */
   onCambio?: () => void
 }
 
-function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onVerFicha, soloLectura = false, esPropia = false, esAdmin = false, esEncargado = false, esDeEncargado = false, personas, yoId, onCambio }: ResumenCardProps): React.ReactElement {
+function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onVerFicha, soloLectura = false, esPropia = false, esAdmin = false, esEncargado = false, esDeEncargado = false, personas, yoId, sinControlar = false, onCambio }: ResumenCardProps): React.ReactElement {
   const [expandido, setExpandido] = useState(false)
   // T4: el cobro que se está corrigiendo y la línea de faltante que el cliente está pagando.
   const [corrigiendo, setCorrigiendo] = useState<number | null>(null)
@@ -211,7 +223,7 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
   // Drill-down: al clickear una forma de pago del breakdown se filtra el detalle
   // por cliente para ver quien compone ese total.
   const [formaFiltro, setFormaFiltro] = useState<FormaKey | null>(null)
-  const estadoStyle = ESTADO_STYLES[resumen.estado]
+  const estadoStyle = sinControlar ? SIN_CONTROLAR_STYLE : ESTADO_STYLES[resumen.estado]
 
   const desgloses = useMemo(() => {
     const mapa: Record<string, number> = {
@@ -626,8 +638,10 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
             )}
             {resumen.estado === 'pendiente' && (
               <>
-                <Clock className="w-5 h-5 text-gray-400" />
-                <p className="text-gray-600 dark:text-gray-400">Pendiente de control</p>
+                <Clock className="w-5 h-5 shrink-0 text-gray-400" />
+                <p className="text-gray-600 dark:text-gray-400">
+                  {sinControlar ? 'Sin controlar: es de antes de empezar a cerrar las cajas' : 'Pendiente de control'}
+                </p>
               </>
             )}
           </div>
@@ -1046,6 +1060,8 @@ export default function VistaRendiciones(): React.ReactElement {
   const { data: clienteFicha = null } = useClienteQuery(clienteFichaId == null ? '' : String(clienteFichaId))
   const queryClient = useQueryClient()
   const { currentSucursalId } = useSucursal()
+  // Desde qué día cierra cajas la sucursal (sin fecha, o para el chofer, null: todo como siempre).
+  const { politicas: { cierraCajasDesde } } = usePoliticasComercialesQuery()
 
   // Los filtros sobreviven a salir de la pantalla (16-2).
   const { filtros, cambiar, limpiar, hayCambios } = useFiltrosRecordados(
@@ -1160,21 +1176,26 @@ export default function VistaRendiciones(): React.ReactElement {
 
   const resumenesFiltrados = useMemo(() => {
     if (estadoFiltro === 'todas') return resumenes
-    if (estadoFiltro === 'pendientes') return resumenes.filter(r => r.estado === 'pendiente')
+    if (estadoFiltro === 'pendientes') return resumenes.filter(r => r.estado === 'pendiente' && !quedaSinControlar(r, cierraCajasDesde))
     if (estadoFiltro === 'confirmadas') return resumenes.filter(r => r.estado === 'confirmada')
     if (estadoFiltro === 'disconformidad') return resumenes.filter(r => r.estado === 'disconformidad')
     if (estadoFiltro === 'resueltas') return resumenes.filter(r => r.estado === 'resuelta')
     return resumenes
-  }, [resumenes, estadoFiltro])
+  }, [resumenes, estadoFiltro, cierraCajasDesde])
 
   const stats = useMemo(() => ({
     total: resumenes.length,
     confirmadas: resumenes.filter(r => r.estado === 'confirmada').length,
-    pendientes: resumenes.filter(r => r.estado === 'pendiente').length,
+    pendientes: resumenes.filter(r => r.estado === 'pendiente' && !quedaSinControlar(r, cierraCajasDesde)).length,
     disconformidad: resumenes.filter(r => r.estado === 'disconformidad').length,
     totalCobrado: resumenes.reduce((sum, r) => sum + r.total_general, 0),
     totalEntregado: resumenes.reduce((sum, r) => sum + r.total_entregado, 0)
-  }), [resumenes])
+  }), [resumenes, cierraCajasDesde])
+
+  // Cerrar, reabrir o resolver una caja cambia la cuenta del aviso.
+  useEffect(() => {
+    queryClient.invalidateQueries({ queryKey: cajasSinCerrarKeys.all(currentSucursalId) })
+  }, [resumenes, queryClient, currentSucursalId])
 
   return (
     <div className="space-y-4 p-4">
@@ -1215,6 +1236,8 @@ export default function VistaRendiciones(): React.ReactElement {
           </Button>
         </div>
       </div>
+
+      {esOficina && <AvisoCajasSinCerrar />}
 
       {/* Stats */}
       <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
@@ -1340,6 +1363,7 @@ export default function VistaRendiciones(): React.ReactElement {
               esDeEncargado={encargados.has(r.transportista_id)}
               personas={personasQueCobran}
               yoId={user?.id ?? null}
+              sinControlar={quedaSinControlar(r, cierraCajasDesde)}
               onCambio={() => { void cargar() }}
             />
           ))}

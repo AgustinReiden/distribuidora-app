@@ -16,9 +16,10 @@ import { formularioAltaAlAbrir } from '../../utils/formularioAltaAlAbrir'
 import { avisoCobroAltaRecortado, mensajeCancelarConCobro, mensajeSaldoAFavorAlta, saldoMostradoAlta } from '../../utils/saldoAFavor'
 import { construirOrigenPrecioItems, type OrigenPrecioItem } from '../../utils/origenPrecio'
 import AvisosPedidos from '../pedidos/AvisosPedidos'
+import EntregaDeBoleta from '../pedidos/EntregaDeBoleta'
+import NoEntregaDeOficina from '../pedidos/NoEntregaDeOficina'
 import { filasPedidosExcel, resumenPagosExcel } from '../../utils/pedidosExcel'
 import { invalidarCuposPromo } from '../../hooks/queries/cuposPromoCache'
-import { campoFechaDeEntrega, type ReglaFechaEntrega } from '../../utils/fechaEntrega'
 import { fechaLocalISO, fechaHaceDias, formatPrecio } from '../../utils/formatters'
 import { fechaReferenciaPromo } from '../../utils/fechaReferenciaPromo'
 import { motivoDatosDePrecio } from '../../utils/datosDePrecio'
@@ -34,9 +35,7 @@ import { preventistaPuedeEditar } from '../../utils/permisosPedido'
 import { puedeAlternarRuta as puedeAlternarRutaPorRoles } from '../../utils/rutaActiva'
 import { mensajeCancelacion } from '../../utils/cancelacionFaltaStock'
 import { mensajeCancelacionRevertida, mensajeConfirmarRevertirCancelacion } from '../../utils/revertirCancelacion'
-import { datosDeEntrega, necesitaElegirChofer, type EleccionChofer } from '../../utils/choferDeEntrega'
-import { cobradorDeLaEntrega, quienesCobranDe } from '../../utils/quienCobro'
-import type { PagoPedidoPayload, EntregaSinPagoPayload } from '../modals/ModalPagoPedido'
+import { personasDeLaSucursal } from '../../utils/quienCobro'
 import {
   clienteHabilitadoVB,
   esTipoVB,
@@ -51,6 +50,7 @@ import { useRequestIdEstable } from '../../hooks/useRequestIdEstable'
 import { mensajeOrigenPendiente, registrarOrigenPrecios } from '../../utils/origenPrecioPendiente'
 import { useTrabajoEnCurso } from '../../hooks/useTrabajoEnCurso'
 import { cobrarRecordandoSinConfirmar, guardarClavesDeAlta, leerClavesDeAlta } from '../../utils/requestIdPersistente'
+import { COBRO_YA_HABIA_ENTRADO } from '../../utils/avisoEntregaConPagoFallido'
 import {
   nuevoRequestId,
   pasoDeAlta,
@@ -72,7 +72,6 @@ import {
   type ClaveDeAlta,
 } from '../../utils/idempotencia'
 import { verificarClaveDeAlta } from '../../hooks/queries/usePedidosQuery'
-import { avisoEntregaConPagoFallido } from '../../utils/avisoEntregaConPagoFallido'
 import { errorDeSupabase, ErrorDeSupabase } from '../../utils/errorDeSupabase'
 import { esGatewayCaido } from '../../utils/falloDeRed'
 import { useQueryClient } from '@tanstack/react-query'
@@ -103,7 +102,6 @@ import {
   useDepositoCoords,
   useDestinoCoords,
   useCrearPedidoCambioEnRutaMutation,
-  useCompletarCambioParadaMutation,
   useZonasEstandarizadasQuery,
   usePreventistaZonasQuery,
   type RegistrarCambioInput,
@@ -154,6 +152,7 @@ import { PEDIDO_ITEM_COLUMNAS } from '../../lib/pedidoItemColumnas'
 import { mensajeCobroMasivo, avisoNoCobrados } from '../../utils/avisoCobroMasivo'
 import { mensajeEntregaConSalvedades, avisoSalvedadesVigentes } from '../../utils/salvedades'
 import { useAnularSalvedadMutation, useAnularSalvedadSoloMarcaMutation } from '../../hooks/queries/useAnularSalvedadMutation'
+import { useMarcarNoEntregadoMutation } from '../../hooks/queries/useMarcarNoEntregadoMutation'
 import { usePedidosGpsQuery } from '../../hooks/queries/pedidoGps'
 import { sumarDeA } from '../../utils/ventaDeA'
 import { precargarEnReposo } from '../../utils/precargaEnReposo'
@@ -182,7 +181,6 @@ const ModalVisitasHoy = lazyWithReload(() => import('../modals/ModalVisitasHoy')
 const ModalMotivoSinGps = lazyWithReload(() => import('../modals/ModalMotivoSinGps'))
 const ModalNotaCreditoVenta = lazyWithReload(() => import('../modals/ModalNotaCreditoVenta'))
 const ModalAnularSalvedad = lazyWithReload(() => import('../modals/ModalAnularSalvedad'))
-const ModalQuienRepartio = lazyWithReload(() => import('../modals/ModalQuienRepartio'))
 
 const ITEMS_PER_PAGE = 15
 
@@ -194,8 +192,6 @@ const VENTANA_DEFAULT_DIAS = 30
 
 // #1318: las entregas masivas saltean lo que ya estaba entregado (por ejemplo,
 // lo entregó el chofer con el modal abierto), lo dado de baja y los canjes.
-/** El server reconoció la clave del cobro y devolvió el de un intento anterior (#1410). */
-const COBRO_YA_HABIA_ENTRADO = 'Ese cobro ya había entrado en tu intento anterior: no se cobró dos veces.'
 
 /** Lo que se le manda a `aplicar_ordenes_rutas` para la ruta de un chofer. */
 interface OrdenAGuardar {
@@ -259,15 +255,6 @@ interface ConfirmConfig {
   campoFecha?: { label: string; valorInicial: string; min?: string; max?: string; ayuda?: string; validar?: (fecha: string) => string | null }
   onConfirm?: (fecha?: string) => void
 }
-
-/**
- * Campo de fecha para el "marcar entregado" individual.
- *
- * Se arma en cada apertura y no como constante de módulo porque `fechaLocalISO()`
- * cambia a medianoche y esta app vive en pestañas abiertas por días.
- */
-const campoFechaEntrega = (regla: ReglaFechaEntrega): NonNullable<ConfirmConfig['campoFecha']> =>
-  campoFechaDeEntrega(regla)
 
 export default function PedidosContainer(): React.ReactElement {
   useEffect(() => precargarEnReposo([cargarModalPedido]), [])
@@ -420,8 +407,12 @@ export default function PedidosContainer(): React.ReactElement {
     () => cambiarFiltros({ usuarioId: 'todos' }),
     ['todos'],
   )
-  // T4 (#1710): a quién puede poner el admin en «Quién cobró»: los usuarios activos que no son del depósito.
-  const quienesCobran = useMemo(() => quienesCobranDe(usuarios), [usuarios])
+  // T4 (#1710): las personas para «Quién cobró», cuando carga la oficina. Cada ventana decide con
+  // `quienCobroDe` a quién ofrece y a quién propone.
+  const quienesCobran = useMemo(
+    () => (isAdmin || isEncargado ? personasDeLaSucursal(usuariosTodos) : undefined),
+    [isAdmin, isEncargado, usuariosTodos],
+  )
 
   // Mutations
   const crearPedido = useCrearPedidoMutation()
@@ -434,6 +425,7 @@ export default function PedidosContainer(): React.ReactElement {
   const { capturarGps, registrarGpsPedido } = useRegistrarGeolocalizacionPedido()
   const cambiarEstado = useCambiarEstadoMutation()
   const volverAPendienteMut = useVolverPedidoAPendienteMutation()
+  const noEntregadoMut = useMarcarNoEntregadoMutation()
   const entregasMasivas = useEntregasMasivasMutation()
   const cancelarPedidoMut = useCancelarPedidoMutation()
   const revertirCancelacionMut = useRevertirCancelacionMutation()
@@ -539,7 +531,6 @@ export default function PedidosContainer(): React.ReactElement {
   const crearClienteMut = useCrearClienteMutation()
   const actualizarClienteMut = useActualizarClienteMutation()
   const crearCambioEnRutaMut = useCrearPedidoCambioEnRutaMutation()
-  const completarCambioParadaMut = useCompletarCambioParadaMutation()
 
   // Route optimization
   const { loading: loadingOptimizacion, rutaOptimizada, error: errorOptimizacion, optimizarRuta, optimizarRutaMulti, setRutaOptimizada, limpiarRuta } = useOptimizarRuta()
@@ -695,10 +686,9 @@ export default function PedidosContainer(): React.ReactElement {
   // #1700: lo que contestó el server en el último guardado de salvedades del modal de entrega,
   // para que el aviso diga si quedaron resueltas (las de la oficina nacen resueltas).
   const ultimasSalvedadesRef = useRef<RegistrarSalvedadResult[]>([])
-  // #1204: un pedido sin chofer pregunta quién lo repartió en la misma pantalla
-  // de entrega. Con saldo, adentro de ModalPagoPedido; ya pagado o parada de
-  // cambio, en ModalQuienRepartio, que es la confirmación con chofer y fecha.
-  const [pedidoSinChofer, setPedidoSinChofer] = useState<PedidoDB | null>(null)
+  // La boleta que se está marcando entregada (`EntregaDeBoleta`) y la que no se pudo entregar.
+  const [entrega, setEntrega] = useState<{ pedido: PedidoDB; fechaInicial?: string } | null>(null)
+  const [noEntrega, setNoEntrega] = useState<PedidoDB | null>(null)
   // #833: nota de crédito de venta sobre un pedido entregado.
   const [pedidoParaNotaCredito, setPedidoParaNotaCredito] = useState<PedidoDB | null>(null)
   const [pedidoCancelando, setPedidoCancelando] = useState<PedidoDB | null>(null)
@@ -708,13 +698,10 @@ export default function PedidosContainer(): React.ReactElement {
   const anularSalvedadSoloMarcaMut = useAnularSalvedadSoloMarcaMutation()
   const [pedidoNotasEditando, setPedidoNotasEditando] = useState<PedidoDB | null>(null)
   const [guardando, setGuardando] = useState(false)
-  // Estado de "entrega con pago pendiente" (declarado aca para poder
-  // resetearlo en useResetOnSucursalChange junto al resto de modales).
-  const [pedidoEntregaConPago, setPedidoEntregaConPago] = useState<PedidoDB | null>(null)
   // #1721: el cobro de la boleta de un empleado ofrece «Adelanto de sueldo», como la ficha del
-  // cliente. Lo carga sólo admin o encargado (la RPC rechaza al resto) y no en la entrega del chofer.
+  // cliente. Lo carga sólo admin o encargado (la RPC rechaza al resto) y no en la entrega (`EntregaDeBoleta`).
   const { data: clientePagoEsEmpleado } = useClienteAdmiteAdelantoQuery(
-    pedidoPago && !pedidoEntregaConPago && (isAdmin || isEncargado) ? pedidoPago.cliente_id : null,
+    pedidoPago && (isAdmin || isEncargado) ? pedidoPago.cliente_id : null,
   )
 
   // Cerrar todos los modales al cambiar de sucursal: evita que queden con
@@ -747,7 +734,8 @@ export default function PedidosContainer(): React.ReactElement {
     setPedidoParaNotaCredito(null)
     setPedidoCancelando(null)
     setPedidoNotasEditando(null)
-    setPedidoEntregaConPago(null)
+    setEntrega(null)
+    setNoEntrega(null)
     setConfirmConfig({ visible: false })
   })
 
@@ -1044,15 +1032,7 @@ export default function PedidosContainer(): React.ReactElement {
     setPaginaActual(1)
   }, [limpiarBusqueda, limpiarFiltros, setPaginaActual])
 
-  // `pedidoEntregaConPago` se declara arriba (junto al resto de estado de
-  // modales) para entrar en el reset de useResetOnSucursalChange.
-  // Marca el flujo "marcar entregado":
-  //   - Pedido ya pagado totalmente → confirm simple.
-  //   - Saldo pendiente → abrir ModalPagoPedido en modoEntregaTransportista
-  //     para cobrar o entregar sin pago en el mismo gesto.
-
   // Cargar pagos previos del pedido seleccionado para mostrar en el modal de pago.
-  // Definido antes de handleMarcarEntregado porque este lo invoca al abrir el modal.
   // 01-1: sólo escribe la última consulta del pedido que está abierto. Lo que llega tarde de otro
   // (la señal lenta, o anular un pago y pasar a otra boleta) se descarta entero: los pagos, el
   // «cargando» y el «falló».
@@ -1082,86 +1062,10 @@ export default function PedidosContainer(): React.ReactElement {
     await refreshPagosPedido(String(pedido.id))
   }, [refreshPagosPedido])
 
-  const continuarEntrega = useCallback(async (pedido: PedidoDB) => {
-    // Parada de cambio/devolución (canal='cambio'): al completarla se ajusta
-    // el stock y se marca el pedido entregado en UNA llamada
-    // (completar_cambio_de_parada, idempotente; #1677). No hay cobro (total 0).
-    // #1343: la RPC recibe el chofer y el día de la entrega y no aplica nada si
-    // esa rendición ya fue controlada.
-    if (pedido.canal === 'cambio') {
-      setConfirmConfig({
-        visible: true, titulo: 'Confirmar cambio/devolución',
-        mensaje: `¿Confirmar el cambio/devolución del pedido #${pedido.id}? Se ajustará el stock.`,
-        tipo: 'success',
-        campoFecha: campoFechaEntrega({ esAdmin: isAdmin, diasAtras: politicas.diasAtrasFechaPedido }),
-        onConfirm: async (fechaEntrega?: string) => {
-          try {
-            await completarCambioParadaMut.mutateAsync({
-              pedidoId: String(pedido.id),
-              transportistaId: pedido.transportista_id ?? null,
-              fecha: fechaEntrega || fechaLocalISO(),
-            })
-            notify.success('Cambio/devolución completado')
-          } catch (e) { notify.error((e as Error).message) }
-          setConfirmConfig({ visible: false })
-        },
-      })
-      return
-    }
-    if (pedido.estado_pago === 'pagado') {
-      setConfirmConfig({
-        visible: true, titulo: 'Confirmar entrega',
-        mensaje: `¿Confirmar entrega del pedido #${pedido.id}?`, tipo: 'success',
-        // La fecha es editable porque lo habitual es marcar hoy las entregas de
-        // ayer: con la fecha fija en hoy, la rendición del día del reparto
-        // quedaba vacía y la del día que se cargó, inflada.
-        campoFecha: campoFechaEntrega({ esAdmin: isAdmin, diasAtras: politicas.diasAtrasFechaPedido }),
-        onConfirm: async (fechaEntrega?: string) => {
-          try {
-            await cambiarEstado.mutateAsync({ pedidoId: pedido.id, nuevoEstado: 'entregado', fechaEntrega })
-            notify.success('Pedido entregado')
-          } catch (e) { notify.error((e as Error).message) }
-          setConfirmConfig({ visible: false })
-        },
-      })
-      return
-    }
-    // Saldo pendiente: abrir modal de pago en modo entrega
-    setPedidoEntregaConPago(pedido)
-    await abrirCobro(pedido)
-  }, [cambiarEstado, notify, abrirCobro, completarCambioParadaMut, isAdmin, politicas.diasAtrasFechaPedido])
-
-  const handleMarcarEntregado = useCallback(async (pedido: PedidoDB) => {
-    // Sin chofer y sin cobro de por medio: la confirmación trae el chofer. Con
-    // saldo, lo pide el modal de pago (pedirChofer).
-    if (necesitaElegirChofer(pedido) && (pedido.canal === 'cambio' || pedido.estado_pago === 'pagado')) {
-      setPedidoSinChofer(pedido)
-      return
-    }
-    await continuarEntrega(pedido)
-  }, [continuarEntrega])
-
-  const handleConfirmarEntregaConChofer = useCallback(async (eleccion: EleccionChofer, fechaEntrega: string) => {
-    const pedido = pedidoSinChofer
-    if (!pedido) return
-    try {
-      if (pedido.canal === 'cambio') {
-        // El cambio y la entrega van juntos (#1677): si la entrega no entra, el stock no se mueve.
-        await completarCambioParadaMut.mutateAsync({
-          pedidoId: String(pedido.id),
-          transportistaId: eleccion.tipo === 'chofer' ? eleccion.transportistaId : null,
-          retiroDeposito: eleccion.tipo === 'retiro',
-          fecha: fechaEntrega,
-        })
-      } else {
-        await cambiarEstado.mutateAsync({
-          pedidoId: pedido.id, nuevoEstado: 'entregado', fechaEntrega, ...datosDeEntrega(eleccion),
-        })
-      }
-      setPedidoSinChofer(null)
-      notify.success(pedido.canal === 'cambio' ? 'Cambio/devolución completado' : 'Pedido entregado')
-    } catch (e) { notify.error((e as Error).message) }
-  }, [pedidoSinChofer, completarCambioParadaMut, cambiarEstado, notify])
+  // La fecha es la que se propone: sin ella, hoy (la de la ruta, si viene del aviso).
+  const handleMarcarEntregado = useCallback((pedido: PedidoDB, fechaInicial?: string) => {
+    setEntrega({ pedido, fechaInicial })
+  }, [])
 
   const handleAnularSalvedad = useCallback((pedido: PedidoDB, resumen: PedidoSalvedadResumen) => {
     if (!puedeAnularSalvedad(perfil?.rol)) return
@@ -1366,6 +1270,16 @@ export default function PedidosContainer(): React.ReactElement {
     setModalCancelarOpen(true)
   }, [])
 
+  // La otra salida de «Cancelar» con «Estaba cerrado»: queda como no entregado. El error sube a la
+  // ventana, que sigue abierta.
+  const handleDejarParaOtroDia = useCallback(async (nota: string) => {
+    if (!pedidoCancelando) return
+    await noEntregadoMut.mutateAsync({ pedidoId: pedidoCancelando.id, motivo: 'cerrado', nota })
+    notify.success(`El pedido #${pedidoCancelando.id} quedó para otro día, sin cancelar`)
+    setModalCancelarOpen(false)
+    setPedidoCancelando(null)
+  }, [pedidoCancelando, noEntregadoMut, notify])
+
   const handleConfirmarCancelacion = useCallback(async (motivo: string, tipo?: string) => {
     if (!pedidoCancelando) return
     setGuardando(true)
@@ -1434,14 +1348,16 @@ export default function PedidosContainer(): React.ReactElement {
     formaPago: string,
     ids: { idsEntregar: string[]; idsCobrar: string[] },
     fecha: string,
+    cobradoPor?: string | null,
   ) => {
     setGuardando(true)
     try {
       const huella = `${fecha}|${formaPago}|${transportistaId}`
-      const huellaCobrar = `cobrar|${huella}|${[...ids.idsCobrar].sort().join(',')}`
+      // Quién cobró las ya entregadas es parte de ese cobro (otra caja, otro cobro), como en Pagos Masivos.
+      const huellaCobrar = `cobrar|${huella}|${[...ids.idsCobrar].sort().join(',')}${cobradoPor ? `|${cobradoPor}` : ''}`
       const huellaEntregar = `entregar|${huella}|${[...ids.idsEntregar].sort().join(',')}`
       const resultado = await entregaYPagoMasivos.mutateAsync({
-        ...ids, transportistaId, formaPago, fecha,
+        ...ids, transportistaId, formaPago, fecha, cobradoPor,
         // Son dos RPCs distintas dentro de la misma mutation: un UUID cada una.
         clientRequestIdCobrar: requestIdMasivo(huellaCobrar),
         clientRequestIdEntregar: requestIdMasivo(huellaEntregar),
@@ -1846,7 +1762,7 @@ export default function PedidosContainer(): React.ReactElement {
   const handleConfirmarPago = useCallback(async (payload: { pedidoId: string; clienteId: string; fechaPago: string; observaciones?: string; pagos: Array<{ formaPago: string; monto: number }>; clientRequestIds?: string[]; pagadoAntes: number; cobradoPor?: string | null }) => {
     setGuardando(true)
     try {
-      // T4: el cobro de la oficina es de quien lo carga, salvo que el admin elija otro. Se recuerda
+      // T4: el cobro de la oficina va a la caja que dice «Quién cobró» (sin nadie, quien carga). Se recuerda
       // con el cobro sin confirmar: el reintento con su clave lo manda igual.
       const cobradoPor = payload.cobradoPor ?? null
       const cobro = await cobrarRecordandoSinConfirmar({ ...payload, cobradoPor }, () => registrarPagosBatch({
@@ -1871,26 +1787,6 @@ export default function PedidosContainer(): React.ReactElement {
     }
   }, [registrarPagosBatch, user, queryClient, notify])
 
-  // Modo entrega transportista: "Entregar sin pago" → solo cambia estado.
-  const handleEntregarSinPago = useCallback(async ({ fechaEntrega, eleccionChofer }: EntregaSinPagoPayload) => {
-    const pedido = pedidoEntregaConPago
-    if (!pedido) return
-    setGuardando(true)
-    try {
-      await cambiarEstado.mutateAsync({
-        pedidoId: pedido.id, nuevoEstado: 'entregado', fechaEntrega, ...datosDeEntrega(eleccionChofer),
-      })
-      // La lista la recarga el onSettled de useCambiarEstadoMutation, que corre
-      // antes de que resuelva mutateAsync: invalidarla otra vez acá cancelaba
-      // ese refetch y lo volvía a empezar.
-      setModalPagoPedidoOpen(false)
-      setPedidoPago(null)
-      setPedidoEntregaConPago(null)
-      notify.success('Pedido entregado sin pago registrado')
-    } catch (e) { notify.error((e as Error).message) }
-    setGuardando(false)
-  }, [pedidoEntregaConPago, cambiarEstado, notify])
-
   // Flujo transportista: "Entregar a cuenta corriente (sin cobrar)" desde el
   // modal de cobranza. Marca entregado sin registrar pago (el saldo queda
   // pendiente = deuda del cliente). Repropaga el error para que el modal del
@@ -1910,76 +1806,6 @@ export default function PedidosContainer(): React.ReactElement {
       throw e
     }
   }, [cambiarEstado, notify])
-
-  // Modo entrega transportista: "Entregar y registrar pago" → cambia estado y registra pagos.
-  // Orden: primero entrega (mas critica), luego pagos. Si falla algun pago, queda
-  // entregado y el usuario puede usar "Registrar Pago" desde el dropdown.
-  const handleEntregarConPago = useCallback(async (payload: PagoPedidoPayload) => {
-    const pedido = pedidoEntregaConPago
-    if (!pedido) {
-      // Fallback: comportamiento normal de registrar pago sin entrega
-      await handleConfirmarPago(payload)
-      return
-    }
-    // Después del cobro, no antes: el `onSettled` de `cambiarEstado` ya invalidó el recorrido con el
-    // pago todavía sin entrar, y el saldo del cliente nunca se refrescaba (lente B10, H5).
-    const invalidarTrasEntregaConPago = () => Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['clientes'] }),
-      queryClient.invalidateQueries({ queryKey: ['recorridos-hoja-ruta'] }),
-      queryClient.invalidateQueries({ queryKey: ['recorrido-activo'] }),
-    ])
-    setGuardando(true)
-    try {
-      // La entrega lleva su propia fecha (la que eligió quien entrega); sin ella, la del cobro.
-      await cambiarEstado.mutateAsync({
-        pedidoId: pedido.id,
-        nuevoEstado: 'entregado',
-        fechaEntrega: payload.fechaEntrega ?? payload.fechaPago,
-        ...datosDeEntrega(payload.eleccionChofer),
-      })
-      let cobroRepetido = false
-      try {
-        // Si falla, el modal se cierra igual: el cobro queda guardado con su
-        // clave y el "menú de pago" lo vuelve a proponer con ella (#1410).
-        // T4 (#1710): la oficina carga la entrega a nombre del chofer: el cobro es suyo (el admin
-        // puede elegir otro). Un retiro en depósito es de quien lo carga. Quien no es de la oficina
-        // (el chofer en su pedido) cobra a su nombre. Se recuerda con el cobro sin confirmar.
-        const cobradoPor = (isAdmin || isEncargado)
-          ? cobradorDeLaEntrega(payload.cobradoPor, payload.eleccionChofer, pedido.transportista_id)
-          : null
-        const cobro = await cobrarRecordandoSinConfirmar({ ...payload, cobradoPor }, () => registrarPagosBatch({
-          clienteId: payload.clienteId,
-          pedidoId: payload.pedidoId,
-          fecha: payload.fechaPago,
-          observaciones: payload.observaciones || null,
-          pagos: payload.pagos,
-          usuarioId: user?.id ?? null,
-          clientRequestIds: payload.clientRequestIds,
-          cobradoPor,
-        }))
-        cobroRepetido = cobro.idempotentReplay
-      } catch (pagoErr) {
-        notify.error(avisoEntregaConPagoFallido(pedido.id, (pagoErr as Error).message), { persist: true })
-        queryClient.invalidateQueries({ queryKey: ['pedidos'] })
-        void invalidarTrasEntregaConPago()
-        setModalPagoPedidoOpen(false)
-        setPedidoPago(null)
-        setPedidoEntregaConPago(null)
-        return
-      }
-      queryClient.invalidateQueries({ queryKey: ['pedidos'] })
-      void invalidarTrasEntregaConPago()
-      setModalPagoPedidoOpen(false)
-      setPedidoPago(null)
-      setPedidoEntregaConPago(null)
-      notify.success(cobroRepetido ? `Pedido entregado. ${COBRO_YA_HABIA_ENTRADO}` : 'Pedido entregado y pago registrado')
-    } catch (e) {
-      notify.error((e as Error).message)
-      throw e
-    } finally {
-      setGuardando(false)
-    }
-  }, [pedidoEntregaConPago, cambiarEstado, registrarPagosBatch, user, queryClient, notify, handleConfirmarPago, isAdmin, isEncargado])
 
   const handleAnularPagoPedido = useCallback(async (pagoId: string) => {
     if (!pedidoPago) return
@@ -3283,6 +3109,8 @@ export default function PedidosContainer(): React.ReactElement {
       <AvisosPedidos
         enabled={isAdmin || isEncargado}
         onVolverAPendiente={p => handleVolverAPendiente(p as unknown as PedidoDB)}
+        onSeEntrego={handleMarcarEntregado}
+        onNoSeEntrego={setNoEntrega}
       />
 
       <Suspense fallback={<LoadingState />}>
@@ -3335,6 +3163,7 @@ export default function PedidosContainer(): React.ReactElement {
           onVolverAPendiente={handleVolverAPendiente}
           onMarcarEntregado={handleMarcarEntregado}
           onMarcarEntregadoConSalvedad={handleMarcarEntregadoConSalvedad}
+          onNoEntregado={setNoEntrega}
           onDesmarcarEntregado={handleDesmarcarEntregado}
           onAnularSalvedad={isAdmin ? handleAnularSalvedad : undefined}
           onNotaCreditoVenta={puedeCrearNotaCreditoVenta(perfil?.rol) ? setPedidoParaNotaCredito : undefined}
@@ -3554,10 +3383,8 @@ export default function PedidosContainer(): React.ReactElement {
         </Suspense>
       )}
 
-      {/* Modal Pago Pedido — registrar/anular pagos sobre un pedido.
-          modoEntregaTransportista=true cuando el pedido fue abierto via Marcar Entregado
-          (estado_pago != 'pagado'): un solo botón, y "Cuenta corriente (sin cobrar)" como
-          forma de pago. Si el pedido no tiene chofer, lo pide ahí mismo (#1204). */}
+      {/* Modal Pago Pedido — registrar/anular pagos sobre un pedido. El cobro al entregar vive en
+          `EntregaDeBoleta`. */}
       {modalPagoPedidoOpen && pedidoPago && (
         <Suspense fallback={null}>
           <ModalPagoPedido
@@ -3566,25 +3393,19 @@ export default function PedidosContainer(): React.ReactElement {
             loadingPagosPrevios={loadingPagosPrevios}
             pagosPreviosFallaron={pagosPreviosFallaron}
             onReintentarPagosPrevios={() => { void refreshPagosPedido(String(pedidoPago.id)) }}
-            onConfirmar={pedidoEntregaConPago ? handleEntregarConPago : handleConfirmarPago}
-            onAnularPago={isAdmin && !pedidoEntregaConPago ? handleAnularPagoPedido : undefined}
-            onQuitarDeBoleta={isAdmin && !pedidoEntregaConPago ? handleQuitarPagoDeBoleta : undefined}
-            onEditarFormaPago={(isAdmin || isEncargado) && !pedidoEntregaConPago ? handleEditarFormaPagoPedido : undefined}
+            onConfirmar={handleConfirmarPago}
+            onAnularPago={isAdmin ? handleAnularPagoPedido : undefined}
+            onQuitarDeBoleta={isAdmin ? handleQuitarPagoDeBoleta : undefined}
+            onEditarFormaPago={isAdmin || isEncargado ? handleEditarFormaPagoPedido : undefined}
             soloAnulacion={esPedidoDeBaja(pedidoPago.estado)}
             isAdmin={isAdmin}
             diasAtrasFechaEntrega={politicas.diasAtrasFechaPedido}
-            modoEntregaTransportista={!!pedidoEntregaConPago}
-            onEntregarSinPago={pedidoEntregaConPago ? handleEntregarSinPago : undefined}
-            pedirChofer={!!pedidoEntregaConPago && necesitaElegirChofer(pedidoEntregaConPago)}
-            transportistas={transportistas}
-            permitirRetiro={isAdmin || isEncargado}
-            quienesCobran={isAdmin ? quienesCobran : undefined}
+            quienesCobran={quienesCobran}
             yoId={user?.id ?? null}
-            admiteAdelantoSueldo={clientePagoEsEmpleado === true && !pedidoEntregaConPago && (isAdmin || isEncargado)}
+            admiteAdelantoSueldo={clientePagoEsEmpleado === true && (isAdmin || isEncargado)}
             onClose={() => {
               setModalPagoPedidoOpen(false)
               setPedidoPago(null)
-              setPedidoEntregaConPago(null)
               setPagosPreviosPedido([])
               setPagosPreviosFallaron(false)
             }}
@@ -3593,19 +3414,17 @@ export default function PedidosContainer(): React.ReactElement {
         </Suspense>
       )}
 
-      {/* #1204: confirmar la entrega de un pedido sin chofer que no pasa por el cobro */}
-      {pedidoSinChofer && (
-        <Suspense fallback={null}>
-          <ModalQuienRepartio
-            pedido={pedidoSinChofer}
-            transportistas={transportistas}
-            permitirRetiro={isAdmin || isEncargado}
-            onConfirm={(eleccion, fecha) => { void handleConfirmarEntregaConChofer(eleccion, fecha) }}
-            onClose={() => setPedidoSinChofer(null)}
-            esAdmin={isAdmin}
-            diasAtrasFechaEntrega={politicas.diasAtrasFechaPedido}
-          />
-        </Suspense>
+      {entrega && (
+        <EntregaDeBoleta
+          key={entrega.pedido.id}
+          pedido={entrega.pedido}
+          fechaInicial={entrega.fechaInicial}
+          onCerrar={() => setEntrega(null)}
+        />
+      )}
+
+      {noEntrega && (
+        <NoEntregaDeOficina key={noEntrega.id} pedido={noEntrega} onCerrar={() => setNoEntrega(null)} />
       )}
 
       {/* Modal Editar Notas (preventista) */}
@@ -3737,6 +3556,7 @@ export default function PedidosContainer(): React.ReactElement {
           <ModalCancelarPedido
             pedido={pedidoCancelando}
             onConfirm={handleConfirmarCancelacion}
+            onDejarParaOtroDia={handleDejarParaOtroDia}
             onClose={() => { setModalCancelarOpen(false); setPedidoCancelando(null) }}
             guardando={guardando}
           />
@@ -3752,7 +3572,7 @@ export default function PedidosContainer(): React.ReactElement {
             guardando={guardando}
             isEncargado={isEncargado}
             isAdmin={isAdmin}
-            quienesCobran={isAdmin ? quienesCobran : undefined}
+            quienesCobran={quienesCobran}
             yoId={user?.id ?? null}
           />
         </Suspense>
@@ -3768,6 +3588,8 @@ export default function PedidosContainer(): React.ReactElement {
             guardando={guardando}
             isEncargado={isEncargado}
             isAdmin={isAdmin}
+            quienesCobran={quienesCobran}
+            yoId={user?.id ?? null}
           />
         </Suspense>
       )}

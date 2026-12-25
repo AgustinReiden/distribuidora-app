@@ -36,6 +36,8 @@ export interface PedidoParaImputar {
   total: number | string | null
   monto_pagado?: number | string | null
   estado: string
+  /** Quién la repartió: el cobro desde la ficha lo propone en «Quién cobró». */
+  transportista_id?: string | null
 }
 
 export interface PedidoImputable {
@@ -46,6 +48,7 @@ export interface PedidoImputable {
   montoPagado: number
   /** Lo que le falta cobrar: total − pagado, redondeado a centavos. */
   faltante: number
+  transportistaId: string | null
 }
 
 /** Lo que le falta cobrar a un pedido (nunca negativo). */
@@ -73,6 +76,7 @@ export function pedidosImputables(
       total: num(p.total),
       montoPagado: num(p.monto_pagado),
       faltante: faltantePedido(p),
+      transportistaId: p.transportista_id ?? null,
     }))
     .filter(p => p.faltante > TOLERANCIA_CENTAVOS)
     .sort((a, b) => {
