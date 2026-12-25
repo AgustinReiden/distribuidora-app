@@ -27,6 +27,7 @@ const PRODUCTOS = [
   { id: '5', nombre: 'Bajo pero desactivado', stock: 1, stock_minimo: 10, activo: false },
 ]
 
+vi.mock('../../lib/supabase', () => ({ supabase: {}, setSucursalHeader: vi.fn(), getSucursalHeader: () => 1 }))
 vi.mock('../../hooks/queries', () => ({
   useMetricasQuery: () => ({ data: undefined, isLoading: false, refetch: vi.fn() }),
   useClientesQuery: () => ({ data: [] }),

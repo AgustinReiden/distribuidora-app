@@ -80,6 +80,8 @@ export interface VistaDashboardProps {
   onDescargarBackup: (tipo: string) => Promise<void>;
   exportando: boolean;
   productosStockBajo?: ProductoDB[];
+  /** El aviso de cajas sin cerrar, sólo para admin y encargado. */
+  avisoCajas?: React.ReactNode;
   totalClientes?: number;
   /**
    * Avance de los objetivos del mes (migs 159-161). Si no hay metas cargadas,
@@ -287,6 +289,7 @@ export default function VistaDashboard({
   onDescargarBackup,
   exportando,
   productosStockBajo = [],
+  avisoCajas = null,
   totalClientes = 0,
   avanceMetas,
   isAdmin = false,
@@ -367,6 +370,8 @@ export default function VistaDashboard({
       {avanceMetas && avanceMetas.metas.length > 0 && (
         <PanelMisMetas avance={avanceMetas} />
       )}
+
+      {avisoCajas}
 
       {/* Alerta de stock bajo: chip compacto (no banner) */}
       {productosStockBajo.length > 0 && (

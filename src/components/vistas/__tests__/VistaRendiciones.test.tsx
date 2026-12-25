@@ -35,7 +35,11 @@ vi.mock('../../../lib/supabase', () => ({
 }))
 
 vi.mock('../../../hooks/supabase/base', () => ({
-  supabase: { rpc: rpcMock },
+  supabase: {
+    rpc: rpcMock,
+    // La política comercial (desde qué día se cierran las cajas) lee su fila además de la RPC.
+    from: () => ({ select: () => ({ maybeSingle: () => Promise.resolve({ data: null, error: null }) }) }),
+  },
   setErrorNotifier: vi.fn(),
   notifyError: vi.fn(),
   handleSupabaseError: vi.fn(),
@@ -1585,5 +1589,38 @@ describe('VistaRendiciones — los filtros al volver', () => {
     expect(filtroEstado()).toHaveValue('todas')
     await waitFor(() => expect(ultimoResumen()).toEqual(fabrica))
     expect(screen.queryByRole('button', { name: 'Limpiar' })).toBeNull()
+  })
+})
+
+describe('VistaRendiciones — desde qué día se cierran las cajas', () => {
+  const conFecha = (cierra: string | null) => {
+    rpcMock.mockImplementation((nombre: string) => Promise.resolve({
+      error: null,
+      data: nombre === 'obtener_resumen_rendiciones' ? [PENDIENTE, fila({ fecha: '2026-10-01', transportista_id: 'tr-2', transportista_nombre: 'Pedro Chofer' }), DISCONFORME]
+        : nombre === 'politica_comercial_reservada' ? [{ cierra_cajas_desde: cierra }]
+        : nombre === 'cajas_sin_cerrar' ? [{ sucursal: 'Tucumán', cierra_desde: cierra, cantidad: cierra ? 1 : 0, mas_vieja: cierra, ultima_cerrada: null }]
+        : null,
+    }))
+  }
+  const cifraPendientes = () => screen.getByText('Pendientes', { selector: 'p' }).nextElementSibling?.textContent
+
+  it('lo anterior queda «Sin controlar», fuera de «Pendientes», y se puede cerrar igual; una diferencia vieja no se esconde', async () => {
+    conFecha('2026-10-05')
+    await renderVista()
+    await waitFor(() => expect(tarjeta('Pedro Chofer', '2026-10-01')).toHaveTextContent('Sin controlar'))
+    expect(tarjeta('Pedro Chofer', '2026-10-01')).not.toHaveTextContent('Pendiente')
+    expect(within(tarjeta('Pedro Chofer', '2026-10-01')).getByRole('button', { name: 'Cerrar rendición' })).toBeEnabled()
+    expect(cifraPendientes()).toBe('1')
+    expect(screen.getByText('Pendiente de control')).toBeInTheDocument()
+    expect(screen.getAllByText('Disconformidad', { selector: 'span' })).toHaveLength(1)
+    expect(await screen.findByText('Tucumán: 1 caja sin cerrar desde el 05/10/2026 · última cerrada: nunca')).toBeInTheDocument()
+  })
+
+  it('sin fecha de arranque, todo como siempre', async () => {
+    conFecha(null)
+    await renderVista()
+    await waitFor(() => expect(cifraPendientes()).toBe('2'))
+    expect(screen.queryByText(/sin controlar/i)).toBeNull()
+    expect(screen.queryByText(/sin cerrar/)).toBeNull()
   })
 })

@@ -9,6 +9,8 @@ import React from 'react'
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, waitFor, fireEvent, cleanup } from '@testing-library/react'
 
+// «Quién cobró» trae el barrel de queries, y con él el cliente real (sin .env: "supabaseUrl is required").
+vi.mock('../../lib/supabase', () => ({ supabase: {}, setSucursalHeader: vi.fn(), getSucursalHeader: () => 1 }))
 vi.mock('../../hooks/queries/useUltimaFechaCajaCerradaQuery', () => ({
   useFechaMinimaPago: () => undefined,
   useFechasMinimasPorCobrador: () => new Map(),

@@ -220,7 +220,8 @@ a las 10:00 UTC (= 07:00 ART, Argentina UTC-3 sin DST).
 
 - **RPC** `bot_metricas_admin_dia(p_fecha date, p_sucursal_id bigint)` →
   JSON con ventas, top clientes/productos, pendientes, stock crítico, CxC,
-  CxC vencido, rendiciones sin controlar y recorridos. Service_role-only.
+  CxC vencido, rendiciones sin controlar (con el renglón de cada sucursal que tiene
+  fecha de arranque y no las cierra) y recorridos. Service_role-only.
 - **Tabla** `bot_digests_enviados (admin_perfil_id, fecha)` con PRIMARY KEY
   para idempotencia: un retry del cron no duplica mensajes.
 - **Edge function** `telegram-digest`: itera admins activos, llama al RPC,

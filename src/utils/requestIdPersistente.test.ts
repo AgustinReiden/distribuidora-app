@@ -188,6 +188,12 @@ describe('cobro sin confirmar', () => {
     expect(m.huellaCobroPedido({ ...cobro, pagos: [{ formaPago: 'efectivo', monto: 4999 }] }))
       .not.toBe(m.huellaCobroPedido(cobro))
   })
+
+  it('quién cobró no cambia la huella: repetir un cobro cortado con otra caja no puede cobrar dos veces', async () => {
+    const m = await cargar()
+    const conCaja = { ...cobro, cobradoPor: 'raul' }
+    expect(m.huellaCobroPedido(conCaja)).toBe(m.huellaCobroPedido(cobro))
+  })
 })
 
 describe('cobrarRecordandoSinConfirmar', () => {

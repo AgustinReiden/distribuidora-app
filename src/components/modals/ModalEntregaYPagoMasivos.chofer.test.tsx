@@ -15,6 +15,7 @@ import { fechaLocalISO } from '../../utils/formatters'
 import type { PerfilDB } from '../../types'
 
 const m = vi.hoisted(() => ({ pedidos: [] as unknown[] }))
+vi.mock('../../hooks/queries/useUltimaFechaCajaCerradaQuery', () => ({ useFechaMinimaPago: () => undefined }))
 vi.mock('../../hooks/queries', () => ({
   usePedidosParaEntregaYPagoQuery: () => ({ data: m.pedidos, isLoading: false }),
   useRendicionCerradaQuery: () => ({ data: false }),
