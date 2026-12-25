@@ -15,11 +15,15 @@ export const cajasSinCerrarKeys = {
   all: (sucursalId: number | null) => ['cajas-sin-cerrar', sucursalId] as const,
 }
 
-export function useCajasSinCerrarQuery() {
+/**
+ * Con `activa` en false no pregunta: la cuenta recorre toda la historia de cobros de la sucursal, y sin
+ * fecha de arranque el resultado es siempre «nada que avisar».
+ */
+export function useCajasSinCerrarQuery(activa = true) {
   const { currentSucursalId } = useSucursal()
   return useQuery<CajasSinCerrar | null>({
     queryKey: cajasSinCerrarKeys.all(currentSucursalId),
-    enabled: currentSucursalId != null,
+    enabled: activa && currentSucursalId != null,
     // Es un aviso de más: si no se pudo contar, no avisa, y tampoco molesta con un error.
     meta: { silentError: true },
     queryFn: async () => {

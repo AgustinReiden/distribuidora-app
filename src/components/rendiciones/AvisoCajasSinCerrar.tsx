@@ -1,14 +1,17 @@
 /**
  * El aviso de que la sucursal lleva cajas sin cerrar, en el tablero y en Rendiciones. Lo monta quien ya
- * sabe que es de la oficina (admin o encargado). Si no se pudo contar, no avisa.
+ * sabe que es de la oficina (admin o encargado). Si no se pudo contar, no avisa. Una sucursal que todavía no
+ * cierra no hace contar al server.
  */
 import React from 'react'
 import { AlertTriangle } from 'lucide-react'
 import { useCajasSinCerrarQuery } from '../../hooks/queries/useCajasSinCerrarQuery'
+import { usePoliticasComercialesQuery } from '../../hooks/queries/usePoliticasComercialesQuery'
 import { textoCajasSinCerrar } from '../../utils/cajasSinCerrar'
 
 export default function AvisoCajasSinCerrar(): React.ReactElement | null {
-  const { data } = useCajasSinCerrarQuery()
+  const { politicas } = usePoliticasComercialesQuery()
+  const { data } = useCajasSinCerrarQuery(!!politicas.cierraCajasDesde)
   const texto = textoCajasSinCerrar(data)
   if (!texto) return null
   return (
