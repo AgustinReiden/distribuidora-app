@@ -418,7 +418,8 @@ export default function ProductosContainer(): React.ReactElement {
     async (planilla: AplicarControlStockInput) => {
       try {
         const res = await aplicarControlStock.mutateAsync(planilla)
-        notify.success(`Stock ajustado: ${res.total_items} producto${res.total_items === 1 ? '' : 's'}`)
+        if (res.total_items > 0) notify.success(`Stock ajustado: ${res.total_items} producto${res.total_items === 1 ? '' : 's'}`)
+        else notify.warning('No se ajustó ningún producto')
         return res
       } catch (e) {
         notify.error((e as Error).message || 'Error al aplicar los ajustes de stock')

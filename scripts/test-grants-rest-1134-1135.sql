@@ -260,10 +260,11 @@ BEGIN
   BEGIN
     PERFORM pg_temp.como(v_admin, v_suc);
     -- Desde #1295 (mig 416) la función exige el id de la planilla (3er argumento)
-    -- y que cada fila traiga el stock de la descarga (stock_planilla): el producto
-    -- tiene 40, se cuentan 35 → la diferencia -5 deja 35.
+    -- y que cada fila traiga el stock de la descarga (stock_planilla) y lo que tiene
+    -- que haber en el piso (tiene_que_haber): el producto tiene 40 y nada vendido, se
+    -- cuentan 35 → la diferencia -5 deja 35.
     v_res := pg_temp.rest_val(format('SELECT public.aplicar_control_stock(%L::jsonb, %L, %L::uuid)::text',
-               jsonb_build_array(jsonb_build_object('producto_id', v_ps, 'stock_real', 35, 'stock_planilla', 40)),
+               jsonb_build_array(jsonb_build_object('producto_id', v_ps, 'stock_real', 35, 'stock_planilla', 40, 'tiene_que_haber', 40)),
                'ensayo 1135', gen_random_uuid()));
     SELECT * INTO r FROM stock_historico WHERE producto_id = v_ps ORDER BY id DESC LIMIT 1;
     IF v_res LIKE 'ERR%' OR r.origen IS DISTINCT FROM 'control_stock' OR r.usuario_id IS DISTINCT FROM v_admin

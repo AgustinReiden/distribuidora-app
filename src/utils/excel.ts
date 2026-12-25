@@ -5,7 +5,8 @@
  * Provee API simplificada para lectura y escritura de Excel
  */
 import ExcelJS from 'exceljs'
-import { fechaLocalISO } from './formatters'
+import { fechaLocalISO, formatDate } from './formatters'
+import { QUE_SE_CUENTA, hayQuePreguntarPorCamiones, tieneQueHaber, vendidoEnDeposito, type PlanillaControlStock } from './controlStockDeposito'
 import { nuevoRequestId } from './idempotencia'
 import { registrarExportacion, type Exportacion } from './registrarExportacion'
 
@@ -341,98 +342,196 @@ export async function createMultiSheetExcel(sheets: SheetConfig[], filename: str
   downloadBuffer(buffer as ArrayBuffer, `${filename}.xlsx`, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 }
 
-/** El rótulo de la celda que lleva el id de la descarga (fila 3). */
+/** El rótulo de la celda que lleva el id de la descarga y el número de sucursal. */
 const ROTULO_ID_PLANILLA = 'ID de planilla:'
+const ROTULO_SUCURSAL_PLANILLA = 'Sucursal:'
+/** El día en que se bajó, como se escribe arriba y como se lee al subirla. */
+const ROTULO_DIA_PLANILLA = 'Stock del'
+const DIA_EN_TEXTO = new RegExp(`^${ROTULO_DIA_PLANILLA} (\\d{2})/(\\d{2})/(\\d{4})`)
 const UUID_EN_TEXTO = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
 
 /**
- * Exporta planilla de control de stock para inventario físico
- * Incluye fórmula de diferencia y formato condicional
+ * La línea de la planilla que dice si los camiones de hoy ya salieron. Es la que
+ * lee quien cuenta y la que se vuelve a leer al subirla (`camionesDeTexto`): si
+ * cambia el texto, tiene que seguir diciendo «ya salieron» o «todavía no salieron».
+ */
+function textoCamiones(camionesSalieron: boolean, hayEnCamiones: boolean): string {
+  if (!camionesSalieron) return 'Los camiones de hoy todavía no salieron: contá también lo que ya está cargado en ellos.'
+  return hayEnCamiones
+    ? 'Los camiones de hoy ya salieron: lo que llevan no se cuenta.'
+    : 'Los camiones de hoy ya salieron o no llevan nada de esta planilla.'
+}
+
+/** La respuesta que trae un texto de la planilla, o null si no la dice. */
+function camionesDeTexto(texto: string): boolean | null {
+  if (!/camiones de hoy/i.test(texto)) return null
+  if (/todav[ií]a no salieron/i.test(texto)) return false
+  return /ya salieron/i.test(texto) ? true : null
+}
+
+const COLUMNAS_CONTROL_STOCK = [
+  { titulo: 'Código', ancho: 11 },
+  { titulo: 'Producto', ancho: 34 },
+  { titulo: 'Categoría', ancho: 15 },
+  { titulo: 'Stock Sistema', ancho: 9 },
+  { titulo: 'Vendido en depósito', ancho: 12 },
+  { titulo: 'Tiene que haber', ancho: 9 },
+  { titulo: 'Stock Real', ancho: 11 },
+  { titulo: 'Diferencia', ancho: 11 },
+]
+/** Los títulos van en la fila 7; los datos, desde la siguiente. */
+const FILA_TITULOS_CONTROL_STOCK = 7
+
+/**
+ * Cuántos renglones ocupa un texto en una columna, cortando por palabra. Es una cuenta aproximada
+ * (el ancho de una columna se mide en dígitos): Excel no ajusta solo el alto de una fila que ya lo
+ * trae, y al que le falta le corta el nombre en la hoja impresa.
+ */
+function renglonesQueOcupa(texto: string, ancho: number): number {
+  const mide = (palabra: string): number =>
+    [...palabra].reduce((suma, letra) => suma + (/[A-ZÁÉÍÓÚÑ0-9]/.test(letra) ? 1 : 0.85), 0)
+  let renglones = 1
+  let usado = 0
+  for (const palabra of texto.split(/\s+/).filter(Boolean)) {
+    const largo = mide(palabra)
+    if (usado > 0 && usado + 0.5 + largo > ancho) {
+      renglones += 1
+      usado = largo
+    } else {
+      usado += (usado > 0 ? 0.5 : 0) + largo
+    }
+  }
+  return renglones
+}
+
+/**
+ * Exporta la planilla para contar el depósito, con lo que contestó
+ * `planilla_control_stock()` en ese momento. Se cuenta con la hoja impresa en la
+ * mano: arriba dice qué se cuenta, y entra a lo ancho en una A4 vertical.
  *
- * #1295: cada descarga lleva un id propio en la fila 3 ("ID de planilla"), y
+ * «Diferencia» es lo contado menos «Tiene que haber» (stock + vendido que sigue
+ * en el depósito), no menos el stock: lo vendido que todavía no salió se ve en el
+ * piso y parecía un sobrante.
+ *
+ * #1295: cada descarga lleva un id propio arriba ("ID de planilla"), y
  * aplicar_control_stock no aplica dos veces el mismo. El control entra por
- * diferencia contra el "Stock Sistema" de la descarga: subir otra vez el mismo
+ * diferencia contra los números de la descarga: subir otra vez el mismo
  * archivo volvía a restar cada diferencia. Devuelve el id.
  */
 export async function exportControlStock(
-  productos: { codigo?: string | null; nombre: string; categoria?: string | null; stock: number }[],
+  planilla: PlanillaControlStock,
+  camionesSalieron: boolean,
   filtros: Record<string, unknown> = {}
 ): Promise<string> {
+  const { productos, sucursal, sucursal_id: sucursalId, leida_at: leidaAt } = planilla
   const planillaId = nuevoRequestId()
   void registrarExportacion({
     recurso: 'productos.control_stock',
     formato: 'xlsx',
     filas: productos.length,
-    filtros: { ...filtros, planilla_id: planillaId },
+    filtros: { ...filtros, planilla_id: planillaId, camiones_salieron: camionesSalieron },
   })
   const workbook = new ExcelJS.Workbook()
   workbook.creator = 'Distribuidora App'
   workbook.created = new Date()
 
-  const ws = workbook.addWorksheet('Control de Stock')
+  const hora = new Date(leidaAt).toLocaleTimeString('es-AR', {
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'America/Argentina/Buenos_Aires',
+  })
+  const delDia = `${ROTULO_DIA_PLANILLA} ${formatDate(leidaAt)} a las ${hora}`
+
+  const ws = workbook.addWorksheet('Control de Stock', {
+    pageSetup: {
+      paperSize: 9, // A4
+      orientation: 'portrait',
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: 0,
+      horizontalCentered: true,
+      margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.6, header: 0.2, footer: 0.3 },
+      printTitlesRow: `${FILA_TITULOS_CONTROL_STOCK}:${FILA_TITULOS_CONTROL_STOCK}`,
+    },
+    // Al pie de cada hoja, de dónde y de cuándo es: el encabezado sale sólo en la primera, y se cuenta
+    // con las hojas sueltas. En estos textos un «&» es un comando: el de un nombre va doble.
+    headerFooter: { oddFooter: `&L${sucursal.replace(/&/g, '&&')}&CPágina &P de &N&R${delDia}` },
+  })
+  const ultimaCol = COLUMNAS_CONTROL_STOCK.length
 
   // Título
-  ws.mergeCells('A1:F1')
+  ws.mergeCells('A1:H1')
   const titleCell = ws.getCell('A1')
   titleCell.value = 'Control de Stock'
   titleCell.font = { size: 16, bold: true }
   titleCell.alignment = { horizontal: 'center', vertical: 'middle' }
   ws.getRow(1).height = 30
 
-  // Fecha de generación
-  ws.mergeCells('A2:F2')
-  const dateCell = ws.getCell('A2')
-  dateCell.value = `Fecha: ${new Date().toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' })}`
-  dateCell.font = { size: 10, italic: true }
-  dateCell.alignment = { horizontal: 'right' }
+  // De dónde es y de cuándo son los números, en hora argentina.
+  ws.mergeCells('A2:C2')
+  ws.getCell('A2').value = `${ROTULO_SUCURSAL_PLANILLA} ${sucursal}`
+  ws.getCell('A2').font = { size: 11, bold: true }
+  ws.mergeCells('D2:H2')
+  ws.getCell('D2').value = delDia
+  ws.getCell('D2').font = { size: 11 }
+  ws.getCell('D2').alignment = { horizontal: 'right' }
+
+  // Qué se cuenta. Una celda combinada no ajusta sola su alto: va fijo.
+  const instrucciones = [
+    { texto: QUE_SE_CUENTA, bold: true },
+    { texto: textoCamiones(camionesSalieron, hayQuePreguntarPorCamiones(productos)), bold: true },
+    { texto: 'Anotá lo contado en la columna amarilla. Lo que no contaste, dejalo vacío. Subila el mismo día.', bold: false },
+  ]
+  instrucciones.forEach(({ texto, bold }, i) => {
+    const fila = 3 + i
+    ws.mergeCells(fila, 1, fila, ultimaCol)
+    const cell = ws.getCell(fila, 1)
+    cell.value = texto
+    cell.font = { size: 11, bold }
+    cell.alignment = { vertical: 'middle', wrapText: true }
+    ws.getRow(fila).height = 18
+  })
 
   // El id de la descarga: sin él la planilla no se puede cargar.
-  ws.mergeCells('A3:F3')
-  const idCell = ws.getCell('A3')
-  idCell.value = `${ROTULO_ID_PLANILLA} ${planillaId}`
+  ws.mergeCells('A6:H6')
+  const idCell = ws.getCell('A6')
+  idCell.value = `${ROTULO_ID_PLANILLA} ${planillaId} · Sucursal N° ${sucursalId}`
   idCell.font = { size: 8, color: { argb: 'FF808080' } }
 
-  // Headers en fila 4
-  const headerRow = ws.getRow(4)
-  const headers = ['Código', 'Producto', 'Categoría', 'Stock Sistema', 'Stock Real', 'Diferencia']
-  headers.forEach((h, i) => {
+  const headerRow = ws.getRow(FILA_TITULOS_CONTROL_STOCK)
+  COLUMNAS_CONTROL_STOCK.forEach(({ titulo, ancho }, i) => {
+    ws.getColumn(i + 1).width = ancho
     const cell = headerRow.getCell(i + 1)
-    cell.value = h
+    cell.value = titulo
     cell.font = { bold: true, color: { argb: 'FFFFFFFF' } }
     cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF4472C4' } }
-    cell.alignment = { horizontal: i >= 3 ? 'center' : 'left', vertical: 'middle' }
+    cell.alignment = { horizontal: i >= 3 ? 'center' : 'left', vertical: 'middle', wrapText: true }
     cell.border = {
       top: { style: 'thin' }, bottom: { style: 'thin' },
       left: { style: 'thin' }, right: { style: 'thin' }
     }
   })
-  headerRow.height = 22
-
-  // Anchos de columna
-  ws.getColumn(1).width = 12  // Código
-  ws.getColumn(2).width = 35  // Producto
-  ws.getColumn(3).width = 18  // Categoría
-  ws.getColumn(4).width = 15  // Stock Sistema
-  ws.getColumn(5).width = 15  // Stock Real
-  ws.getColumn(6).width = 15  // Diferencia
+  headerRow.height = 36
 
   // Datos
   const sortedProducts = [...productos].sort((a, b) => (a.categoria || '').localeCompare(b.categoria || '') || a.nombre.localeCompare(b.nombre))
+  const primera = FILA_TITULOS_CONTROL_STOCK + 1
 
   sortedProducts.forEach((p, idx) => {
-    const rowNum = 5 + idx
+    const rowNum = primera + idx
     const row = ws.getRow(rowNum)
 
     row.getCell(1).value = p.codigo || '-'
     row.getCell(2).value = p.nombre
     row.getCell(3).value = p.categoria || 'Sin categoría'
     row.getCell(4).value = p.stock
-    row.getCell(5).value = null // Stock Real - vacío para llenar
-    // Fórmula: Stock Real - Stock Sistema
-    row.getCell(6).value = { formula: `E${rowNum}-D${rowNum}` } as ExcelJS.CellValue
+    row.getCell(5).value = vendidoEnDeposito(p, camionesSalieron)
+    row.getCell(6).value = tieneQueHaber(p, camionesSalieron)
+    row.getCell(6).font = { bold: true }
+    row.getCell(7).value = null // Stock Real - vacío para llenar
+    // Fórmula: Stock Real - Tiene que haber
+    row.getCell(8).value = { formula: `G${rowNum}-F${rowNum}` } as ExcelJS.CellValue
 
     // Estilo de las celdas
-    for (let col = 1; col <= 6; col++) {
+    for (let col = 1; col <= ultimaCol; col++) {
       const cell = row.getCell(col)
       cell.border = {
         top: { style: 'thin', color: { argb: 'FFD9D9D9' } },
@@ -440,68 +539,70 @@ export async function exportControlStock(
         left: { style: 'thin', color: { argb: 'FFD9D9D9' } },
         right: { style: 'thin', color: { argb: 'FFD9D9D9' } }
       }
-      if (col >= 4) cell.alignment = { horizontal: 'center' }
+      cell.alignment = col >= 4 ? { horizontal: 'center', vertical: 'middle' } : { vertical: 'middle', wrapText: true }
     }
+
+    // Lugar para escribir a mano, y para un nombre largo que ocupa más de un renglón.
+    const renglones = [2, 3].map(col => renglonesQueOcupa(String(row.getCell(col).value), COLUMNAS_CONTROL_STOCK[col - 1].ancho))
+    row.height = Math.max(24, 4 + 16 * Math.max(...renglones))
 
     // Fondo alterno
     if (idx % 2 === 1) {
-      for (let col = 1; col <= 6; col++) {
+      for (let col = 1; col <= ultimaCol; col++) {
         row.getCell(col).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF2F2F2' } }
       }
     }
 
     // Columna Stock Real con fondo amarillo claro para indicar que hay que llenar
-    row.getCell(5).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF9E6' } }
-    row.getCell(5).font = { bold: true }
+    row.getCell(7).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF2CC' } }
+    row.getCell(7).font = { bold: true }
   })
 
-  // Formato condicional en columna Diferencia: rojo si negativo, verde si positivo
-  const lastDataRow = 4 + sortedProducts.length
+  // Formato condicional en columna Diferencia: rojo si negativo, verde si positivo. Sin contar,
+  // la resta da «falta todo»: se tapa, para que la hoja impresa no salga llena de rojos.
+  const lastDataRow = FILA_TITULOS_CONTROL_STOCK + sortedProducts.length
+  const BLANCO = { argb: 'FFFFFFFF' }
   ws.addConditionalFormatting({
-    ref: `F5:F${lastDataRow}`,
+    ref: `H${primera}:H${lastDataRow}`,
     rules: [
+      {
+        type: 'expression',
+        priority: 1,
+        formulae: [`ISBLANK($G${primera})`],
+        style: { font: { color: BLANCO }, fill: { type: 'pattern', pattern: 'solid', bgColor: BLANCO } }
+      },
       {
         type: 'cellIs',
         operator: 'lessThan',
-        priority: 1,
+        priority: 2,
         formulae: ['0'],
         style: { font: { color: { argb: 'FF9C0006' }, bold: true }, fill: { type: 'pattern', pattern: 'solid', bgColor: { argb: 'FFFFC7CE' } } }
       },
       {
         type: 'cellIs',
         operator: 'greaterThan',
-        priority: 2,
+        priority: 3,
         formulae: ['0'],
         style: { font: { color: { argb: 'FF006100' }, bold: true }, fill: { type: 'pattern', pattern: 'solid', bgColor: { argb: 'FFC6EFCE' } } }
       }
     ]
   })
 
-  // Proteger columnas de datos (A-D) pero dejar E editable
-  ws.getColumn(4).eachCell({ includeEmpty: false }, (cell, rowNumber) => {
-    if (rowNumber >= 5) {
-      cell.protection = { locked: true }
-    }
-  })
-
-  // Fila de totales
+  // Fila de totales. La diferencia suma sólo lo contado.
   const totalRow = ws.getRow(lastDataRow + 2)
   totalRow.getCell(3).value = 'TOTALES:'
   totalRow.getCell(3).font = { bold: true }
   totalRow.getCell(3).alignment = { horizontal: 'right' }
-  totalRow.getCell(4).value = { formula: `SUM(D5:D${lastDataRow})` } as ExcelJS.CellValue
-  totalRow.getCell(4).font = { bold: true }
-  totalRow.getCell(4).alignment = { horizontal: 'center' }
-  totalRow.getCell(5).value = { formula: `SUM(E5:E${lastDataRow})` } as ExcelJS.CellValue
-  totalRow.getCell(5).font = { bold: true }
-  totalRow.getCell(5).alignment = { horizontal: 'center' }
-  totalRow.getCell(6).value = { formula: `SUM(F5:F${lastDataRow})` } as ExcelJS.CellValue
-  totalRow.getCell(6).font = { bold: true }
-  totalRow.getCell(6).alignment = { horizontal: 'center' }
+  ;['D', 'E', 'F', 'G', 'H'].forEach((letra) => {
+    const rango = (col: string): string => `${col}${primera}:${col}${lastDataRow}`
+    const cell = totalRow.getCell(letra)
+    cell.value = { formula: letra === 'H' ? `SUMIF(${rango('G')},"<>",${rango('H')})` : `SUM(${rango(letra)})` } as ExcelJS.CellValue
+    cell.font = { bold: true }
+    cell.alignment = { horizontal: 'center' }
+  })
 
-  const fecha = fechaLocalISO()
   const buffer = await workbook.xlsx.writeBuffer()
-  downloadBuffer(buffer as ArrayBuffer, `Control_Stock_${fecha}.xlsx`, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+  downloadBuffer(buffer as ArrayBuffer, `Control_Stock_${fechaLocalISO(new Date(leidaAt))}.xlsx`, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
   return planillaId
 }
 
@@ -513,6 +614,8 @@ export interface ControlStockRow {
   stockReal: number
   /** El stock del sistema cuando se descargó la planilla (columna "Stock Sistema"). */
   stockPlanilla: number
+  /** Lo que tenía que haber en el depósito al descargarla (columna "Tiene que haber"). */
+  tieneQueHaber: number
 }
 
 /** Una fila contada con un valor que no se puede aplicar tal cual. */
@@ -527,6 +630,13 @@ export interface ControlStockFilaInvalida {
 export interface ControlStockPlanilla {
   /** El id de la descarga ("ID de planilla"): una planilla se aplica una vez (#1295). */
   planillaId: string
+  /** De qué sucursal se bajó: los códigos se repiten entre sucursales. */
+  sucursalId: number
+  sucursal: string
+  /** El día argentino en que se bajó (YYYY-MM-DD): «los camiones de hoy» son los de ese día. */
+  dia: string
+  /** Lo que se contestó al bajarla: con `false`, lo de los camiones de hoy se contó. */
+  camionesSalieron: boolean
   filas: ControlStockRow[]
   invalidas: ControlStockFilaInvalida[]
 }
@@ -552,13 +662,14 @@ export function enteroDeCelda(v: unknown): number | null {
  * vacía = ítem no contado = se OMITE (no se ajusta a 0). Así un ítem que no se
  * controló nunca se pisa.
  *
- * #1254: cada fila trae también el "Stock Sistema" de la descarga, porque el
- * conteo se aplica como diferencia contra ese número y no pisando el stock (lo
- * vendido entre el conteo y la carga reaparecía). Y un conteo que no es un
- * entero ≥ 0 no se redondea: vuelve en `invalidas` para que se corrija.
+ * #1254: cada fila trae también lo que "Tiene que haber" según la descarga,
+ * porque el conteo se aplica como diferencia contra ese número y no pisando el
+ * stock (lo vendido entre el conteo y la carga reaparecía). Y un conteo que no es
+ * un entero ≥ 0 no se redondea: vuelve en `invalidas` para que se corrija.
  *
  * #1295: y el "ID de planilla" de arriba de los encabezados. Sin él no se sabe
- * si la planilla ya se aplicó: se rechaza entera, como sin "Stock Sistema".
+ * si la planilla ya se aplicó: se rechaza entera, como sin "Tiene que haber", sin
+ * la sucursal, sin el día o sin la línea de los camiones de hoy.
  */
 export async function readControlStockPlanilla(file: File | ArrayBuffer): Promise<ControlStockPlanilla> {
   const workbook = new ExcelJS.Workbook()
@@ -579,7 +690,7 @@ export async function readControlStockPlanilla(file: File | ArrayBuffer): Promis
 
   // 1. Localizar la fila de encabezados (la que contiene "Stock Real").
   let headerRowNum = -1
-  const colIndex: { codigo?: number; nombre?: number; stockReal?: number; stockPlanilla?: number } = {}
+  const colIndex: { codigo?: number; nombre?: number; stockReal?: number; stockPlanilla?: number; tieneQueHaber?: number } = {}
   const maxScan = Math.min(ws.rowCount || 0, 20)
   for (let r = 1; r <= maxScan; r++) {
     const row = ws.getRow(r)
@@ -591,6 +702,7 @@ export async function readControlStockPlanilla(file: File | ArrayBuffer): Promis
       const t = norm(cell.value)
       if (t.includes('stock real') || t === 'real') colIndex.stockReal = col
       else if (t.includes('stock sistema') || t === 'sistema') colIndex.stockPlanilla = col
+      else if (t.includes('tiene que haber')) colIndex.tieneQueHaber = col
       else if (t.includes('cód') || t.includes('cod')) colIndex.codigo = col
       else if (t.includes('producto') || t === 'nombre') colIndex.nombre = col
     })
@@ -603,18 +715,45 @@ export async function readControlStockPlanilla(file: File | ArrayBuffer): Promis
     throw new Error('No se encontró la columna "Stock Sistema": sin ella no se sabe cuánto se movió el stock desde la descarga. Usá la planilla descargada desde el sistema.')
   }
 
-  // El id de la descarga, en una celda arriba de los encabezados.
+  if (colIndex.tieneQueHaber == null) {
+    throw new Error('La planilla no trae la columna "Tiene que haber" (se bajó con una versión anterior): lo vendido que sigue en el depósito parecería un sobrante. Descargá una planilla nueva y contá de nuevo.')
+  }
+
+  // Lo que va arriba de los encabezados: el id de la descarga, la sucursal, el día y los camiones de hoy.
   let planillaId: string | null = null
-  for (let r = 1; r < headerRowNum && !planillaId; r++) {
+  let sucursalId: number | null = null
+  let sucursal = ''
+  let dia: string | null = null
+  const camiones = new Set<boolean>()
+  for (let r = 1; r < headerRowNum; r++) {
     const row = ws.getRow(r)
-    for (let c = 1; c <= row.cellCount && !planillaId; c++) {
-      const texto = String(cellNumber(row.getCell(c).value) ?? '')
-      if (norm(texto).includes('planilla')) planillaId = texto.match(UUID_EN_TEXTO)?.[0].toLowerCase() ?? null
+    for (let c = 1; c <= row.cellCount; c++) {
+      const texto = String(cellNumber(row.getCell(c).value) ?? '').trim()
+      if (!planillaId && norm(texto).includes('planilla')) {
+        planillaId = texto.match(UUID_EN_TEXTO)?.[0].toLowerCase() ?? null
+        const numero = texto.match(/sucursal n° (\d+)/i)?.[1]
+        if (planillaId && numero) sucursalId = Number(numero)
+      }
+      if (texto.startsWith(ROTULO_SUCURSAL_PLANILLA)) sucursal = texto.slice(ROTULO_SUCURSAL_PLANILLA.length).trim()
+      const fecha = texto.match(DIA_EN_TEXTO)
+      if (fecha) dia = `${fecha[3]}-${fecha[2]}-${fecha[1]}`
+      const respuesta = camionesDeTexto(texto)
+      if (respuesta !== null) camiones.add(respuesta)
     }
   }
   if (!planillaId) {
     throw new Error('La planilla no trae su "ID de planilla" (las descargadas antes de esta versión no lo tienen). Descargá una planilla nueva desde el sistema y volvé a contar.')
   }
+  if (sucursalId === null) {
+    throw new Error('La planilla no dice de qué sucursal es (está al lado del "ID de planilla"). Descargá una planilla nueva y contá de nuevo.')
+  }
+  if (camiones.size !== 1) {
+    throw new Error('La planilla no dice si los camiones de hoy ya habían salido (la línea de arriba se borró o se cambió). Descargá una planilla nueva y contá de nuevo.')
+  }
+  if (dia === null) {
+    throw new Error('La planilla no dice de qué día es (la línea «Stock del…» de arriba se borró o se cambió). Descargá una planilla nueva y contá de nuevo.')
+  }
+  const camionesSalieron = camiones.has(true)
 
   // 2. Leer filas de datos.
   const filas: ControlStockRow[] = []
@@ -643,9 +782,15 @@ export async function readControlStockPlanilla(file: File | ArrayBuffer): Promis
       continue
     }
 
-    filas.push({ codigo: ident.codigo, nombre: ident.nombre, stockReal, stockPlanilla })
+    const tieneQueHaberPlanilla = enteroDeCelda(cellNumber(row.getCell(colIndex.tieneQueHaber).value))
+    if (tieneQueHaberPlanilla === null || tieneQueHaberPlanilla < 0) {
+      invalidas.push({ ...ident, motivo: 'falta el "Tiene que haber" de la descarga, o no es un número entero mayor o igual a 0' })
+      continue
+    }
+
+    filas.push({ codigo: ident.codigo, nombre: ident.nombre, stockReal, stockPlanilla, tieneQueHaber: tieneQueHaberPlanilla })
   }
-  return { planillaId, filas, invalidas }
+  return { planillaId, sucursalId, sucursal, dia, camionesSalieron, filas, invalidas }
 }
 
 export default {

@@ -12,8 +12,8 @@
 --
 --   psql "$DATABASE_URL" -f scripts/test-stock-planilla-y-locks-1295-1296.sql
 --
---   0 · la forma: aplicar_control_stock es una sola, (jsonb, text, uuid), sin
---       la de dos argumentos; EXECUTE para authenticated y no para PUBLIC ni
+--   0 · la forma: aplicar_control_stock es una sola, (jsonb, text, uuid,
+--       boolean), sin la de dos argumentos ni la de tres; EXECUTE para authenticated y no para PUBLIC ni
 --       anon; control_stock_sesiones.planilla_id es UNIQUE, authenticated la
 --       lee y no escribe la tabla por REST.
 --   1 · aplicar_control_stock (#1295):
@@ -53,6 +53,10 @@ DECLARE
   v_s1        int;
   v_s2        int;
   v_s3        int;
+  v_h1        int;       -- lo que tiene que haber de cada uno, según la planilla
+  v_h2        int;
+  v_h3        int;
+  v_cli       bigint;
   v_x         uuid := gen_random_uuid();
   v_y         uuid := gen_random_uuid();
   v_planilla  jsonb;
@@ -73,11 +77,14 @@ BEGIN
   IF to_regprocedure('public.aplicar_control_stock(jsonb,text)') IS NOT NULL THEN
     v_fallas := v_fallas || 'forma · sigue la firma vieja aplicar_control_stock(jsonb,text)'::text;
   END IF;
-  v_fn := to_regprocedure('public.aplicar_control_stock(jsonb,text,uuid)');
+  IF to_regprocedure('public.aplicar_control_stock(jsonb,text,uuid)') IS NOT NULL THEN
+    v_fallas := v_fallas || 'forma · sigue la firma vieja aplicar_control_stock(jsonb,text,uuid)'::text;
+  END IF;
+  v_fn := to_regprocedure('public.aplicar_control_stock(jsonb,text,uuid,boolean)');
   SELECT count(*) INTO v_n FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
    WHERE n.nspname = 'public' AND p.proname = 'aplicar_control_stock';
   IF v_fn IS NULL OR v_n <> 1 THEN
-    v_fallas := v_fallas || format('forma · aplicar_control_stock(jsonb,text,uuid) %s, y hay %s en public (tiene que haber una)',
+    v_fallas := v_fallas || format('forma · aplicar_control_stock(jsonb,text,uuid,boolean) %s, y hay %s en public (tiene que haber una)',
       CASE WHEN v_fn IS NULL THEN 'no existe' ELSE 'existe' END, v_n);
   ELSE
     IF NOT has_function_privilege('authenticated', v_fn, 'EXECUTE')
@@ -127,18 +134,35 @@ BEGIN
     RAISE EXCEPTION 'ENSAYO FALLÓ · no hay 3 productos quietos con stock en la sucursal %', v_suc;
   END IF;
   v_p1 := v_quietos[1]; v_p2 := v_quietos[2]; v_p3 := v_quietos[3];
-  SELECT stock INTO v_s1 FROM productos WHERE id = v_p1;
-  SELECT stock INTO v_s2 FROM productos WHERE id = v_p2;
-  SELECT stock INTO v_s3 FROM productos WHERE id = v_p3;
 
   PERFORM set_config('request.headers', json_build_object('x-sucursal-id', v_suc::text)::text, true);
   PERFORM set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
 
+  -- De p2 hay 5 vendidos que siguen en el depósito: contar menos que eso lo deja negativo.
+  INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id)
+  VALUES ('ENSAYO 1295', 'ENSAYO 1295', 'Calle 1295', v_suc) RETURNING id INTO v_cli;
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  v_json := public.crear_pedido_completo(v_cli, 500000, v_admin,
+    jsonb_build_array(jsonb_build_object('producto_id', v_p2, 'cantidad', 5, 'precio_unitario', 100000)), 'ensayo #1295');
+  IF NOT COALESCE((v_json->>'success')::boolean, false) THEN
+    RAISE EXCEPTION 'ENSAYO FALLÓ · no entró la venta de p2: %', v_json;
+  END IF;
+  SELECT max((e->>'tiene_que_haber')::int) FILTER (WHERE (e->>'producto_id')::bigint = v_p1),
+         max((e->>'tiene_que_haber')::int) FILTER (WHERE (e->>'producto_id')::bigint = v_p2),
+         max((e->>'tiene_que_haber')::int) FILTER (WHERE (e->>'producto_id')::bigint = v_p3)
+    INTO v_h1, v_h2, v_h3
+    FROM jsonb_array_elements(public.planilla_control_stock()->'productos') e;
+  EXECUTE 'RESET ROLE';
+  PERFORM set_config(g, '', true) FROM unnest(ARRAY['app.stock_origen','app.stock_ref_tipo','app.stock_ref_id','app.stock_user_id','app.stock_pedido_item_id']) g;
+  SELECT stock INTO v_s1 FROM productos WHERE id = v_p1;
+  SELECT stock INTO v_s2 FROM productos WHERE id = v_p2;
+  SELECT stock INTO v_s3 FROM productos WHERE id = v_p3;
+
   -- ------------------------------------------- 1 · aplicar_control_stock ----
   -- A · la planilla X.
   v_planilla := jsonb_build_array(
-    jsonb_build_object('producto_id', v_p1::text, 'stock_real', v_s1 - 2, 'stock_planilla', v_s1),
-    jsonb_build_object('producto_id', v_p2::text, 'stock_real', 0,         'stock_planilla', v_s2 + 10));
+    jsonb_build_object('producto_id', v_p1::text, 'stock_real', v_h1 - 2, 'stock_planilla', v_s1, 'tiene_que_haber', v_h1),
+    jsonb_build_object('producto_id', v_p2::text, 'stock_real', 2,        'stock_planilla', v_s2, 'tiene_que_haber', v_h2));
   v_err := NULL;
   BEGIN
     EXECUTE 'SET LOCAL ROLE authenticated';
@@ -195,8 +219,8 @@ BEGIN
   BEGIN
     EXECUTE 'SET LOCAL ROLE authenticated';
     PERFORM public.aplicar_control_stock(jsonb_build_array(
-      jsonb_build_object('producto_id', v_p1::text, 'stock_real', v_s1 - 2,  'stock_planilla', v_s1),
-      jsonb_build_object('producto_id', v_p2::text, 'stock_real', v_s2 + 9,  'stock_planilla', v_s2 + 10)),
+      jsonb_build_object('producto_id', v_p1::text, 'stock_real', v_h1 - 2, 'stock_planilla', v_s1, 'tiene_que_haber', v_h1),
+      jsonb_build_object('producto_id', v_p2::text, 'stock_real', v_h2 - 1, 'stock_planilla', v_s2, 'tiene_que_haber', v_h2)),
       'ensayo #1295 C', v_x);
   EXCEPTION WHEN OTHERS THEN
     v_err := SQLERRM;
@@ -215,7 +239,7 @@ BEGIN
   BEGIN
     EXECUTE 'SET LOCAL ROLE authenticated';
     v_json := public.aplicar_control_stock(jsonb_build_array(
-      jsonb_build_object('producto_id', v_p1::text, 'stock_real', v_s1 - 3, 'stock_planilla', v_s1 - 2)),
+      jsonb_build_object('producto_id', v_p1::text, 'stock_real', v_h1 - 3, 'stock_planilla', v_s1 - 2, 'tiene_que_haber', v_h1 - 2)),
       'ensayo #1295 D', v_y);
   EXCEPTION WHEN OTHERS THEN
     v_err := SQLERRM;
@@ -235,7 +259,7 @@ BEGIN
   BEGIN
     EXECUTE 'SET LOCAL ROLE authenticated';
     PERFORM public.aplicar_control_stock(jsonb_build_array(
-      jsonb_build_object('producto_id', v_p3::text, 'stock_real', v_s3 - 1, 'stock_planilla', v_s3)), NULL);
+      jsonb_build_object('producto_id', v_p3::text, 'stock_real', v_h3 - 1, 'stock_planilla', v_s3, 'tiene_que_haber', v_h3)), NULL);
   EXCEPTION WHEN OTHERS THEN
     v_err := SQLERRM;
   END;
