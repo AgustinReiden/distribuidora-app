@@ -18,6 +18,7 @@ import {
   useActualizarMultiploRedondeoPrecioMutation,
   useActualizarComisionPctSimulacionMutation,
   useActualizarDiasAvisoTransferenciaMutation,
+  useActualizarCierraCajasDesdeMutation,
   useActualizarAlicuotaIibbMutation,
   useActualizarMargenRedondeoCobroMutation,
   useActualizarVentaEmpleadosCuentaMetasMutation,
@@ -27,7 +28,7 @@ import { useNotification } from '../../contexts/NotificationContext'
 import { useSucursal } from '../../contexts/SucursalContext'
 import { useAuthData } from '../../contexts/AuthDataContext'
 import { lazyWithReload } from '../../utils/lazyWithReload'
-import { formatPrecio } from '../../utils/formatters'
+import { formatDate, formatPrecio } from '../../utils/formatters'
 import QueryErrorState from '../layout/QueryErrorState'
 import type { ReglaMinimoPedido } from '../../utils/montoMinimo'
 
@@ -55,6 +56,7 @@ export default function ConfiguracionContainer() {
   const actualizarAlertasCombos = useActualizarAlertasCombosMutation()
   const actualizarDiasAtrasFechaPedido = useActualizarDiasAtrasFechaPedidoMutation()
   const actualizarDiasAvisoTransferencia = useActualizarDiasAvisoTransferenciaMutation()
+  const actualizarCierraCajasDesde = useActualizarCierraCajasDesdeMutation()
   const actualizarAlicuotaIibb = useActualizarAlicuotaIibbMutation()
   const actualizarMargenRedondeoCobro = useActualizarMargenRedondeoCobroMutation()
   const actualizarVentaEmpleadosMetas = useActualizarVentaEmpleadosCuentaMetasMutation()
@@ -180,6 +182,17 @@ export default function ConfiguracionContainer() {
     }
   }, [actualizarDiasAvisoTransferencia, notify])
 
+  const handleGuardarCierraCajasDesde = useCallback(async (fecha: string | null) => {
+    try {
+      await actualizarCierraCajasDesde.mutateAsync(fecha)
+      notify.success(fecha
+        ? `Las cajas se cierran desde el ${formatDate(fecha)}`
+        : 'La sucursal quedó sin fecha de arranque')
+    } catch (err) {
+      notify.error(err instanceof Error ? err.message : 'No se pudo guardar la configuración')
+    }
+  }, [actualizarCierraCajasDesde, notify])
+
   const handleGuardarAlicuotaIibb = useCallback(async (pct: number) => {
     try {
       const guardada = await actualizarAlicuotaIibb.mutateAsync(pct)
@@ -274,6 +287,10 @@ export default function ConfiguracionContainer() {
         puedeEditarDiasAvisoTransferencia={isAdmin}
         guardandoDiasAvisoTransferencia={actualizarDiasAvisoTransferencia.isPending}
         onGuardarDiasAvisoTransferencia={handleGuardarDiasAvisoTransferencia}
+        cierraCajasDesde={politicas.cierraCajasDesde}
+        puedeEditarCierraCajasDesde={isAdmin}
+        guardandoCierraCajasDesde={actualizarCierraCajasDesde.isPending}
+        onGuardarCierraCajasDesde={handleGuardarCierraCajasDesde}
         alicuotaIibbPct={politicas.alicuotaIibbPct}
         puedeEditarAlicuotaIibb={isAdmin}
         guardandoAlicuotaIibb={actualizarAlicuotaIibb.isPending}

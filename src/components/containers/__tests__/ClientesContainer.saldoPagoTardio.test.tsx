@@ -57,6 +57,8 @@ vi.mock('../../../hooks/queries', () => ({
   useClienteAdmiteAdelantoQuery: () => ({ data: undefined }),
   usePedidosParaImputarQuery: () => ({ data: undefined }),
   useUsuariosQuery: () => ({ data: [] }),
+  useRendicionCerradaQuery: () => ({ data: false }),
+  useControlRendicionCerradoQuery: () => ({ data: false }),
 }))
 
 const usePagosMock = () => ({
