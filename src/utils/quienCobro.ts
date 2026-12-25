@@ -5,8 +5,12 @@
  * cobrar y no sigue a la boleta). Lo que cobra el chofer es suyo; lo que cobra la oficina, de quien
  * lo carga; lo que la oficina carga al marcar una entrega con un chofer es del chofer. El admin
  * elige a cualquiera; el encargado, sólo al chofer de la boleta (`_cobrador_de_cobro`).
+ *
+ * La oficina ve la propuesta de `quienCobroDe` en todas las ventanas que cobran (decisión del dueño
+ * del 24/12): una sola regla, un solo campo (`CampoQuienCobro`).
  */
 import type { EleccionChofer } from './choferDeEntrega'
+import { formatDate } from './formatters'
 
 /**
  * Quién cobró en «Entregar y registrar pago» desde la oficina.
@@ -69,14 +73,119 @@ export function argQuienCobro(cobradoPor: string | null | undefined): { p_cobrad
   return cobradoPor ? { p_cobrado_por: cobradoPor } : {}
 }
 
+/** Una persona que puede figurar en «Quién cobró». */
+export interface PersonaQueCobra {
+  id: string
+  nombre: string
+  /** Es del depósito: se ofrece sólo si la boleta la repartió esa persona. */
+  deposito?: boolean
+}
+
+type UsuarioParaCobrar = { id: string; nombre?: string | null; rol?: string | null; activo?: boolean | null }
+
 /**
  * A quién puede poner el admin en «Quién cobró»: los usuarios activos que no son del depósito
  * (el server además pide que sean de la sucursal).
  */
-export function quienesCobranDe(
-  usuarios: ReadonlyArray<{ id: string; nombre?: string | null; rol?: string | null; activo?: boolean | null }>,
-): Array<{ id: string; nombre: string }> {
+export function quienesCobranDe(usuarios: ReadonlyArray<UsuarioParaCobrar>): PersonaQueCobra[] {
+  return personasDeLaSucursal(usuarios)
+    .filter(p => !p.deposito)
+    .map(({ id, nombre }) => ({ id, nombre }))
+}
+
+/** Todos los activos, para `quienCobroDe`: los del depósito van marcados, porque alguno reparte. */
+export function personasDeLaSucursal(usuarios: ReadonlyArray<UsuarioParaCobrar>): PersonaQueCobra[] {
   return usuarios
-    .filter(u => u.activo !== false && u.rol !== 'deposito')
-    .map(u => ({ id: u.id, nombre: u.nombre ?? '' }))
+    .filter(u => u.activo !== false)
+    .map(u => ({ id: u.id, nombre: u.nombre ?? '', ...(u.rol === 'deposito' ? { deposito: true } : {}) }))
+}
+
+/** Quién cobró: un id, `null` = quien carga («Yo»), `undefined` = falta elegirlo. */
+export type QuienCobro = string | null | undefined
+
+export interface QuienCobroResuelto {
+  /** A quién se puede poner, además de «Yo». */
+  opciones: PersonaQueCobra[]
+  cobradoPor: QuienCobro
+  /** Por qué hay que elegir, si falta. */
+  faltaElegir: string | null
+}
+
+/**
+ * Quién cobró, cuando carga la oficina: a quién se propone, a quién se puede poner y con quién queda.
+ *
+ * - Si todo lo que se cobra es de una sola persona, se la propone. Si es de más de una, hay que
+ *   elegir. Cuentan como «Yo» las boletas sin chofer, las de quien carga y las de un chofer dado de
+ *   baja; una de ésas y una de un chofer son dos personas (decisión del dueño, 24/12).
+ * - `entrega` es el chofer que entrega otras boletas en la misma operación: entra en la cuenta.
+ * - El admin pone a cualquiera. El encargado, a sí mismo o al chofer de TODAS las boletas que cobra:
+ *   a otro el server le rechaza el lote entero.
+ * - Lo elegido a mano (`elegido`; `undefined` = no tocó el campo) no se pisa mientras siga siendo
+ *   una opción.
+ */
+export function quienCobroDe(args: {
+  /** El `transportista_id` de cada boleta que se cobra. */
+  choferes: ReadonlyArray<string | null | undefined>
+  entrega?: string | null
+  personas: ReadonlyArray<PersonaQueCobra>
+  yoId?: string | null
+  esAdmin: boolean
+  elegido: QuienCobro
+}): QuienCobroResuelto {
+  const { choferes, entrega, yoId, esAdmin, elegido } = args
+  // Sin la lista de personas (no cargó) el cobro de un chofer no pasa callado a «Yo»: se lo propone igual,
+  // sin nombre, y el server valida que siga activo. Con más de uno no hay cómo distinguirlos.
+  const sinLista = args.personas.length === 0
+  const repartieron = [...new Set([...choferes, entrega])].filter((id): id is string => !!id && id !== yoId)
+  const personas = sinLista ? repartieron.map(id => ({ id, nombre: 'quien repartió', deposito: false })) : args.personas
+  const noSeSabe = sinLista && repartieron.length > 1
+  const persona = (id: string | null | undefined): string | null =>
+    id && id !== yoId && personas.some(p => p.id === id) ? id : null
+  const deLasBoletas = new Set(choferes.map(persona))
+  const todos = new Set(deLasBoletas)
+  if (choferes.length > 0 && entrega) todos.add(persona(entrega))
+
+  const [unica = null] = todos
+  const propuesta: QuienCobro = todos.size > 1 ? undefined : unica
+
+  const opciones = personas.filter(p => {
+    if (p.id === yoId || noSeSabe) return false
+    if (!esAdmin) return deLasBoletas.size === 1 && deLasBoletas.has(p.id)
+    return !p.deposito || todos.has(p.id)
+  })
+  const sigueSiendoOpcion = elegido === null || opciones.some(p => p.id === elegido)
+  const cobradoPor = elegido !== undefined && sigueSiendoOpcion ? elegido : propuesta
+  if (cobradoPor !== undefined) return { opciones, cobradoPor, faltaElegir: null }
+
+  let faltaElegir = 'Elegí quién cobró: estas boletas son de más de una persona.'
+  if (noSeSabe) faltaElegir = 'Elegí quién cobró: todavía no se pudo ver quién repartió.'
+  else if (!esAdmin && opciones.length === 0) {
+    faltaElegir += ' Juntas sólo podés cobrarlas a tu nombre; para la caja de un chofer, cobrá las suyas aparte.'
+  }
+  return { opciones, cobradoPor, faltaElegir }
+}
+
+/** Cómo está la caja de esa persona ese día. En disconformidad ya se controló, pero falta resolverla. */
+export type EstadoDeLaCaja = 'abierta' | 'disconformidad' | 'cerrada'
+
+/**
+ * En qué caja entra el cobro, para leerlo antes de cobrar. Con la caja en disconformidad no entra en
+ * ésa sino en la siguiente de esa persona; con la caja cerrada el server lo rechaza.
+ */
+export function textoDeLaCaja(args: {
+  cobradoPor: string | null
+  personas: ReadonlyArray<PersonaQueCobra>
+  yoId?: string | null
+  fecha: string
+  estado?: EstadoDeLaCaja
+}): string {
+  const { cobradoPor, personas, yoId, fecha, estado = 'abierta' } = args
+  const mia = !cobradoPor || cobradoPor === yoId
+  const nombre = personas.find(p => p.id === cobradoPor)?.nombre || 'quien cobró'
+  const dia = formatDate(fecha)
+  if (estado === 'abierta') return `Entra en ${mia ? 'tu caja' : `la caja de ${nombre}`} del ${dia}`
+  const caja = `${mia ? 'Tu caja' : `La caja de ${nombre}`} del ${dia}`
+  return estado === 'cerrada'
+    ? `${caja} ya está cerrada: este cobro se va a rechazar`
+    : `${caja} ya se controló: este cobro entra en la siguiente`
 }

@@ -28,8 +28,8 @@ import NumberInput from '../ui/NumberInput'
 import MontoLeido from '../ui/MontoLeido'
 import { formatPrecio, fechaLocalISO, formatDateTime, getFormaPagoLabel } from '../../utils/formatters'
 import { parsePrecio } from '../../utils/calculations'
-import CampoQuienCobro, { type PersonaQueCobra } from '../rendiciones/CampoQuienCobro'
-import { cobradorDeLaEntrega } from '../../utils/quienCobro'
+import QuienCobroEnSuCaja from '../rendiciones/QuienCobroEnSuCaja'
+import { cobradorDeLaEntrega, quienCobroDe, type PersonaQueCobra, type QuienCobro } from '../../utils/quienCobro'
 import { esSaldoAFavorAplicado, notaCreditoAplicada, saldoAFavorAplicado, textoNotaCreditoAplicada, textoSaldoAFavorAplicado } from '../../utils/saldoAFavor'
 import { FORMAS_PAGO_SELECCIONABLES, esFormaPagoNoDineraria } from '../../constants/formasPago'
 import { useFechaMinimaPago, useFechasMinimasPorCobrador } from '../../hooks/queries/useUltimaFechaCajaCerradaQuery'
@@ -76,8 +76,8 @@ export interface PagoPedidoPayload {
    */
   pagadoAntes: number
   /**
-   * T4 (#1710): quién cobró, sólo si lo eligió el admin (`null` = él mismo). Sin el campo, el
-   * container decide: en modo entrega, el chofer; si no, quien carga.
+   * T4 (#1710): quién cobró, si carga la oficina (`null` = quien carga). Sin el campo, el container
+   * decide: en modo entrega, el chofer; si no, quien carga.
    */
   cobradoPor?: string | null
 }
@@ -145,8 +145,8 @@ export interface ModalPagoPedidoProps {
   /** "Retiró en depósito": sólo admin y encargado. */
   permitirRetiro?: boolean
   /**
-   * T4 (#1710): con esto (sólo para el admin) se elige «Quién cobró»: de qué caja es el cobro. En
-   * modo entrega arranca en el chofer de la entrega; si no, en «Yo».
+   * Las personas de la sucursal, para «Quién cobró» (admin y encargado): de qué caja es el cobro. Se
+   * propone al chofer de la boleta, o al que la entrega; sin chofer, «Yo» (`quienCobroDe`).
    */
   quienesCobran?: PersonaQueCobra[]
   /** El id de quien carga (para no repetirlo en «Quién cobró»). */
@@ -176,6 +176,7 @@ const FORMAS_PAGO_OPCIONES: Array<{ value: string; label: string }> =
   FORMAS_PAGO_SELECCIONABLES.map(m => ({ value: m.value, label: m.label }))
 
 const FORMA_ADELANTO_SUELDO = { value: 'adelanto_sueldo', label: 'Adelanto de sueldo' }
+const SIN_CAJA_ADELANTO = 'Un adelanto de sueldo no es plata de ninguna caja.'
 
 const ModalPagoPedido = memo(function ModalPagoPedido({
   pedido,
@@ -285,15 +286,26 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
   const [confirmConfig, setConfirmConfig] = useState<ModalConfirmacionConfig | null>(null)
   const [eleccionChofer, setEleccionChofer] = useState<EleccionChofer | null>(null)
   const faltaChofer = !!modoEntregaTransportista && !!pedirChofer && !eleccionChofer
-  // T4: lo que eligió el admin en «Quién cobró» (undefined: no tocó el campo).
-  // Un cobro sin confirmar vuelve con la caja con la que viajó.
-  const [cobradoPorElegido, setCobradoPorElegido] = useState<string | null | undefined>(
-    () => leerCobroSinConfirmar(String(pedido.id))?.cobradoPor)
-  const cobradoPorVisible: string | null = cobradoPorElegido !== undefined
-    ? cobradoPorElegido
-    : modoEntregaTransportista
-      ? cobradorDeLaEntrega(undefined, eleccionChofer, pedido.transportista_id)
-      : null
+  // T4: lo que se eligió en «Quién cobró» (undefined: no se tocó el campo). Un cobro sin confirmar
+  // vuelve con la caja con la que viajó; sin el dato, viajó sin nadie: era de quien lo cargó.
+  const [cobradoPorElegido, setCobradoPorElegido] = useState<QuienCobro>(
+    () => (sinConfirmar ? sinConfirmar.cobradoPor ?? null : undefined))
+  const choferDeLaBoleta = modoEntregaTransportista
+    ? cobradorDeLaEntrega(undefined, eleccionChofer, pedido.transportista_id)
+    : pedido.transportista_id
+  const quien = quienCobroDe({
+    choferes: [choferDeLaBoleta],
+    personas: quienesCobran ?? [],
+    yoId,
+    esAdmin: isAdmin,
+    elegido: cobradoPorElegido,
+  })
+  // Quien no es de la oficina no elige: en la entrega, la caja es la del chofer; si no, la propia.
+  const cobradoPorVisible: QuienCobro = quienesCobran
+    ? quien.cobradoPor
+    : cobradoPorElegido !== undefined
+      ? cobradoPorElegido
+      : modoEntregaTransportista ? choferDeLaBoleta : null
   // D6 (T5): la fecha mínima del cobro nuevo es la de la caja de quien cobra (la elegida o la propia): el
   // día siguiente a su último cierre. Los cobros ya hechos miran la de quien los cobró (`cajaCerradaDe`).
   const fechaMinimaCobro = useFechaMinimaPago(true, cobradoPorVisible ?? yoId)
@@ -322,6 +334,7 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
     if (estado === 'entro') setCobroQueYaEntro(sinConfirmar.pagos.reduce((s, p) => s + p.monto, 0))
     setFechaPago(fechaLocalISO())
     setObservaciones('')
+    setCobradoPorElegido(undefined)
     setLineas([{ formaPago: 'efectivo', monto: saldoPendiente > 0 ? saldoPendiente.toFixed(2) : '' }])
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pagosConocidos, yaPagado])
@@ -423,14 +436,19 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
       setError('Elegí quién repartió el pedido.')
       return
     }
+    if (quienesCobran && cobradoPorVisible === undefined) {
+      setError(quien.faltaElegir ?? 'Elegí quién cobró.')
+      return
+    }
     const eleccion = modoEntregaTransportista && pedirChofer && eleccionChofer ? eleccionChofer : undefined
     const pagos = lineas
       .filter(l => parsePrecio(l.monto) > 0)
       .map(l => ({ formaPago: l.formaPago, monto: parsePrecio(l.monto) }))
 
-    // Huella: todo lo que define "este cobro y no otro". Cambiar un monto o una
-    // forma de pago acuña UUIDs nuevos; reintentar lo mismo reusa los de antes.
-    const huella = huellaCobroPedido({ pedidoId: String(pedido.id), fechaPago, observaciones, pagos })
+    // Huella: todo lo que define "este cobro y no otro". Cambiar un monto, una
+    // forma de pago o quién cobró acuña UUIDs nuevos; reintentar lo mismo reusa los de antes.
+    const cobradoPor = quienesCobran ? cobradoPorVisible : sinConfirmar?.cobradoPor
+    const huella = huellaCobroPedido({ pedidoId: String(pedido.id), fechaPago, observaciones, pagos, cobradoPor })
     const huellas = pagos.map((_, i) => `${huella}#${i}`)
     // El cobro sin confirmar viajó con su clave (la del alta no sale de esta
     // huella): si se reintenta igual, va con esa.
@@ -450,11 +468,9 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
         clientRequestIds,
         pagadoAntes: yaPagado,
         ...(eleccion ? { eleccionChofer: eleccion } : {}),
-        // T4: el reintento de un cobro sin confirmar va con su caja (es parte de la solicitud:
-        // con otra, el server lo toma por otro cobro y lo rechaza).
-        ...(reintentaSinConfirmar && sinConfirmar!.cobradoPor !== undefined
-          ? { cobradoPor: sinConfirmar!.cobradoPor }
-          : quienesCobran ? { cobradoPor: cobradoPorVisible } : {}),
+        // T4: la caja es parte de la solicitud. Sin el campo, el reintento va con la caja con la que
+        // viajó: con otra, el server lo toma por otro cobro y rechaza la clave.
+        ...(quienesCobran || (reintentaSinConfirmar && cobradoPor !== undefined) ? { cobradoPor } : {}),
       })
       // Que resuelva no prueba que el cobro entró: la entrega con pago cierra el
       // modal sin tirar si el cobro falla. Ese camino guarda el cobro sin
@@ -713,11 +729,14 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
         )}
 
         {quienesCobran && !soloAnulacion && (
-          <CampoQuienCobro
+          <QuienCobroEnSuCaja
             id="quien-cobro-pedido"
-            personas={quienesCobran}
-            value={cobradoPorVisible === yoId ? null : cobradoPorVisible}
+            quien={quien}
             yoId={yoId}
+            fecha={fechaPago}
+            sinCaja={faltaChofer
+              ? 'Elegí quién repartió y te propone su caja.'
+              : lineas.every(l => l.formaPago === FORMA_ADELANTO_SUELDO.value) ? SIN_CAJA_ADELANTO : null}
             onChange={setCobradoPorElegido}
           />
         )}

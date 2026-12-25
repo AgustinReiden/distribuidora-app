@@ -15,6 +15,7 @@ import { useBackup } from '../../hooks/supabase'
 import { lazyWithReload } from '../../utils/lazyWithReload'
 import QueryErrorState from '../layout/QueryErrorState'
 import { stockBajo } from '../../utils/stockMinimo'
+import AvisoCajasSinCerrar from '../rendiciones/AvisoCajasSinCerrar'
 
 const VistaDashboard = lazyWithReload(() => import('../vistas/VistaDashboard'))
 
@@ -132,6 +133,7 @@ export default function DashboardContainer(): React.ReactElement {
         totalClientes={clientes.length}
         avanceMetas={avanceMetas}
         productosStockBajo={productosStockBajo}
+        avisoCajas={isAdmin || isEncargado ? <AvisoCajasSinCerrar /> : null}
       />
     </Suspense>
   )

@@ -21,6 +21,8 @@ import { render, screen, waitFor, fireEvent, cleanup } from '@testing-library/re
 let fechaMinimaMock: string | undefined
 /** D6 (T5): la caja de cada quien cobró; sin entrada, `fechaMinimaMock` para todos. */
 let cajasPorCobrador: Record<string, string> | null = null
+// «Quién cobró» trae el barrel de queries, y con él el cliente real (sin .env: "supabaseUrl is required").
+vi.mock('../../lib/supabase', () => ({ supabase: {}, setSucursalHeader: vi.fn(), getSucursalHeader: () => 1 }))
 vi.mock('../../hooks/queries/useUltimaFechaCajaCerradaQuery', () => ({
   useFechaMinimaPago: () => fechaMinimaMock,
   useFechasMinimasPorCobrador: (cobradores: ReadonlyArray<string | null | undefined>) => new Map(

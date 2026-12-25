@@ -158,10 +158,13 @@ export function huellaCobroPedido(c: {
   fechaPago: string
   observaciones?: string | null
   pagos: ReadonlyArray<{ formaPago: string; monto: number }>
+  /** De qué caja: con otra es otro cobro, y el server rechaza la clave repetida. Sin nadie, de quien carga. */
+  cobradoPor?: string | null
 }): string {
   return [
     'pedido', c.pedidoId, c.fechaPago, (c.observaciones ?? '').trim(),
     c.pagos.map(p => `${p.monto}@${p.formaPago}`).join(','),
+    ...(c.cobradoPor ? [c.cobradoPor] : []),
   ].join('|')
 }
 

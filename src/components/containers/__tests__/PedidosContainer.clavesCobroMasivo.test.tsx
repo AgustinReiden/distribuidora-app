@@ -148,10 +148,15 @@ vi.mock('../../modals/ModalPagosMasivos', () => ({
   ),
 }))
 vi.mock('../../modals/ModalEntregaYPagoMasivos', () => ({
-  default: ({ onConfirm }: { onConfirm: (t: string, forma: string, ids: { idsEntregar: string[]; idsCobrar: string[] }, fecha: string) => Promise<void> }) => (
-    <button type="button" onClick={() => void onConfirm('t-1', 'efectivo', { idsEntregar: ['20'], idsCobrar: ['21'] }, '2026-11-05')}>
-      Confirmar entrega y pago
-    </button>
+  default: ({ onConfirm }: { onConfirm: (t: string, forma: string, ids: { idsEntregar: string[]; idsCobrar: string[] }, fecha: string, cobradoPor?: string | null) => Promise<void> }) => (
+    <>
+      <button type="button" onClick={() => void onConfirm('t-1', 'efectivo', { idsEntregar: ['20'], idsCobrar: ['21'] }, '2026-11-05')}>
+        Confirmar entrega y pago
+      </button>
+      <button type="button" onClick={() => void onConfirm('t-1', 'efectivo', { idsEntregar: ['20'], idsCobrar: ['21'] }, '2026-11-05', 't-2')}>
+        Confirmar con la caja de otro
+      </button>
+    </>
   ),
 }))
 
@@ -242,6 +247,23 @@ describe('PedidosContainer — la clave del cobro masivo (COB-F-5)', () => {
 
     const [p, s] = entregaYPagoMasivos.mutateAsync.mock.calls.map(c => c[0])
     expect(s.clientRequestIdCobrar).toBe(p.clientRequestIdCobrar)
+    expect(s.clientRequestIdEntregar).toBe(p.clientRequestIdEntregar)
+  })
+
+  it('entrega y pago masivos: a la caja de otro es otro cobro, y la entrega conserva su clave', async () => {
+    entregaYPagoMasivos.mutateAsync.mockResolvedValue({ entregados: 0, cobrados: 0, error: { paso: 'cobrar', mensaje: 'Sin conexión' } })
+    const user = userEvent.setup()
+    renderContainer()
+
+    await confirmarEntregaYPago(user)
+    await waitFor(() => expect(entregaYPagoMasivos.mutateAsync).toHaveBeenCalledTimes(1))
+    await user.click(await screen.findByRole('button', { name: 'Abrir entrega y pago' }))
+    await user.click(await screen.findByRole('button', { name: 'Confirmar con la caja de otro' }, ESPERA_MODAL))
+    await waitFor(() => expect(entregaYPagoMasivos.mutateAsync).toHaveBeenCalledTimes(2))
+
+    const [p, s] = entregaYPagoMasivos.mutateAsync.mock.calls.map(c => c[0])
+    expect(s.cobradoPor).toBe('t-2')
+    expect(s.clientRequestIdCobrar).not.toBe(p.clientRequestIdCobrar)
     expect(s.clientRequestIdEntregar).toBe(p.clientRequestIdEntregar)
   })
 })
