@@ -2,7 +2,7 @@
 # Stage 1: Build
 # =============================================================================
 # node:20-alpine
-FROM node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 AS builder
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS builder
 
 WORKDIR /app
 
@@ -39,7 +39,7 @@ RUN npm run build:strict
 # Stage 2: Serve
 # =============================================================================
 # nginx:1.27-alpine
-FROM nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+FROM nginx:1.31-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
 
 # Remove default config
 RUN rm /etc/nginx/conf.d/default.conf
