@@ -214,6 +214,10 @@ Si vas a escribir o aplicar SQL de estos temas sin abrir esta carpeta, leé este
   Un producto **con stock y sin promedio** no tiene de dónde partir: `_cpp_linea` le da a todo su
   stock el costo del primer renglón pagado, y el regalo de la misma factura entra después y diluye
   (#1603, B2): 10 u. en stock sin promedio, 10 de regalo y 10 a 100 dan 66,67, no 100 ni 50.
+  El IVA de compra que resta el estado de resultados sigue la misma cadena, en `_eerr_iva_unitario`:
+  un camino nuevo que mueva `costo_promedio` se suma también ahí. Lo vigila el oráculo N1 de
+  `scripts/test-estado-resultados-iva-y-consumo.sql` (todo comprado con A al 21 %, el IVA por unidad es
+  el 21 % del promedio).
   "Más nueva" para la reposición es
   por `(fecha_compra, created_at, id)` y sin regalos, en los dos lugares que la eligen
   (`_ninguna_compra_mas_nueva` y `_reposicion_desde_ultima_compra`): el clon tiene un id nuevo
