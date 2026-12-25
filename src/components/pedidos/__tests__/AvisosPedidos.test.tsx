@@ -14,10 +14,13 @@ import { MemoryRouter } from 'react-router-dom'
 const usePedidosTrabadosQuery = vi.fn()
 const usePedidosSinResolverQuery = vi.fn()
 const useRutasAbiertasQuery = vi.fn()
+const { releer } = vi.hoisted(() => ({ releer: vi.fn() }))
 
 vi.mock('../../../hooks/queries/useRutasAbiertasQuery', () => ({
   useRutasAbiertasQuery: (...args: unknown[]) => useRutasAbiertasQuery(...args),
+  useReleerRutasAbiertas: () => releer,
 }))
+vi.mock('../../../contexts/NotificationContext', () => ({ useNotification: () => ({ warning: vi.fn(), error: vi.fn() }) }))
 
 vi.mock('../../../hooks/queries/usePedidosTrabadosQuery', () => ({
   usePedidosTrabadosQuery: (...args: unknown[]) => usePedidosTrabadosQuery(...args),
@@ -183,6 +186,7 @@ describe('AvisosPedidos · ruta que quedó abierta', () => {
     usePedidosTrabadosQuery.mockReturnValue({ data: [], isLoading: false })
     usePedidosSinResolverQuery.mockReturnValue({ data: [], isLoading: false })
     useRutasAbiertasQuery.mockReturnValue({ data: rutas })
+    releer.mockResolvedValue(rutas)
   })
 
   it('la cuenta en la línea y, al desplegar, cada botón lleva su boleta y la fecha de la ruta', async () => {

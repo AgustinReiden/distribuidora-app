@@ -90,7 +90,9 @@ export default function AvisosPedidos({ enabled, onVolverAPendiente, onSeEntrego
           tenían sueltos en el container. */}
       {expandido && (
         <div id={idPaneles} className="mt-3 space-y-3">
-          <AvisoRutasAbiertas rutas={rutas} onSeEntrego={onSeEntrego} onNoSeEntrego={onNoSeEntrego} />
+          {rutas.length > 0 && (
+            <AvisoRutasAbiertas rutas={rutas} onSeEntrego={onSeEntrego} onNoSeEntrego={onNoSeEntrego} />
+          )}
           <PanelPedidosNoEntregados />
           <PanelPedidosTrabados enabled={enabled} onVolverAPendiente={onVolverAPendiente} />
         </div>

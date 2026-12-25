@@ -2,14 +2,20 @@
  * El aviso de las rutas de días anteriores que quedaron abiertas, con cada boleta sin marcar y sus
  * dos salidas. Es el mismo en Pedidos y en Recorridos; quien lo usa resuelve qué hace cada botón
  * y monta las ventanas afuera: el renglón desaparece en cuanto la boleta queda marcada.
+ *
+ * El aviso puede ser viejo: otro usuario marcó esa boleta y la puso en la ruta de hoy, y marcarla
+ * desde acá la sacaría del camión. Por eso cada botón vuelve a leer la ruta antes de abrir nada.
  */
-import React from 'react'
+import React, { useState } from 'react'
 import { Button } from '../ui/Button'
 import Card from '../ui/Card'
+import { useNotification } from '../../contexts/NotificationContext'
+import { useReleerRutasAbiertas } from '../../hooks/queries/useRutasAbiertasQuery'
 import { diaMes, type RutaAbierta } from '../../utils/rutaAbierta'
 import type { PedidoDB } from '../../types'
 
 export interface AvisoRutasAbiertasProps {
+  /** Con alguna: sin rutas abiertas no se monta. */
   rutas: RutaAbierta[]
   /** `fechaRuta` es el día que se propone para la entrega. */
   onSeEntrego: (pedido: PedidoDB, fechaRuta: string) => void
@@ -20,8 +26,28 @@ export default function AvisoRutasAbiertas({
   rutas,
   onSeEntrego,
   onNoSeEntrego,
-}: AvisoRutasAbiertasProps): React.ReactElement | null {
-  if (rutas.length === 0) return null
+}: AvisoRutasAbiertasProps): React.ReactElement {
+  const notify = useNotification()
+  const releer = useReleerRutasAbiertas()
+  /** El botón que está mirando la ruta de nuevo; mientras tanto no entra otro toque. */
+  const [revisando, setRevisando] = useState<string | null>(null)
+
+  const abrir = async (
+    boton: string, rutaId: string, pedidoId: PedidoDB['id'], seguir: (pedido: PedidoDB, fechaRuta: string) => void,
+  ): Promise<void> => {
+    if (revisando) return
+    setRevisando(boton)
+    try {
+      const ruta = (await releer()).find(r => r.id === rutaId)
+      const boleta = ruta?.boletas.find(b => String(b.pedido.id) === String(pedidoId))
+      if (ruta && boleta) seguir(boleta.pedido, ruta.fecha)
+      else notify.warning('Esa boleta ya cambió: la marcaron o la pasaron a otra ruta. El aviso se actualizó.')
+    } catch (e) {
+      notify.error((e as Error).message)
+    } finally {
+      setRevisando(null)
+    }
+  }
 
   return (
     <div className="space-y-3">
@@ -45,7 +71,8 @@ export default function AvisoRutasAbiertas({
                     size="touch"
                     className="flex-1 px-3 sm:flex-none"
                     aria-label={`Se entregó: ${cliente}`}
-                    onClick={() => onSeEntrego(pedido, ruta.fecha)}
+                    loading={revisando === `se-${pedido.id}`}
+                    onClick={() => { void abrir(`se-${pedido.id}`, ruta.id, pedido.id, onSeEntrego) }}
                   >
                     Se entregó
                   </Button>
@@ -55,7 +82,8 @@ export default function AvisoRutasAbiertas({
                     size="touch"
                     className="flex-1 px-3 sm:flex-none"
                     aria-label={`No se entregó: ${cliente}`}
-                    onClick={() => onNoSeEntrego(pedido)}
+                    loading={revisando === `no-${pedido.id}`}
+                    onClick={() => { void abrir(`no-${pedido.id}`, ruta.id, pedido.id, p => onNoSeEntrego(p)) }}
                   >
                     No se entregó
                   </Button>
