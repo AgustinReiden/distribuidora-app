@@ -9,6 +9,10 @@
  * Los ingresos son la venta de productos neta de notas de crédito (la «venta» del gerencial): es
  * la base del %. Los envíos cobrados van DESPUÉS de la contribución porque el gerencial los deja
  * afuera de ella, y la contribución de acá tiene que ser la misma que la de Reportes Gerenciales.
+ *
+ * Por el mismo motivo van después el IVA de las compras y el consumo interno (decisión del dueño del
+ * 24/12): se restan SÓLO en esta pantalla. El costo de los productos, el gerencial y la posición
+ * fiscal siguen sin ellos.
  */
 
 export interface EerrGasto {
@@ -112,6 +116,10 @@ export interface EerrPeriodo {
   ingresos_brutos: { total: number; sucursales: EerrIibbSucursal[] }
   gastos: { total: number; grupos: EerrGrupo[] }
   personal: { total: number; empleados: EerrEmpleado[] }
+  /** El IVA pagado por la mercadería que salió en el mes, en positivo. Falta con un server anterior. */
+  iva_compras?: { total: number }
+  /** Los vales blancos del mes, a costo, en positivo. Falta con un server anterior. */
+  consumo_interno?: { total: number; pedidos: number }
   resultado_sucursal: number
   compartidos: { total: number; parte: number; items: EerrCompartidoItem[] }
   ganancia: number
@@ -149,7 +157,14 @@ export interface EstadoResultados {
   }
   actual: EerrPeriodo
   anterior: EerrPeriodo
-  aviso: { gastos: EerrAvisoGasto[]; personal: EerrAvisoPersonal[] }
+  aviso: {
+    gastos: EerrAvisoGasto[]
+    personal: EerrAvisoPersonal[]
+    /** Ni propios ni compartidos en el mes. Falta con un server anterior. */
+    sin_gastos?: boolean
+    /** Los que tienen sueldo vigente en el mes, y cuántos de ellos no tienen ninguna liquidación de sueldo. */
+    empleados?: { con_sueldo: number; sin_liquidar: number }
+  }
 }
 
 /** Qué apertura muestra un renglón al abrirse. */
@@ -213,6 +228,40 @@ function totalGrupo(p: EerrPeriodo, grupo: string): number {
   return num(p.gastos.grupos.find(g => g.grupo === grupo)?.total)
 }
 
+/** Qué tiene restado un mes. Lo compartido cuenta por su tipo: el sueldo de uno de las dos es sueldo. */
+export function loCargado(p: EerrPeriodo): { gastos: boolean; sueldos: boolean } {
+  const comparte = (tipo: EerrCompartidoItem['tipo']): boolean =>
+    p.compartidos.items.some(i => i.tipo === tipo && num(i.parte) !== 0)
+  return {
+    gastos: num(p.gastos.total) !== 0 || comparte('gasto'),
+    sueldos: num(p.personal.total) !== 0 || comparte('sueldo'),
+  }
+}
+
+/** Cómo se llama el último renglón: «Ganancia» sólo si ya se restaron gastos y sueldos. */
+export function rotuloUltimoRenglon(p: EerrPeriodo): string {
+  const { gastos, sueldos } = loCargado(p)
+  if (gastos && sueldos) return 'Ganancia'
+  if (gastos) return 'Antes de sueldos'
+  return sueldos ? 'Antes de gastos' : 'Antes de gastos y sueldos'
+}
+
+/** El rótulo es el del mes elegido: si la otra columna restó otras cosas, hay que decirlo. */
+export function notaUltimoRenglon(actual: EerrPeriodo, anterior: EerrPeriodo): string | undefined {
+  const rotulo = rotuloUltimoRenglon(anterior)
+  if (rotulo === rotuloUltimoRenglon(actual)) return undefined
+  const mes = rotuloMes(anterior.mes)
+  return rotulo === 'Ganancia'
+    ? `En ${mes} ya están restados los gastos y sueldos: la variación no compara lo mismo.`
+    : `En ${mes} es ${rotulo.toLowerCase()}: la variación no compara lo mismo.`
+}
+
+function notaConsumoInterno(p: EerrPeriodo): string {
+  const n = num(p.consumo_interno?.pedidos)
+  const retirado = 'Lo que se retiró con vale blanco, a costo'
+  return n > 0 ? `${retirado}: ${n} ${n === 1 ? 'pedido' : 'pedidos'} en el mes.` : `${retirado}.`
+}
+
 /**
  * Los renglones del estado de resultados, en el orden del issue. Un renglón que da 0 en los dos
  * meses y no es un subtotal (la venta sin costo, los envíos, un grupo sin gastos) no se muestra.
@@ -257,7 +306,11 @@ export function renglonesEstadoResultados(actual: EerrPeriodo, anterior: EerrPer
   agregar('contribucion', 'Contribución', 'subtotal', p => num(p.contribucion.total),
     { nota: 'La misma de Reportes Gerenciales.' })
 
-  // Después de la contribución
+  // Después de la contribución: primero lo que es mercadería
+  agregar('iva_compras', 'IVA de las compras (estimado)', 'linea', p => -num(p.iva_compras?.total),
+    { nota: 'El que se pagó por la mercadería que salió en el mes: vendida, regalada, rota o consumida. Un producto sin compras cargadas suma 0.' })
+  agregar('consumo_interno', 'Consumo interno', 'linea', p => -num(p.consumo_interno?.total),
+    { nota: notaConsumoInterno(actual) })
   agregar('envios', 'Envíos cobrados', 'linea', p => num(p.envios),
     { nota: 'El cargo de envío no es venta: el gerencial lo deja fuera de la contribución.' })
   agregar('ingresos_brutos', 'Ingresos brutos (estimado)', 'linea',
@@ -280,8 +333,8 @@ export function renglonesEstadoResultados(actual: EerrPeriodo, anterior: EerrPer
   agregar('resultado_sucursal', 'Resultado de la sucursal', 'subtotal', p => num(p.resultado_sucursal))
 
   agregar('compartidos', 'Gastos compartidos (su parte)', 'linea', p => -num(p.compartidos.parte),
-    { apertura: { tipo: 'compartidos' }, nota: 'Repartidos entre las sucursales activas según lo que vendió cada una en el mes.' })
-  agregar('ganancia', 'Ganancia', 'total', p => num(p.ganancia))
+    { apertura: { tipo: 'compartidos' }, nota: 'Con el porcentaje guardado al cargar el gasto, o el de la ficha del empleado. No cambia con las ventas.' })
+  agregar('ganancia', rotuloUltimoRenglon(actual), 'total', p => num(p.ganancia), { nota: notaUltimoRenglon(actual, anterior) })
 
   return filas
 }
@@ -305,7 +358,40 @@ export function renglonesQueNoCierran(filas: RenglonEerr[], mes: 'actual' | 'ant
   return malos
 }
 
-/** Cuántas cosas pide revisar el aviso «Antes de confiar en el número». */
+/** El server ya resta el IVA de compras y gastos y el consumo interno. */
+export function restaIvaYConsumo(datos: EstadoResultados): boolean {
+  return datos.actual.iva_compras !== undefined
+}
+
+/**
+ * Lo que falta cargar en el mes, de lo más importante a lo menos. `faltantes` va en «Antes de confiar
+ * en el número»; `enCurso`, en la línea que dice que el mes no terminó: los sueldos se liquidan al
+ * cerrar, así que ahí no son una alarma. Con un server anterior, que no manda los campos, no dice nada.
+ */
+export function avisosDeCarga(datos: EstadoResultados): { faltantes: string[]; enCurso: string | null } {
+  const { aviso, meta, actual } = datos
+  const mes = rotuloMes(meta.mes)
+  const faltantes = aviso.sin_gastos ? [`Ningún gasto cargado en ${mes}.`] : []
+  if (!aviso.empleados) return { faltantes, enCurso: null }
+
+  const { con_sueldo: total, sin_liquidar: faltan } = aviso.empleados
+  if (total === 0) {
+    if (loCargado(actual).sueldos) return { faltantes, enCurso: null }
+    const texto = `No hay empleados cargados con sueldo en ${mes}.`
+    return meta.parcial ? { faltantes, enCurso: texto } : { faltantes: [...faltantes, texto], enCurso: null }
+  }
+  if (faltan === 0) return { faltantes, enCurso: null }
+  if (meta.parcial) {
+    const cuantos = `${faltan === 1 ? 'falta' : 'faltan'} ${faltan} de ${total} empleados`
+    return { faltantes, enCurso: `Los sueldos de ${mes.split(' ')[0]} entran cuando los liquides: ${cuantos}.` }
+  }
+  return {
+    faltantes: [...faltantes, `${faltan} ${faltan === 1 ? 'empleado' : 'empleados'} con sueldo sin liquidar en ${mes}.`],
+    enCurso: null,
+  }
+}
+
+/** Cuántas cosas del mes anterior no están en éste (la lista del aviso «Antes de confiar en el número»). */
 export function cantidadAviso(aviso: EstadoResultados['aviso'] | undefined | null): number {
   return (aviso?.gastos.length ?? 0) + (aviso?.personal.length ?? 0)
 }

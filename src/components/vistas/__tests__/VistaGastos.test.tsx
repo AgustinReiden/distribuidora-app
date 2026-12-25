@@ -120,6 +120,32 @@ describe('VistaGastos — filas', () => {
   })
 })
 
+describe('VistaGastos — el IVA de la factura A o M también va al resultado', () => {
+  const NAFTA = gasto({
+    id: 4, rubro_id: 3, monto_total: 121000, comprobante: 'factura_a', iva: 21000, neto: 100000, costo: 100000,
+  })
+
+  it('la fila y los totales dicen lo mismo que resta el estado de resultados', () => {
+    renderVista({ gastos: [NAFTA] })
+    expect(screen.getByTestId('gasto-4')).toHaveTextContent(/121\.000,00/)
+    expect(screen.getByTestId('gasto-4')).not.toHaveTextContent('Total')
+    expect(total('administracion')).toHaveTextContent(/121\.000,00/)
+    expect(total('todos')).toHaveTextContent(/121\.000,00/)
+  })
+
+  it('las percepciones quedan afuera: se ve además el total del comprobante', () => {
+    renderVista({ gastos: [{ ...NAFTA, monto_total: 124000, percepcion_iva: 3000 }] })
+    expect(total('todos')).toHaveTextContent(/121\.000,00/)
+    expect(screen.getByTestId('gasto-4')).toHaveTextContent(/Total \$\s?124\.000,00/)
+  })
+
+  it('repartido en meses, la cuota y el total de las cuotas llevan el IVA', () => {
+    renderVista({ gastos: [{ ...NAFTA, repartir_meses: 2, mes_fin: '2026-11-01' }] })
+    expect(screen.getByTestId('gasto-4')).toHaveTextContent(/60\.500,00/)
+    expect(screen.getByTestId('gasto-4')).toHaveTextContent(/de \$\s?121\.000,00/)
+  })
+})
+
 describe('VistaGastos — quién edita y anula', () => {
   it('admin de Taco Pozo ve el compartido de Tucumán sin lápiz ni anular', () => {
     renderVista({ gastos: [COMPARTIDO_DE_OTRO], usuarioId: 'u-tacopozo', tieneTodasLasSucursales: false })
