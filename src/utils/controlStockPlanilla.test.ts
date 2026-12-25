@@ -200,6 +200,19 @@ describe('la planilla dice lo que tiene que haber en el depósito', () => {
     expect(ws.pageSetup.printTitlesRow).toBe(`${fila}:${fila}`)
   })
 
+  it('al pie de cada hoja, la sucursal y el día: se cuenta con las hojas sueltas', async () => {
+    const ws = (await planillaDelSistema([COLA], { sucursal: 'Norte & Sur' })).worksheets[0]
+    expect(ws.headerFooter.oddFooter).toBe('&LNorte && Sur&CPágina &P de &N&RStock del 22/12/2026 a las 10:05')
+  })
+
+  it('cada renglón deja lugar para escribir, y uno largo se hace más alto en vez de cortarse', async () => {
+    const LARGO = 'AGUA SABORIZADA SIN GAS DOBLE MANZANA 1500 CC X 6 UNIDADES'
+    const ws = (await planillaDelSistema([COLA, { ...COLA, codigo: 'L1', nombre: LARGO }])).worksheets[0]
+    const alto = (nombre: string): number => Number(ws.getRow(Number(celdaDe(ws, nombre, 'Producto').row)).height)
+    expect(alto('Cola')).toBe(24)
+    expect(alto(LARGO)).toBe(36)
+  })
+
   it('vuelven la sucursal y la respuesta de los camiones', async () => {
     const wb = await planillaDelSistema([CON_CAMION], { sucursal_id: 7, sucursal: 'Taco Pozo', salieron: false })
     expect(celdaDe(wb.worksheets[0], 'Cola', 'Vendido en depósito').value).toBe(40)

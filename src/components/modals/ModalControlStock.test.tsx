@@ -75,8 +75,9 @@ const RESULTADO: AplicarControlStockResult = {
 
 function renderModal(resultado: AplicarControlStockResult = RESULTADO, puedeCargar = true) {
   const onAplicar = vi.fn((_: AplicarControlStockInput) => Promise.resolve(resultado))
-  render(<ModalControlStock productos={PRODUCTOS} puedeCargar={puedeCargar} onAplicar={onAplicar} aplicando={false} onClose={vi.fn()} />)
-  return { onAplicar, user: userEvent.setup() }
+  const onClose = vi.fn()
+  render(<ModalControlStock productos={PRODUCTOS} puedeCargar={puedeCargar} onAplicar={onAplicar} aplicando={false} onClose={onClose} />)
+  return { onAplicar, onClose, user: userEvent.setup() }
 }
 
 // El modal va en un portal: el input se busca en el documento.
@@ -105,6 +106,7 @@ describe('ModalControlStock · una planilla se aplica una vez (#1295)', () => {
     expect(buscarCargaPrevia).toHaveBeenCalledWith(PLANILLA.planillaId)
     // El aviso de que se movió mercadería no aparece: era la propia carga.
     expect(screen.queryByText(/desde que bajaste la planilla/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/productos contados para ajustar/)).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Aplicar ajustes/ })).toBeDisabled()
     expect(onAplicar).not.toHaveBeenCalled()
   })
@@ -226,6 +228,18 @@ describe('ModalControlStock · la descarga lee el servidor y pregunta por los ca
     expect(exportar).not.toHaveBeenCalled()
   })
 
+  it('con la pregunta abierta, Escape la cancela a ella y no cierra la ventana', async () => {
+    leerPlanilla.mockResolvedValue(CON_CAMION)
+    const { user, onClose } = renderModal()
+    await descargar(user)
+    await pregunta()
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('group', { name: /camiones de hoy/ })).not.toBeInTheDocument()
+    expect(onClose).not.toHaveBeenCalled()
+    await user.keyboard('{Escape}')
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
   it('el encargado la baja y no la puede subir', async () => {
     const { user } = renderModal(RESULTADO, false)
     expect(document.querySelector('input[type="file"]')).toBeNull()
@@ -284,6 +298,13 @@ describe('ModalControlStock · al subirla se mira qué se movió', () => {
     expect(await screen.findByText(/No se aplica: el stock libre es 9 y quedaría en -2/)).toBeInTheDocument()
     expect(screen.getByText(/productos contados para ajustar/)).toHaveTextContent('0 de 1 productos contados para ajustar.')
     expect(await aplicar()).toBeDisabled()
+  })
+
+  it('dice cuántos dieron justo: los que no se van a tocar también se contaron', async () => {
+    leerArchivo.mockResolvedValue({ ...PLANILLA, filas: [filaDe('A1', 'Agua', 12, 12), filaDe('B2', 'Birra', 30, 28)] })
+    const { user } = renderModal()
+    await subirPlanilla(user)
+    expect(await screen.findByText(/productos contados para ajustar/)).toHaveTextContent('1 de 2 productos contados para ajustar. 1 dio justo.')
   })
 
   it('con otro para ajustar, el que quedaría negativo se manda igual: decide el servidor', async () => {

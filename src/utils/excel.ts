@@ -383,6 +383,28 @@ const COLUMNAS_CONTROL_STOCK = [
 const FILA_TITULOS_CONTROL_STOCK = 7
 
 /**
+ * Cuántos renglones ocupa un texto en una columna, cortando por palabra. Es una cuenta aproximada
+ * (el ancho de una columna se mide en dígitos): Excel no ajusta solo el alto de una fila que ya lo
+ * trae, y al que le falta le corta el nombre en la hoja impresa.
+ */
+function renglonesQueOcupa(texto: string, ancho: number): number {
+  const mide = (palabra: string): number =>
+    [...palabra].reduce((suma, letra) => suma + (/[A-ZÁÉÍÓÚÑ0-9]/.test(letra) ? 1 : 0.85), 0)
+  let renglones = 1
+  let usado = 0
+  for (const palabra of texto.split(/\s+/).filter(Boolean)) {
+    const largo = mide(palabra)
+    if (usado > 0 && usado + 0.5 + largo > ancho) {
+      renglones += 1
+      usado = largo
+    } else {
+      usado += (usado > 0 ? 0.5 : 0) + largo
+    }
+  }
+  return renglones
+}
+
+/**
  * Exporta la planilla para contar el depósito, con lo que contestó
  * `planilla_control_stock()` en ese momento. Se cuenta con la hoja impresa en la
  * mano: arriba dice qué se cuenta, y entra a lo ancho en una A4 vertical.
@@ -413,6 +435,11 @@ export async function exportControlStock(
   workbook.creator = 'Distribuidora App'
   workbook.created = new Date()
 
+  const hora = new Date(leidaAt).toLocaleTimeString('es-AR', {
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'America/Argentina/Buenos_Aires',
+  })
+  const delDia = `${ROTULO_DIA_PLANILLA} ${formatDate(leidaAt)} a las ${hora}`
+
   const ws = workbook.addWorksheet('Control de Stock', {
     pageSetup: {
       paperSize: 9, // A4
@@ -424,7 +451,9 @@ export async function exportControlStock(
       margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.6, header: 0.2, footer: 0.3 },
       printTitlesRow: `${FILA_TITULOS_CONTROL_STOCK}:${FILA_TITULOS_CONTROL_STOCK}`,
     },
-    headerFooter: { oddFooter: 'Página &P de &N' },
+    // Al pie de cada hoja, de dónde y de cuándo es: el encabezado sale sólo en la primera, y se cuenta
+    // con las hojas sueltas. En estos textos un «&» es un comando: el de un nombre va doble.
+    headerFooter: { oddFooter: `&L${sucursal.replace(/&/g, '&&')}&CPágina &P de &N&R${delDia}` },
   })
   const ultimaCol = COLUMNAS_CONTROL_STOCK.length
 
@@ -441,10 +470,7 @@ export async function exportControlStock(
   ws.getCell('A2').value = `${ROTULO_SUCURSAL_PLANILLA} ${sucursal}`
   ws.getCell('A2').font = { size: 11, bold: true }
   ws.mergeCells('D2:H2')
-  const hora = new Date(leidaAt).toLocaleTimeString('es-AR', {
-    hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'America/Argentina/Buenos_Aires',
-  })
-  ws.getCell('D2').value = `${ROTULO_DIA_PLANILLA} ${formatDate(leidaAt)} a las ${hora}`
+  ws.getCell('D2').value = delDia
   ws.getCell('D2').font = { size: 11 }
   ws.getCell('D2').alignment = { horizontal: 'right' }
 
@@ -517,8 +543,8 @@ export async function exportControlStock(
     }
 
     // Lugar para escribir a mano, y para un nombre largo que ocupa más de un renglón.
-    const renglones = [2, 3].map(col => Math.ceil(String(row.getCell(col).value).length / COLUMNAS_CONTROL_STOCK[col - 1].ancho))
-    row.height = 4 + 15 * Math.max(...renglones, 1)
+    const renglones = [2, 3].map(col => renglonesQueOcupa(String(row.getCell(col).value), COLUMNAS_CONTROL_STOCK[col - 1].ancho))
+    row.height = Math.max(24, 4 + 16 * Math.max(...renglones))
 
     // Fondo alterno
     if (idx % 2 === 1) {
@@ -528,7 +554,7 @@ export async function exportControlStock(
     }
 
     // Columna Stock Real con fondo amarillo claro para indicar que hay que llenar
-    row.getCell(7).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF9E6' } }
+    row.getCell(7).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF2CC' } }
     row.getCell(7).font = { bold: true }
   })
 

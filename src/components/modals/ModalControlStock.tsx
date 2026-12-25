@@ -223,7 +223,17 @@ const ModalControlStock = memo(function ModalControlStock({ productos, puedeCarg
   const negativos = resultado?.rechazados.filter(x => x.motivo !== 'se_movio') ?? [];
 
   return (
-    <ModalBase title="Control de stock" onClose={onClose} maxWidth="max-w-2xl">
+    <ModalBase
+      title="Control de stock"
+      onClose={onClose}
+      maxWidth="max-w-2xl"
+      onEscapeKeyDown={e => {
+        // Con la pregunta abierta, Escape la cancela a ella y no a toda la ventana.
+        if (!preguntaCamiones) return;
+        e.preventDefault();
+        if (!descargando) cerrarPregunta();
+      }}
+    >
       <div className="p-4 space-y-5 max-h-[70vh] overflow-y-auto">
         {/* ── Descargar ── */}
         <section>
@@ -336,7 +346,7 @@ const ModalControlStock = memo(function ModalControlStock({ productos, puedeCarg
                     {seMovieron.length > 0 && (
                       <>
                         <p>{seMovieron.length} producto(s) no se ajustaron: entró o salió mercadería desde que bajaste la planilla.</p>
-                        <ul className="pl-5 list-disc max-h-40 overflow-y-auto">
+                        <ul className="pl-5 list-disc">
                           {seMovieron.map(x => (
                             <li key={x.id}>{x.nombre}: se movió, volvé a contarlo.</li>
                           ))}
@@ -367,12 +377,15 @@ const ModalControlStock = memo(function ModalControlStock({ productos, puedeCarg
               </div>
             ) : preview ? (
               <div className="space-y-3">
-                <div className="text-sm text-gray-700 dark:text-gray-200">
-                  <span className="font-medium">{paraAjustar}</span> de {cambios.length + preview.sinCambio + recontar.length} productos contados para ajustar.
-                  {preview.sinAsociar.length > 0 && (
-                    <span className="text-amber-600"> {preview.sinAsociar.length} sin asociar.</span>
-                  )}
-                </div>
+                {!cargaPrevia && (
+                  <div className="text-sm text-gray-700 dark:text-gray-200">
+                    <span className="font-medium">{paraAjustar}</span> de {cambios.length + preview.sinCambio + recontar.length} productos contados para ajustar.
+                    {preview.sinCambio > 0 && <span> {preview.sinCambio} {preview.sinCambio === 1 ? 'dio' : 'dieron'} justo.</span>}
+                    {preview.sinAsociar.length > 0 && (
+                      <span className="text-amber-600"> {preview.sinAsociar.length} sin asociar.</span>
+                    )}
+                  </div>
+                )}
 
                 {cargaPrevia && (
                   <div className="rounded-lg border border-rose-200 bg-rose-50 dark:bg-rose-900/20 dark:border-rose-700 p-3 text-sm text-rose-700 dark:text-rose-300">
@@ -425,7 +438,7 @@ const ModalControlStock = memo(function ModalControlStock({ productos, puedeCarg
                       Entró o salió mercadería de {recontar.length} producto{recontar.length === 1 ? '' : 's'} desde que bajaste la planilla.
                     </p>
                     <p className="mt-0.5">No se aplican. Bajá una planilla nueva y volvé a contarlos:</p>
-                    <ul className="pl-5 list-disc mt-1 max-h-40 overflow-y-auto">
+                    <ul className="pl-5 list-disc mt-1">
                       {recontar.map(c => (
                         <li key={c.producto.producto_id}>
                           {c.producto.nombre}: tenía que haber {c.tieneQueHaber} y ahora {c.tieneQueHaberAhora}.
@@ -436,7 +449,8 @@ const ModalControlStock = memo(function ModalControlStock({ productos, puedeCarg
                 )}
 
                 {!cargaPrevia && cambios.length > 0 && (
-                  <div className="max-h-56 overflow-y-auto border rounded-lg dark:border-gray-600 divide-y dark:divide-gray-700">
+                  /* Sin alto propio: con dos barras de desplazamiento, una adentro de la otra, se aplicaban ajustes que no se habían visto. */
+                  <div className="border rounded-lg dark:border-gray-600 divide-y dark:divide-gray-700">
                     {cambios.map(c => (
                       <div key={c.producto.producto_id} className="px-3 py-2 text-sm">
                         <div className="flex items-start justify-between gap-3">
