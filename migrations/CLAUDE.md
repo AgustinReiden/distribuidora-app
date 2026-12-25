@@ -217,7 +217,9 @@ Si vas a escribir o aplicar SQL de estos temas sin abrir esta carpeta, leé este
   El IVA de compra que resta el estado de resultados sigue la misma cadena, en `_eerr_iva_unitario`:
   un camino nuevo que mueva `costo_promedio` se suma también ahí. Lo vigila el oráculo N1 de
   `scripts/test-estado-resultados-iva-y-consumo.sql` (todo comprado con A al 21 %, el IVA por unidad es
-  el 21 % del promedio).
+  el 21 % del promedio). Y uno que escriba `pedido_items.costo_unitario_al_crear` (editar, cambiar o
+  repartir un regalo, cambiar el cliente) se suma en `momentos` de `_eerr_iva_compras`: la línea lleva
+  el IVA de cuando tomó su costo, no el del alta del pedido.
   "Más nueva" para la reposición es
   por `(fecha_compra, created_at, id)` y sin regalos, en los dos lugares que la eligen
   (`_ninguna_compra_mas_nueva` y `_reposicion_desde_ultima_compra`): el clon tiene un id nuevo

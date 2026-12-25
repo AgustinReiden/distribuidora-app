@@ -22,8 +22,15 @@
 --       no; y gastos_por_mes (los otros reportes) sigue sin el IVA
 --   N8  el aviso: sin gastos, y cuántos tienen sueldo y no se les liquidó
 --   N9  permisos: las tres funciones son sólo del server y no escriben
---   N10 el costo: con el triple de historia de compras la cuenta no lee más del triple de bloques, y
---       con el triple de boletas, tampoco; los cargos se calculan por compra y no por renglón
+--   N10 el costo: con el triple de historia de compras (con envíos, devoluciones y anuladas) la cuenta
+--       no lee más del triple de bloques ni tarda como si fuera al cuadrado, y con el triple de
+--       boletas, tampoco; los cargos se calculan por compra y no por renglón; y la pantalla recorre la
+--       historia una vez, no una por mes
+--   N11 la línea lleva el IVA de cuando tomó su costo: un pedido editado, un regalo cambiado y un
+--       pedido que cambió de cliente; y su nota de crédito, el mismo
+--   N12 un envío editado sale con el promedio de cuando se editó, como su costo
+--   N13 una compra anterior a la 236 no guardó el promedio: lo que ya había no lleva IVA
+--   N14 el 10,5 % y lo exento; y dar de baja un producto no cambia el mes cerrado
 
 DO $ensayo$
 DECLARE
@@ -40,6 +47,7 @@ DECLARE
   n numeric; m numeric; k numeric;
   v_mal text;
   b1 bigint; b2 bigint; b3 bigint; v_ll bigint;
+  t1 numeric; t2 numeric;
 BEGIN
   IF to_regprocedure('public._eerr_iva_compras(date,date,bigint[])') IS NULL THEN
     RAISE EXCEPTION 'ENSAYO FALLÓ · no existe _eerr_iva_compras (falta la migración NNN_estado_resultados_iva_y_consumo_interno)';
@@ -89,7 +97,11 @@ BEGIN
   RETURNS timestamptz LANGUAGE sql AS $f$ SELECT (p_dia + p_hora::time) AT TIME ZONE 'America/Argentina/Buenos_Aires'; $f$;
   -- Todo corre en una transacción: lo que se acaba de mover toma la hora del caso.
   CREATE FUNCTION pg_temp.fechar(p_ts timestamptz)
-  RETURNS void LANGUAGE sql AS $f$ UPDATE stock_historico SET created_at = p_ts WHERE created_at = now(); $f$;
+  RETURNS void LANGUAGE sql AS $f$
+    UPDATE stock_historico SET created_at = p_ts WHERE created_at = now();
+    UPDATE pedido_historial SET created_at = p_ts WHERE created_at = now();
+    UPDATE pedido_item_sustituciones SET created_at = p_ts WHERE created_at = now();
+  $f$;
 
   CREATE FUNCTION pg_temp.prod(p_suc bigint)
   RETURNS bigint LANGUAGE sql AS $f$
@@ -100,13 +112,14 @@ BEGIN
   -- Una compra de un renglón, por la RPC del front, cargada a esa hora. p_neto: el neto de una A; lo
   -- pagado, en B y sin factura (p_letra NULL).
   CREATE FUNCTION pg_temp.compra(p_suc bigint, p_prod bigint, p_cant int, p_neto numeric, p_letra text, p_ts timestamptz,
-                                 p_bonif numeric DEFAULT 0, p_cargos jsonb DEFAULT '[]', p_perc_iva numeric DEFAULT 0, p_perc_iibb numeric DEFAULT 0)
+                                 p_bonif numeric DEFAULT 0, p_cargos jsonb DEFAULT '[]', p_perc_iva numeric DEFAULT 0, p_perc_iibb numeric DEFAULT 0,
+                                 p_alic numeric DEFAULT 21)
   RETURNS bigint LANGUAGE plpgsql AS $f$
   DECLARE
     v jsonb; v_id bigint;
     v_sub numeric := round(p_cant * p_neto * (1 - p_bonif / 100), 2);
     v_flete numeric := COALESCE((SELECT sum((c->>'monto')::numeric) FROM jsonb_array_elements(p_cargos) c WHERE (c->>'en_factura')::boolean), 0);
-    v_iva numeric := CASE WHEN p_letra = 'A' THEN round((v_sub + v_flete) * 0.21, 2) ELSE 0 END;
+    v_iva numeric := CASE WHEN p_letra = 'A' THEN round((v_sub + v_flete) * p_alic / 100, 2) ELSE 0 END;
   BEGIN
     v := pg_temp.rpc(p_suc, 'la compra', format(
       'SELECT public.registrar_compra_completa(%s, ''Proveedor de ensayo'', %L, %L::date, %s, %s, 0, %s, ''efectivo'', NULL, %L::uuid, %L::jsonb, %L, p_letra_comprobante => %L, p_bonificaciones => %s, p_cargos => %L::jsonb, p_percepcion_iva => %s, p_percepcion_iibb => %s)::text',
@@ -114,7 +127,8 @@ BEGIN
       (p_ts AT TIME ZONE 'America/Argentina/Buenos_Aires')::date, v_sub, v_iva, v_sub + v_flete + v_iva + p_perc_iva + p_perc_iibb,
       current_setting('eerr.ad'),
       jsonb_build_array(jsonb_build_object('producto_id', p_prod, 'cantidad', p_cant, 'costo_unitario', p_neto, 'subtotal', v_sub,
-        'bonificacion', p_bonif, 'porcentaje_iva', CASE WHEN p_letra = 'A' THEN 21 ELSE 0 END, 'impuestos_internos', 0, 'condicion_iva', 'gravado')),
+        'bonificacion', p_bonif, 'porcentaje_iva', CASE WHEN p_letra = 'A' THEN p_alic ELSE 0 END, 'impuestos_internos', 0,
+        'condicion_iva', CASE WHEN p_alic = 0 THEN 'exento' ELSE 'gravado' END)),
       CASE WHEN p_letra IS NULL THEN 'ZZ' ELSE 'FC' END, p_letra, CASE WHEN p_letra IS NULL THEN 0 ELSE v_flete END, p_cargos, p_perc_iva, p_perc_iibb));
     v_id := (v->>'compra_id')::bigint;
     PERFORM pg_temp.fechar(p_ts);
@@ -143,21 +157,37 @@ BEGIN
                         format('SELECT public.anular_compra_atomica(%s, %L::uuid)::text', p_compra, current_setting('eerr.ad')));
     PERFORM pg_temp.fechar(p_ts);
   END $f$;
-  CREATE FUNCTION pg_temp.enviar(p_origen bigint, p_destino bigint, p_cant int, p_ts timestamptz)
-  RETURNS void LANGUAGE plpgsql AS $f$
+  -- Un envío de Tucumán a Taco Pozo: se arma, se puede editar y se acepta, cada cosa a su hora.
+  CREATE FUNCTION pg_temp.armar_envio(p_origen bigint, p_cant int, p_ts timestamptz)
+  RETURNS bigint LANGUAGE plpgsql AS $f$
   DECLARE v_mov bigint;
   BEGIN
     v_mov := (pg_temp.rpc(1, 'el envío', format('SELECT public.crear_movimiento_sucursal(2, ''ensayo'', %L::jsonb)::text',
                 jsonb_build_array(jsonb_build_object('producto_id', p_origen, 'cantidad', p_cant))))->>'movimiento_id')::bigint;
-    PERFORM pg_temp.rpc(2, 'aceptar el envío', format('SELECT public.aceptar_movimiento_sucursal(%s, %L::jsonb)::text', v_mov,
-      jsonb_build_array(jsonb_build_object('item_id', (SELECT id FROM movimiento_sucursal_items WHERE movimiento_id = v_mov),
+    UPDATE movimientos_sucursal SET created_at = p_ts WHERE id = v_mov;
+    PERFORM pg_temp.fechar(p_ts);
+    RETURN v_mov;
+  END $f$;
+  CREATE FUNCTION pg_temp.aceptar_envio(p_mov bigint, p_destino bigint, p_ts timestamptz)
+  RETURNS void LANGUAGE plpgsql AS $f$
+  BEGIN
+    PERFORM pg_temp.rpc(2, 'aceptar el envío', format('SELECT public.aceptar_movimiento_sucursal(%s, %L::jsonb)::text', p_mov,
+      jsonb_build_array(jsonb_build_object('item_id', (SELECT id FROM movimiento_sucursal_items WHERE movimiento_id = p_mov),
                                            'accion', 'match_existente', 'producto_destino_id', p_destino))));
-    UPDATE movimientos_sucursal SET created_at = p_ts, resuelto_at = p_ts + interval '10 minutes' WHERE id = v_mov;
+    UPDATE movimientos_sucursal SET resuelto_at = p_ts WHERE id = p_mov;
     PERFORM pg_temp.fechar(p_ts);
   END $f$;
+  CREATE FUNCTION pg_temp.enviar(p_origen bigint, p_destino bigint, p_cant int, p_ts timestamptz)
+  RETURNS void LANGUAGE sql AS $f$
+    SELECT pg_temp.aceptar_envio(pg_temp.armar_envio(p_origen, p_cant, p_ts), p_destino, p_ts + interval '10 minutes');
+  $f$;
 
+  CREATE FUNCTION pg_temp.entregar(p_ped bigint)
+  RETURNS void LANGUAGE sql AS $f$
+    UPDATE pedidos SET estado = 'entregado', retiro_deposito = true, fecha_entrega = pg_temp.hora(fecha, '12:00') WHERE id = p_ped;
+  $f$;
   -- Un pedido por la RPC del front, entregado ese día (VB: consumo interno).
-  CREATE FUNCTION pg_temp.venta(p_suc bigint, p_items jsonb, p_dia date, p_tipo text DEFAULT 'ZZ')
+  CREATE FUNCTION pg_temp.venta(p_suc bigint, p_items jsonb, p_dia date, p_tipo text DEFAULT 'ZZ', p_entregar boolean DEFAULT true)
   RETURNS bigint LANGUAGE plpgsql AS $f$
   DECLARE v_id bigint; v_t numeric; v_cli bigint;
   BEGIN
@@ -169,11 +199,36 @@ BEGIN
       v_cli, v_t, current_setting('eerr.ad'), p_items, p_dia, p_tipo, v_t))->>'pedido_id')::bigint;
     PERFORM pg_temp.fechar(pg_temp.hora(p_dia, '11:00'));
     UPDATE pedidos SET created_at = pg_temp.hora(p_dia, '11:00') WHERE id = v_id;
-    IF p_tipo <> 'VB' THEN
-      UPDATE pedidos SET estado = 'entregado', retiro_deposito = true, fecha_entrega = pg_temp.hora(p_dia, '12:00') WHERE id = v_id;
+    IF p_tipo <> 'VB' AND p_entregar THEN
+      PERFORM pg_temp.entregar(v_id);
     END IF;
     RETURN v_id;
   END $f$;
+  -- Lo que se le hace a un pedido de Tucumán sin entregar, a esa hora.
+  CREATE FUNCTION pg_temp.editar(p_ped bigint, p_items jsonb, p_ts timestamptz)
+  RETURNS void LANGUAGE plpgsql AS $f$
+  BEGIN
+    PERFORM pg_temp.rpc(1, 'la edición', format('SELECT public.actualizar_pedido_items(%s, %L::jsonb, %L::uuid)::text', p_ped, p_items, current_setting('eerr.ad')));
+    PERFORM pg_temp.fechar(p_ts);
+  END $f$;
+  CREATE FUNCTION pg_temp.a_otro_cliente(p_ped bigint, p_items jsonb, p_ts timestamptz)
+  RETURNS bigint LANGUAGE plpgsql AS $f$
+  DECLARE v_cli bigint; v_id bigint; v_t numeric;
+  BEGIN
+    INSERT INTO clientes (nombre_fantasia, razon_social, direccion, sucursal_id) VALUES ('ZZ eerr otro', 'ZZ eerr otro', 'x', 1) RETURNING id INTO v_cli;
+    SELECT sum((i->>'cantidad')::numeric * (i->>'precio_unitario')::numeric) INTO v_t FROM jsonb_array_elements(p_items) i;
+    v_id := (pg_temp.rpc(1, 'el cambio de cliente', format('SELECT public.cambiar_cliente_pedido(%s, %s, %L::uuid, %L::jsonb, %s, %s, 0)::text',
+              p_ped, v_cli, current_setting('eerr.ad'), p_items, v_t, v_t))->>'nuevo_pedido_id')::bigint;
+    UPDATE pedidos SET created_at = p_ts WHERE id = v_id;
+    PERFORM pg_temp.fechar(p_ts);
+    RETURN v_id;
+  END $f$;
+  -- Lo que costó y lo que restó de IVA lo vendido de un producto: juntos son lo que se pagó.
+  CREATE FUNCTION pg_temp.costo(p_prods bigint[])
+  RETURNS numeric LANGUAGE sql AS $f$
+    SELECT sum(i.cantidad * i.costo_unitario_al_crear) FROM pedido_items i JOIN pedidos p ON p.id = i.pedido_id
+     WHERE i.producto_id = ANY(p_prods) AND p.estado = 'entregado';
+  $f$;
   CREATE FUNCTION pg_temp.linea(p_prod bigint, p_cant int, p_precio numeric DEFAULT 1500)
   RETURNS jsonb LANGUAGE sql AS $f$
     SELECT jsonb_build_array(jsonb_build_object('producto_id', p_prod, 'cantidad', p_cant, 'precio_unitario', p_precio));
@@ -453,6 +508,162 @@ BEGIN
   v := pg_temp.er(1, '2021-06-01')->'aviso'->'empleados';
   PERFORM pg_temp.chk((v->>'con_sueldo')::int - (x->>'con_sueldo')::int = 2 AND (v->>'sin_liquidar')::int - (x->>'sin_liquidar')::int = 1,
     format('N8 liquidada una semana del de las dos, falta 1; antes %s y ahora %s', x, v));
+  PERFORM pg_temp.como(1, format('SELECT public.anular_liquidacion(%s, ''ensayo'')::text', v_it));
+  v := pg_temp.er(1, '2021-06-01')->'aviso'->'empleados';
+  PERFORM pg_temp.chk((SELECT anulada_at FROM empleado_liquidaciones WHERE id = v_it) IS NOT NULL AND (v->>'sin_liquidar')::int - (x->>'sin_liquidar')::int = 2,
+    format('N8 anulada esa liquidación vuelven a faltar 2; antes %s y ahora %s', x, v));
+  -- La Red dice a qué sucursal le falta: en junio de 2021 Taco Pozo no tiene gastos (el sueldo, el de las dos).
+  v := pg_temp.er(NULL, '2021-06-01')->'aviso';
+  PERFORM pg_temp.chk(NOT (v->>'sin_gastos')::boolean AND (SELECT count(*) = 1 AND bool_and((e->>'sucursal_id')::int = 2 AND (e->>'sin_gastos')::boolean
+                          AND NOT (e->>'sin_sueldos')::boolean AND e->>'sucursal' = (SELECT nombre FROM sucursales WHERE id = 2))
+                        FROM jsonb_array_elements(v->'sucursales') e WHERE (e->>'sucursal_id')::int IN (1, 2)),
+    format('N8 la Red no dice que a Taco Pozo no se le cargó ningún gasto: %s', v->'sucursales'));
+  -- En agosto hay un gasto compartido: no le falta a ninguna. Y con una sola sucursal la lista va vacía.
+  PERFORM pg_temp.chk(jsonb_path_query_array(pg_temp.er(NULL, '2021-08-01')->'aviso'->'sucursales', '$[*] ? (@.sucursal_id == 1 || @.sucursal_id == 2)') = '[]'
+                      AND pg_temp.er(2, '2021-06-01')->'aviso'->'sucursales' = '[]', 'N8 le falta algo a una sucursal que sólo tiene lo compartido, o mirándola sola');
+  -- Y al revés: en diciembre de 2020 sólo Tucumán tiene un empleado con sueldo.
+  INSERT INTO empleados (sucursal_id, de_las_dos, nombre, puesto, creado_por, fecha_baja, activo)
+  VALUES (1, false, 'ZZ eerr ' || gen_random_uuid(), 'preventista', v_ad, '2020-12-31', false) RETURNING id INTO v_emp;
+  INSERT INTO empleado_arreglos (empleado_id, vigente_desde, sueldo, frecuencia, comisiona, creado_por) VALUES (v_emp, '2020-12-01', 1000, 'mensual', true, v_ad);
+  v := pg_temp.er(NULL, '2020-12-01')->'aviso'->'sucursales';
+  PERFORM pg_temp.chk((SELECT count(*) = 2 AND bool_and((e->>'sin_sueldos')::boolean = ((e->>'sucursal_id')::int = 2) AND (e->>'sin_gastos')::boolean)
+                         FROM jsonb_array_elements(v) e WHERE (e->>'sucursal_id')::int IN (1, 2)),
+    format('N8 la Red no dice que Taco Pozo no tiene empleados con sueldo: %s', v));
+
+  -- -------------------------------------------------------------------------
+  -- N11 · El IVA de cuando la línea tomó su costo.
+  -- -------------------------------------------------------------------------
+  -- El pedido se tomó antes de la compra, y al editarlo se le agregó lo que entró después.
+  pc := pg_temp.prod(1); pd := pg_temp.prod(1);
+  n := pg_temp.iva(1, v_m);
+  PERFORM pg_temp.compra(1, pc, 1, 1000, 'A', pg_temp.hora(v_m + 1, '09:00'));
+  v_ped := pg_temp.venta(1, pg_temp.linea(pc, 1), v_m + 2, 'ZZ', false);
+  PERFORM pg_temp.compra(1, pd, 10, 1000, 'A', pg_temp.hora(v_m + 3, '09:00'));
+  PERFORM pg_temp.editar(v_ped, pg_temp.linea(pc, 1) || pg_temp.linea(pd, 10), pg_temp.hora(v_m + 3, '10:00'));
+  PERFORM pg_temp.entregar(v_ped);
+  m := pg_temp.iva(1, v_m) - n;
+  PERFORM pg_temp.chk(m = 2310, format('N11 al editar se agregaron 10 comprados después del alta: 210 + 2.100 = 2.310; restó %s', m));
+  -- Al revés: se tomó con todo comprado con factura y se editó cuando ya había mitad y mitad.
+  pc := pg_temp.prod(1);
+  n := pg_temp.iva(1, v_m); k := pg_temp.iva(1, v_mh);
+  PERFORM pg_temp.compra(1, pc, 10, 1000, 'A', pg_temp.hora(v_m + 1, '09:00'));
+  v_ped := pg_temp.venta(1, pg_temp.linea(pc, 5), v_m + 2, 'ZZ', false);
+  PERFORM pg_temp.compra(1, pc, 5, 1210, NULL, pg_temp.hora(v_m + 3, '09:00'));
+  PERFORM pg_temp.editar(v_ped, pg_temp.linea(pc, 8), pg_temp.hora(v_m + 3, '10:00'));
+  PERFORM pg_temp.entregar(v_ped);
+  m := pg_temp.iva(1, v_m) - n;
+  PERFORM pg_temp.chk(m = 840 AND pg_temp.costo(ARRAY[pc]) = 8 * 1105,
+    format('N11 editado con la pila mitad y mitad, 8 × 105 = 840 (cuestan 1.105 cada uno); restó %s y costaron %s', m, pg_temp.costo(ARRAY[pc])));
+  -- Su nota de crédito devuelve lo mismo que restó, y lo que volvió roto se merma a ese valor.
+  SELECT id INTO v_it FROM pedido_items WHERE pedido_id = v_ped;
+  FOR r IN SELECT * FROM (VALUES ('cliente_rechaza', 2), ('producto_danado', 1)) AS t(motivo, q) LOOP
+    PERFORM pg_temp.rpc(1, 'la nota de crédito', format('SELECT public.crear_nota_credito_venta(%s, %s, %L::jsonb, %L, NULL, gen_random_uuid())::text',
+      v_ped, (SELECT cliente_id FROM pedidos WHERE id = v_ped),
+      jsonb_build_array(jsonb_build_object('pedido_item_id', v_it, 'cantidad', r.q, 'mercaderia', true)), r.motivo));
+  END LOOP;
+  m := pg_temp.iva(1, v_m) - n;
+  PERFORM pg_temp.chk(m = 525 AND pg_temp.iva(1, v_mh) - k = 105,
+    format('N11 de los 8 volvieron 3, uno roto: quedan 5 × 105 = 525 y 105 de la merma; restó %s y %s', m, pg_temp.iva(1, v_mh) - k));
+
+  -- Un regalo que se cambió por otro producto, que entró después del pedido.
+  pa := pg_temp.prod(1); pc := pg_temp.prod(1); pd := pg_temp.prod(1);
+  PERFORM pg_temp.compra(1, pa, 10, 1210, NULL, pg_temp.hora(v_m + 1, '09:00'));
+  PERFORM pg_temp.compra(1, pc, 10, 2420, NULL, pg_temp.hora(v_m + 1, '09:00'));
+  INSERT INTO promociones (nombre, tipo, fecha_inicio, sucursal_id, regalo_mueve_stock, producto_regalo_id)
+  VALUES ('ZZ eerr regalo', 'bonificacion', v_m, 1, true, pc) RETURNING id INTO v_gas;
+  INSERT INTO promocion_reglas (promocion_id, clave, valor, sucursal_id) VALUES (v_gas, 'cantidad_compra', 10, 1), (v_gas, 'cantidad_bonificacion', 2, 1);
+  INSERT INTO promocion_productos (promocion_id, producto_id, sucursal_id) VALUES (v_gas, pa, 1);
+  n := pg_temp.iva(1, v_m);
+  x := pg_temp.linea(pa, 10) || jsonb_build_array(jsonb_build_object('producto_id', pc, 'cantidad', 2, 'precio_unitario', 0, 'es_bonificacion', true, 'promocion_id', v_gas));
+  v_ped := pg_temp.venta(1, x, v_m + 2, 'ZZ', false);
+  PERFORM pg_temp.compra(1, pd, 10, 2000, 'A', pg_temp.hora(v_m + 3, '09:00'));
+  PERFORM pg_temp.rpc(1, 'el cambio de regalo', format('SELECT public.sustituir_regalo_pedido(%s, %s, 2, ''ensayo'')::text',
+    (SELECT id FROM pedido_items WHERE pedido_id = v_ped AND es_bonificacion), pd));
+  PERFORM pg_temp.fechar(pg_temp.hora(v_m + 3, '10:00'));
+  PERFORM pg_temp.entregar(v_ped);
+  m := pg_temp.iva(1, v_m) - n;
+  PERFORM pg_temp.chk(m = 840, format('N11 2 regalos cambiados por uno comprado después a $ 2.000 más IVA: 2 × 420 = 840; restó %s', m));
+
+  -- Cambiar el cliente recrea el pedido y le deja a cada línea el costo que tenía.
+  FOR r IN SELECT * FROM (VALUES (10, 2100, 10), (5, 1050, 5)) AS t(q, espera, zz) LOOP
+    pc := pg_temp.prod(1);
+    n := pg_temp.iva(1, v_m);
+    PERFORM pg_temp.compra(1, pc, 10, 1000, 'A', pg_temp.hora(v_m + 1, '09:00'));
+    v_ped := pg_temp.venta(1, pg_temp.linea(pc, r.q), v_m + 2, 'ZZ', false);
+    PERFORM pg_temp.compra(1, pc, r.zz, 1210, NULL, pg_temp.hora(v_m + 3, '09:00'));
+    v_ped := pg_temp.a_otro_cliente(v_ped, pg_temp.linea(pc, r.q), pg_temp.hora(v_m + 3, '10:00'));
+    v_ped := pg_temp.a_otro_cliente(v_ped, pg_temp.linea(pc, r.q), pg_temp.hora(v_m + 3, '11:00'));
+    PERFORM pg_temp.entregar(v_ped);
+    m := pg_temp.iva(1, v_m) - n;
+    PERFORM pg_temp.chk(m = r.espera AND pg_temp.costo(ARRAY[pc]) = r.q * 1000,
+      format('N11 %s que cambiaron de cliente dos veces llevan el IVA del primer pedido, %s; restó %s y costaron %s', r.q, r.espera, m, pg_temp.costo(ARRAY[pc])));
+  END LOOP;
+  -- Lo que el pedido de antes no tenía lleva el del cambio; y si después se edita, todo el de la edición.
+  FOR r IN SELECT * FROM (VALUES (false, 1260), (true, 735)) AS t(editado, espera) LOOP
+    pc := pg_temp.prod(1); pd := pg_temp.prod(1);
+    n := pg_temp.iva(1, v_m);
+    PERFORM pg_temp.compra(1, pc, 10, 1000, 'A', pg_temp.hora(v_m + 1, '09:00'));
+    v_ped := pg_temp.venta(1, pg_temp.linea(pc, 5), v_m + 2, 'ZZ', false);
+    PERFORM pg_temp.compra(1, pc, 5, 1210, NULL, pg_temp.hora(v_m + 3, '09:00'));
+    PERFORM pg_temp.compra(1, pd, 10, 1000, 'A', pg_temp.hora(v_m + 3, '09:00'));
+    v_ped := pg_temp.a_otro_cliente(v_ped, pg_temp.linea(pc, 5) || pg_temp.linea(pd, 1), pg_temp.hora(v_m + 3, '10:00'));
+    IF r.editado THEN
+      PERFORM pg_temp.editar(v_ped, pg_temp.linea(pc, 5) || pg_temp.linea(pd, 1), pg_temp.hora(v_m + 3, '11:00'));
+    END IF;
+    PERFORM pg_temp.entregar(v_ped);
+    m := pg_temp.iva(1, v_m) - n;
+    PERFORM pg_temp.chk(m = r.espera, format('N11 5 del original y 1 agregado al cambiar el cliente (editado: %s): %s; restó %s', r.editado, r.espera, m));
+  END LOOP;
+
+  -- -------------------------------------------------------------------------
+  -- N12 · Un envío editado.
+  -- -------------------------------------------------------------------------
+  pc := pg_temp.prod(1); pd := pg_temp.prod(2);
+  n := pg_temp.iva(NULL, v_m);
+  PERFORM pg_temp.compra(1, pc, 10, 1000, 'A', pg_temp.hora(v_m + 1, '09:00'));
+  v_mov := pg_temp.armar_envio(pc, 2, pg_temp.hora(v_m + 2, '09:00'));
+  PERFORM pg_temp.compra(1, pc, 8, 1210, NULL, pg_temp.hora(v_m + 3, '09:00'));
+  PERFORM pg_temp.rpc(1, 'editar el envío', format('SELECT public.editar_movimiento_sucursal(%s, ''ensayo'', %L::jsonb)::text', v_mov,
+    jsonb_build_array(jsonb_build_object('producto_id', pc, 'cantidad', 10))));
+  UPDATE movimientos_sucursal SET editado_at = pg_temp.hora(v_m + 3, '10:00') WHERE id = v_mov;
+  PERFORM pg_temp.fechar(pg_temp.hora(v_m + 3, '10:00'));
+  PERFORM pg_temp.aceptar_envio(v_mov, pd, pg_temp.hora(v_m + 4, '09:00'));
+  PERFORM pg_temp.venta(2, pg_temp.linea(pd, 10), v_m + 5);
+  PERFORM pg_temp.venta(1, pg_temp.linea(pc, 8), v_m + 5);
+  m := pg_temp.iva(NULL, v_m) - n;
+  -- Los 2 del primer envío volvieron al promedio de entonces (1.105 y 105), y con eso salieron los 18.
+  PERFORM pg_temp.chk(m = 1890 AND pg_temp.costo(ARRAY[pc, pd]) + m = 12100 + 9680,
+    format('N12 los 18 llevan 105 = 1.890, y con su costo suman lo pagado, 21.780; restó %s y costaron %s', m, pg_temp.costo(ARRAY[pc, pd])));
+
+  -- -------------------------------------------------------------------------
+  -- N13 · Una compra que no guardó el promedio de antes.
+  -- -------------------------------------------------------------------------
+  pc := pg_temp.prod(1);
+  UPDATE productos SET stock = 10, costo_promedio = 1210, costo_real = 1210 WHERE id = pc;
+  PERFORM pg_temp.fechar(pg_temp.hora(v_a, '09:00'));
+  n := pg_temp.iva(1, v_m);
+  v_c := pg_temp.compra(1, pc, 10, 1000, 'A', pg_temp.hora(v_a + 1, '09:00'));
+  UPDATE compra_items SET costo_promedio_anterior = NULL WHERE compra_id = v_c;
+  PERFORM pg_temp.venta(1, pg_temp.linea(pc, 20), v_m + 3);
+  m := pg_temp.iva(1, v_m) - n;
+  PERFORM pg_temp.chk(m = 2100, format('N13 10 que ya estaban y 10 con factura, sin el promedio guardado: 2.100; restó %s', m));
+
+  -- -------------------------------------------------------------------------
+  -- N14 · Otras alícuotas, y un producto dado de baja.
+  -- -------------------------------------------------------------------------
+  FOR r IN SELECT * FROM (VALUES (10.5, 1050), (0, 0)) AS t(alic, espera) LOOP
+    pc := pg_temp.prod(1);
+    n := pg_temp.iva(1, v_m);
+    PERFORM pg_temp.compra(1, pc, 20, 1000, 'A', pg_temp.hora(v_a + 1, '09:00'), p_alic => r.alic);
+    PERFORM pg_temp.venta(1, pg_temp.linea(pc, 10), v_m + 3);
+    m := pg_temp.iva(1, v_m) - n;
+    PERFORM pg_temp.chk(m = r.espera, format('N14 10 comprados al %s %%: %s; restó %s', r.alic, r.espera, m));
+    IF r.espera > 0 THEN
+      UPDATE productos SET activo = false WHERE id = pc;
+      m := pg_temp.iva(1, v_m) - n;
+      PERFORM pg_temp.chk(m = r.espera, format('N14 dar de baja el producto cambió el mes cerrado: era %s y quedó %s', r.espera, m));
+    END IF;
+  END LOOP;
 
   -- -------------------------------------------------------------------------
   -- N9 · Permisos.
@@ -468,10 +679,15 @@ BEGIN
   -- -------------------------------------------------------------------------
   CREATE TEMP TABLE eerr_vol AS
     WITH p AS (INSERT INTO productos (nombre, sucursal_id, precio, stock, porcentaje_iva, condicion_iva)
-               SELECT 'ZZ eerr vol ' || g, 1, 1500, 100, 21, 'gravado' FROM generate_series(1, 200) g RETURNING id)
-    SELECT id, row_number() OVER (ORDER BY id) - 1 AS n FROM p;
+               SELECT 'ZZ eerr vol ' || g, 1, 1500, 100, 21, 'gravado' FROM generate_series(1, 200) g RETURNING id),
+         d AS (INSERT INTO productos (nombre, sucursal_id, precio, stock, porcentaje_iva, condicion_iva)
+               SELECT 'ZZ eerr vol d ' || g, 2, 1500, 100, 21, 'gravado' FROM generate_series(1, 200) g RETURNING id)
+    SELECT o.id, o.n, e.id AS destino
+      FROM (SELECT id, row_number() OVER (ORDER BY id) - 1 AS n FROM p) o
+      JOIN (SELECT id, row_number() OVER (ORDER BY id) - 1 AS n FROM d) e USING (n);
   -- De la compra p_de a la p_a (10 renglones cada una, una cada 2 horas desde enero de 2021): una de
-  -- cada 10 con flete y una de cada 20 con una devolución.
+  -- cada 10 con flete, una de cada 20 con una devolución, una de cada 50 anulada, y cada 4 un envío de
+  -- 10 renglones a Taco Pozo.
   CREATE FUNCTION pg_temp.compras_vol(p_de int, p_a int)
   RETURNS void LANGUAGE plpgsql AS $f$
   BEGIN
@@ -490,7 +706,15 @@ BEGIN
                SELECT id, 1, ts::date, ts + interval '1 day', 'devolucion' FROM c_vol WHERE g % 20 = 4 RETURNING id, compra_id)
     INSERT INTO nota_credito_items (nota_credito_id, sucursal_id, producto_id, cantidad, costo_unitario, subtotal)
     SELECT n.id, 1, ci.producto_id, 5, 1000, 5000 FROM n JOIN compra_items ci ON ci.compra_id = n.compra_id;
-    DROP TABLE c_vol;
+    UPDATE compras SET estado = 'cancelada' WHERE id IN (SELECT id FROM c_vol WHERE g % 50 = 7);
+    INSERT INTO stock_historico (producto_id, stock_anterior, stock_nuevo, origen, created_at, referencia_tipo, referencia_id, sucursal_id)
+    SELECT ci.producto_id, 70, 20, 'compra_anulada', c.ts + interval '2 days', 'compra', c.id, 1 FROM c_vol c JOIN compra_items ci ON ci.compra_id = c.id WHERE c.g % 50 = 7;
+    CREATE TEMP TABLE m_vol AS SELECT nextval('movimientos_sucursal_id_seq') AS id, g, ts + interval '30 minutes' AS ts FROM c_vol WHERE g % 4 = 0;
+    INSERT INTO movimientos_sucursal (id, sucursal_origen_id, sucursal_destino_id, estado, creado_por, created_at, resuelto_at, stock_descontado)
+    SELECT id, 1, 2, 'aceptada', current_setting('eerr.ad')::uuid, ts, ts + interval '10 minutes', true FROM m_vol;
+    INSERT INTO movimiento_sucursal_items (movimiento_id, producto_origen_id, producto_destino_id, cantidad, origen_nombre, origen_costo_promedio, stock_destino_anterior, stock_destino_nuevo)
+    SELECT m.id, p.id, p.destino, 5, 'ensayo', 1000, 30, 35 FROM m_vol m CROSS JOIN generate_series(0, 9) k JOIN eerr_vol p ON p.n = (m.g * 7 + k * 19) % 200;
+    DROP TABLE c_vol, m_vol;
   END $f$;
   CREATE FUNCTION pg_temp.boletas_vol(p_n int)
   RETURNS void LANGUAGE plpgsql AS $f$
@@ -502,6 +726,18 @@ BEGIN
     INSERT INTO pedido_items (pedido_id, sucursal_id, producto_id, cantidad, precio_unitario, subtotal, costo_unitario_al_crear)
     SELECT b.id, 1, p.id, 1, 1500, 1500, 1000 FROM b_vol b CROSS JOIN generate_series(0, 4) k JOIN eerr_vol p ON p.n = (b.id * 7 + k * 31) % 200;
     DROP TABLE b_vol;
+  END $f$;
+  -- Lo que tarda, en ms: la mejor de tres.
+  CREATE FUNCTION pg_temp.demora()
+  RETURNS numeric LANGUAGE plpgsql AS $f$
+  DECLARE t timestamptz; v numeric := 'Infinity';
+  BEGIN
+    FOR i IN 1..3 LOOP
+      t := clock_timestamp();
+      PERFORM public._eerr_iva_compras('2021-11-01', '2021-11-30', ARRAY[1]::bigint[]);
+      v := LEAST(v, round(extract(epoch FROM clock_timestamp() - t) * 1000));
+    END LOOP;
+    RETURN v;
   END $f$;
   CREATE FUNCTION pg_temp.trabajo(OUT bloques bigint, OUT cargos bigint, OUT por_linea bigint) LANGUAGE plpgsql AS $f$
   DECLARE b0 bigint; c0 bigint;
@@ -519,21 +755,32 @@ BEGIN
   SET LOCAL track_functions = 'all';
   PERFORM pg_temp.boletas_vol(1000);
   PERFORM pg_temp.compras_vol(1, 600);
-  ANALYZE productos, compras, compra_items, compra_cargos, compra_cargo_repartos, notas_credito, nota_credito_items, pedidos, pedido_items, stock_historico;
+  ANALYZE productos, compras, compra_items, compra_cargos, compra_cargo_repartos, notas_credito, nota_credito_items, pedidos, pedido_items, stock_historico,
+          movimientos_sucursal, movimiento_sucursal_items;
   SELECT t.por_linea INTO v_ll FROM pg_temp.trabajo() t;   -- la primera arma los planes
   SELECT t.bloques INTO b1 FROM pg_temp.trabajo() t;
+  t1 := pg_temp.demora();
   PERFORM pg_temp.compras_vol(601, 1800);
-  ANALYZE productos, compras, compra_items, compra_cargos, compra_cargo_repartos, notas_credito, nota_credito_items;
+  ANALYZE productos, compras, compra_items, compra_cargos, compra_cargo_repartos, notas_credito, nota_credito_items, stock_historico,
+          movimientos_sucursal, movimiento_sucursal_items;
   SELECT t.bloques, t.cargos, t.por_linea - v_ll INTO b2, v_it, v_ll FROM pg_temp.trabajo() t;
+  t2 := pg_temp.demora();
   PERFORM pg_temp.boletas_vol(2000);
   ANALYZE pedidos, pedido_items;
   SELECT t.bloques INTO b3 FROM pg_temp.trabajo() t;
-  v_mal := format('%s bloques con 6.000 renglones de compra y 5.000 de venta, %s con 18.000 y 5.000, %s con 18.000 y 15.000; cargos calculados: %s',
-                  b1, b2, b3, v_it);
+  v_mal := format('%s bloques con 6.000 renglones de compra y 5.000 de venta, %s con 18.000 y 5.000, %s con 18.000 y 15.000; cargos calculados: %s; %s ms con 600 compras y %s con 1.800',
+                  b1, b2, b3, v_it, t1, t2);
   PERFORM pg_temp.chk(b1 > 0 AND b2 <= b1 * 3.3 AND b3 <= b2 * 3.3, 'N10 el trabajo crece más que los datos: ' || v_mal);
   PERFORM pg_temp.chk(b3 <= 3 * 33000, 'N10 lee más de 3 bloques por renglón: ' || v_mal);
   PERFORM pg_temp.chk(v_it <= 200 AND v_ll = 0,
     format('N10 los cargos son una cuenta por compra (180 con flete): %s, y %s llamadas por renglón', v_it, v_ll));
+  -- Lo que está en memoria no toca bloques: comparar todos los envíos contra todas las bajas se ve en
+  -- lo que tarda, contra lo que tardó acá mismo con un tercio de la historia (al cuadrado, 9 veces).
+  PERFORM pg_temp.chk(t2 <= t1 * 5, 'N10 con el triple de historia tarda como si fuera al cuadrado: ' || v_mal);
+  SELECT COALESCE(sum(pg_stat_get_xact_function_calls(p.oid)), 0) INTO b1 FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname = '_eerr_iva_unitario';
+  PERFORM pg_temp.er(NULL, '2021-11-01');
+  SELECT COALESCE(sum(pg_stat_get_xact_function_calls(p.oid)), 0) - b1 INTO b2 FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname = '_eerr_iva_unitario';
+  PERFORM pg_temp.chk(b2 = 1, format('N10 la pantalla recorre la historia de compras %s veces y alcanza con una', b2));
   SET LOCAL session_replication_role = 'origin';
 
   IF EXISTS (SELECT 1 FROM pg_temp.fallas) THEN

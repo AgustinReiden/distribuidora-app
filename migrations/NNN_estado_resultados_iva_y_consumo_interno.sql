@@ -12,7 +12,7 @@
 --     ahí: el costo de los productos, el gerencial y la posición fiscal no cambian.
 --     · `iva_compras.total`: el IVA que se pagó por la mercadería que SALIÓ en el mes (vendida menos
 --       lo devuelto, regalada, consumida o rota), no el de las facturas del mes. Cada unidad lleva el
---       promedio de lo que había en el depósito cuando salió (_eerr_iva_unitario).
+--       promedio de lo que había en el depósito cuando se le puso el costo (_eerr_iva_unitario).
 --     · Lo que un proveedor descuenta sin mercadería sigue sumando sin su IVA, como hoy.
 --     · Un gasto con factura A o M resta con su IVA, en su mismo renglón (_eerr_gastos_por_mes).
 --       gastos.costo y gastos_por_mes no cambian.
@@ -21,14 +21,15 @@
 -- 3 · Los dos restan DESPUÉS de la contribución: resultado_sucursal y ganancia bajan; el margen y la
 --     contribución siguen siendo los del gerencial.
 -- 4 · `aviso` suma `sin_gastos` y `empleados: {con_sueldo, sin_liquidar}`: el de #1269 sólo comparaba
---     con el mes anterior y callaba si nunca se cargó nada.
+--     con el mes anterior y callaba si nunca se cargó nada. En la Red suma `sucursales`: a cuál no se
+--     le cargó ningún gasto o ningún sueldo, que el total no deja ver.
 --
 -- Reemplaza enteras _eerr_periodo y estado_resultados, sobre los cuerpos de la 594 (premisa de md5).
--- El índice nuevo es parcial y chico (una fila por producto de cada compra anulada), como
--- idx_stock_historico_control_sesion.
+-- El índice nuevo es parcial y chico (lo que movió cada compra anulada y cada edición de un pedido),
+-- como idx_stock_historico_control_sesion.
 --
 -- Revertir: volver _eerr_periodo y estado_resultados a los cuerpos de la 594, dropear
--- _eerr_iva_compras, _eerr_iva_unitario, _eerr_gastos_por_mes e idx_stock_historico_compra_anulada,
+-- _eerr_iva_compras, _eerr_iva_unitario, _eerr_gastos_por_mes e idx_stock_historico_eerr,
 -- y volver el comentario de gastos.costo.
 -- =========================================================================
 
@@ -80,11 +81,12 @@ BEGIN
 END
 $premisas$;
 
--- Cuándo se anuló cada compra: compras no lo guarda, y sin índice habría que recorrer todo el
--- historial de stock en cada pedido de la pantalla.
-CREATE INDEX idx_stock_historico_compra_anulada
-  ON public.stock_historico (referencia_id)
-  WHERE origen = 'compra_anulada';
+-- Cuándo se anuló cada compra y cuándo se editó cada pedido: compras no guarda lo primero, y el
+-- historial del pedido no anota una edición que dejó los renglones iguales. Sin índice habría que
+-- recorrer todo el historial de stock cada vez que se abre la pantalla.
+CREATE INDEX idx_stock_historico_eerr
+  ON public.stock_historico (origen, referencia_id, created_at)
+  WHERE origen IN ('compra_anulada', 'pedido_editado');
 
 -- =========================================================================
 -- 1 · El IVA de compra que carga una unidad de cada producto, y desde cuándo.
@@ -99,8 +101,10 @@ CREATE INDEX idx_stock_historico_compra_anulada
 --     entran). Sin factura, o con B o C, da 0: lo pagado ya es el costo.
 --   · Con el depósito vacío no hay con qué promediar: vale lo que entra, también si es un regalo.
 --   · Lo que ya estaba sin ninguna compra cargada lleva 0; si además no tenía costo (promedio 0),
---     toma el de la primera compra pagada, como hace su costo.
---   · Un envío lleva el promedio que el producto tenía en la sucursal de origen cuando salió.
+--     toma el de la primera compra pagada, como hace su costo. Un promedio NULL no es eso: es una
+--     compra anterior a la 236, que no lo guardaba, y lo que ya estaba lleva 0.
+--   · Un envío lleva el promedio que el producto tenía en la sucursal de origen cuando se armó, o
+--     cuando se editó: editar_movimiento_sucursal vuelve a tomar el costo de todos sus renglones.
 --
 --   UN MES CERRADO NO CAMBIA POR LO QUE PASA DESPUÉS. Devolverle mercadería al proveedor o anular una
 --   compra corrige el promedio «como si no hubiera entrado», pero desde ese momento: lo que ya salió
@@ -174,7 +178,7 @@ BEGIN
     renglones AS MATERIALIZED (
       SELECT ci.id, ci.compra_id, ci.producto_id, ci.cantidad, ci.stock_anterior, ci.costo_promedio_anterior,
              COALESCE(ci.created_at, c.created_at) AS ts, c.anulada_ts,
-             CASE WHEN COALESCE(ci.costo_promedio_anterior, 0) <= 0
+             CASE WHEN ci.costo_promedio_anterior <= 0
                   THEN public._cpp_fija_costo(ci.bonificacion, ci.costo_neto_unitario, ci.costo_unitario) END AS fija,
              CASE WHEN c.con_credito AND ci.condicion_iva = 'gravado'
                   THEN COALESCE(ci.costo_neto_unitario, ci.costo_unitario * (1 - COALESCE(ci.bonificacion, 0) / 100))
@@ -218,7 +222,7 @@ BEGIN
     entradas AS MATERIALIZED (
       SELECT x.*, row_number() OVER () AS k
         FROM (SELECT p.producto_id, p.ts, p.compra_id, NULL::bigint AS envio, p.stock::numeric AS stock,
-                     COALESCE(p.cpp, 0) <= 0 AS sin_costo, p.q, p.iva, p.iva_primero,
+                     COALESCE(p.cpp <= 0, false) AS sin_costo, p.q, p.iva, p.iva_primero,
                      COALESCE(p.anulada_ts, 'infinity') AS foto_al
                 FROM compras_p p
               UNION ALL
@@ -231,23 +235,40 @@ BEGIN
                  AND mi.origen_costo_promedio > 0 AND mi.stock_destino_anterior IS NOT NULL) x
        WHERE x.ts <= p_hasta
     ),
-    salen AS (
-      SELECT mi.id, mi.producto_origen_id AS producto_id, m.created_at AS ts
+    salen AS MATERIALIZED (
+      SELECT mi.id, mi.producto_origen_id AS producto_id, COALESCE(m.editado_at, m.created_at) AS ts
         FROM movimiento_sucursal_items mi
         JOIN movimientos_sucursal m ON m.id = mi.movimiento_id
-       WHERE m.estado = 'aceptada' AND m.created_at <= p_hasta
+       WHERE m.estado = 'aceptada' AND COALESCE(m.editado_at, m.created_at) <= p_hasta
     ),
-    -- Los tramos que tocan el período, y los que hacen falta para saber con qué salió un envío.
+    tramos_v AS MATERIALIZED (
+      SELECT x.producto_id, x.desde,
+             lead(x.desde, 1, 'infinity') OVER (PARTITION BY x.producto_id ORDER BY x.desde) AS hasta
+        FROM (SELECT e.producto_id, '-infinity'::timestamptz AS desde FROM entradas e
+              UNION SELECT b.producto_id, b.desde FROM bajas b
+              UNION SELECT b.producto_id, b.hasta FROM bajas b WHERE b.hasta IS NOT NULL) x
+    ),
+    -- Los tramos que tocan el período, y los que hacen falta para saber con qué salió un envío. En dos
+    -- partes: un EXISTS debajo de un OR recorría todos los envíos por cada tramo viejo.
     tramos AS MATERIALIZED (
-      SELECT t.*, (row_number() OVER ())::int AS n
-        FROM (SELECT x.producto_id, x.desde,
-                     lead(x.desde, 1, 'infinity') OVER (PARTITION BY x.producto_id ORDER BY x.desde) AS hasta
-                FROM (SELECT e.producto_id, '-infinity'::timestamptz AS desde FROM entradas e
-                      UNION SELECT b.producto_id, b.desde FROM bajas b
-                      UNION SELECT b.producto_id, b.hasta FROM bajas b WHERE b.hasta IS NOT NULL) x) t
-       WHERE t.desde <= p_hasta
-         AND (t.hasta > p_desde
-              OR EXISTS (SELECT 1 FROM salen s WHERE s.producto_id = t.producto_id AND s.ts >= t.desde AND s.ts < t.hasta))
+      SELECT t.*, (row_number() OVER (ORDER BY t.producto_id, t.desde))::int AS n
+        FROM (SELECT v.* FROM tramos_v v WHERE v.desde <= p_hasta AND v.hasta > p_desde
+              UNION ALL
+              SELECT v.* FROM tramos_v v
+               WHERE v.hasta <= p_desde
+                 AND EXISTS (SELECT 1 FROM salen s WHERE s.producto_id = v.producto_id AND s.ts >= v.desde AND s.ts < v.hasta)) t
+    ),
+    -- Qué entradas toca cada baja: la suya, y las que entraron entre la compra y la baja (después, la
+    -- foto ya la tiene; salvo que la baja se haya anulado). Sin este corte eran bajas × entradas ×
+    -- tramos, casi todas en 0.
+    pares AS MATERIALIZED (
+      SELECT e.k, e.producto_id, e.ts, e.foto_al, b.q, b.desde, b.hasta, b.arrastro,
+             b.compra_id = e.compra_id AS propia,
+             (b.compra_ts, b.compra_id) < (e.ts, e.compra_id) AS de_antes
+        FROM bajas b
+        JOIN entradas e ON e.producto_id = b.producto_id
+       WHERE b.compra_id = e.compra_id
+          OR ((b.compra_ts, b.compra_id) < (e.ts, e.compra_id) AND (e.ts < b.desde OR b.hasta IS NOT NULL))
     ),
     -- Lo que las bajas le cambian a cada entrada en cada tramo: lo que ya no queda de ella y cuánto
     -- corre su foto.
@@ -258,17 +279,14 @@ BEGIN
                       WHEN z.arrastro THEN z.q * (z.en_foto::int - z.en_tramo::int)
                       WHEN z.en_tramo AND z.ts < z.desde THEN -z.q
                       ELSE 0 END) AS corre
-        FROM (SELECT e.k, t.n, e.ts, b.q, b.desde, b.arrastro,
-                     b.compra_id = e.compra_id AS propia,
-                     (b.compra_ts, b.compra_id) < (e.ts, e.compra_id) AS de_antes,
-                     b.desde <= t.desde AND (b.hasta IS NULL OR b.hasta > t.desde) AS en_tramo,
-                     b.desde < e.foto_al AND (b.hasta IS NULL OR b.hasta > e.foto_al) AS en_foto
-                FROM bajas b
-                JOIN entradas e ON e.producto_id = b.producto_id
-                JOIN tramos t ON t.producto_id = b.producto_id AND e.ts < t.hasta) z
+        FROM (SELECT x.k, t.n, x.ts, x.q, x.desde, x.arrastro, x.propia, x.de_antes,
+                     x.desde <= t.desde AND (x.hasta IS NULL OR x.hasta > t.desde) AS en_tramo,
+                     x.desde < x.foto_al AND (x.hasta IS NULL OR x.hasta > x.foto_al) AS en_foto
+                FROM pares x
+                JOIN tramos t ON t.producto_id = x.producto_id AND x.ts < t.hasta) z
        GROUP BY z.k, z.n
     )
-    SELECT e.producto_id, e.ts, e.compra_id, e.envio, false AS sale, e.sin_costo, e.iva_primero, t.n, t.desde AS tramo_desde,
+    SELECT e.producto_id, e.ts, e.compra_id, e.envio, false AS sale, e.sin_costo, e.iva_primero, t.n, t.desde AS tramo_desde, t.hasta > p_desde AS se_pide,
            GREATEST(e.stock + COALESCE(a.corre, 0), 0) AS stock,
            e.q AS q_entera, e.iva, GREATEST(e.q - COALESCE(a.devuelto, 0), 0) AS q
       FROM entradas e
@@ -276,7 +294,7 @@ BEGIN
       LEFT JOIN ajustes a ON a.k = e.k AND a.n = t.n
     UNION ALL
     -- La salida del envío: guarda el promedio del origen en ese momento.
-    SELECT s.producto_id, s.ts, 0, s.id, true, false, NULL, t.n, NULL, NULL, NULL, NULL, NULL
+    SELECT s.producto_id, s.ts, 0, s.id, true, false, NULL, t.n, NULL, false, NULL, NULL, NULL, NULL
       FROM salen s
       JOIN tramos t ON t.producto_id = s.producto_id AND s.ts >= t.desde AND s.ts < t.hasta
      ORDER BY ts, sale, compra_id, envio, n
@@ -297,6 +315,7 @@ BEGIN
       END IF;
       v_iva[r.n] := v_nuevo;
     END IF;
+    CONTINUE WHEN NOT r.se_pide;  -- un tramo viejo: sólo hacía falta para un envío
     producto_id := r.producto_id;
     desde := GREATEST(r.ts, r.tramo_desde);
     orden := orden + 1;
@@ -307,26 +326,33 @@ END
 $function$;
 
 -- =========================================================================
--- 2 · El IVA de compra de lo que salió en el período, de unas sucursales (cada una al centavo, así la
---     Red es la suma).
+-- 2 · El IVA de compra de lo que salió en cada mes del período, de unas sucursales (cada una al centavo,
+--     así la Red es la suma).
 --
 --   Las unidades son las del gerencial: las líneas de los pedidos entregados por su fecha (un regalo
 --   suelto, su parte del fardo), menos lo que devolvieron las notas de crédito (_ventas_nc), más el
---   consumo interno y las mermas del gerencial. Cada una con el IVA de cuando se cargó: el pedido, o
---   la merma. Lo que vuelve por una nota vale lo mismo que cuando salió, también si se mermó (B22): si
---   no, restaría dos veces distinto.
+--   consumo interno y las mermas del gerencial. Lo que vuelve por una nota vale lo mismo que cuando
+--   salió, también si se mermó (B22): si no, restaría dos veces distinto.
+--
+--   CADA LÍNEA LLEVA EL IVA DE CUANDO TOMÓ SU COSTO, que no siempre es el alta del pedido (`momentos`):
+--   · editar el pedido le vuelve a poner el costo a todas sus líneas; cambiar o repartir un regalo, a
+--     las que quedan;
+--   · un cambio de cliente recrea el pedido, y cada línea hereda el costo de la misma línea del
+--     original (`cadena`); la que el original no tenía toma el de ese momento.
+--   Un camino nuevo que escriba pedido_items.costo_unitario_al_crear se suma ahí.
 --
 --   El promedio que regía sale de ordenar los movimientos y los cambios de promedio juntos, y no de un
 --   join por rango: ese costaba filas × cambios y dependía de las estadísticas (N8 de #1603).
 -- =========================================================================
 CREATE FUNCTION public._eerr_iva_compras(p_desde date, p_hasta date, p_sucursales bigint[])
- RETURNS numeric
+ RETURNS TABLE(mes date, total numeric)
  LANGUAGE sql
  STABLE
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-  WITH salidas AS MATERIALIZED (
-    SELECT p.sucursal_id, i.producto_id, p.created_at AS ts,
+  WITH RECURSIVE vendidas AS MATERIALIZED (
+    SELECT p.fecha, p.sucursal_id, i.id AS linea, i.pedido_id, i.producto_id, i.combo_id,
+           COALESCE(i.es_bonificacion, false) AS regalo, i.promocion_id,
            i.cantidad / (CASE WHEN i.es_bonificacion
              THEN public.factor_bonificacion(i.unidades_por_bloque_al_crear,
                     CASE WHEN i.unidades_por_bloque_al_crear IS NULL AND i.promocion_id IS NOT NULL
@@ -339,26 +365,91 @@ AS $function$
      WHERE p.estado = 'entregado' AND p.canal <> 'cambio'  -- con el vale blanco: es el consumo interno
        AND p.fecha BETWEEN p_desde AND p_hasta AND p.sucursal_id = ANY(p_sucursales)
        AND i.producto_id IS NOT NULL
-    UNION ALL
-    SELECT n.sucursal_id, n.producto_id, p.created_at, -n.cantidad_mercaderia
+  ),
+  -- Lo que devolvió una nota y lo que se mermó. La merma de una nota vale como su línea.
+  otras AS MATERIALIZED (
+    SELECT n.fecha, n.sucursal_id, n.pedido_item_id AS linea, n.producto_id, -n.cantidad_mercaderia::numeric AS q,
+           NULL::timestamptz AS ts
       FROM public._ventas_nc(p_sucursales, p_desde, p_hasta) n
-      JOIN pedidos p ON p.id = n.pedido_id
      WHERE n.cantidad_mercaderia <> 0 AND n.producto_id IS NOT NULL
     UNION ALL
-    SELECT m.sucursal_id, m.producto_id, COALESCE(nota.ts, m.created_at), m.cantidad
+    SELECT m.fecha_local, m.sucursal_id, nota.pedido_item_id, m.producto_id, m.cantidad, m.created_at
       FROM public.mermas_valorizadas(p_desde, p_hasta, p_sucursales) m
-      LEFT JOIN (SELECT i.merma_id, p.created_at AS ts
-                   FROM nota_credito_venta_items i
-                   JOIN notas_credito_venta n ON n.id = i.nota_credito_id
-                   JOIN pedidos p ON p.id = n.pedido_id
-                  WHERE i.merma_id IS NOT NULL) nota ON nota.merma_id = m.id
+      LEFT JOIN nota_credito_venta_items nota ON nota.merma_id = m.id
      WHERE m.clasificacion <> 'promocion'
   ),
+  -- Todas las líneas: la merma de una nota puede ser de una boleta de otro mes.
+  lineas AS MATERIALIZED (
+    SELECT v.linea, v.pedido_id, v.producto_id, v.combo_id, v.regalo, v.promocion_id FROM vendidas v
+    UNION
+    SELECT i.id, i.pedido_id, i.producto_id, i.combo_id, COALESCE(i.es_bonificacion, false), i.promocion_id
+      FROM otras o
+      JOIN pedido_items i ON i.id = o.linea
+  ),
+  -- De qué pedido salió cada uno recreado por un cambio de cliente (y ése, si también lo era).
+  recreados AS (
+    SELECT h.pedido_id, substring(h.valor_nuevo FROM 'cambio de cliente desde pedido #([0-9]+)')::bigint AS original
+      FROM pedido_historial h
+     WHERE h.campo_modificado = 'cliente_id' AND h.pedido_id IN (SELECT l.pedido_id FROM lineas l)
+    UNION
+    SELECT h.pedido_id, substring(h.valor_nuevo FROM 'cambio de cliente desde pedido #([0-9]+)')::bigint
+      FROM recreados r
+      JOIN pedido_historial h ON h.pedido_id = r.original AND h.campo_modificado = 'cliente_id'
+  ),
+  -- Cada línea en su pedido y, si heredó el costo, en los de antes (la misma línea con la que lo busca
+  -- cambiar_cliente_pedido).
+  cadena AS (
+    SELECT l.linea, l.pedido_id, 0 AS nivel, l.producto_id, l.combo_id, l.regalo, l.promocion_id FROM lineas l
+    UNION ALL
+    SELECT c.linea, r.original, c.nivel + 1, c.producto_id, c.combo_id, c.regalo, c.promocion_id
+      FROM cadena c
+      JOIN recreados r ON r.pedido_id = c.pedido_id
+     WHERE EXISTS (SELECT 1 FROM pedido_items o
+                    WHERE o.pedido_id = r.original AND o.producto_id = c.producto_id
+                      AND o.combo_id IS NOT DISTINCT FROM c.combo_id
+                      AND COALESCE(o.es_bonificacion, false) = c.regalo
+                      AND o.promocion_id IS NOT DISTINCT FROM c.promocion_id)
+  ),
+  tocados AS MATERIALIZED (SELECT DISTINCT c.pedido_id FROM cadena c),
+  ediciones AS (
+    SELECT x.pedido_id, max(x.ts) AS ts
+      FROM (SELECT h.pedido_id, h.created_at AS ts
+              FROM tocados t JOIN pedido_historial h ON h.pedido_id = t.pedido_id AND h.campo_modificado = 'items'
+            UNION ALL
+            SELECT s.referencia_id, s.created_at
+              FROM tocados t JOIN stock_historico s ON s.referencia_id = t.pedido_id AND s.origen = 'pedido_editado') x
+     GROUP BY x.pedido_id
+  ),
+  cambios_regalo AS (
+    SELECT s.pedido_id, s.promocion_id, s.producto_sustituto_id AS producto_id, max(s.created_at) AS ts
+      FROM pedido_item_sustituciones s
+     WHERE s.pedido_id IN (SELECT t.pedido_id FROM tocados t)
+     GROUP BY s.pedido_id, s.promocion_id, s.producto_sustituto_id
+  ),
+  -- El último que le puso el costo: lo que se tocó en el pedido más nuevo de la cadena o, si no se tocó
+  -- nada, el alta del más viejo.
+  momentos AS (
+    SELECT DISTINCT ON (c.linea) c.linea, COALESCE(GREATEST(e.ts, r.ts), p.created_at) AS ts
+      FROM cadena c
+      JOIN pedidos p ON p.id = c.pedido_id
+      LEFT JOIN ediciones e ON e.pedido_id = c.pedido_id
+      LEFT JOIN cambios_regalo r ON c.regalo AND r.pedido_id = c.pedido_id
+                                AND r.promocion_id = c.promocion_id AND r.producto_id = c.producto_id
+     ORDER BY c.linea, (e.ts IS NULL AND r.ts IS NULL),
+              CASE WHEN e.ts IS NULL AND r.ts IS NULL THEN -c.nivel ELSE c.nivel END
+  ),
+  salidas AS MATERIALIZED (
+    SELECT date_trunc('month', x.fecha::timestamp)::date AS mes, x.sucursal_id, x.producto_id,
+           COALESCE(m.ts, x.ts) AS ts, x.q
+      FROM (SELECT v.fecha, v.sucursal_id, v.linea, v.producto_id, v.q, NULL::timestamptz AS ts FROM vendidas v
+            UNION ALL SELECT o.fecha, o.sucursal_id, o.linea, o.producto_id, o.q, o.ts FROM otras o) x
+      LEFT JOIN momentos m ON m.linea = x.linea
+  ),
   juntos AS (
-    SELECT u.producto_id, u.desde AS ts, u.orden, u.iva, NULL::bigint AS sucursal_id, NULL::numeric AS q
+    SELECT u.producto_id, u.desde AS ts, u.orden, u.iva, NULL::date AS mes, NULL::bigint AS sucursal_id, NULL::numeric AS q
       FROM public._eerr_iva_unitario((SELECT min(x.ts) FROM salidas x), (SELECT max(x.ts) FROM salidas x)) u
     UNION ALL
-    SELECT s.producto_id, s.ts, NULL, NULL, s.sucursal_id, s.q FROM salidas s
+    SELECT s.producto_id, s.ts, NULL, NULL, s.mes, s.sucursal_id, s.q FROM salidas s
   ),
   -- Cada movimiento cae en el grupo del último cambio de promedio de su producto.
   grupos AS (
@@ -367,11 +458,12 @@ AS $function$
       FROM juntos j
   ),
   valuados AS (
-    SELECT x.sucursal_id, x.q, max(x.iva) OVER (PARTITION BY x.producto_id, x.g) AS iva FROM grupos x
+    SELECT x.mes, x.sucursal_id, x.q, max(x.iva) OVER (PARTITION BY x.producto_id, x.g) AS iva FROM grupos x
   )
-  SELECT COALESCE(SUM(t.total), 0)
-    FROM (SELECT round(SUM(v.q * COALESCE(v.iva, 0)), 2) AS total
-            FROM valuados v WHERE v.sucursal_id IS NOT NULL GROUP BY v.sucursal_id) t;
+  SELECT t.mes, SUM(t.total)
+    FROM (SELECT v.mes, round(SUM(v.q * COALESCE(v.iva, 0)), 2) AS total
+            FROM valuados v WHERE v.mes IS NOT NULL GROUP BY v.mes, v.sucursal_id) t
+   GROUP BY t.mes;
 $function$;
 
 -- =========================================================================
@@ -404,7 +496,8 @@ GRANT EXECUTE ON FUNCTION public._eerr_iva_compras(date, date, bigint[]) TO serv
 GRANT EXECUTE ON FUNCTION public._eerr_gastos_por_mes(date, date, bigint[]) TO service_role;
 
 -- =========================================================================
--- 4 · Un mes del estado de resultados (594), con los dos renglones nuevos después de la contribución.
+-- 4 · Un mes del estado de resultados (594), con el consumo interno después de la contribución. El IVA
+--     de las compras lo suma estado_resultados.
 -- =========================================================================
 CREATE OR REPLACE FUNCTION public._eerr_periodo(p_sucursal_id bigint, p_sucursales bigint[], p_mes date)
  RETURNS jsonb
@@ -436,7 +529,6 @@ DECLARE
   v_gastos_total numeric;
   v_personal jsonb;
   v_personal_total numeric;
-  v_iva_compras numeric;
   v_consumo numeric;
   v_resultado numeric;
   v_comp jsonb;
@@ -547,14 +639,12 @@ BEGIN
     INTO v_personal_total, v_personal
     FROM pp JOIN public.empleados e ON e.id = pp.empleado_id;
 
-  -- El IVA de compra de la mercadería que salió en el mes, y lo que se retiró para la casa (el mismo
-  -- monto del gerencial). Van después de la contribución: el margen y la contribución siguen siendo
-  -- los del gerencial.
-  v_iva_compras := public._eerr_iva_compras(v_desde, v_hasta, p_sucursales);
-  v_consumo     := COALESCE((v_k->'consumo_interno'->>'monto')::numeric, 0);
+  -- Lo que se retiró para la casa, el mismo monto del gerencial. Va después de la contribución: el
+  -- margen y la contribución siguen siendo los del gerencial. El IVA de las compras lo resta
+  -- estado_resultados, que lo calcula una sola vez para los dos meses.
+  v_consumo := COALESCE((v_k->'consumo_interno'->>'monto')::numeric, 0);
 
-  v_resultado := v_contrib + v_envios - v_iibb_total - v_gastos_total - v_personal_total
-                 - v_iva_compras - v_consumo;
+  v_resultado := v_contrib + v_envios - v_iibb_total - v_gastos_total - v_personal_total - v_consumo;
 
   -- Lo compartido: los gastos compartidos y los sueldos de «las dos», con el reparto GUARDADO
   -- (el del gasto; el del empleado, vigente en el mes; decisión del dueño del 10/12). Cada
@@ -641,7 +731,6 @@ BEGIN
     'ingresos_brutos', jsonb_build_object('total', v_iibb_total, 'sucursales', v_iibb),
     'gastos', jsonb_build_object('total', v_gastos_total, 'grupos', v_gastos),
     'personal', jsonb_build_object('total', v_personal_total, 'empleados', v_personal),
-    'iva_compras', jsonb_build_object('total', v_iva_compras),
     'consumo_interno', jsonb_build_object('total', v_consumo,
                                           'pedidos', COALESCE((v_k->'consumo_interno'->>'pedidos')::int, 0)),
     'resultado_sucursal', v_resultado,
@@ -651,7 +740,8 @@ END
 $function$;
 
 -- =========================================================================
--- 5 · La RPC: el aviso suma si el mes no tiene gastos y cuántos sueldos faltan liquidar.
+-- 5 · La RPC: resta el IVA de las compras, y el aviso suma si el mes no tiene gastos y cuántos sueldos
+--     faltan liquidar; en la Red, además, a qué sucursal no se le cargó nada.
 -- =========================================================================
 CREATE OR REPLACE FUNCTION public.estado_resultados(p_sucursal_id bigint, p_mes date)
  RETURNS jsonb
@@ -668,6 +758,7 @@ DECLARE
   v_asignadas bigint[];
   v_nombre text;
   v_aviso jsonb;
+  v_meses jsonb;
 BEGIN
   -- Como reporte_gerencial y calcular_comisiones, que da la contribución: sólo admin.
   IF NOT public.es_admin() THEN
@@ -735,7 +826,8 @@ BEGIN
   -- Red, cada uno una vez), con un sueldo mayor que cero vigente algún día del mes y sin baja de
   -- antes. Y a cuántos no se les liquidó nada de sueldo de este mes. Sólo números, sin nombres.
   emp AS (
-    SELECT EXISTS (SELECT 1 FROM public.empleado_liquidaciones l
+    SELECT e.de_las_dos, e.sucursal_id,
+           EXISTS (SELECT 1 FROM public.empleado_liquidaciones l
                      JOIN public.empleado_liquidacion_conceptos c ON c.liquidacion_id = l.id
                     WHERE l.empleado_id = e.id AND l.anulada_at IS NULL AND l.desde <= v_fin AND l.hasta >= v_mes
                       AND c.concepto = 'sueldo' AND c.monto <> 0) AS liquidado
@@ -747,12 +839,25 @@ BEGIN
                                          lead(x.vigente_desde) OVER (ORDER BY x.vigente_desde) AS siguiente
                                     FROM public.empleado_arreglos x WHERE x.empleado_id = e.id) a
                     WHERE a.sueldo > 0 AND a.vigente_desde <= v_fin AND (a.siguiente IS NULL OR a.siguiente > v_mes))
+  ),
+  -- En la Red alcanza con lo cargado en una sucursal para que el mes parezca completo: cada una con la
+  -- misma cuenta que al mirarla sola.
+  por_sucursal AS (
+    SELECT s.id, s.nombre::text AS nombre,
+           NOT EXISTS (SELECT 1 FROM g WHERE g.mes = v_mes AND (g.compartido OR g.suc = s.id)) AS sin_gastos,
+           NOT EXISTS (SELECT 1 FROM emp WHERE emp.de_las_dos OR emp.sucursal_id = s.id)
+             AND NOT EXISTS (SELECT 1 FROM p WHERE p.mes = v_mes AND (p.compartido OR p.suc = s.id)) AS sin_sueldos
+      FROM public.sucursales s
+     WHERE p_sucursal_id IS NULL AND s.id = ANY(v_sucursales)
   )
   SELECT jsonb_build_object(
     -- Ni un gasto propio ni uno compartido imputado al mes (aunque el anterior tampoco lo tuviera).
     'sin_gastos', NOT EXISTS (SELECT 1 FROM g WHERE g.mes = v_mes),
     'empleados', (SELECT jsonb_build_object('con_sueldo', count(*),
                                             'sin_liquidar', count(*) FILTER (WHERE NOT emp.liquidado)) FROM emp),
+    'sucursales', (SELECT COALESCE(jsonb_agg(jsonb_build_object('sucursal_id', ps.id, 'sucursal', ps.nombre,
+                                               'sin_gastos', ps.sin_gastos, 'sin_sueldos', ps.sin_sueldos) ORDER BY ps.id), '[]'::jsonb)
+                     FROM por_sucursal ps WHERE ps.sin_gastos OR ps.sin_sueldos),
     'gastos', COALESCE((SELECT jsonb_agg(jsonb_build_object(
                   'rubro_id', f.rubro_id, 'rubro', r.nombre, 'grupo', f.grupo, 'compartido', f.compartido,
                   'sucursal_id', f.suc, 'sucursal', s.nombre::text, 'monto_anterior', f.monto_anterior,
@@ -771,13 +876,25 @@ BEGIN
                 LEFT JOIN public.sucursales s ON s.id = f.suc), '[]'::jsonb))
     INTO v_aviso;
 
+  -- El IVA de las compras, una sola vez para los dos meses: recorre la historia de compras entera. El
+  -- OFFSET 0 es para que _eerr_periodo corra una vez por mes y no una por cada vez que se nombra abajo.
+  SELECT jsonb_object_agg(x.mes, x.eerr || jsonb_build_object(
+           'iva_compras', jsonb_build_object('total', x.iva),
+           'resultado_sucursal', (x.eerr->>'resultado_sucursal')::numeric - x.iva,
+           'ganancia', (x.eerr->>'ganancia')::numeric - x.iva))
+    INTO v_meses
+    FROM (SELECT d.mes, public._eerr_periodo(p_sucursal_id, v_sucursales, d.mes) AS eerr, COALESCE(i.total, 0) AS iva
+            FROM unnest(ARRAY[v_mes, v_ant]) AS d(mes)
+            LEFT JOIN public._eerr_iva_compras(v_ant, v_fin, v_sucursales) i ON i.mes = d.mes
+          OFFSET 0) x;
+
   RETURN jsonb_build_object(
     'meta', jsonb_build_object(
       'sucursal_id', p_sucursal_id, 'sucursal_nombre', COALESCE(v_nombre, '?'),
       'sucursales', to_jsonb(v_sucursales), 'mes', v_mes, 'mes_anterior', v_ant,
       'parcial', v_mes = date_trunc('month', v_hoy::timestamp)::date, 'generado_at', now()),
-    'actual', public._eerr_periodo(p_sucursal_id, v_sucursales, v_mes),
-    'anterior', public._eerr_periodo(p_sucursal_id, v_sucursales, v_ant),
+    'actual', v_meses->(v_mes::text),
+    'anterior', v_meses->(v_ant::text),
     'aviso', v_aviso);
 END
 $function$;
