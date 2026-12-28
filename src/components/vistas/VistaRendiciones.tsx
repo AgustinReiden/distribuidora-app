@@ -58,7 +58,7 @@ import DiferenciasCajaMes from '../rendiciones/DiferenciasCajaMes'
 import AvisoCajasSinCerrar from '../rendiciones/AvisoCajasSinCerrar'
 import { usePoliticasComercialesQuery } from '../../hooks/queries/usePoliticasComercialesQuery'
 import { cajasSinCerrarKeys } from '../../hooks/queries/useCajasSinCerrarQuery'
-import { filtrosDeCajasSinCerrar, quedaSinControlar } from '../../utils/cajasSinCerrar'
+import { filtrosDeCajasSinCerrar, quedaSinCerrar, quedaSinControlar } from '../../utils/cajasSinCerrar'
 import TransferenciasAVerificar from '../rendiciones/TransferenciasAVerificar'
 import RedondeosDeRendicion from '../rendiciones/RedondeosDeRendicion'
 import type { PersonaQueCobra } from '../rendiciones/CampoQuienCobro'
@@ -1014,7 +1014,7 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
   )
 }
 
-type EstadoFiltro = 'todas' | 'pendientes' | 'confirmadas' | 'disconformidad' | 'resueltas'
+type EstadoFiltro = 'todas' | 'sin_cerrar' | 'pendientes' | 'confirmadas' | 'disconformidad' | 'resueltas'
 
 /** Los últimos 7 días, todos los choferes y todos los estados. */
 const filtrosDeFabrica = () => ({
@@ -1176,6 +1176,7 @@ export default function VistaRendiciones(): React.ReactElement {
 
   const resumenesFiltrados = useMemo(() => {
     if (estadoFiltro === 'todas') return resumenes
+    if (estadoFiltro === 'sin_cerrar') return resumenes.filter(r => quedaSinCerrar(r, cierraCajasDesde))
     if (estadoFiltro === 'pendientes') return resumenes.filter(r => r.estado === 'pendiente' && !quedaSinControlar(r, cierraCajasDesde))
     if (estadoFiltro === 'confirmadas') return resumenes.filter(r => r.estado === 'confirmada')
     if (estadoFiltro === 'disconformidad') return resumenes.filter(r => r.estado === 'disconformidad')
@@ -1322,6 +1323,8 @@ export default function VistaRendiciones(): React.ReactElement {
               className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-md bg-white dark:bg-gray-700 text-sm"
             >
               <option value="todas">Todas</option>
+              {/* Lo del aviso: sólo donde la sucursal cierra cajas. */}
+              {(cierraCajasDesde || estadoFiltro === 'sin_cerrar') && <option value="sin_cerrar">Sin cerrar</option>}
               <option value="pendientes">Pendientes</option>
               <option value="confirmadas">Confirmadas</option>
               <option value="disconformidad">Disconformidad</option>

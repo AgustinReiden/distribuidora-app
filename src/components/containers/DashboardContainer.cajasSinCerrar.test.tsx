@@ -75,11 +75,11 @@ describe('DashboardContainer › cajas sin cerrar', () => {
     expect(await screen.findByText(AVISO)).toBeInTheDocument()
   })
 
-  it('«Verlas» lleva a Rendiciones con las pendientes desde que la sucursal cierra', async () => {
+  it('«Verlas» lleva a Rendiciones con las sin cerrar desde que la sucursal cierra', async () => {
     await abrir('admin')
     await userEvent.setup().click(await screen.findByRole('button', { name: 'Verlas' }))
     expect(JSON.parse(screen.getByTestId('rendiciones').textContent ?? '')).toEqual(
-      { fechaDesde: '2027-01-04', fechaHasta: fechaLocalISO(), transportistaFiltro: '', estadoFiltro: 'pendientes' })
+      { fechaDesde: '2027-01-04', fechaHasta: fechaLocalISO(), transportistaFiltro: '', estadoFiltro: 'sin_cerrar' })
   })
 
   it('el preventista no lo ve, ni se le pide la cuenta al server', async () => {

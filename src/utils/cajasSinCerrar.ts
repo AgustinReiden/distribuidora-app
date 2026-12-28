@@ -38,7 +38,7 @@ export function textoCajasSinCerrar(c: CajasSinCerrar | null | undefined): strin
 
 /** Los filtros de Rendiciones con los que «Verlas» muestra las del aviso. */
 export function filtrosDeCajasSinCerrar(cierraDesde: string) {
-  return { fechaDesde: cierraDesde, fechaHasta: fechaLocalISO(), transportistaFiltro: '', estadoFiltro: 'pendientes' as const }
+  return { fechaDesde: cierraDesde, fechaHasta: fechaLocalISO(), transportistaFiltro: '', estadoFiltro: 'sin_cerrar' as const }
 }
 
 /**
@@ -47,4 +47,9 @@ export function filtrosDeCajasSinCerrar(cierraDesde: string) {
  */
 export function quedaSinControlar(caja: { estado: string; fecha: string }, cierraDesde: string | null | undefined): boolean {
   return !!cierraDesde && caja.estado === 'pendiente' && caja.fecha < cierraDesde
+}
+
+/** Lo que cuenta el aviso: las pendientes que sí se piden y las que están en disconformidad. */
+export function quedaSinCerrar(caja: { estado: string; fecha: string }, cierraDesde: string | null | undefined): boolean {
+  return caja.estado === 'disconformidad' || (caja.estado === 'pendiente' && !quedaSinControlar(caja, cierraDesde))
 }
