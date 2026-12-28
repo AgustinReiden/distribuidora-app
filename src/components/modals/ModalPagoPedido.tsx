@@ -29,7 +29,7 @@ import MontoLeido from '../ui/MontoLeido'
 import { formatPrecio, fechaLocalISO, formatDateTime, getFormaPagoLabel } from '../../utils/formatters'
 import { parsePrecio } from '../../utils/calculations'
 import QuienCobroEnSuCaja from '../rendiciones/QuienCobroEnSuCaja'
-import { cobradorDeLaEntrega, quienCobroDe, type PersonaQueCobra, type QuienCobro } from '../../utils/quienCobro'
+import { errorDeCajaCerrada, cobradorDeLaEntrega, quienCobroDe, type PersonaQueCobra, type QuienCobro } from '../../utils/quienCobro'
 import { esSaldoAFavorAplicado, notaCreditoAplicada, saldoAFavorAplicado, textoNotaCreditoAplicada, textoSaldoAFavorAplicado } from '../../utils/saldoAFavor'
 import { FORMAS_PAGO_SELECCIONABLES, esFormaPagoNoDineraria } from '../../constants/formasPago'
 import { useFechaMinimaPago, useFechasMinimasPorCobrador } from '../../hooks/queries/useUltimaFechaCajaCerradaQuery'
@@ -482,7 +482,7 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
       // confirmar con su clave, y el modal la vuelve a tomar de ahí.
       olvidar(huellas)
     } catch (e) {
-      setError((e as Error).message || 'Error al registrar el pago')
+      setError(errorDeCajaCerrada((e as Error).message, cobradoPor ?? null, quien.opciones, yoId) || 'Error al registrar el pago')
     } finally {
       enVueloRef.current = false
     }
@@ -729,7 +729,10 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
             transportistas={transportistas}
             permitirRetiro={permitirRetiro}
             value={eleccionChofer}
-            onChange={setEleccionChofer}
+            onChange={eleccion => {
+              setError('')
+              setEleccionChofer(eleccion)
+            }}
           />
         )}
 
@@ -741,7 +744,11 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
             fecha={fechaPago}
             sinCaja={faltaChofer ? 'Elegí quién repartió y te propone su caja.' : null}
             soloAdelanto={soloAdelanto}
-            onChange={setCobradoPorElegido}
+            onChange={id => {
+              // El rechazo era de la caja de antes.
+              setError('')
+              setCobradoPorElegido(id)
+            }}
           />
         )}
 
@@ -765,6 +772,7 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
               max={rangoEntrega.max}
               onChange={e => {
                 const nueva = e.target.value
+                setError('')
                 setFechaEntrega(nueva)
                 setEntregaTocada(true)
                 if (isAdmin && !cobroTocado && nueva) {
@@ -805,6 +813,7 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
                 disabled={!isAdmin}
                 onChange={e => {
                   const nueva = e.target.value
+                  setError('')
                   setCobroTocado(true)
                   setFechaPago(nueva)
                   if (modoEntregaTransportista && !entregaTocada && nueva) {

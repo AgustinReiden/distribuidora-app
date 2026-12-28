@@ -204,3 +204,17 @@ export function textoDeLaCaja(args: {
   if (estado === 'disconformidad') return `${caja} del ${dia} ya se controló: este cobro entra en la siguiente`
   return `${caja} ${cerradaHasta ? `está cerrada hasta el ${formatDate(cerradaHasta)}` : `del ${dia} ya está cerrada`}: este cobro se va a rechazar`
 }
+
+/**
+ * El rechazo del server por caja cerrada dice «la caja de la sucursal», y la cerrada es la de quien cobró
+ * (`guard_pago_fecha_cerrada`): se la nombra. Cualquier otro mensaje vuelve igual.
+ */
+export function errorDeCajaCerrada(
+  mensaje: string, cobradoPor: QuienCobro, personas: ReadonlyArray<PersonaQueCobra>, yoId?: string | null,
+): string {
+  const rechazo = /La caja de la sucursal esta cerrada hasta el (\S+) para quien cobr[oó].*?con fecha (\d{2}\/\d{2}\/\d{4})/.exec(mensaje)
+  if (!rechazo) return mensaje
+  const nombre = personas.find(p => p.id === cobradoPor)?.nombre || 'quien cobró'
+  const caja = cobradoPor === null || cobradoPor === yoId ? 'Tu caja' : `La caja de ${nombre}`
+  return `${caja} está cerrada hasta el ${rechazo[1]}: no se puede cargar un cobro con fecha ${rechazo[2]}. Hay que reabrir esa rendición.`
+}

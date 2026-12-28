@@ -224,3 +224,29 @@ describe('ModalPagoPedido — quién cobró (T4)', () => {
     expect(onConfirmar.mock.calls[0][0].cobradoPor).toBeNull()
   })
 })
+
+describe('ModalPagoPedido — el rechazo por caja cerrada', () => {
+  const rechazo = 'La caja de la sucursal esta cerrada hasta el 28/12/2026 para quien cobró (su rendicion esta controlada). '
+    + 'No se puede registrar/editar un pago con fecha 27/12/2026. Reabri la rendicion de ese dia para hacer cambios.'
+  const NOMBRADO = 'La caja de Chofer A está cerrada hasta el 28/12/2026: no se puede cargar un cobro con fecha 27/12/2026.'
+
+  const rechazado = async () => {
+    renderModal({ onConfirmar: vi.fn().mockRejectedValue(new Error(rechazo)), isAdmin: true, quienesCobran: personas, yoId: 'admin-1' })
+    await waitFor(() => expect(inputMonto().value).toBe('10.000'))
+    fireEvent.click(screen.getByRole('button', { name: /registrar pago/i }))
+    await screen.findByText(new RegExp(NOMBRADO))
+    expect(screen.queryByText(/caja de la sucursal/)).toBeNull()
+  }
+
+  it('nombra de quién es la caja, y se borra al cambiar quién cobró', async () => {
+    await rechazado()
+    fireEvent.change(screen.getByLabelText(/quién cobró/i), { target: { value: '' } })
+    expect(screen.queryByText(new RegExp(NOMBRADO))).toBeNull()
+  })
+
+  it('se borra al cambiar la fecha', async () => {
+    await rechazado()
+    fireEvent.change(screen.getByLabelText('Fecha de pago'), { target: { value: '2026-01-05' } })
+    expect(screen.queryByText(new RegExp(NOMBRADO))).toBeNull()
+  })
+})
