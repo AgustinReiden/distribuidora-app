@@ -4,6 +4,7 @@ import {
   COMPROBANTES_GASTO,
   ALICUOTAS_IVA_GASTO,
   daCreditoFiscal,
+  etiquetaComprobante,
   ivaDesdeNeto,
   ivaSugerido,
   costoDeGasto,
@@ -43,6 +44,13 @@ describe('constantes', () => {
 
   it('las alícuotas son 21, 10,5 y 27', () => {
     expect([...ALICUOTAS_IVA_GASTO]).toEqual([21, 10.5, 27])
+  })
+})
+
+describe('etiquetaComprobante', () => {
+  it('un código sin rótulo se muestra tal cual, no vacío', () => {
+    expect(etiquetaComprobante('factura_a')).toBe('Factura A')
+    expect(etiquetaComprobante('nota_nueva' as ComprobanteGasto)).toBe('nota_nueva')
   })
 })
 

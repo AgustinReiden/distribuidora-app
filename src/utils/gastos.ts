@@ -52,7 +52,7 @@ const ETIQUETAS_COMPROBANTE: Record<ComprobanteGasto, string> = {
 }
 
 export function etiquetaComprobante(c: ComprobanteGasto): string {
-  return ETIQUETAS_COMPROBANTE[c]
+  return ETIQUETAS_COMPROBANTE[c] ?? c
 }
 
 export function etiquetaGrupo(grupo: GrupoGasto): string {
