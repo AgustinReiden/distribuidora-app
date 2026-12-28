@@ -35,7 +35,10 @@ function montar(enabled = true) {
   const wrapper = ({ children }: { children: React.ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   )
-  return renderHook(() => ({ query: useRutasAbiertasQuery(enabled), releer: useReleerRutasAbiertas() }), { wrapper })
+  return {
+    client,
+    ...renderHook(() => ({ query: useRutasAbiertasQuery(enabled), releer: useReleerRutasAbiertas() }), { wrapper }),
+  }
 }
 
 beforeEach(() => {
@@ -77,6 +80,16 @@ describe('useRutasAbiertasQuery', () => {
     act(() => { focusManager.setFocused(true) })
 
     await waitFor(() => expect(result.current.query.data).toEqual([]))
+  })
+
+  it('releer también vence los trabados: una boleta que salió de su ruta no puede quedar contada ahí', async () => {
+    const { result, client } = montar()
+    await waitFor(() => expect(result.current.query.data).toHaveLength(1))
+    client.setQueryData(['pedidos', 3, 'trabados'], [])
+
+    await act(async () => { await result.current.releer() })
+
+    expect(client.getQueryState(['pedidos', 3, 'trabados'])?.isInvalidated).toBe(true)
   })
 
   it('releer da lo que hay ahora y deja el aviso al día; si falla, lo dice y no toca el aviso', async () => {

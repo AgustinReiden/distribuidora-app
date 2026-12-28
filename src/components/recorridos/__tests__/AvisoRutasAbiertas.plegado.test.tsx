@@ -61,6 +61,8 @@ describe('AvisoRutasAbiertas · plegado', () => {
     expect(encabezado()).toHaveTextContent(texto)
     expect(encabezado()).toHaveAttribute('aria-expanded', abierta)
     expect(encabezado()).toHaveClass('min-h-11')
+    // El botón hereda el radio de su padre: el <h2> lo tiene que pasar.
+    expect(encabezado().parentElement).toHaveClass('rounded-[inherit]')
     expect(renglonVisible(1) !== null).toBe(abierta === 'true')
   })
 

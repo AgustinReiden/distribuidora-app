@@ -286,3 +286,68 @@ describe('ModalPagoPedido · cuándo no se frena nada', () => {
     expect(caja.preguntas).toEqual([])
   })
 })
+
+describe('ModalPagoPedido · la ruta vieja, con la caja de ese día ya cerrada', () => {
+  it.each([['admin', true], ['encargado', false]] as const)('el %s: al abrir se ve y los dos botones están apagados; con un día abierto se prenden', (_rol, isAdmin) => {
+    cerrar('c-raul', dia(-3))
+    montar({ isAdmin, fechaEntregaInicial: dia(-3) })
+    const entrega = screen.getByLabelText('Fecha de la entrega')
+    expect(entrega).toHaveValue(dia(-3))
+    expect(screen.getByRole('alert')).toHaveTextContent(`La caja de Raúl está cerrada hasta el ${formatDate(dia(-3))}: esta entrega la reabriría.`)
+    expect(entregarYCobrar()).toBeDisabled()
+    expect(aCuenta()).toBeDisabled()
+    expect(pie()).toHaveTextContent('La caja de Raúl está cerrada: no se puede marcar la entrega')
+
+    ponerEntrega(dia(-2))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(entregarYCobrar()).toBeEnabled()
+    expect(aCuenta()).toBeEnabled()
+  })
+})
+
+describe('ModalPagoPedido · el admin lee por qué el cobro va con otro día que la entrega', () => {
+  const linea = () => screen.queryByText(/El cobro va con otra fecha que la entrega/)
+
+  it('la caja de ese día está cerrada y no tocó la fecha: lo dice, con de quién es', () => {
+    cerrar('c-raul', dia(-3))
+    montar({ fechaEntregaInicial: dia(-3) })
+    expect(screen.getByLabelText('Fecha del cobro')).toHaveValue(dia(-2))
+    expect(linea()).toHaveTextContent('la caja de Raúl ya está cerrada ese día.')
+  })
+
+  it('también si corre la entrega a un día cerrado sin venir de una ruta', () => {
+    cerrar('c-raul', dia(-3))
+    montar()
+    expect(linea()).toBeNull()
+    ponerEntrega(dia(-3))
+    expect(linea()).toBeInTheDocument()
+  })
+
+  it('en «Yo», nombra la propia', () => {
+    cerrar('yo', dia(-3))
+    montar({ fechaEntregaInicial: dia(-3) })
+    fireEvent.change(quien(), { target: { value: '' } })
+    expect(linea()).toHaveTextContent('tu caja ya está cerrada ese día.')
+  })
+
+  it('no lo dice si puso la fecha él, si el día está abierto o si no queda día abierto', () => {
+    cerrar('c-raul', dia(-3))
+    montar({ fechaEntregaInicial: dia(-3) })
+    ponerCobro(dia(-1))
+    expect(linea()).toBeNull()
+    cleanup()
+    montar({ fechaEntregaInicial: dia(-2) })
+    expect(linea()).toBeNull()
+    cleanup()
+    cerrar('c-raul', hoy)
+    montar({ fechaEntregaInicial: dia(-3) })
+    expect(linea()).toBeNull()
+  })
+
+  it('el encargado sigue leyendo la suya', () => {
+    cerrar('c-raul', dia(-3))
+    montar({ isAdmin: false, fechaEntregaInicial: dia(-3) })
+    expect(linea()).toBeNull()
+    expect(screen.getByText('El cobro va con la fecha de hoy, aunque la entrega sea de otro día.')).toBeInTheDocument()
+  })
+})

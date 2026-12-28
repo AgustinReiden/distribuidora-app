@@ -12,6 +12,7 @@ import { fechaLocalISO } from '../../utils/formatters'
 import { errorDeSupabase } from '../../utils/errorDeSupabase'
 import { rutasQueQuedaronAbiertas, type FilaRutaEnCurso, type RutaAbierta } from '../../utils/rutaAbierta'
 import { pedidosKeys } from './usePedidosQuery'
+import { pedidosTrabadosKey } from './usePedidosTrabadosQuery'
 
 /** Los embeds, como los pide `RECORRIDO_SELECT`: hay más de una relación con `perfiles`. */
 export const RUTAS_ABIERTAS_SELECT = `id, fecha,
@@ -50,7 +51,8 @@ export function useRutasAbiertasQuery(enabled: boolean) {
 }
 
 /**
- * Lee las rutas abiertas en el momento y deja el aviso al día. Va directo a la base y no por el
+ * Lee las rutas abiertas en el momento y deja el aviso al día. También los trabados: una boleta que
+ * sale de su ruta deja de filtrarse ahí, y sin releerlos aparecería como trabada. Va directo a la base y no por el
  * `refetch` de la consulta: sin señal ése queda en pausa, y la ventana se abriría sola al volver.
  */
 export function useReleerRutasAbiertas(): () => Promise<RutaAbierta[]> {
@@ -59,6 +61,7 @@ export function useReleerRutasAbiertas(): () => Promise<RutaAbierta[]> {
   return useCallback(async () => {
     const rutas = await fetchRutasAbiertas(currentSucursalId as number)
     queryClient.setQueryData(claveDe(currentSucursalId), rutas)
+    void queryClient.invalidateQueries({ queryKey: pedidosTrabadosKey(currentSucursalId) })
     return rutas
   }, [currentSucursalId, queryClient])
 }

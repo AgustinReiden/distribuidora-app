@@ -335,6 +335,11 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
       : fechaElegida
   // Contra el hoy de ahora, no el de cuando se abrió: pasada la medianoche el día nuevo no es futuro.
   const errorFechaPago = errorDeFechaDePago(fechaPago)
+  // Al admin se le propone otro día para el cobro porque el de la entrega cae en una caja ya cerrada y él
+  // no tocó la fecha: se dice por qué. Si no queda día abierto, ya lo dice el aviso de la caja.
+  const cobroCorridoPorCaja = !!modoEntregaTransportista && isAdmin && !cobroTocado && !faltaChofer
+    && !!fechaMinimaCobro && !!fechaEntregaElegida
+    && fechaEntregaElegida < fechaMinimaCobro && fechaPago >= fechaMinimaCobro && !errorFechaPago
   // pagoId en curso de edicion de forma_pago (para mostrar spinner inline).
   const [editandoPagoId, setEditandoPagoId] = useState<string | null>(null)
 
@@ -929,6 +934,12 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
               {!isAdmin && modoEntregaTransportista && (
                 <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
                   El cobro va con la fecha de hoy, aunque la entrega sea de otro día.
+                </p>
+              )}
+              {cobroCorridoPorCaja && (
+                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  El cobro va con otra fecha que la entrega: {nombreDelCobro ? `la caja de ${nombreDelCobro}` : 'tu caja'} ya
+                  está cerrada ese día.
                 </p>
               )}
             </div>

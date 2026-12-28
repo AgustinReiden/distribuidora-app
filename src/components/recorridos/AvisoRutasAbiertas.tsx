@@ -66,7 +66,8 @@ export default function AvisoRutasAbiertas({
         const cuantas = ruta.boletas.length
         return (
           <Card key={ruta.id} as="section" accent="warning" padding="none">
-            <h2>
+            {/* El botón hereda el radio del padre: sin pasarlo acá, el foco y el hover salen rectos. */}
+            <h2 className="rounded-[inherit]">
               {/* Las clases de foco y hover son las de la línea de `AvisosPedidos`. */}
               <button
                 type="button"
