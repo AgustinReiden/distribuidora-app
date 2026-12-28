@@ -1,5 +1,5 @@
 -- =========================================================================
--- NNN · DESDE QUÉ DÍA CIERRA LAS CAJAS CADA SUCURSAL, Y EL AVISO DE LAS QUE QUEDARON SIN CERRAR
+-- 611 · DESDE QUÉ DÍA CIERRA LAS CAJAS CADA SUCURSAL, Y EL AVISO DE LAS QUE QUEDARON SIN CERRAR
 -- (sobre la 462, que cuenta las rendiciones sin controlar en el resumen de Telegram, y la 605)
 --
 -- Se aplica en LF y antes del 04/01/2027, que es cuando arranca la sucursal 1. Ensayo:
@@ -58,11 +58,11 @@ BEGIN
     ('public.politica_comercial_reservada()', 'de6b98998db7d475fa365eb6d385c393')
   ) AS t(f, h) LOOP
     IF to_regprocedure(r.f) IS NULL THEN
-      RAISE EXCEPTION 'mig cajas · % no existe: rehacer sobre lo vigente', r.f;
+      RAISE EXCEPTION 'mig 611 · % no existe: rehacer sobre lo vigente', r.f;
     END IF;
     SELECT md5(prosrc) INTO v FROM pg_proc WHERE oid = r.f::regprocedure;
     IF v IS DISTINCT FROM r.h THEN
-      RAISE EXCEPTION 'mig cajas · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
+      RAISE EXCEPTION 'mig 611 · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
     END IF;
   END LOOP;
 END
@@ -271,17 +271,17 @@ BEGIN
   IF v_ini = 0 OR v_fin <= v_ini
      OR length(v_def) - length(replace(v_def, c_desde, '')) <> length(c_desde)
      OR length(v_def) - length(replace(v_def, c_hasta, '')) <> length(c_hasta) THEN
-    RAISE EXCEPTION 'mig cajas · los anclas de rendiciones_pendientes no están una vez cada uno';
+    RAISE EXCEPTION 'mig 611 · los anclas de rendiciones_pendientes no están una vez cada uno';
   END IF;
   -- 531 (B15): el CREATE OR REPLACE lleva la cláusula SET; sin ella la borraría.
   IF position(E' SET search_path TO ''public'', ''pg_temp''\n' IN v_def) = 0 THEN
-    RAISE EXCEPTION 'mig cajas · no encuentro el search_path de %', c_f;
+    RAISE EXCEPTION 'mig 611 · no encuentro el search_path de %', c_f;
   END IF;
   EXECUTE left(v_def, v_ini - 1) || c_ahora || substr(v_def, v_fin);
 
   IF has_function_privilege('anon', c_f, 'EXECUTE') OR has_function_privilege('authenticated', c_f, 'EXECUTE')
      OR NOT has_function_privilege('service_role', c_f, 'EXECUTE') THEN
-    RAISE EXCEPTION 'mig cajas · los permisos de % no quedaron como estaban', c_f;
+    RAISE EXCEPTION 'mig 611 · los permisos de % no quedaron como estaban', c_f;
   END IF;
 END
 $parche$;
@@ -318,17 +318,17 @@ DECLARE
 BEGIN
   IF EXISTS (SELECT 1 FROM public.sucursales WHERE id = 1)
      AND (SELECT cierra_cajas_desde FROM public.politicas_comerciales WHERE sucursal_id = 1) IS DISTINCT FROM DATE '2027-01-04' THEN
-    RAISE EXCEPTION 'mig cajas · la sucursal 1 no quedó con su fecha de arranque';
+    RAISE EXCEPTION 'mig 611 · la sucursal 1 no quedó con su fecha de arranque';
   END IF;
   IF EXISTS (SELECT 1 FROM public.politicas_comerciales WHERE sucursal_id <> 1 AND cierra_cajas_desde IS NOT NULL) THEN
-    RAISE EXCEPTION 'mig cajas · otra sucursal quedó con fecha de arranque';
+    RAISE EXCEPTION 'mig 611 · otra sucursal quedó con fecha de arranque';
   END IF;
   SELECT string_agg(t.perfil_id::text, ', ') INTO v
     FROM public.bot_digest_suscripciones() t
     JOIN public.politicas_comerciales pc ON pc.sucursal_id = t.sucursal_id AND pc.cierra_cajas_desde IS NOT NULL
    WHERE t.rol = 'admin' AND NOT ('rendiciones' = ANY (t.secciones));
   IF v IS NOT NULL THEN
-    RAISE EXCEPTION 'mig cajas · hay admins que reciben el resumen sin la sección rendiciones: %', v;
+    RAISE EXCEPTION 'mig 611 · hay admins que reciben el resumen sin la sección rendiciones: %', v;
   END IF;
 END
 $post$;
