@@ -6,6 +6,9 @@
  * volvió a quedar en camino sin otra ruta también cuenta.
  */
 import type { PedidoDB } from '../types'
+import { formatPrecio } from './formatters'
+import { faltantePedido } from './imputacionCredito'
+import { ETIQUETA_CONSUMO_INTERNO, esTipoVB } from './valeBlanco'
 
 /** Lo que trae `useRutasAbiertasQuery` de cada ruta. */
 export interface FilaRutaEnCurso {
@@ -34,6 +37,20 @@ export interface RutaAbierta {
 
 export function nombreDeCliente(pedido: Pick<PedidoDB, 'id' | 'cliente'>): string {
   return pedido.cliente?.nombre_fantasia || pedido.cliente?.razon_social || `Pedido #${pedido.id}`
+}
+
+/**
+ * Lo que hace falta para decidir qué pasó con la boleta: de cuánto es y si está pagada o cuánto
+ * debe. Un vale blanco no debe nada y un canje no tiene importe.
+ */
+export function plataDeLaBoleta(
+  pedido: Pick<PedidoDB, 'total' | 'monto_pagado' | 'estado_pago' | 'canal' | 'tipo_factura'>,
+): string {
+  if (pedido.canal === 'cambio') return 'Cambio/devolución'
+  const importe = formatPrecio(pedido.total)
+  if (esTipoVB(pedido.tipo_factura)) return `${importe} · ${ETIQUETA_CONSUMO_INTERNO}`
+  const debe = faltantePedido(pedido)
+  return pedido.estado_pago === 'pagado' || debe === 0 ? `${importe} · Pagada` : `${importe} · Debe ${formatPrecio(debe)}`
 }
 
 /** 'YYYY-MM-DD' → 'dd/mm'. */

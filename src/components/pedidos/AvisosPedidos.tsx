@@ -18,6 +18,7 @@ import { usePedidosTrabadosQuery } from '../../hooks/queries/usePedidosTrabadosQ
 import { useRutasAbiertasQuery } from '../../hooks/queries/useRutasAbiertasQuery'
 import { usePedidosSinResolverQuery } from '../../hooks/queries'
 import AvisoRutasAbiertas, { type AvisoRutasAbiertasProps } from '../recorridos/AvisoRutasAbiertas'
+import { usePlegadoDeRutas } from '../../hooks/usePlegadoDeRutas'
 import { resumenAvisosPedidos, etiquetaTotalAvisos } from '../../utils/resumenAvisosPedidos'
 import { cn } from '../../lib/utils'
 import Card from '../ui/Card'
@@ -37,6 +38,8 @@ export default function AvisosPedidos({ enabled, onVolverAPendiente, onSeEntrego
   const noEntregadosQuery = usePedidosSinResolverQuery()
   const [expandido, setExpandido] = useState(false)
   const idPaneles = useId()
+  // Sólo con el panel abierto: cómo arranca cada ruta se decide la primera vez que se ve.
+  const plegado = usePlegadoDeRutas(expandido ? rutas : [])
 
   // Una query deshabilitada no está cargando nada que esperar: sin este gate,
   // el aviso de no entregados quedaría rehén de una query que no va a correr.
@@ -91,7 +94,12 @@ export default function AvisosPedidos({ enabled, onVolverAPendiente, onSeEntrego
       {expandido && (
         <div id={idPaneles} className="mt-3 space-y-3">
           {rutas.length > 0 && (
-            <AvisoRutasAbiertas rutas={rutas} onSeEntrego={onSeEntrego} onNoSeEntrego={onNoSeEntrego} />
+            <AvisoRutasAbiertas
+              rutas={rutas}
+              plegado={plegado}
+              onSeEntrego={onSeEntrego}
+              onNoSeEntrego={onNoSeEntrego}
+            />
           )}
           <PanelPedidosNoEntregados />
           <PanelPedidosTrabados enabled={enabled} onVolverAPendiente={onVolverAPendiente} />

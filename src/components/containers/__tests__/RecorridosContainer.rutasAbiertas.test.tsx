@@ -53,7 +53,7 @@ const ruta = (id: string, estado_pago = 'pendiente'): RutaAbierta => ({
   id, fecha: '2026-12-15', chofer: 'Chofer Uno',
   boletas: [{ pedido: { id: '42', estado_pago } as unknown as PedidoDB, cliente: 'Kiosco de prueba' }],
 })
-const AVISO = 'La ruta de Chofer Uno del 15/12 quedó abierta'
+const AVISO = 'La ruta de Chofer Uno del 15/12 quedó abierta 1 boleta sin marcar'
 const SE = 'Se entregó: Kiosco de prueba'
 const NO = 'No se entregó: Kiosco de prueba'
 

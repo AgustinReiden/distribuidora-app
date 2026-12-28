@@ -7,6 +7,7 @@ import AvisoRutasAbiertas from './AvisoRutasAbiertas'
 import EntregaDeBoleta from '../pedidos/EntregaDeBoleta'
 import NoEntregaDeOficina from '../pedidos/NoEntregaDeOficina'
 import { useRutasAbiertasQuery } from '../../hooks/queries/useRutasAbiertasQuery'
+import { usePlegadoDeRutas } from '../../hooks/usePlegadoDeRutas'
 import { useResetOnSucursalChange } from '../../hooks/useResetOnSucursalChange'
 import type { PedidoDB } from '../../types'
 
@@ -20,6 +21,7 @@ export default function RutasAbiertasEnRecorridos({ enabled, onCerrar }: RutasAb
   const { data: rutas = [] } = useRutasAbiertasQuery(enabled)
   const [entrega, setEntrega] = useState<{ pedido: PedidoDB; fechaInicial: string } | null>(null)
   const [noEntrega, setNoEntrega] = useState<PedidoDB | null>(null)
+  const plegado = usePlegadoDeRutas(enabled ? rutas : [])
 
   useResetOnSucursalChange(() => {
     setEntrega(null)
@@ -32,6 +34,7 @@ export default function RutasAbiertasEnRecorridos({ enabled, onCerrar }: RutasAb
         <div className="mb-3">
           <AvisoRutasAbiertas
             rutas={rutas}
+            plegado={plegado}
             onSeEntrego={(pedido, fechaInicial) => setEntrega({ pedido, fechaInicial })}
             onNoSeEntrego={setNoEntrega}
           />

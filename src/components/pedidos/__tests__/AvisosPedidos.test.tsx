@@ -196,7 +196,7 @@ describe('AvisosPedidos · ruta que quedó abierta', () => {
     renderAvisos({ onSeEntrego, onNoSeEntrego })
 
     await user.click(screen.getByRole('button', { name: '1 aviso: 1 ruta quedó abierta' }))
-    expect(screen.getByRole('heading', { name: 'La ruta de Chofer Uno del 15/12 quedó abierta' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'La ruta de Chofer Uno del 15/12 quedó abierta 1 boleta sin marcar' })).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Se entregó: Kiosco de prueba' }))
     expect(onSeEntrego).toHaveBeenCalledWith(boleta, '2026-12-15')
@@ -209,5 +209,32 @@ describe('AvisosPedidos · ruta que quedó abierta', () => {
 
     expect(useRutasAbiertasQuery).toHaveBeenCalledWith(false)
     expect(container).toBeEmptyDOMElement()
+  })
+})
+
+describe('AvisosPedidos · plegado de las rutas', () => {
+  const ruta = (ids: string[]) => ({
+    id: '7', fecha: '2026-12-15', chofer: 'Chofer Uno',
+    boletas: ids.map(id => ({ pedido: { id: Number(id) }, cliente: `Cliente ${id}` })),
+  })
+
+  beforeEach(() => {
+    usePedidosTrabadosQuery.mockReturnValue({ data: trabados, isLoading: false })
+    usePedidosSinResolverQuery.mockReturnValue({ data: [], isLoading: false })
+  })
+
+  it('plegar y volver a abrir los avisos deja cada ruta como estaba', async () => {
+    useRutasAbiertasQuery.mockReturnValue({ data: [ruta(['1', '2', '3', '4', '5', '6'])] })
+    renderAvisos()
+    const resumen = screen.getByRole('button', { name: /aviso/ })
+    const encabezado = () => screen.getByRole('button', { name: /La ruta de Chofer Uno/ })
+
+    await userEvent.click(resumen)
+    expect(encabezado()).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(encabezado())
+    await userEvent.click(resumen)
+    await userEvent.click(resumen)
+
+    expect(encabezado()).toHaveAttribute('aria-expanded', 'true')
   })
 })
