@@ -1,4 +1,4 @@
--- Ensayo de la migración NNN_estado_resultados_iva_y_consumo_interno: el estado de resultados resta el
+-- Ensayo de la migración 612_estado_resultados_iva_y_consumo_interno: el estado de resultados resta el
 -- IVA de lo comprado con factura y el consumo interno, y avisa si el mes no tiene gastos ni sueldos.
 --
 -- Corre sobre la base local de CI SIN dejar rastro: un único DO que termina SIEMPRE en RAISE
@@ -50,7 +50,7 @@ DECLARE
   t1 numeric; t2 numeric;
 BEGIN
   IF to_regprocedure('public._eerr_iva_compras(date,date,bigint[])') IS NULL THEN
-    RAISE EXCEPTION 'ENSAYO FALLÓ · no existe _eerr_iva_compras (falta la migración NNN_estado_resultados_iva_y_consumo_interno)';
+    RAISE EXCEPTION 'ENSAYO FALLÓ · no existe _eerr_iva_compras (falta la migración 612_estado_resultados_iva_y_consumo_interno)';
   END IF;
 
   -- -------------------------------------------------------------------------
