@@ -1,5 +1,5 @@
 -- =========================================================================
--- NNN · UN ESTADO DE RESULTADOS QUE NO ENGAÑE: EL IVA DE LO COMPRADO CON FACTURA, EL CONSUMO
+-- 612 · UN ESTADO DE RESULTADOS QUE NO ENGAÑE: EL IVA DE LO COMPRADO CON FACTURA, EL CONSUMO
 --       INTERNO Y EL MES SIN GASTOS NI SUELDOS
 --
 -- Ensayo: scripts/test-estado-resultados-iva-y-consumo.sql (falla sin esta migración). Se aplica en
@@ -66,17 +66,17 @@ BEGIN
     ('public._costo_con_iva_unitario(numeric,numeric,numeric,boolean,numeric)', '86137282590ac3f73e372742f53da97c')
   ) AS t(f, h) LOOP
     IF to_regprocedure(r.f) IS NULL THEN
-      RAISE EXCEPTION 'mig NNN · % no existe: rehacer sobre lo vigente', r.f;
+      RAISE EXCEPTION 'mig 612 · % no existe: rehacer sobre lo vigente', r.f;
     END IF;
     SELECT md5(prosrc) INTO v FROM pg_proc WHERE oid = r.f::regprocedure;
     IF v IS DISTINCT FROM r.h THEN
-      RAISE EXCEPTION 'mig NNN · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
+      RAISE EXCEPTION 'mig 612 · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
     END IF;
   END LOOP;
   IF EXISTS (SELECT 1 FROM pg_proc p
               WHERE p.pronamespace = 'public'::regnamespace
                 AND p.proname IN ('_eerr_iva_unitario', '_eerr_iva_compras', '_eerr_gastos_por_mes')) THEN
-    RAISE EXCEPTION 'mig NNN · alguna de las funciones nuevas ya existe: rehacer sobre lo vigente';
+    RAISE EXCEPTION 'mig 612 · alguna de las funciones nuevas ya existe: rehacer sobre lo vigente';
   END IF;
 END
 $premisas$;
@@ -918,14 +918,14 @@ BEGIN
       FROM pg_proc WHERE oid = r.f::regprocedure;
     IF x.a IS DISTINCT FROM r.acl OR x.def IS DISTINCT FROM r.def
        OR x.cfg IS DISTINCT FROM '{"search_path=public, pg_temp"}' THEN
-      RAISE EXCEPTION 'mig NNN · % no quedó como en el repo (acl %, definer %, config %)', r.f, x.a, x.def, x.cfg;
+      RAISE EXCEPTION 'mig 612 · % no quedó como en el repo (acl %, definer %, config %)', r.f, x.a, x.def, x.cfg;
     END IF;
   END LOOP;
   IF (SELECT count(*) FROM pg_proc p
        WHERE p.pronamespace = 'public'::regnamespace
          AND p.proname IN ('_eerr_iva_unitario', '_eerr_iva_compras', '_eerr_gastos_por_mes', '_eerr_periodo',
                            'estado_resultados')) <> 5 THEN
-    RAISE EXCEPTION 'mig NNN · quedó más de una sobrecarga';
+    RAISE EXCEPTION 'mig 612 · quedó más de una sobrecarga';
   END IF;
 END
 $post$;
