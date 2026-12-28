@@ -91,6 +91,8 @@ DECLARE
   g_comp_b  bigint;
   v_veh_b   bigint;
   v_base    jsonb;
+  -- Un gasto se carga hasta 60 días para atrás: con una fecha fija, el ensayo se vence solo.
+  v_fecha date := public._tablero_hoy() - 10;
   v_txt     text;
   v_n       int;
   g         record;
@@ -240,7 +242,7 @@ BEGIN
   EXCEPTION WHEN OTHERS THEN v_fallas := v_fallas || format('1 · error: %s', SQLERRM);
   END;
 
-  v_base := jsonb_build_object('fecha', '2026-10-28', 'rubro_id', r_lib, 'monto_total', 8500,
+  v_base := jsonb_build_object('fecha', v_fecha, 'rubro_id', r_lib, 'monto_total', 8500,
               'comprobante', 'ticket', 'sucursal_id', v_a, 'compartido', false,
               'mes_imputado', '2026-10-01', 'repartir_meses', 1, 'origen_pago', 'oficina');
 
@@ -333,7 +335,7 @@ BEGIN
                 'rubro_id', r_comb, 'monto_total', 60000, 'vehiculo_id', v_veh, 'litros', 38.5, 'km_tablero', 184230)))::bigint;
     SELECT count(*) INTO v_n FROM vehiculo_km
      WHERE gasto_id = g_comb AND vehiculo_id = v_veh AND km = 184230 AND origen = 'carga'
-       AND fecha = '2026-10-28' AND sucursal_id = v_a;
+       AND fecha = v_fecha AND sucursal_id = v_a;
     v_fallas := v_fallas || pg_temp.chk(v_n = 1, '5 el combustible no dejo su lectura de km (carga, 184230)');
     v_fallas := v_fallas || pg_temp.chk((SELECT litros FROM gastos WHERE id = g_comb) = 38.5, '5 los litros no quedaron en 38.5');
     -- editar los km actualiza la misma fila
