@@ -8,7 +8,7 @@ import CampoQuienCobro from './CampoQuienCobro'
 import { useCajaDelCobro } from '../../hooks/useCajaDelCobro'
 import { textoDeLaCaja, type QuienCobroResuelto } from '../../utils/quienCobro'
 
-export default function QuienCobroEnSuCaja({ id, quien, yoId, fecha, sinCaja = null, soloAdelanto = false, onChange }: {
+export default function QuienCobroEnSuCaja({ id, quien, yoId, fecha, sinCaja = null, yaAvisada = false, soloAdelanto = false, onChange }: {
   id: string
   quien: QuienCobroResuelto
   yoId?: string | null
@@ -16,13 +16,15 @@ export default function QuienCobroEnSuCaja({ id, quien, yoId, fecha, sinCaja = n
   fecha: string
   /** Por qué no se dice en qué caja entra (todavía no se sabe): va en su lugar. */
   sinCaja?: string | null
+  /** La ventana ya cuenta aparte cómo está esa caja: acá no se repite. */
+  yaAvisada?: boolean
   /** Todo es adelanto de sueldo: no entra en ninguna caja, así que no se pregunta de quién es. */
   soloAdelanto?: boolean
   onChange: (id: string | null) => void
 }): React.ReactElement {
   const { opciones, cobradoPor, faltaElegir } = quien
-  const caja = useCajaDelCobro(cobradoPor, yoId, fecha, !sinCaja && !soloAdelanto)
-  const texto = cobradoPor === undefined || sinCaja || !fecha
+  const caja = useCajaDelCobro(cobradoPor, yoId, fecha, !sinCaja && !yaAvisada && !soloAdelanto)
+  const texto = cobradoPor === undefined || sinCaja || yaAvisada || !fecha
     ? undefined
     : textoDeLaCaja({ cobradoPor, personas: opciones, yoId, fecha, caja })
   if (soloAdelanto) {

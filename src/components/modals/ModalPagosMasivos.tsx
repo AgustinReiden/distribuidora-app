@@ -19,7 +19,7 @@ import { FORMAS_PAGO_SELECCIONABLES } from '../../constants/formasPago'
 import CampoQuienCobro from '../rendiciones/CampoQuienCobro'
 import AvisoRendicionCerrada from '../rendiciones/AvisoRendicionCerrada'
 import { errorDeFechaDePago } from '../../utils/fechaPago'
-import { quienCobroDe, textoDeLaCaja, type PersonaQueCobra, type QuienCobro } from '../../utils/quienCobro'
+import { motivoCajaCerrada, quienCobroDe, textoDeLaCaja, type PersonaQueCobra, type QuienCobro } from '../../utils/quienCobro'
 
 export interface ModalPagosMasivosProps {
   /**
@@ -127,7 +127,8 @@ const ModalPagosMasivos = memo(function ModalPagosMasivos({
     : textoDeLaCaja({ cobradoPor, personas: quien.opciones, yoId, fecha: fechaPago, caja })
 
   const allSelected = pedidosFiltrados.length > 0 && selectedIds.size === pedidosFiltrados.length
-  const bloqueadoPorRendicion = fechaBloqueada && caja.estado === 'cerrada'
+  // Al admin lo frena el server igual que al encargado: se lo dice antes, cuando hay algo que cobrar.
+  const bloqueadoPorRendicion = caja.estado === 'cerrada' && (fechaBloqueada || selectedIds.size > 0)
   const canConfirm =
     !!selectedFormaPago &&
     selectedIds.size > 0 &&
@@ -142,8 +143,7 @@ const ModalPagosMasivos = memo(function ModalPagosMasivos({
   const motivoFrenado = (): string | null => {
     if (faltaElegir) return 'Elegí quién cobró'
     if (errorFecha) return 'Revisá la fecha del pago'
-    if (!bloqueadoPorRendicion) return null
-    return `${nombreDeLaCaja ? `La caja de ${nombreDeLaCaja}` : 'Tu caja'} está cerrada: el cobro se rechazaría`
+    return bloqueadoPorRendicion ? motivoCajaCerrada(nombreDeLaCaja, caja, 'cobro') : null
   }
   const motivo = motivoFrenado()
 
@@ -264,6 +264,9 @@ const ModalPagosMasivos = memo(function ModalPagosMasivos({
           <AvisoRendicionCerrada
             de={nombreDeLaCaja}
             puedeSerMio={!!cobradoPor}
+            esAdmin={!fechaBloqueada}
+            hasta={caja.cerradaHasta}
+            sePuedeElegir={!!quienesCobran}
           />
         )}
 

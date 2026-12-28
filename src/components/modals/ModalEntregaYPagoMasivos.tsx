@@ -23,7 +23,7 @@ import { errorDeFechaDePago } from '../../utils/fechaPago'
 import { avisosCambioDeChofer, nombreDelChofer } from '../../utils/cambioDeChofer'
 import CampoQuienCobro from '../rendiciones/CampoQuienCobro'
 import AvisoRendicionCerrada from '../rendiciones/AvisoRendicionCerrada'
-import { quienCobroDe, textoDeLaCaja, type PersonaQueCobra, type QuienCobro } from '../../utils/quienCobro'
+import { motivoCajaCerrada, quienCobroDe, textoDeLaCaja, type PersonaQueCobra, type QuienCobro } from '../../utils/quienCobro'
 import type { PerfilDB } from '../../types'
 
 export interface ModalEntregaYPagoMasivosProps {
@@ -165,8 +165,8 @@ const ModalEntregaYPagoMasivos = memo(function ModalEntregaYPagoMasivos({
   const cajaChofer = useCajaDelCobro(selectedTransportista || undefined, yoId, fecha, requiereTransportista)
   // D6 (T5): la rendición de quien cobra cada parte, no la de cualquiera de la sucursal.
   // La entrega y el cobro son dos llamadas: con la caja del cobro cerrada, la entrega entraría y el cobro
-  // no. Con sólo cobros, al admin lo frena el server entero y no hay nada a medias.
-  const cobroCerrado = cajaCobro.estado === 'cerrada' && (fechaBloqueada || (requiereTransportista && montoCobrar > 0))
+  // no. Con sólo cobros no entraría nada, y también se dice antes.
+  const cobroCerrado = cajaCobro.estado === 'cerrada' && (fechaBloqueada || montoCobrar > 0)
   // D8 (T5): el control del chofer ese día ya está cerrado (confirmado, resuelto o en
   // disconformidad): el server rechaza la entrega, así que se avisa y no se manda.
   const bloqueadoPorControl = cajaChofer.controladaEseDia
@@ -223,17 +223,12 @@ const ModalEntregaYPagoMasivos = memo(function ModalEntregaYPagoMasivos({
   const cajaYaAvisada = avisarCobro || (entregasFrenadas && cobraElChofer)
 
   // Por qué está apagado el botón, a la vista al lado de él.
-  const cajaDe = (id: string | null | undefined): string => (nombreDe(id) ? `La caja de ${nombreDe(id)}` : 'Tu caja')
   const motivoFrenado = (): string | null => {
     if (errorFecha) return 'Revisá la fecha'
     // Antes que «quién cobró»: elegirlo no destraba las entregas.
-    if (entregasFrenadas) {
-      return cajaChofer.cerradaHasta
-        ? `${cajaDe(selectedTransportista)} está cerrada: no se puede marcar la entrega`
-        : `${cajaDe(selectedTransportista)} ya se controló ese día: no se puede marcar la entrega`
-    }
+    if (entregasFrenadas) return motivoCajaCerrada(nombreDe(selectedTransportista), cajaChofer, 'entrega')
     if (faltaElegir) return 'Elegí quién cobró'
-    return cobroCerrado ? `${cajaDe(cobradoPor)} está cerrada: el cobro se rechazaría` : null
+    return cobroCerrado ? motivoCajaCerrada(nombreDe(cobradoPor), cajaCobro, 'cobro') : null
   }
   const motivo = motivoFrenado()
 

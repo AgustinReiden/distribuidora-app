@@ -92,11 +92,32 @@ describe('ModalPagosMasivos · quién cobró', () => {
     tildar('Kiosco Norte')
     const antes = sumarDiasAFechaISO(hoy, -3)
     fireEvent.change(document.querySelector('input[type="date"]:not([aria-label])') as HTMLInputElement, { target: { value: antes } })
-    expect(screen.getByText(`La caja de Raúl está cerrada hasta el ${formatDate(sumarDiasAFechaISO(hoy, -1))}: este cobro se va a rechazar`))
-      .toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent(`La caja de Raúl está cerrada hasta el ${formatDate(sumarDiasAFechaISO(hoy, -1))}`)
     expect(screen.queryByText(/^Entra en/)).toBeNull()
     fireEvent.change(quien(), { target: { value: '' } })
     expect(screen.getByText(`Entra en tu caja del ${formatDate(antes)}`)).toBeInTheDocument()
+  })
+})
+
+describe('ModalPagosMasivos · el admin con la caja de quien cobró cerrada', () => {
+  it('no puede confirmar un cobro que se va a rechazar: un solo aviso y el motivo al lado del botón', () => {
+    minimas.de = { 'c-raul': sumarDiasAFechaISO(hoy, 1) }
+    montar()
+    tildar('Kiosco Norte')
+    expect(cobrar()).toBeDisabled()
+    fireEvent.click(cobrar())
+    expect(screen.queryByRole('button', { name: /^Confirmar$/ })).toBeNull()
+    expect(document.body.textContent?.match(/La caja de Raúl está cerrada hasta/g)).toHaveLength(1)
+    expect(screen.getByRole('alert')).toHaveTextContent('Cambiá «Quién cobró» si la plata la recibió otra persona o reabrí esa caja.')
+    expect(cobrar().parentElement?.parentElement).toHaveTextContent('La caja de Raúl está cerrada: el cobro se rechazaría')
+    fireEvent.change(quien(), { target: { value: '' } })
+    expect(cobrar()).toBeEnabled()
+  })
+
+  it('sin nada tildado no dice nada de su caja: todavía no se sabe de quién es el cobro', () => {
+    minimas.de = { yo: sumarDiasAFechaISO(hoy, 1) }
+    montar()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })
 

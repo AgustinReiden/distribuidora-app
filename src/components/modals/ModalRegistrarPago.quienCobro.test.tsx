@@ -22,6 +22,7 @@ vi.mock('../../hooks/queries', async (importOriginal) => ({
 import ModalRegistrarPago, { type ModalRegistrarPagoProps } from './ModalRegistrarPago'
 import type { ClienteDB, Pedido } from '../../types'
 import { fijarUsuarioRequestIds } from '../../utils/requestIdPersistente'
+import { fechaLocalISO, formatDate, sumarDiasAFechaISO } from '../../utils/formatters'
 
 const CLIENTE = { id: '303', nombre_fantasia: 'Kiosco Norte' } as unknown as ClienteDB
 const BOLETA = { id: '7001', cliente_id: '303', total: 5000, monto_pagado: 0, estado_pago: 'pendiente', transportista_id: 'c-raul' } as unknown as Pedido
@@ -72,6 +73,20 @@ describe('ModalRegistrarPago · quién cobró', () => {
     expect(reintento.clientRequestId).toBe(uno.clientRequestId)
     expect(otro.cobradoPor).toBeNull()
     expect(otro.clientRequestId).toBe(uno.clientRequestId)
+  })
+
+  it('una fecha futura tipeada va en rojo, no promete ninguna caja y no deja guardar', () => {
+    const manana = sumarDiasAFechaISO(fechaLocalISO(), 1)
+    const fecha = (dia: string) => fireEvent.change(document.querySelector('input[type="date"]') as HTMLInputElement, { target: { value: dia } })
+    montar()
+    fireEvent.change(boleta(), { target: { value: '7001' } })
+    fireEvent.change(screen.getByPlaceholderText(/0[.,]00/), { target: { value: '5000' } })
+    fecha(manana)
+    expect(screen.getByText(`La fecha del pago (${formatDate(manana)}) no puede ser posterior a hoy.`)).toBeInTheDocument()
+    expect(screen.queryByText(/^Entra en/)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Registrar' })).toBeDisabled()
+    fecha(fechaLocalISO())
+    expect(screen.getByRole('button', { name: 'Registrar' })).toBeEnabled()
   })
 
   it('un adelanto de sueldo no se le pone al chofer ni lo frena su caja: va a nombre de quien lo carga', async () => {

@@ -110,6 +110,19 @@ describe('ModalEntregaYPagoMasivos · quién cobró lo ya entregado', () => {
       expect(boton()).toBeEnabled()
     })
 
+    it('con sólo cobros el admin tampoco lo manda: no lo deja confirmar algo que se va a rechazar', () => {
+      minimas.de = { 'c-beto': sumarDiasAFechaISO(hoy, 1) }
+      montar()
+      fireEvent.click(screen.getByText('Despensa Este'))
+      expect(quien()?.value).toBe('c-beto')
+      expect(boton()).toBeDisabled()
+      expect(screen.getAllByRole('alert')).toHaveLength(1)
+      expect(document.body.textContent?.match(/La caja de Beto está cerrada hasta/g)).toHaveLength(1)
+      expect(boton().parentElement?.parentElement).toHaveTextContent('La caja de Beto está cerrada: el cobro se rechazaría')
+      fireEvent.change(quien() as HTMLSelectElement, { target: { value: '' } })
+      expect(boton()).toBeEnabled()
+    })
+
     it('la del chofer que entrega, por un día posterior: su cobro se rechazaría y no se manda', () => {
       minimas.de = { 'c-raul': hoy }
       montar()

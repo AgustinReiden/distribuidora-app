@@ -41,7 +41,7 @@ vi.mock('../../contexts/NotificationContext', () => ({ useNotification: () => ({
 
 import DashboardContainer from './DashboardContainer'
 import { useFiltrosRecordados } from '../../hooks/useFiltrosRecordados'
-import { fechaLocalISO } from '../../utils/formatters'
+import { fechaHaceDias } from '../../utils/formatters'
 
 /** Lo que Rendiciones encuentra puesto al entrar. */
 function Rendiciones() {
@@ -79,7 +79,7 @@ describe('DashboardContainer › cajas sin cerrar', () => {
     await abrir('admin')
     await userEvent.setup().click(await screen.findByRole('button', { name: 'Verlas' }))
     expect(JSON.parse(screen.getByTestId('rendiciones').textContent ?? '')).toEqual(
-      { fechaDesde: '2027-01-04', fechaHasta: fechaLocalISO(), transportistaFiltro: '', estadoFiltro: 'sin_cerrar' })
+      { fechaDesde: '2027-01-04', fechaHasta: fechaHaceDias(3), transportistaFiltro: '', estadoFiltro: 'sin_cerrar' })
   })
 
   it('el preventista no lo ve, ni se le pide la cuenta al server', async () => {

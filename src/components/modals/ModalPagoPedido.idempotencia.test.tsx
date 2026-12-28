@@ -11,6 +11,11 @@ import React from 'react'
 import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest'
 import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 
+// La caja cerrada se prueba en ModalPagoPedido.cajaCerrada.test.tsx: acá, siempre abierta.
+vi.mock('../../hooks/useCajaDelCobro', () => {
+  const abierta = { estado: 'abierta', cerradaHasta: null, controladaEseDia: false }
+  return { useCajaDelCobro: () => abierta, useCajaDeLaEntrega: () => ({ ...abierta, otraFechaSirve: false }) }
+})
 // «Quién cobró» trae el barrel de queries, y con él el cliente real (sin .env: "supabaseUrl is required").
 vi.mock('../../lib/supabase', () => ({ supabase: {}, setSucursalHeader: vi.fn(), getSucursalHeader: () => 1 }))
 vi.mock('../../hooks/queries/useUltimaFechaCajaCerradaQuery', () => ({

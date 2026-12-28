@@ -26,17 +26,20 @@ import ModalBase from './ModalBase'
 import { Button } from '../ui/Button'
 import NumberInput from '../ui/NumberInput'
 import MontoLeido from '../ui/MontoLeido'
-import { formatPrecio, fechaLocalISO, formatDateTime, getFormaPagoLabel } from '../../utils/formatters'
+import { formatPrecio, fechaLocalISO, formatDate, formatDateTime, getFormaPagoLabel } from '../../utils/formatters'
 import { parsePrecio } from '../../utils/calculations'
+import AvisoRendicionCerrada from '../rendiciones/AvisoRendicionCerrada'
 import QuienCobroEnSuCaja from '../rendiciones/QuienCobroEnSuCaja'
+import { useCajaDelCobro, useCajaDeLaEntrega } from '../../hooks/useCajaDelCobro'
 import { errorDeFechaDePago } from '../../utils/fechaPago'
-import { errorDeCajaCerrada, cobradorDeLaEntrega, quienCobroDe, type PersonaQueCobra, type QuienCobro } from '../../utils/quienCobro'
+import { errorDeCajaCerrada, cobradorDeLaEntrega, motivoCajaCerrada, quienCobroDe, type PersonaQueCobra, type QuienCobro } from '../../utils/quienCobro'
 import { esSaldoAFavorAplicado, notaCreditoAplicada, saldoAFavorAplicado, textoNotaCreditoAplicada, textoSaldoAFavorAplicado } from '../../utils/saldoAFavor'
 import { FORMAS_PAGO_SELECCIONABLES, esFormaPagoNoDineraria } from '../../constants/formasPago'
 import { useFechaMinimaPago, useFechasMinimasPorCobrador } from '../../hooks/queries/useUltimaFechaCajaCerradaQuery'
 import { errorDeFechaEntrega, rangoFechaEntrega, diasAtrasFechaEntrega as diasDeLaEntrega } from '../../utils/fechaEntrega'
 import {
   huellaCobroPedido,
+  cobroPudoHaberEntrado,
   leerCobroSinConfirmar,
   borrarCobroSinConfirmar,
   estadoCobroSinConfirmar,
@@ -369,6 +372,43 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
   )
   const excedeSaldo = totalIngresado > saldoPendiente + 0.001
   const algunMontoValido = lineas.some(l => parsePrecio(l.monto) > 0)
+  const pagosDeLasLineas = (): PagoPedidoPayload['pagos'] => lineas
+    .filter(l => parsePrecio(l.monto) > 0)
+    .map(l => ({ formaPago: l.formaPago, monto: parsePrecio(l.monto) }))
+
+  // La caja cerrada, cuando carga la oficina: como en Entrega y Pago Masivos, se dice y se frena antes de
+  // que rebote. Quien reparte ve lo de siempre.
+  const deLaOficina = !!quienesCobran && !soloAnulacion
+  const choferQueEntrega = modoEntregaTransportista && !faltaChofer ? choferDeLaBoleta ?? null : null
+  const cajaEntrega = useCajaDeLaEntrega(choferQueEntrega, yoId, fechaEntregaElegida, rangoEntrega, deLaOficina)
+  const cajaCobro = useCajaDelCobro(cobradoPorVisible, yoId, fechaPago,
+    deLaOficina && !faltaChofer && !soloAdelanto && !errorFechaPago && saldoPendiente > 0)
+  // El control del chofer ese día frena la entrega, se cobre o quede a cuenta corriente.
+  const entregaFrenada = cajaEntrega.controladaEseDia
+  const cobroCerrado = cajaCobro.estado === 'cerrada'
+  // Un cobro sin confirmar, repetido igual, no se frena aunque la caja se haya cerrado después: el server
+  // contesta si había entrado (repite la respuesta) o si no (lo rechaza), y es la única forma de saberlo.
+  // Al entregar sí se frena: la entrega entraría y el cobro podría que no.
+  const repiteSinConfirmar = !modoEntregaTransportista && !!sinConfirmar && pagosConocidos
+    && (sinConfirmar.cobradoPor ?? null) === cobradoPorVisible
+    && huellaCobroPedido({ pedidoId: String(pedido.id), fechaPago, observaciones, pagos: pagosDeLasLineas() }) === huellaCobroPedido(sinConfirmar)
+  const cobroFrenado = cobroCerrado && !repiteSinConfirmar
+  // La misma caja se cuenta una sola vez: si es la del chofer, en el aviso de la entrega.
+  const contadaEnLaEntrega = entregaFrenada && (cobradoPorVisible ?? yoId ?? null) === choferQueEntrega
+  const avisarCobro = cobroFrenado && !contadaEnLaEntrega
+
+  /** De quién es esa caja; `null` = de quien carga. */
+  const nombreDe = (id: string | null | undefined, sinNombre: string): string | null => {
+    if (!id || id === yoId) return null
+    return [...quien.opciones, ...(quienesCobran ?? []), ...transportistas].find(p => p.id === id)?.nombre || sinNombre
+  }
+  const nombreDelCobro = nombreDe(cobradoPorVisible, 'quien cobró')
+  const nombreDelChofer = nombreDe(choferQueEntrega, 'quien repartió')
+  const motivoFrenado = (): string | null => {
+    if (entregaFrenada) return motivoCajaCerrada(nombreDelChofer, cajaEntrega, 'entrega')
+    return cobroFrenado ? motivoCajaCerrada(nombreDelCobro, cajaCobro, 'cobro') : null
+  }
+  const motivo = motivoFrenado()
 
   // T6 de la tercera pasada: claves estables por renglón (con el índice, quitar uno le pasaba el
   // borrador en rojo al de abajo).
@@ -449,9 +489,7 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
       return
     }
     const eleccion = modoEntregaTransportista && pedirChofer && eleccionChofer ? eleccionChofer : undefined
-    const pagos = lineas
-      .filter(l => parsePrecio(l.monto) > 0)
-      .map(l => ({ formaPago: l.formaPago, monto: parsePrecio(l.monto) }))
+    const pagos = pagosDeLasLineas()
 
     // Huella: todo lo que define "este cobro y no otro". Cambiar un monto o una forma de pago
     // acuña UUIDs nuevos; reintentar lo mismo, aunque se cambie quién cobró, reusa los de antes.
@@ -485,6 +523,13 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
       // confirmar con su clave, y el modal la vuelve a tomar de ahí.
       olvidar(huellas)
     } catch (e) {
+      if (cobroCerrado && repiteSinConfirmar && !cobroPudoHaberEntrado(e)) {
+        // El server contestó: el de antes no había entrado. Deja de estar en duda y el aviso dice lo de la caja.
+        borrarCobroSinConfirmar(String(pedido.id))
+        setSinConfirmar(null)
+        setError('El cobro que había quedado sin confirmar no entró: no se cobró nada.')
+        return
+      }
       setError(errorDeCajaCerrada((e as Error).message, cobradoPor ?? null, quien.opciones, yoId) || 'Error al registrar el pago')
     } finally {
       enVueloRef.current = false
@@ -747,12 +792,23 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
             // Una fecha futura no entra en ninguna caja: no se promete.
             fecha={errorFechaPago ? '' : fechaPago}
             sinCaja={faltaChofer ? 'Elegí quién repartió y te propone su caja.' : null}
+            yaAvisada={cobroCerrado || contadaEnLaEntrega}
             soloAdelanto={soloAdelanto}
             onChange={id => {
               // El rechazo era de la caja de antes.
               setError('')
               setCobradoPorElegido(id)
             }}
+          />
+        )}
+
+        {avisarCobro && (
+          <AvisoRendicionCerrada
+            de={nombreDelCobro}
+            puedeSerMio={!!cobradoPorVisible && cobradoPorVisible !== yoId}
+            esAdmin={isAdmin}
+            hasta={cajaCobro.cerradaHasta}
+            sePuedeElegir
           />
         )}
 
@@ -792,6 +848,15 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
           </div>
         )}
 
+        {entregaFrenada && (
+          <AvisoRendicionCerrada
+            de={nombreDelChofer}
+            esAdmin={isAdmin}
+            hasta={cajaEntrega.cerradaHasta}
+            entregas={{ cuantas: 1, fecha: fechaEntregaElegida, controlada: true, otraFecha: cajaEntrega.otraFechaSirve }}
+          />
+        )}
+
         {/* Form nuevo pago */}
         {!soloAnulacion && saldoPendiente > 0 ? (
           <>
@@ -799,6 +864,13 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
               <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-200">
                 Este cobro quedó sin confirmar. Registrarlo con los mismos datos no lo duplica:
                 si ya había entrado, se reconoce y no se vuelve a cobrar.
+                {cobroCerrado && repiteSinConfirmar && (
+                  ` Si no había entrado se rechaza, porque ${nombreDelCobro ? `la caja de ${nombreDelCobro}` : 'tu caja'} está cerrada${
+                    cajaCobro.cerradaHasta ? ` hasta el ${formatDate(cajaCobro.cerradaHasta)}` : ''}.`
+                )}
+                {cobroFrenado && modoEntregaTransportista && !entregaFrenada && (
+                  ' Con esa caja cerrada no se puede repetir acá: entregá a cuenta corriente y repetilo después desde «Registrar Pago».'
+                )}
               </div>
             )}
             <div>
@@ -944,6 +1016,9 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
       {/* N4/T2: dice por qué está frenado el Guardar y lleva al campo en rojo. */}
       <AvisoCamposEnRojo className="mb-2" />
       <div className="flex flex-wrap justify-end gap-2 p-4 border-t bg-gray-50 dark:bg-gray-800">
+        {motivo && (
+          <p className="w-full text-right text-xs text-amber-700 dark:text-amber-400">{motivo}</p>
+        )}
         <Button variant="ghost" size="md" onClick={onClose}>
           Cancelar
         </Button>
@@ -956,7 +1031,7 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
             variant="primary"
             size="md"
             onClick={() => { void handleEntregarSinPago(fechaEntregaElegida) }}
-            disabled={guardando || faltaChofer}
+            disabled={guardando || faltaChofer || entregaFrenada}
             loading={guardando}
           >
             Confirmar entrega
@@ -971,7 +1046,7 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
             size="md"
             className="border-amber-400 text-amber-800 hover:bg-amber-50 dark:border-amber-600 dark:text-amber-300 dark:hover:bg-amber-900/20"
             onClick={() => { void handleEntregarSinPago(fechaEntregaElegida) }}
-            disabled={guardando || faltaChofer || !fechaEntregaElegida}
+            disabled={guardando || faltaChofer || !fechaEntregaElegida || entregaFrenada}
             loading={guardando}
           >
             Entregar a cuenta corriente
@@ -982,7 +1057,7 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
             variant="primary"
             size="md"
             onClick={() => { void handleSubmit() }}
-            disabled={guardando || loadingPagosPrevios || pagosPreviosFallaron || excedeSaldo || !algunMontoValido || faltaChofer || !!errorFechaPago || ilegibles.hay}
+            disabled={guardando || loadingPagosPrevios || pagosPreviosFallaron || excedeSaldo || !algunMontoValido || faltaChofer || !!errorFechaPago || entregaFrenada || cobroFrenado || ilegibles.hay}
             loading={guardando}
           >
             {modoEntregaTransportista ? 'Entregar y registrar pago' : 'Registrar pago'}

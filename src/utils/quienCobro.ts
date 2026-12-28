@@ -206,6 +206,18 @@ export function textoDeLaCaja(args: {
 }
 
 /**
+ * Por qué está apagado un botón por la caja cerrada, para leerlo al lado de él. `nombre` en `null` es la
+ * de quien carga.
+ */
+export function motivoCajaCerrada(
+  nombre: string | null, caja: Pick<CajaDelCobro, 'cerradaHasta'>, que: 'cobro' | 'entrega',
+): string {
+  const de = nombre ? `La caja de ${nombre}` : 'Tu caja'
+  if (que === 'cobro') return `${de} está cerrada: el cobro se rechazaría`
+  return `${de} ${caja.cerradaHasta ? 'está cerrada' : 'ya se controló ese día'}: no se puede marcar la entrega`
+}
+
+/**
  * El rechazo del server por caja cerrada dice «la caja de la sucursal», y la cerrada es la de quien cobró
  * (`guard_pago_fecha_cerrada`): se la nombra. Cualquier otro mensaje vuelve igual.
  */

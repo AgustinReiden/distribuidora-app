@@ -172,7 +172,7 @@ vi.mock('../../modals/ModalFichaCliente', () => ({
 }))
 
 import VistaRendiciones from '../VistaRendiciones'
-import { diaArgentino, fechaLocalISO, formatDateTime, formatPrecio } from '../../../utils/formatters'
+import { diaArgentino, fechaHaceDias, fechaLocalISO, formatDateTime, formatPrecio } from '../../../utils/formatters'
 
 function fila(overrides: Record<string, unknown>) {
   return {
@@ -1651,7 +1651,7 @@ describe('VistaRendiciones — «Verlas» del aviso de cajas sin cerrar', () => 
     expect(screen.queryByText('Pedro Chofer', { selector: 'span' })).toBeNull()
   })
 
-  it('pone las sin cerrar desde que la sucursal cierra hasta hoy, de todos los transportistas', async () => {
+  it('pone las sin cerrar desde que la sucursal cierra hasta hace 3 días (lo que cuenta el aviso), de todos los transportistas', async () => {
     conAviso(resumenes)
     const user = userEvent.setup()
     await renderVista()
@@ -1660,7 +1660,7 @@ describe('VistaRendiciones — «Verlas» del aviso de cajas sin cerrar', () => 
     await user.click(await screen.findByRole('button', { name: 'Verlas' }))
 
     await waitFor(() => expect(llamadas('obtener_resumen_rendiciones').slice(-1)[0]?.[1]).toEqual(
-      { p_fecha_desde: '2026-01-05', p_fecha_hasta: fechaLocalISO(), p_transportista_id: null }))
+      { p_fecha_desde: '2026-01-05', p_fecha_hasta: fechaHaceDias(3), p_transportista_id: null }))
     expect(filtroTransportista()).toHaveValue('')
     expect(screen.getByDisplayValue('Sin cerrar')).toBeInTheDocument()
   })

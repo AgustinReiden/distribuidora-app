@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { leerCajasSinCerrar, quedaSinControlar, textoCajasSinCerrar } from './cajasSinCerrar'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { filtrosDeCajasSinCerrar, leerCajasSinCerrar, quedaSinControlar, textoCajasSinCerrar } from './cajasSinCerrar'
 
 const FILA = {
   sucursal_id: 1, sucursal: 'Tucumán', cierra_desde: '2027-01-04', cantidad: 4,
@@ -21,6 +21,18 @@ describe('textoCajasSinCerrar', () => {
 
   it('sin fila (no es de la oficina, o la función no está) tampoco', () => {
     for (const data of [null, undefined, []]) expect(textoCajasSinCerrar(leerCajasSinCerrar(data))).toBeNull()
+  })
+})
+
+describe('filtrosDeCajasSinCerrar', () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  it('va hasta hace 3 días, como la cuenta del server: las de ayer y anteayer no entran en el aviso', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    // De noche en Argentina ya es el día siguiente en UTC: manda el día argentino.
+    vi.setSystemTime(new Date('2027-01-11T22:30:00-03:00'))
+    expect(filtrosDeCajasSinCerrar('2027-01-04')).toEqual(
+      { fechaDesde: '2027-01-04', fechaHasta: '2027-01-08', transportistaFiltro: '', estadoFiltro: 'sin_cerrar' })
   })
 })
 

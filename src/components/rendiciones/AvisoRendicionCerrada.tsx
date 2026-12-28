@@ -1,6 +1,6 @@
 /**
  * La caja de quien cobró ya está cerrada: el server rechaza el cobro. Lo dicen antes de cobrar los dos
- * masivos. Al encargado, que cobra siempre con hoy, la de hoy; al admin, hasta qué día está cerrada.
+ * masivos y el cobro o la entrega de una boleta. Al encargado, que cobra siempre con hoy, la de hoy; al admin, hasta qué día está cerrada.
  *
  * Con `entregas`, la cerrada es la del chofer y frena entregar: ahí cambiar «Quién cobró» no destraba.
  *
@@ -27,6 +27,8 @@ export default function AvisoRendicionCerrada({ de, puedeSerMio = false, esAdmin
     fecha: string
     /** Ese mismo día ya se controló; si no, lo que se cerró es uno posterior. */
     controlada: boolean
+    /** Si hay otra fecha de entrega que valga, cuando se sabe; sin el dato, lo dice `hasta`. */
+    otraFecha?: boolean
   }
 }): React.ReactElement {
   const posteriorSirve = esAdmin && !!hasta && hasta < fechaLocalISO()
@@ -46,9 +48,11 @@ export default function AvisoRendicionCerrada({ de, puedeSerMio = false, esAdmin
         : `${de ? `La rendición de ${de}` : 'Tu rendición'} del ${formatDate(entregas.fecha)} ya fue controlada o está en disconformidad`
       motivo = `${estado}: ${una ? 'esta entrega la reabriría' : 'estas entregas la reabrirían'}.`
     }
-    const salida = hasta
-      ? `reabrir esa caja${posteriorSirve ? ' o elegir una fecha posterior' : ''}`
-      : `resolver o reabrir ese control${esAdmin ? ' o elegir otra fecha' : ''}`
+    let conOtraFecha = ''
+    if (entregas.otraFecha !== undefined) conOtraFecha = entregas.otraFecha ? ' o corregir la fecha si se entregó otro día' : ''
+    else if (hasta) conOtraFecha = posteriorSirve ? ' o elegir una fecha posterior' : ''
+    else conOtraFecha = esAdmin ? ' o elegir otra fecha' : ''
+    const salida = `${hasta ? 'reabrir esa caja' : 'resolver o reabrir ese control'}${conOtraFecha}`
     texto = (
       <p>
         {motivo} Para marcar {una ? 'esa entrega' : 'esas entregas'} hay que {salida}.

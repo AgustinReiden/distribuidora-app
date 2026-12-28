@@ -26,4 +26,14 @@ describe('AvisoRendicionCerrada · qué aconseja', () => {
     expect(texto(hoy)).toContain('Reabrí esa caja.')
     expect(screen.getByRole('alert').textContent).not.toMatch(/fecha posterior/)
   })
+
+  it.each([
+    [hoy, true, 'hay que reabrir esa caja o corregir la fecha si se entregó otro día.'],
+    [hoy, false, 'hay que reabrir esa caja.'],
+    [null, true, 'hay que resolver o reabrir ese control o corregir la fecha si se entregó otro día.'],
+    [null, false, 'hay que resolver o reabrir ese control.'],
+  ])('una entrega con la caja cerrada hasta %s, sabiendo si otra fecha vale (%s)', (hasta, otraFecha, esperado) => {
+    render(<AvisoRendicionCerrada de="Raúl" esAdmin hasta={hasta} entregas={{ cuantas: 1, fecha: hoy, controlada: true, otraFecha }} />)
+    expect(screen.getByRole('alert')).toHaveTextContent(`Para marcar esa entrega ${esperado}`)
+  })
 })

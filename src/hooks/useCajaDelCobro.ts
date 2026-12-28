@@ -25,3 +25,18 @@ export function useCajaDelCobro(
   if (minima && fecha < minima) return { estado: 'cerrada', cerradaHasta: sumarDiasAFechaISO(minima, -1), controladaEseDia }
   return { estado: cerradaEseDia ? 'cerrada' : controlada ? 'disconformidad' : 'abierta', cerradaHasta: null, controladaEseDia }
 }
+
+/**
+ * La caja del chofer el día de la entrega. Con ese día ya controlado (`controladaEseDia`) el server rechaza
+ * marcarla, se cobre o no. `otraFechaSirve`: hoy —o ayer, si la entrega va con hoy— entra en `rango` y se
+ * sabe que está abierto. Sin chofer (retiró en depósito, falta elegirlo) no hay caja que mirar.
+ */
+export function useCajaDeLaEntrega(
+  chofer: string | null, yoId: string | null | undefined, fecha: string, rango: { min: string; max: string }, activa: boolean,
+): CajaDelCobro & { otraFechaSirve: boolean } {
+  const caja = useCajaDelCobro(chofer ?? undefined, yoId, fecha, activa)
+  const otra = fecha === rango.max ? sumarDiasAFechaISO(rango.max, -1) : rango.max
+  const mirarOtra = caja.controladaEseDia && otra >= rango.min
+  const { data: otraControlada } = useControlRendicionCerradoQuery(chofer, otra, mirarOtra)
+  return { ...caja, otraFechaSirve: mirarOtra && otraControlada === false }
+}
