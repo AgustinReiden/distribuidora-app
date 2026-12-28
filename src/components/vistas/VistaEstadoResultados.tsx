@@ -5,6 +5,7 @@ import { money, pct } from './reportes-gerenciales/formato'
 import { linkAReportes } from '../../utils/paramsReporte'
 import { etiquetaComprobante } from '../../utils/gastos'
 import { etiquetaPuesto } from '../../utils/personal'
+import { labelMotivo } from '../../utils/mermasMotivo'
 import {
   avisosDeCarga,
   cantidadAviso,
@@ -385,7 +386,7 @@ function Apertura({ apertura, p, datos, sucursalId }: {
           <thead><tr><th className={TH}>Motivo</th><th className={`${TH} text-right`}>Unidades</th><th className={`${TH} text-right`}>Costo</th></tr></thead>
           <tbody>
             {p.contribucion.mermas_motivo.map(m => (
-              <tr key={`${m.motivo}-${m.clasificacion}`}><td className={TD}>{m.motivo}</td><td className={TDN}>{m.unidades}</td><td className={TDN}>{money(m.costo)}</td></tr>
+              <tr key={`${m.motivo}-${m.clasificacion}`}><td className={TD}>{labelMotivo(m.motivo)}</td><td className={TDN}>{m.unidades}</td><td className={TDN}>{money(m.costo)}</td></tr>
             ))}
           </tbody>
         </table>

@@ -151,4 +151,13 @@ describe('VistaEstadoResultados', () => {
     expect(screen.getByRole('cell', { name: /^Caro · Administración/ })).toBeInTheDocument()
     expect(screen.getByRole('cell', { name: /^Contador · deposito/ })).toBeInTheDocument()
   })
+
+  it('en el desglose, el motivo de una merma se lee con su rótulo', async () => {
+    const actual = periodo(NOV)
+    actual.contribucion.mermas = 100
+    actual.contribucion.mermas_motivo = [{ motivo: 'error_inventario', unidades: 2, costo: 100, clasificacion: 'merma' }]
+    const user = pantalla(actual, periodo(OCT))
+    await user.click(screen.getByRole('button', { name: 'Mermas' }))
+    expect(screen.getByRole('cell', { name: 'Error inventario' })).toBeInTheDocument()
+  })
 })
