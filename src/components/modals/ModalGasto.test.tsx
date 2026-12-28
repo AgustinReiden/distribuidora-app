@@ -3,7 +3,7 @@
  * según lo que se elige. Los valores numéricos son los del plan: 50.000 con
  * factura A al 21% dan IVA 8.677,69 y neto 41.322,31.
  */
-import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest'
 import { asentar, atras } from '../../test/atrasHelpers'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { reiniciarAtrasModales } from '../../utils/atrasModales'
@@ -19,6 +19,17 @@ vi.mock('../../hooks/queries/useGastosQuery', () => ({
     return kmDelGasto
   },
 }))
+
+// Las fechas de acá son de octubre y un gasto se carga hasta 60 días para atrás: sin el reloj
+// fijo, los tests se vencen solos (pasó el 28/12).
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-11-16T15:00:00-03:00'))
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 beforeEach(() => {
   kmPedidos.length = 0
