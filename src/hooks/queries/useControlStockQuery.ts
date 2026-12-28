@@ -3,6 +3,7 @@
  *
  * - Sesiones: cabecera de cada carga de planilla (control_stock_sesiones).
  * - Detalle: filas de stock_historico con origen='control_stock' de una sesión.
+ * - Planilla: RPC planilla_control_stock (admin y encargado): lo que hay ahora.
  * - Aplicar: RPC aplicar_control_stock (solo admin; revalida es_admin() en DB).
  * - Carga previa: la sesión que ya aplicó una planilla, si la hay (#1295).
  */
@@ -12,15 +13,18 @@ import { supabase } from '../supabase/base'
 import { useSucursal } from '../../contexts/SucursalContext'
 import { productosKeys } from './useProductosQuery'
 import { errorDeSupabase } from '../../utils/errorDeSupabase'
+import type { PlanillaControlStock } from '../../utils/controlStockDeposito'
 
 /**
- * Un renglón contado de la planilla. La RPC aplica `stock_real − stock_planilla`
- * sobre el stock de ahora (#1254): sin `stock_planilla` la rechaza.
+ * Un renglón contado de la planilla. La RPC aplica `stock_real − tiene_que_haber`
+ * sobre el stock de ahora (#1254), y no lo aplica si lo que tiene que haber cambió
+ * desde la descarga: sin `tiene_que_haber` rechaza toda la planilla.
  */
 export interface AjusteControlStock {
   producto_id: string
   stock_real: number
   stock_planilla: number
+  tiene_que_haber: number
 }
 
 /**
@@ -30,6 +34,8 @@ export interface AjusteControlStock {
 export interface AplicarControlStockInput {
   planillaId: string
   ajustes: AjusteControlStock[]
+  /** Lo que se contestó al bajarla: con `false`, lo de los camiones de hoy se contó. */
+  camionesSalieron: boolean
 }
 
 /** La sesión que ya aplicó una planilla. */
@@ -56,13 +62,16 @@ export interface AplicarControlStockResult {
     movido_desde_descarga: boolean
   }>
   no_encontrados: Array<{ producto_id: number }>
-  /** Conteos que no se aplicaron: con lo vendido después, el stock quedaría negativo. */
+  /**
+   * Conteos que no se aplicaron: falta más que el stock libre (`quedaria_negativo`), o
+   * entró o salió mercadería desde la descarga (`se_movio`).
+   */
   rechazados: Array<{
     producto_id: number
     stock_planilla: number
     stock_contado: number
     stock_actual: number
-    motivo: 'quedaria_negativo'
+    motivo: 'quedaria_negativo' | 'se_movio'
   }>
 }
 
@@ -128,6 +137,17 @@ async function fetchCargaPrevia(planillaId: string): Promise<CargaPreviaPlanilla
 }
 
 /**
+ * Lo que hay ahora en la sucursal activa, para armar la planilla y para saber qué se
+ * movió al subirla. Va derecho al servidor, sin caché: una planilla con números viejos
+ * inventa diferencias, y sin señal tiene que fallar (`fetchQuery` se queda esperando).
+ */
+export async function leerPlanillaControlStock(): Promise<PlanillaControlStock> {
+  const { data, error } = await supabase.rpc('planilla_control_stock')
+  if (error) throw errorDeSupabase(error, 'Sin conexión: no se leyó el stock de ahora. Revisá la señal e intentá de nuevo.')
+  return data as PlanillaControlStock
+}
+
+/**
  * Las sesiones más nuevas primero, hasta `limite`. El historial tenía un tope fijo
  * de 100 y las anteriores no se podían ver (#1599, 1599-b3): quien lo muestra pide
  * más subiendo `limite`, y sabe que hay más si recibe tantas como pidió.
@@ -179,11 +199,12 @@ export function useAplicarControlStockMutation() {
   const queryClient = useQueryClient()
   const { currentSucursalId } = useSucursal()
   return useMutation({
-    mutationFn: async ({ planillaId, ajustes }: AplicarControlStockInput): Promise<AplicarControlStockResult> => {
+    mutationFn: async ({ planillaId, ajustes, camionesSalieron }: AplicarControlStockInput): Promise<AplicarControlStockResult> => {
       const { data, error } = await supabase.rpc('aplicar_control_stock', {
         p_ajustes: ajustes,
         p_observaciones: null,
         p_planilla_id: planillaId,
+        p_camiones_salieron: camionesSalieron,
       })
       if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar el control de stock. Revisá si quedó hecho antes de reintentar.')
       return data as AplicarControlStockResult

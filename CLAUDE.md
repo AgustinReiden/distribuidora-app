@@ -805,6 +805,8 @@ suelta en `sucursales`.
   sobre el neto, `100·n/(1−n)`: van de 0 a 9900, no de 0 a 100. El nominal lo frenan
   `cambiar_alicuota_ii` y `ii_alicuotas_tasa_rango`, con espejo en `II_NOMINAL_MAXIMO`
   (`src/utils/impuestosInternos.ts`).
+- **El conteo de stock se mide contra lo que TIENE QUE HABER en el depósito, no contra el stock** (`planilla_control_stock`,
+  `_vendido_en_deposito`; en el front, `src/utils/controlStockDeposito.ts`) → `migrations/CLAUDE.md`.
 - **El criterio de merma y la cascada de costo viven en una función** (`mermas_valorizadas`, `costo_valuacion`) → `migrations/CLAUDE.md`.
 - **`productos.costo_promedio` no puede ser base de sí mismo** (foto del alta, `_cpp_linea`) → `migrations/CLAUDE.md`.
 - **Cancelar una compra le borra los lotes**: decidí antes qué hacer con ellos → `migrations/CLAUDE.md`.

@@ -18,11 +18,18 @@
 --       planilla: sin él rechaza antes de mirar nada, así que todas las llamadas
 --       llevan uno, y el de 2.A..D es el que identifica la sesión):
 --       A · planilla S, se cuentan S-2, se venden 3 → queda S-5 (antes, S-2),
---           con el ajuste marcado como movido desde la descarga.
---       B · 2.5 contado, "5" como texto, sin stock_planilla y un producto
---           repetido: se rechaza todo, no se redondea ni se aplica la mitad.
---       C · un conteo que dejaría el stock negativo no se aplica: va a
---           rechazados y el stock no se mueve.
+--           con el ajuste marcado como movido desde la descarga. La venta es
+--           un pedido de verdad: desde la migración del «tiene que haber» lo
+--           contado se mide contra stock + vendido en el depósito, que una
+--           venta no cambia.
+--       A2 · un ajuste a mano en el medio no es una venta, es mercadería que
+--           se movió: no se aplica y va a rechazados con 'se_movio'. (Hasta esa
+--           migración quedaba adentro de la diferencia, decisión de #1254.)
+--       B · 2.5 contado, "5" como texto, sin stock_planilla, sin
+--           tiene_que_haber y un producto repetido: se rechaza todo, no se
+--           redondea ni se aplica la mitad.
+--       C · un conteo que dejaría el stock negativo (menos en el piso que lo
+--           vendido) no se aplica: va a rechazados y el stock no se mueve.
 --       D · se procesa por id ascendente aunque la planilla venga al revés.
 --   3 · lotes (#1255), con BOLSA > 0 (con bolsa 0 la bajada cae en el lote
 --       por FEFO y da bien por casualidad, CLAUDE.md):
@@ -63,6 +70,9 @@ DECLARE
   v_p4      bigint;    -- STK-A / STK-D
   v_s       int;
   v_s2      int;
+  v_h1      int;       -- lo que tiene que haber de p1 y de p2, según la planilla
+  v_h2      int;
+  v_cli     bigint;
   v_planilla uuid := gen_random_uuid();  -- "ID de planilla" (#1295): sin él la función rechaza
   v_lote    bigint;
   v_bolsa   int;
@@ -138,18 +148,39 @@ BEGIN
   PERFORM set_config('request.jwt.claims', json_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
 
   -- ------------------------------------------ 2 · aplicar_control_stock ----
+  -- C · de p2 hay 5 vendidos en el depósito.
+  INSERT INTO clientes (razon_social, nombre_fantasia, direccion, sucursal_id)
+  VALUES ('ENSAYO 1254', 'ENSAYO 1254', 'Calle 1254', v_suc) RETURNING id INTO v_cli;
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  v_json := public.crear_pedido_completo(v_cli, 500000, v_admin,
+    jsonb_build_array(jsonb_build_object('producto_id', v_p2, 'cantidad', 5, 'precio_unitario', 100000)), 'ensayo #1254 C');
+  EXECUTE 'RESET ROLE';
+  IF NOT COALESCE((v_json->>'success')::boolean, false) THEN
+    RAISE EXCEPTION 'ENSAYO FALLÓ · no entró la venta de p2: %', v_json;
+  END IF;
+
   -- A · se descarga con S, se cuentan S-2 y DESPUÉS se venden 3.
   SELECT stock INTO v_s FROM productos WHERE id = v_p1;
-  PERFORM set_config('app.stock_origen', 'ajuste_manual', true);
-  UPDATE productos SET stock = stock - 3 WHERE id = v_p1;            -- la venta
-  PERFORM set_config('app.stock_origen', '', true);
   SELECT stock INTO v_s2 FROM productos WHERE id = v_p2;
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  SELECT max((e->>'tiene_que_haber')::int) FILTER (WHERE (e->>'producto_id')::bigint = v_p1),
+         max((e->>'tiene_que_haber')::int) FILTER (WHERE (e->>'producto_id')::bigint = v_p2)
+    INTO v_h1, v_h2
+    FROM jsonb_array_elements(public.planilla_control_stock()->'productos') e;
+  v_json := public.crear_pedido_completo(v_cli, 300000, v_admin,
+    jsonb_build_array(jsonb_build_object('producto_id', v_p1, 'cantidad', 3, 'precio_unitario', 100000)), 'ensayo #1254 A');
+  EXECUTE 'RESET ROLE';
+  IF NOT COALESCE((v_json->>'success')::boolean, false) THEN
+    RAISE EXCEPTION 'ENSAYO FALLÓ · no entró la venta de p1: %', v_json;
+  END IF;
+  -- Las etiquetas del stock viven hasta el final de la transacción, que en la app termina con cada llamada.
+  PERFORM set_config(g, '', true) FROM unnest(ARRAY['app.stock_origen','app.stock_ref_tipo','app.stock_ref_id','app.stock_user_id','app.stock_pedido_item_id']) g;
 
   EXECUTE 'SET LOCAL ROLE authenticated';
   v_json := public.aplicar_control_stock(jsonb_build_array(
     -- D · al revés de propósito: p2 > p1.
-    jsonb_build_object('producto_id', v_p2::text, 'stock_real', 0, 'stock_planilla', v_s2 + 10),
-    jsonb_build_object('producto_id', v_p1::text, 'stock_real', v_s - 2, 'stock_planilla', v_s),
+    jsonb_build_object('producto_id', v_p2::text, 'stock_real', 2, 'stock_planilla', v_s2, 'tiene_que_haber', v_h2),
+    jsonb_build_object('producto_id', v_p1::text, 'stock_real', v_h1 - 2, 'stock_planilla', v_s, 'tiene_que_haber', v_h1),
     jsonb_build_object('producto_id', v_p3::text, 'stock_real', NULL, 'stock_planilla', 1)
   ), 'ensayo #1254', v_planilla);
   EXECUTE 'RESET ROLE';
@@ -172,7 +203,7 @@ BEGIN
   IF (SELECT planilla_id FROM control_stock_sesiones WHERE id = (v_json->>'sesion_id')::bigint) IS DISTINCT FROM v_planilla THEN
     v_fallas := v_fallas || '#1295 · la sesión de control no guardó el id de la planilla'::text;
   END IF;
-  -- C · p2: S2 + 10 en la planilla, 0 contados → S2 - (S2 + 10) < 0.
+  -- C · p2: 5 vendidos y 2 contados → 2 - 5 < 0.
   IF (SELECT stock FROM productos WHERE id = v_p2) <> v_s2
      OR NOT EXISTS (SELECT 1 FROM jsonb_array_elements(v_json->'rechazados') x
                      WHERE (x->>'producto_id')::bigint = v_p2 AND x->>'motivo' = 'quedaria_negativo') THEN
@@ -183,19 +214,40 @@ BEGIN
     v_fallas := v_fallas || format('#1254 · aplicados de más: %s', v_json->'aplicados');
   END IF;
 
+  -- A2 · un ajuste a mano de p4 entre la descarga y la carga: pide recontar.
+  BEGIN
+    SELECT stock INTO v_n FROM productos WHERE id = v_p4;
+    EXECUTE 'SET LOCAL ROLE authenticated';
+    SELECT (e->>'tiene_que_haber')::int INTO v_m
+      FROM jsonb_array_elements(public.planilla_control_stock()->'productos') e WHERE (e->>'producto_id')::bigint = v_p4;
+    EXECUTE 'RESET ROLE';
+    PERFORM set_config('app.stock_origen', 'ajuste_manual', true);
+    UPDATE productos SET stock = stock - 3 WHERE id = v_p4;
+    EXECUTE 'SET LOCAL ROLE authenticated';
+    v_json := public.aplicar_control_stock(jsonb_build_array(
+      jsonb_build_object('producto_id', v_p4::text, 'stock_real', v_m - 2, 'stock_planilla', v_n, 'tiene_que_haber', v_m)), NULL, gen_random_uuid());
+    EXECUTE 'RESET ROLE';
+    IF (SELECT stock FROM productos WHERE id = v_p4) <> v_n - 3 OR v_json->'rechazados'->0->>'motivo' IS DISTINCT FROM 'se_movio' THEN
+      v_fallas := v_fallas || format('#1254 A2 · un ajuste a mano en el medio no pidió recontar: %s', v_json);
+    END IF;
+    RAISE EXCEPTION USING ERRCODE = 'ZZ001';
+  EXCEPTION WHEN SQLSTATE 'ZZ001' THEN NULL;
+  END;
+
   -- B · nada de redondear ni de aplicar a medias.
   FOR r IN SELECT * FROM (VALUES
-      ('2,5 contado',        jsonb_build_object('producto_id', v_p3::text, 'stock_real', 2.5, 'stock_planilla', 1), 'entero'),
-      ('contado como texto', jsonb_build_object('producto_id', v_p3::text, 'stock_real', '5', 'stock_planilla', 1), 'número entero'),
-      ('sin stock_planilla', jsonb_build_object('producto_id', v_p3::text, 'stock_real', 5), 'Stock Sistema'),
-      ('negativo contado',   jsonb_build_object('producto_id', v_p3::text, 'stock_real', -1, 'stock_planilla', 1), 'mayor o igual a 0')
+      ('2,5 contado',        jsonb_build_object('producto_id', v_p3::text, 'stock_real', 2.5, 'stock_planilla', 1, 'tiene_que_haber', 1), 'entero'),
+      ('contado como texto', jsonb_build_object('producto_id', v_p3::text, 'stock_real', '5', 'stock_planilla', 1, 'tiene_que_haber', 1), 'número entero'),
+      ('sin stock_planilla', jsonb_build_object('producto_id', v_p3::text, 'stock_real', 5, 'tiene_que_haber', 1), 'Stock Sistema'),
+      ('sin tiene_que_haber', jsonb_build_object('producto_id', v_p3::text, 'stock_real', 5, 'stock_planilla', 1), 'planilla nueva'),
+      ('negativo contado',   jsonb_build_object('producto_id', v_p3::text, 'stock_real', -1, 'stock_planilla', 1, 'tiene_que_haber', 1), 'mayor o igual a 0')
     ) t(caso, ajuste, espera)
   LOOP
     v_err := NULL;
     BEGIN
       EXECUTE 'SET LOCAL ROLE authenticated';
       PERFORM public.aplicar_control_stock(jsonb_build_array(
-        jsonb_build_object('producto_id', v_p4::text, 'stock_real', 1, 'stock_planilla', 0), r.ajuste), NULL, gen_random_uuid());
+        jsonb_build_object('producto_id', v_p4::text, 'stock_real', 1, 'stock_planilla', 0, 'tiene_que_haber', 0), r.ajuste), NULL, gen_random_uuid());
     EXCEPTION WHEN OTHERS THEN
       v_err := SQLERRM;
     END;
@@ -208,8 +260,8 @@ BEGIN
   BEGIN
     EXECUTE 'SET LOCAL ROLE authenticated';
     PERFORM public.aplicar_control_stock(jsonb_build_array(
-      jsonb_build_object('producto_id', v_p4::text, 'stock_real', 1, 'stock_planilla', 0),
-      jsonb_build_object('producto_id', v_p4, 'stock_real', 2, 'stock_planilla', 0)), NULL, gen_random_uuid());
+      jsonb_build_object('producto_id', v_p4::text, 'stock_real', 1, 'stock_planilla', 0, 'tiene_que_haber', 0),
+      jsonb_build_object('producto_id', v_p4, 'stock_real', 2, 'stock_planilla', 0, 'tiene_que_haber', 0)), NULL, gen_random_uuid());
   EXCEPTION WHEN OTHERS THEN
     v_err := SQLERRM;
   END;
@@ -285,7 +337,7 @@ BEGIN
   IF regexp_instr(v_def, 'FROM public\.productos\s+WHERE id = p_producto_id AND sucursal_id = p_sucursal_id\s+FOR UPDATE') = 0 THEN
     v_fallas := v_fallas || '#1255 D · _clampear_lotes_a_stock no bloquea el producto'::text;
   END IF;
-  v_def := pg_get_functiondef('public.aplicar_control_stock(jsonb,text,uuid)'::regprocedure);
+  v_def := pg_get_functiondef('public.aplicar_control_stock(jsonb,text,uuid,boolean)'::regprocedure);
   v_n := regexp_instr(v_def, 'FROM productos\s+WHERE sucursal_id = v_sucursal_id AND id = ANY\([^;]*ORDER BY id\s+FOR UPDATE');
   v_m := regexp_instr(v_def, 'UPDATE productos SET stock');
   IF v_n = 0 OR v_n > v_m THEN
