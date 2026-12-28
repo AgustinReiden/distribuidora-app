@@ -1641,7 +1641,7 @@ describe('VistaRendiciones — «Verlas» del aviso de cajas sin cerrar', () => 
 
     await user.click(await screen.findByRole('button', { name: 'Verlas' }))
 
-    await waitFor(() => expect(llamadas('obtener_resumen_rendiciones').at(-1)?.[1]).toEqual(
+    await waitFor(() => expect(llamadas('obtener_resumen_rendiciones').slice(-1)[0]?.[1]).toEqual(
       { p_fecha_desde: '2026-01-05', p_fecha_hasta: fechaLocalISO(), p_transportista_id: null }))
     expect(filtroTransportista()).toHaveValue('')
     expect(screen.getByDisplayValue('Pendientes')).toBeInTheDocument()
