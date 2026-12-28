@@ -29,6 +29,7 @@ import MontoLeido from '../ui/MontoLeido'
 import { formatPrecio, fechaLocalISO, formatDateTime, getFormaPagoLabel } from '../../utils/formatters'
 import { parsePrecio } from '../../utils/calculations'
 import QuienCobroEnSuCaja from '../rendiciones/QuienCobroEnSuCaja'
+import { errorDeFechaDePago } from '../../utils/fechaPago'
 import { errorDeCajaCerrada, cobradorDeLaEntrega, quienCobroDe, type PersonaQueCobra, type QuienCobro } from '../../utils/quienCobro'
 import { esSaldoAFavorAplicado, notaCreditoAplicada, saldoAFavorAplicado, textoNotaCreditoAplicada, textoSaldoAFavorAplicado } from '../../utils/saldoAFavor'
 import { FORMAS_PAGO_SELECCIONABLES, esFormaPagoNoDineraria } from '../../constants/formasPago'
@@ -236,6 +237,8 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
   // FRV-2: el server sólo deja a un admin cobrar con otra fecha que hoy. Para el
   // resto la fecha del cobro es la de hoy.
   const fechaPago = isAdmin ? fechaElegida : hoy
+  // Contra el hoy de ahora, no el de cuando se abrió: pasada la medianoche el día nuevo no es futuro.
+  const errorFechaPago = errorDeFechaDePago(fechaPago)
   // La fecha de la ENTREGA es otra que la del cobro (L6 #1603, 1598): tiene su propio rango
   // (`fechaEntrega.ts`: quien no es admin, hasta N días atrás) y la elige quien entrega. La del
   // cobro sigue la regla de siempre: hoy para quien no es admin.
@@ -741,7 +744,8 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
             id="quien-cobro-pedido"
             quien={quien}
             yoId={yoId}
-            fecha={fechaPago}
+            // Una fecha futura no entra en ninguna caja: no se promete.
+            fecha={errorFechaPago ? '' : fechaPago}
             sinCaja={faltaChofer ? 'Elegí quién repartió y te propone su caja.' : null}
             soloAdelanto={soloAdelanto}
             onChange={id => {
@@ -811,6 +815,7 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
                 min={isAdmin ? fechaMinimaCobro : hoy}
                 max={hoy}
                 disabled={!isAdmin}
+                aria-invalid={errorFechaPago ? true : undefined}
                 onChange={e => {
                   const nueva = e.target.value
                   setError('')
@@ -822,6 +827,9 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
                 }}
                 className="w-full px-3 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600 dark:text-white disabled:opacity-60"
               />
+              {errorFechaPago && (
+                <p role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">{errorFechaPago}</p>
+              )}
               {!isAdmin && !modoEntregaTransportista && (
                 <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
                   Solo podés registrar el cobro con la fecha de hoy. Si necesitás otra fecha, pedísela a un admin.
@@ -974,7 +982,7 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
             variant="primary"
             size="md"
             onClick={() => { void handleSubmit() }}
-            disabled={guardando || loadingPagosPrevios || pagosPreviosFallaron || excedeSaldo || !algunMontoValido || faltaChofer || ilegibles.hay}
+            disabled={guardando || loadingPagosPrevios || pagosPreviosFallaron || excedeSaldo || !algunMontoValido || faltaChofer || !!errorFechaPago || ilegibles.hay}
             loading={guardando}
           >
             {modoEntregaTransportista ? 'Entregar y registrar pago' : 'Registrar pago'}

@@ -18,6 +18,7 @@ import { toneDeEstadoPago } from '../../lib/estadoTones'
 import { FORMAS_PAGO_SELECCIONABLES } from '../../constants/formasPago'
 import CampoQuienCobro from '../rendiciones/CampoQuienCobro'
 import AvisoRendicionCerrada from '../rendiciones/AvisoRendicionCerrada'
+import { errorDeFechaDePago } from '../../utils/fechaPago'
 import { quienCobroDe, textoDeLaCaja, type PersonaQueCobra, type QuienCobro } from '../../utils/quienCobro'
 
 export interface ModalPagosMasivosProps {
@@ -118,10 +119,7 @@ const ModalPagosMasivos = memo(function ModalPagosMasivos({
     elegido: cobradoPorElegido,
   }), [pedidos, selectedIds, quienesCobran, yoId, isAdmin, cobradoPorElegido])
   const { cobradoPor, faltaElegir } = quien
-  // El server no acepta un pago con fecha futura. El `max` del campo no frena una fecha tipeada.
-  const errorFecha = fechaPago > hoy
-    ? `La fecha del pago (${formatDate(fechaPago)}) no puede ser posterior a hoy.`
-    : null
+  const errorFecha = errorDeFechaDePago(fechaPago, hoy)
   // D6 (T5): la rendición de quien cobra (la elegida o la propia), no la de cualquiera de la sucursal.
   const caja = useCajaDelCobro(cobradoPor, yoId, fechaPago, !errorFecha)
   const textoCaja = cobradoPor === undefined || !fechaPago || errorFecha

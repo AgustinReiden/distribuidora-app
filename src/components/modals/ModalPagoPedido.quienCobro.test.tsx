@@ -26,7 +26,7 @@ vi.mock('../../lib/supabase', () => ({ supabase: {}, setSucursalHeader: vi.fn(),
 import ModalPagoPedido, { type ModalPagoPedidoProps } from './ModalPagoPedido'
 import type { PedidoDB } from '../../types'
 import { fijarUsuarioRequestIds, guardarCobroSinConfirmar } from '../../utils/requestIdPersistente'
-import { fechaLocalISO, formatDate } from '../../utils/formatters'
+import { fechaLocalISO, formatDate, sumarDiasAFechaISO } from '../../utils/formatters'
 
 const pedido = { id: '4625', cliente_id: '1', total: 10000, transportista_id: 'chofer-a' } as unknown as PedidoDB
 const personas = [
@@ -222,6 +222,29 @@ describe('ModalPagoPedido — quién cobró (T4)', () => {
     fireEvent.click(screen.getByRole('button', { name: /registrar pago/i }))
     await waitFor(() => expect(onConfirmar).toHaveBeenCalledTimes(1))
     expect(onConfirmar.mock.calls[0][0].cobradoPor).toBeNull()
+  })
+})
+
+describe('ModalPagoPedido — una fecha futura tipeada', () => {
+  const manana = sumarDiasAFechaISO(fechaLocalISO(), 1)
+  const fecha = (dia: string) => fireEvent.change(screen.getByLabelText('Fecha de pago'), { target: { value: dia } })
+  const boton = () => screen.getByRole('button', { name: /registrar pago/i })
+
+  it('va en rojo, no promete ninguna caja y no deja guardar', async () => {
+    const onConfirmar = vi.fn().mockResolvedValue(undefined)
+    renderModal({ onConfirmar, isAdmin: true, quienesCobran: personas, yoId: 'admin-1' })
+    await waitFor(() => expect(inputMonto().value).toBe('10.000'))
+    fecha(manana)
+    expect(screen.getByRole('alert')).toHaveTextContent(`La fecha del pago (${formatDate(manana)}) no puede ser posterior a hoy.`)
+    expect(screen.getByLabelText('Fecha de pago')).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.queryByText(/Entra en/)).toBeNull()
+    expect(boton()).toBeDisabled()
+    fireEvent.click(boton())
+    expect(onConfirmar).not.toHaveBeenCalled()
+    fecha(fechaLocalISO())
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByText(/Entra en la caja de Chofer A del/)).toBeInTheDocument()
+    expect(boton()).toBeEnabled()
   })
 })
 

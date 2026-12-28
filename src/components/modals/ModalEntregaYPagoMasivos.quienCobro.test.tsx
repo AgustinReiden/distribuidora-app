@@ -65,6 +65,34 @@ describe('ModalEntregaYPagoMasivos · quién cobró lo ya entregado', () => {
     await waitFor(() => expect(onConfirm).toHaveBeenCalledWith(
       'c-raul', 'efectivo', { idsEntregar: ['1'], idsCobrar: ['3'] }, fechaLocalISO(), 'c-beto'))
   })
+  describe('una fecha futura tipeada', () => {
+    const manana = sumarDiasAFechaISO(fechaLocalISO(), 1)
+    const fecha = (dia: string) => fireEvent.change(document.getElementById('fecha-entrega-y-pago') as HTMLInputElement, { target: { value: dia } })
+
+    it('con sólo cobros va en rojo, no promete ninguna caja y no deja guardar', () => {
+      montar()
+      fireEvent.click(screen.getByText('Despensa Este'))
+      expect(screen.getByText(/Entra en la caja de Beto del/)).toBeInTheDocument()
+      fecha(manana)
+      expect(screen.getByRole('alert')).toHaveTextContent(`La fecha del pago (${formatDate(manana)}) no puede ser posterior a hoy.`)
+      expect(screen.queryByText(/Entra en/)).toBeNull()
+      expect(boton()).toBeDisabled()
+      expect(boton().parentElement?.parentElement).toHaveTextContent('Revisá la fecha')
+      fecha(fechaLocalISO())
+      expect(boton()).toBeEnabled()
+    })
+
+    it('con entregas tampoco promete la caja de ese día', () => {
+      montar()
+      fireEvent.click(screen.getByText('Kiosco Norte'))
+      fireEvent.click(screen.getByText('Despensa Este'))
+      fireEvent.change(quien() as HTMLSelectElement, { target: { value: 'c-beto' } })
+      fecha(manana)
+      expect(boton()).toBeDisabled()
+      expect(screen.queryByText(/Entra en/)).toBeNull()
+    })
+  })
+
   describe('con la caja cerrada', () => {
     const hoy = fechaLocalISO()
     const ayer = sumarDiasAFechaISO(hoy, -1)
@@ -121,6 +149,17 @@ describe('ModalEntregaYPagoMasivos · quién cobró lo ya entregado', () => {
         // Al lado del botón, sin subir.
         expect(boton().parentElement?.parentElement).toHaveTextContent('La caja de Raúl está cerrada: no se puede marcar la entrega')
       }
+    })
+
+    it('con las entregas frenadas y quién cobró sin elegir, al lado del botón va lo que frena las entregas', () => {
+      minimas.de = { 'c-raul': sumarDiasAFechaISO(hoy, 1) }
+      montar()
+      fireEvent.click(screen.getByText('Kiosco Norte'))
+      fireEvent.click(screen.getByText('Despensa Este'))
+      // Elegir quién cobró no destraba: no se lo manda a hacer eso.
+      const pie = boton().parentElement?.parentElement
+      expect(pie).toHaveTextContent('La caja de Raúl está cerrada: no se puede marcar la entrega')
+      expect(pie).not.toHaveTextContent('Elegí quién cobró')
     })
 
     it('si la cerrada es la de quien cobró y es el chofer, «Quién cobró» no lo vuelve a contar', () => {

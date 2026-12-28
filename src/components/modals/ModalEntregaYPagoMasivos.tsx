@@ -19,6 +19,7 @@ import { filtrarPedidosMasivos, TIPO_FECHA_MASIVAS_POR_DEFECTO, type FiltroMasiv
 import { toneDeEstadoPedido, toneDeEstadoPago } from '../../lib/estadoTones'
 import { FORMAS_PAGO_SELECCIONABLES } from '../../constants/formasPago'
 import { errorDeFechaEntrega, rangoFechaEntrega } from '../../utils/fechaEntrega'
+import { errorDeFechaDePago } from '../../utils/fechaPago'
 import { avisosCambioDeChofer, nombreDelChofer } from '../../utils/cambioDeChofer'
 import CampoQuienCobro from '../rendiciones/CampoQuienCobro'
 import AvisoRendicionCerrada from '../rendiciones/AvisoRendicionCerrada'
@@ -159,7 +160,8 @@ const ModalEntregaYPagoMasivos = memo(function ModalEntregaYPagoMasivos({
     elegido: cobradoPorElegido,
   }), [choferesCobrar, requiereTransportista, selectedTransportista, quienesCobran, yoId, isAdmin, cobradoPorElegido])
   const { cobradoPor, faltaElegir } = quien
-  const cajaCobro = useCajaDelCobro(cobradoPor, yoId, fecha, hayYaEntregadas)
+  // Con una fecha futura no hay caja que mirar ni que prometer.
+  const cajaCobro = useCajaDelCobro(cobradoPor, yoId, fecha, hayYaEntregadas && !errorDeFechaDePago(fecha, hoy))
   const cajaChofer = useCajaDelCobro(selectedTransportista || undefined, yoId, fecha, requiereTransportista)
   // D6 (T5): la rendición de quien cobra cada parte, no la de cualquiera de la sucursal.
   // La entrega y el cobro son dos llamadas: con la caja del cobro cerrada, la entrega entraría y el cobro
@@ -175,11 +177,11 @@ const ModalEntregaYPagoMasivos = memo(function ModalEntregaYPagoMasivos({
 
   // GTO-15 / 1598-b2: el admin fecha la entrega hasta 60 días atrás y nunca después de hoy
   // (el encargado ya va fijo en hoy). Rige si hay algo que entregar: el solo cobro sigue la
-  // regla del pago.
+  // regla del pago, que tampoco admite una fecha futura.
   const rangoFecha = fechaBloqueada ? { min: hoy, max: hoy } : rangoFechaEntrega({ esAdmin: isAdmin, diasAtras: null })
   const errorFecha = requiereTransportista && !fechaBloqueada
     ? errorDeFechaEntrega(fecha, { esAdmin: isAdmin, diasAtras: null })
-    : null
+    : errorDeFechaDePago(fecha, hoy)
 
   const canConfirm =
     (!requiereTransportista || !!selectedTransportista) &&
@@ -223,13 +225,14 @@ const ModalEntregaYPagoMasivos = memo(function ModalEntregaYPagoMasivos({
   // Por qué está apagado el botón, a la vista al lado de él.
   const cajaDe = (id: string | null | undefined): string => (nombreDe(id) ? `La caja de ${nombreDe(id)}` : 'Tu caja')
   const motivoFrenado = (): string | null => {
-    if (faltaElegir) return 'Elegí quién cobró'
     if (errorFecha) return 'Revisá la fecha'
+    // Antes que «quién cobró»: elegirlo no destraba las entregas.
     if (entregasFrenadas) {
       return cajaChofer.cerradaHasta
         ? `${cajaDe(selectedTransportista)} está cerrada: no se puede marcar la entrega`
         : `${cajaDe(selectedTransportista)} ya se controló ese día: no se puede marcar la entrega`
     }
+    if (faltaElegir) return 'Elegí quién cobró'
     return cobroCerrado ? `${cajaDe(cobradoPor)} está cerrada: el cobro se rechazaría` : null
   }
   const motivo = motivoFrenado()
@@ -351,10 +354,10 @@ const ModalEntregaYPagoMasivos = memo(function ModalEntregaYPagoMasivos({
             yoId={yoId}
             onChange={setCobradoPorElegido}
             ayuda={faltaElegir ?? `Por lo ya entregado (${formatPrecio(montoCobrar)}).${
-              cobradoPor === undefined || !fecha || cajaYaAvisada
+              cobradoPor === undefined || !fecha || errorFecha || cajaYaAvisada
                 ? ''
                 : ` ${textoDeLaCaja({ cobradoPor, personas: quien.opciones, yoId, fecha, caja: cajaCobro })}`}`}
-            aviso={!cajaYaAvisada && cajaCobro.estado !== 'abierta'}
+            aviso={!cajaYaAvisada && !errorFecha && cajaCobro.estado !== 'abierta'}
           />
         )}
 
