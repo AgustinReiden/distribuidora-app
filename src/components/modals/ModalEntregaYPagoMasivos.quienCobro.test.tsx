@@ -104,5 +104,32 @@ describe('ModalEntregaYPagoMasivos · quién cobró lo ya entregado', () => {
       expect(boton()).toBeDisabled()
       expect(screen.getByRole('alert')).toHaveTextContent(/esta entrega la reabriría/)
     })
+
+    it('la del chofer, cerrada hasta hoy: un solo aviso, que no manda a cambiar quién cobró ni a una fecha que no existe', () => {
+      minimas.de = { 'c-raul': sumarDiasAFechaISO(hoy, 1) }
+      montar()
+      fireEvent.click(screen.getByText('Kiosco Norte'))
+      fireEvent.click(screen.getByText('Despensa Este'))
+      for (const persona of ['c-raul', '']) {
+        fireEvent.change(quien() as HTMLSelectElement, { target: { value: persona } })
+        expect(boton()).toBeDisabled()
+        const avisos = screen.getAllByRole('alert')
+        expect(avisos).toHaveLength(1)
+        expect(avisos[0]).toHaveTextContent(`La caja de Raúl está cerrada hasta el ${formatDate(hoy)}`)
+        expect(avisos[0]).toHaveTextContent('Para marcar esa entrega hay que reabrir esa caja.')
+        expect(avisos[0]).not.toHaveTextContent(/quién cobró|fecha posterior/i)
+        // Al lado del botón, sin subir.
+        expect(boton().parentElement?.parentElement).toHaveTextContent('La caja de Raúl está cerrada: no se puede marcar la entrega')
+      }
+    })
+
+    it('si la cerrada es la de quien cobró y es el chofer, «Quién cobró» no lo vuelve a contar', () => {
+      minimas.de = { 'c-raul': sumarDiasAFechaISO(hoy, 1) }
+      montar()
+      fireEvent.click(screen.getByText('Kiosco Norte'))
+      fireEvent.click(screen.getByText('Despensa Este'))
+      fireEvent.change(quien() as HTMLSelectElement, { target: { value: 'c-raul' } })
+      expect(document.body.textContent?.match(/La caja de Raúl está cerrada hasta/g)).toHaveLength(1)
+    })
   })
 })
