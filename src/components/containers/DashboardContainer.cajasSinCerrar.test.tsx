@@ -4,7 +4,8 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 const m = vi.hoisted(() => {
@@ -39,6 +40,15 @@ vi.mock('../../contexts/AuthDataContext', () => ({
 vi.mock('../../contexts/NotificationContext', () => ({ useNotification: () => ({ error: vi.fn(), success: vi.fn() }) }))
 
 import DashboardContainer from './DashboardContainer'
+import { useFiltrosRecordados } from '../../hooks/useFiltrosRecordados'
+import { fechaLocalISO } from '../../utils/formatters'
+
+/** Lo que Rendiciones encuentra puesto al entrar. */
+function Rendiciones() {
+  const { filtros } = useFiltrosRecordados('rendiciones', { usuarioId: 'u1', sucursalId: 1 },
+    () => ({ fechaDesde: '', fechaHasta: '', transportistaFiltro: '', estadoFiltro: 'todas' }))
+  return <p data-testid="rendiciones">{JSON.stringify(filtros)}</p>
+}
 
 const AVISO = 'Tucumán: 4 cajas sin cerrar desde el 04/01/2027 · última cerrada: nunca'
 
@@ -46,7 +56,12 @@ async function abrir(rol: string) {
   m.rol = rol
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <MemoryRouter><DashboardContainer /></MemoryRouter>
+      <MemoryRouter>
+        <Routes>
+          <Route path="/" element={<DashboardContainer />} />
+          <Route path="/rendiciones" element={<Rendiciones />} />
+        </Routes>
+      </MemoryRouter>
     </QueryClientProvider>,
   )
   await screen.findByRole('heading', { level: 1 }, { timeout: 15000 })
@@ -58,6 +73,13 @@ describe('DashboardContainer › cajas sin cerrar', () => {
   it.each(['admin', 'encargado'])('el %s ve cuántas, desde cuándo y la última cerrada', async rol => {
     await abrir(rol)
     expect(await screen.findByText(AVISO)).toBeInTheDocument()
+  })
+
+  it('«Verlas» lleva a Rendiciones con las pendientes desde que la sucursal cierra', async () => {
+    await abrir('admin')
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Verlas' }))
+    expect(JSON.parse(screen.getByTestId('rendiciones').textContent ?? '')).toEqual(
+      { fechaDesde: '2027-01-04', fechaHasta: fechaLocalISO(), transportistaFiltro: '', estadoFiltro: 'pendientes' })
   })
 
   it('el preventista no lo ve, ni se le pide la cuenta al server', async () => {

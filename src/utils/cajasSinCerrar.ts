@@ -2,7 +2,7 @@
  * Desde qué día una sucursal cierra sus cajas (`politicas_comerciales.cierra_cajas_desde`): lo de antes
  * queda «Sin controlar» y no se pide; lo de después, sin cerrar, se avisa en el tablero y en Rendiciones.
  */
-import { formatDate } from './formatters'
+import { fechaLocalISO, formatDate } from './formatters'
 
 /** Lo que da `cajas_sin_cerrar()` de la sucursal activa, sólo a admin y encargado. */
 export interface CajasSinCerrar {
@@ -34,6 +34,11 @@ export function textoCajasSinCerrar(c: CajasSinCerrar | null | undefined): strin
   if (!c || !c.cierraDesde || !c.masVieja || c.cantidad <= 0) return null
   return `${c.sucursal}: ${c.cantidad} ${c.cantidad === 1 ? 'caja' : 'cajas'} sin cerrar desde el ${formatDate(c.masVieja)}`
     + ` · última cerrada: ${c.ultimaCerrada ? formatDate(c.ultimaCerrada) : 'nunca'}`
+}
+
+/** Los filtros de Rendiciones con los que «Verlas» muestra las del aviso. */
+export function filtrosDeCajasSinCerrar(cierraDesde: string) {
+  return { fechaDesde: cierraDesde, fechaHasta: fechaLocalISO(), transportistaFiltro: '', estadoFiltro: 'pendientes' as const }
 }
 
 /**

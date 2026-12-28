@@ -49,6 +49,11 @@ function guardar(pantalla: string, clave: string | null, cambios: object): void 
   else memoria.set(k, { dia: fechaLocalISO(), cambios })
 }
 
+/** Deja puestos los filtros de una pantalla antes de entrar en ella; reemplazan a los que tuviera. */
+export function dejarFiltros(pantalla: string, ambito: AmbitoFiltros, cambios: object): void {
+  guardar(pantalla, observarAmbito(ambito), cambios)
+}
+
 const vacio = (v: unknown): boolean => v === undefined || v === null || v === false
 
 function diferencias<T extends object>(fabrica: T, valores: T): Partial<T> {

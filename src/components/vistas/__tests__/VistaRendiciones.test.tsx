@@ -1624,3 +1624,26 @@ describe('VistaRendiciones — desde qué día se cierran las cajas', () => {
     expect(screen.queryByText(/sin cerrar/)).toBeNull()
   })
 })
+
+describe('VistaRendiciones — «Verlas» del aviso de cajas sin cerrar', () => {
+  it('pone las pendientes desde que la sucursal cierra hasta hoy, de todos los transportistas', async () => {
+    olvidarFiltrosRecordados()
+    rpcMock.mockImplementation((nombre: string) => Promise.resolve({
+      error: null,
+      data: nombre === 'cajas_sin_cerrar'
+        ? [{ sucursal: 'Tucumán', cierra_desde: '2026-01-05', cantidad: 4, mas_vieja: '2026-01-05', ultima_cerrada: null }]
+        : nombre === 'politica_comercial_reservada' ? [{ cierra_cajas_desde: '2026-01-05' }]
+          : nombre === 'obtener_resumen_rendiciones' ? resumenes : [],
+    }))
+    const user = userEvent.setup()
+    await renderVista()
+    await user.selectOptions(filtroTransportista(), 'tr-1')
+
+    await user.click(await screen.findByRole('button', { name: 'Verlas' }))
+
+    await waitFor(() => expect(llamadas('obtener_resumen_rendiciones').at(-1)?.[1]).toEqual(
+      { p_fecha_desde: '2026-01-05', p_fecha_hasta: fechaLocalISO(), p_transportista_id: null }))
+    expect(filtroTransportista()).toHaveValue('')
+    expect(screen.getByDisplayValue('Pendientes')).toBeInTheDocument()
+  })
+})

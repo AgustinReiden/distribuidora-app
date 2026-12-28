@@ -58,7 +58,7 @@ import DiferenciasCajaMes from '../rendiciones/DiferenciasCajaMes'
 import AvisoCajasSinCerrar from '../rendiciones/AvisoCajasSinCerrar'
 import { usePoliticasComercialesQuery } from '../../hooks/queries/usePoliticasComercialesQuery'
 import { cajasSinCerrarKeys } from '../../hooks/queries/useCajasSinCerrarQuery'
-import { quedaSinControlar } from '../../utils/cajasSinCerrar'
+import { filtrosDeCajasSinCerrar, quedaSinControlar } from '../../utils/cajasSinCerrar'
 import TransferenciasAVerificar from '../rendiciones/TransferenciasAVerificar'
 import RedondeosDeRendicion from '../rendiciones/RedondeosDeRendicion'
 import type { PersonaQueCobra } from '../rendiciones/CampoQuienCobro'
@@ -1237,7 +1237,7 @@ export default function VistaRendiciones(): React.ReactElement {
         </div>
       </div>
 
-      {esOficina && <AvisoCajasSinCerrar />}
+      {esOficina && <AvisoCajasSinCerrar onVerlas={desde => cambiar(filtrosDeCajasSinCerrar(desde))} />}
 
       {/* Stats */}
       <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
