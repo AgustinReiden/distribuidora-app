@@ -113,4 +113,42 @@ describe('VistaEstadoResultados', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.queryByRole('region', { name: AVISO })).not.toBeInTheDocument()
   })
+
+  it('en el desglose, el comprobante y el puesto se leen con su rótulo, no con el código de la base', async () => {
+    const actual = periodo(NOV, { gasto: 800, sueldo: 100 })
+    const linea = { sucursal_id: 1, fecha: NOV, mes_imputado: NOV, vehiculo: null, cuota: 1, cuotas: 1 }
+    actual.gastos.grupos[0].rubros[0].gastos = [
+      { ...linea, gasto_id: 1, observacion: 'Local', comprobante: 'factura_a', comprobante_numero: '0001-2', monto: 500 },
+      { ...linea, gasto_id: 2, observacion: 'Depósito chico', comprobante: 'nota_nueva', comprobante_numero: null, monto: 300 },
+    ]
+    actual.personal.empleados = [
+      { empleado_id: 1, empleado: 'Ana', puesto: 'ayudante', sucursal_id: 1, monto: 60 },
+      { empleado_id: 2, empleado: 'Beto', puesto: 'puesto_nuevo', sucursal_id: 1, monto: 40 },
+    ]
+    const compartido = {
+      rubro_id: null, fecha: null, cuota: null, cuotas: null, monto: 100, parte: 50, reparto: [],
+    }
+    actual.compartidos = {
+      total: 200, parte: 100,
+      items: [
+        { ...compartido, tipo: 'sueldo', ref_id: 3, grupo: 'personal', concepto: 'Caro', detalle: 'administracion' },
+        // El detalle de un gasto es texto libre: aunque coincida con un código de puesto, queda como se escribió.
+        { ...compartido, tipo: 'gasto', ref_id: 4, grupo: 'otros', concepto: 'Contador', detalle: 'deposito' },
+      ],
+    }
+    const user = pantalla(actual, periodo(OCT))
+
+    await user.click(screen.getByRole('button', { name: 'Inmueble' }))
+    expect(screen.getAllByRole('cell', { name: 'Factura A 0001-2' })).toHaveLength(1)
+    expect(screen.getByRole('cell', { name: 'nota_nueva' })).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent('factura_a')
+
+    await user.click(screen.getByRole('button', { name: 'Personal (sueldos)' }))
+    expect(screen.getByRole('cell', { name: 'Ayudante' })).toBeInTheDocument()
+    expect(screen.getByRole('cell', { name: 'puesto_nuevo' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Gastos compartidos (su parte)' }))
+    expect(screen.getByRole('cell', { name: /^Caro · Administración/ })).toBeInTheDocument()
+    expect(screen.getByRole('cell', { name: /^Contador · deposito/ })).toBeInTheDocument()
+  })
 })

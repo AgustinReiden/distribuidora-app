@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom'
 import { AlertTriangle, ChevronDown, ChevronRight, Loader2, Scale } from 'lucide-react'
 import { money, pct } from './reportes-gerenciales/formato'
 import { linkAReportes } from '../../utils/paramsReporte'
+import { etiquetaComprobante } from '../../utils/gastos'
+import { etiquetaPuesto } from '../../utils/personal'
 import {
   avisosDeCarga,
   cantidadAviso,
@@ -18,6 +20,8 @@ import {
   type EstadoResultados,
   type RenglonEerr,
 } from '../../utils/estadoResultados'
+import type { ComprobanteGasto } from '../../types/gastos'
+import type { PuestoEmpleado } from '../../types/personal'
 
 export interface VistaEstadoResultadosProps {
   datos: EstadoResultados | undefined
@@ -298,7 +302,12 @@ function Vacio({ children }: { children: React.ReactNode }): React.ReactElement 
   return <p className="text-xs text-stone-500 dark:text-stone-400 mt-2">{children}</p>
 }
 
-const comprobante = (g: EerrGasto): string => [g.comprobante, g.comprobante_numero].filter(Boolean).join(' ')
+// El server manda los códigos de la base: se leen con los mismos rótulos que Gastos y Personal.
+const comprobante = (g: EerrGasto): string =>
+  [etiquetaComprobante(g.comprobante as ComprobanteGasto), g.comprobante_numero].filter(Boolean).join(' ')
+const puesto = (codigo: string | null): string => (codigo ? etiquetaPuesto(codigo as PuestoEmpleado) : '')
+// En lo compartido, el detalle de un sueldo es el puesto; el de un gasto, lo que se escribió.
+const detalle = (it: EerrCompartidoItem): string | null => (it.tipo === 'sueldo' ? puesto(it.detalle) : it.detalle)
 const cuota = (g: EerrGasto): string => (g.cuotas > 1 ? `${g.cuota} de ${g.cuotas}` : '')
 const reparto = (it: EerrCompartidoItem): string =>
   it.reparto.map(r => `${r.sucursal ?? `#${r.sucursal_id}`} ${porcentajeConComa(r.porcentaje)} %`).join(' · ')
@@ -415,7 +424,7 @@ function Apertura({ apertura, p, datos, sucursalId }: {
           <thead><tr><th className={TH}>Empleado</th><th className={TH}>Puesto</th><th className={`${TH} text-right`}>Sueldo</th></tr></thead>
           <tbody>
             {p.personal.empleados.map(e => (
-              <tr key={e.empleado_id}><td className={TD}>{e.empleado}</td><td className={TD}>{e.puesto ?? ''}</td><td className={TDN}>{money(e.monto)}</td></tr>
+              <tr key={e.empleado_id}><td className={TD}>{e.empleado}</td><td className={TD}>{puesto(e.puesto)}</td><td className={TDN}>{money(e.monto)}</td></tr>
             ))}
           </tbody>
         </table>
@@ -464,7 +473,7 @@ function Apertura({ apertura, p, datos, sucursalId }: {
                 {p.compartidos.items.map((it, i) => (
                   <tr key={`${it.tipo}-${it.ref_id ?? `x${i}`}-${it.cuota ?? 0}`}>
                     <td className={TD}>
-                      {it.concepto}{it.detalle ? ` · ${it.detalle}` : ''}{it.cuotas && it.cuotas > 1 ? ` (cuota ${it.cuota} de ${it.cuotas})` : ''}
+                      {it.concepto}{it.detalle ? ` · ${detalle(it)}` : ''}{it.cuotas && it.cuotas > 1 ? ` (cuota ${it.cuota} de ${it.cuotas})` : ''}
                       <Pie>{rotuloGrupo(it.grupo)} · {reparto(it)}</Pie>
                     </td>
                     <td className={`${TD} ${ANCHA}`}>{rotuloGrupo(it.grupo)}</td>
