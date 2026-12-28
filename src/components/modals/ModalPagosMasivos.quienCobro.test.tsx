@@ -77,6 +77,15 @@ describe('ModalPagosMasivos · quién cobró', () => {
     expect(cobrar()).toBeEnabled()
   })
 
+  it('con la caja cerrada lo cuenta un solo aviso, y el motivo está al lado del botón', () => {
+    cerradas.de = ['c-raul']
+    montar(false)
+    tildar('Kiosco Norte')
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(document.getElementById('quien-cobro-masivo-ayuda')).not.toHaveTextContent(/cerrada/)
+    expect(cobrar().parentElement?.parentElement).toHaveTextContent('La caja de Raúl está cerrada: el cobro se rechazaría')
+  })
+
   it('ese día quedó abierto pero se cerró uno posterior: no promete que entra, y dice hasta qué día está cerrada', () => {
     minimas.de = { 'c-raul': hoy }
     montar()
@@ -88,5 +97,46 @@ describe('ModalPagosMasivos · quién cobró', () => {
     expect(screen.queryByText(/^Entra en/)).toBeNull()
     fireEvent.change(quien(), { target: { value: '' } })
     expect(screen.getByText(`Entra en tu caja del ${formatDate(antes)}`)).toBeInTheDocument()
+  })
+})
+
+describe('ModalPagosMasivos · fecha del pago', () => {
+  const campo = () => screen.getByLabelText('Fecha del pago') as HTMLInputElement
+
+  it('una fecha futura va en rojo, no promete ninguna caja y no deja guardar', () => {
+    montar()
+    tildar('Kiosco Norte')
+    expect(campo().max).toBe(hoy)
+    fireEvent.change(campo(), { target: { value: sumarDiasAFechaISO(hoy, 1) } })
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      `La fecha del pago (${formatDate(sumarDiasAFechaISO(hoy, 1))}) no puede ser posterior a hoy.`)
+    expect(campo()).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.queryByText(/^Entra en/)).toBeNull()
+    expect(cobrar()).toBeDisabled()
+    expect(cobrar().parentElement?.parentElement).toHaveTextContent('Revisá la fecha del pago')
+    fireEvent.change(campo(), { target: { value: hoy } })
+    expect(cobrar()).toBeEnabled()
+  })
+
+  it('con una boleta confirma en singular y dice cuál es la fecha de la boleta y cuál la del pago', async () => {
+    montar()
+    tildar('Kiosco Norte')
+    const antes = sumarDiasAFechaISO(hoy, -3)
+    fireEvent.change(campo(), { target: { value: antes } })
+    fireEvent.click(cobrar())
+    const dialogo = (await screen.findByRole('button', { name: /Confirmar/ })).closest('[role="dialog"]')
+    expect(dialogo).toHaveTextContent('Se va a registrar 1 pago por')
+    expect(dialogo).toHaveTextContent(`Fecha de la boleta: ${formatDate(hoy)}.`)
+    expect(dialogo).toHaveTextContent(`Fecha del pago: ${formatDate(antes)}.`)
+  })
+
+  it('con dos, en plural', async () => {
+    montar()
+    tildar('Kiosco Norte')
+    tildar('Almacén Sur')
+    fireEvent.click(cobrar())
+    const dialogo = (await screen.findByRole('button', { name: /Confirmar/ })).closest('[role="dialog"]')
+    expect(dialogo).toHaveTextContent('Se van a registrar 2 pagos por')
+    expect(dialogo).toHaveTextContent(`Fecha de las boletas: ${formatDate(hoy)}.`)
   })
 })
