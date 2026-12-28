@@ -3,13 +3,23 @@
  * antes de guardar; la vista previa calcula "sin combo" con el producto más caro
  * de cada lugar; y `onSave` recibe el `ComboFormInput` que espera la mutación.
  */
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import ModalCombo from './ModalCombo'
 import type { ComboAdmin, ComboFormInput } from '../../hooks/queries/useCombosQuery'
 import type { ProductoDB } from '../../types'
 import { ConflictoDeVersionError } from '../../utils/conflictoDeVersion'
+
+// El combo de estas pruebas termina el 31/12/2026: sin el reloj fijo, el 1/1 ya nace vencido.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-11-16T15:00:00-03:00'))
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 const PRODUCTOS = [
   { id: '1', nombre: 'Coca 2,25', precio: 1000, stock: 10, activo: true },
