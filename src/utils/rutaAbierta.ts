@@ -53,6 +53,15 @@ export function plataDeLaBoleta(
   return pedido.estado_pago === 'pagado' || debe === 0 ? `${importe} · Pagada` : `${importe} · Debe ${formatPrecio(debe)}`
 }
 
+/**
+ * Los pedidos que no nombra ninguna ruta abierta. Los que sí, todavía no se sabe si se entregaron:
+ * se marcan en la ruta y no se repiten como trabados.
+ */
+export function sinLasDeRutasAbiertas<T extends { id: string }>(pedidos: T[], rutas: RutaAbierta[]): T[] {
+  const enRutas = new Set(rutas.flatMap(r => r.boletas.map(b => String(b.pedido.id))))
+  return pedidos.filter(p => !enRutas.has(p.id))
+}
+
 /** 'YYYY-MM-DD' → 'dd/mm'. */
 export function diaMes(fecha: string): string {
   const [, m, d] = fecha.split('-')

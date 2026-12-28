@@ -11,6 +11,9 @@
  * resumen no agrega requests. Y el criterio para contar es el mismo con el que
  * cada panel decide ocultarse (cargando, lista vacía, o `enabled` en falso para
  * los trabados): la línea nunca promete un panel que al desplegarse no aparece.
+ *
+ * Una boleta de una ruta abierta no se cuenta ni se muestra como trabada: se
+ * marca en su ruta. Sin las rutas (cargando o falló), los trabados van enteros.
  */
 import { useId, useState } from 'react'
 import { AlertTriangle, ChevronDown } from 'lucide-react'
@@ -20,6 +23,7 @@ import { usePedidosSinResolverQuery } from '../../hooks/queries'
 import AvisoRutasAbiertas, { type AvisoRutasAbiertasProps } from '../recorridos/AvisoRutasAbiertas'
 import { usePlegadoDeRutas } from '../../hooks/usePlegadoDeRutas'
 import { resumenAvisosPedidos, etiquetaTotalAvisos } from '../../utils/resumenAvisosPedidos'
+import { sinLasDeRutasAbiertas } from '../../utils/rutaAbierta'
 import { cn } from '../../lib/utils'
 import Card from '../ui/Card'
 import { IconBadge } from '../ui/IconBadge'
@@ -47,7 +51,7 @@ export default function AvisosPedidos({ enabled, onVolverAPendiente, onSeEntrego
   const resumen = resumenAvisosPedidos({
     // Sin `enabled` el panel de trabados no se dibuja aunque la cache tenga
     // datos (los sembró otro, o quedaron de antes): tampoco se cuentan.
-    trabados: enabled ? (trabadosQuery.data?.length ?? 0) : 0,
+    trabados: enabled ? sinLasDeRutasAbiertas(trabadosQuery.data ?? [], rutas).length : 0,
     noEntregados: noEntregadosQuery.data?.length ?? 0,
     rutasAbiertas: rutas.length,
   })
@@ -102,7 +106,7 @@ export default function AvisosPedidos({ enabled, onVolverAPendiente, onSeEntrego
             />
           )}
           <PanelPedidosNoEntregados />
-          <PanelPedidosTrabados enabled={enabled} onVolverAPendiente={onVolverAPendiente} />
+          <PanelPedidosTrabados enabled={enabled} rutasAbiertas={rutas} onVolverAPendiente={onVolverAPendiente} />
         </div>
       )}
     </div>

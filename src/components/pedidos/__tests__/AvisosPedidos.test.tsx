@@ -238,3 +238,50 @@ describe('AvisosPedidos · plegado de las rutas', () => {
     expect(encabezado()).toHaveAttribute('aria-expanded', 'true')
   })
 })
+
+describe('AvisosPedidos · la misma boleta no sale dos veces', () => {
+  /** Una ruta abierta que nombra las boletas 3001 y 3002, que además son trabadas. */
+  const ruta = (ids: string[]) => ({
+    id: '7', fecha: '2026-12-15', chofer: 'Chofer Uno',
+    boletas: ids.map(id => ({ pedido: { id: Number(id) }, cliente: `Cliente ${id}` })),
+  })
+
+  beforeEach(() => {
+    usePedidosTrabadosQuery.mockReturnValue({ data: trabados, isLoading: false })
+    usePedidosSinResolverQuery.mockReturnValue({ data: [], isLoading: false })
+  })
+
+  it('las de una ruta abierta no van en trabados, ni en la línea ni en el panel', async () => {
+    useRutasAbiertasQuery.mockReturnValue({ data: [ruta(['3001', '3002'])] })
+    renderAvisos()
+
+    await userEvent.click(screen.getByRole('button', {
+      name: '2 avisos: 1 ruta quedó abierta · 2 pedidos trabados en asignado',
+    }))
+
+    expect(screen.getByText(/2 pedidos quedaron trabados/)).toBeInTheDocument()
+    expect(screen.queryByText('#3001')).not.toBeInTheDocument()
+    expect(screen.queryByText('#3002')).not.toBeInTheDocument()
+    expect(screen.getByText('#3003')).toBeInTheDocument()
+    expect(screen.getByText('#3004')).toBeInTheDocument()
+  })
+
+  it('si todas las trabadas están en rutas abiertas, ese panel no se dibuja ni se cuenta', async () => {
+    useRutasAbiertasQuery.mockReturnValue({ data: [ruta(['3001', '3002', '3003', '3004'])] })
+    renderAvisos()
+
+    await userEvent.click(screen.getByRole('button', { name: '1 aviso: 1 ruta quedó abierta' }))
+
+    expect(screen.queryByText(/quedaron trabados|quedó trabado/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /volver a pendiente/i })).not.toBeInTheDocument()
+  })
+
+  it('si las rutas no cargaron, trabados se ve como siempre', async () => {
+    useRutasAbiertasQuery.mockReturnValue({ data: undefined, isError: true })
+    renderAvisos()
+
+    await userEvent.click(screen.getByRole('button', { name: '1 aviso: 4 pedidos trabados en asignado' }))
+
+    expect(screen.getByText(/4 pedidos quedaron trabados/)).toBeInTheDocument()
+  })
+})

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { diaMes, rutasQueQuedaronAbiertas, type FilaRutaEnCurso } from './rutaAbierta'
+import { diaMes, rutasQueQuedaronAbiertas, sinLasDeRutasAbiertas, type FilaRutaEnCurso } from './rutaAbierta'
 import type { PedidoDB } from '../types'
 
 const HOY = '2026-12-16'
@@ -62,5 +62,17 @@ describe('rutasQueQuedaronAbiertas', () => {
 
   it('diaMes', () => {
     expect(diaMes('2026-12-05')).toBe('05/12')
+  })
+})
+
+describe('sinLasDeRutasAbiertas', () => {
+  // La consulta de trabados da el id como texto y la de las rutas como número.
+  it('saca las que nombra alguna ruta, venga el id como venga', () => {
+    const rutas = rutasQueQuedaronAbiertas([
+      ruta(1, '2026-12-15', [parada(1, 'pendiente', boleta(10, 'asignado'))]),
+      ruta(2, '2026-12-11', [parada(1, 'pendiente', boleta(20, 'asignado'))]),
+    ], HOY)
+
+    expect(sinLasDeRutasAbiertas([{ id: '10' }, { id: '20' }, { id: '30' }], rutas)).toEqual([{ id: '30' }])
   })
 })
