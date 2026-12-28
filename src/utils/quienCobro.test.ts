@@ -140,6 +140,13 @@ describe('quienCobroDe: a quién se propone y a quién se puede poner', () => {
     expect(de(['raul', 'beto'], { personas: [] })).toMatchObject({ cobradoPor: undefined, opciones: [] })
     expect(de([null], { personas: [] }).cobradoPor).toBeNull()
   })
+
+  it('sin la lista, lo ya elegido (un cobro sin confirmar) no cambia de persona', () => {
+    expect(de(['raul'], { personas: [], elegido: 'beto' })).toMatchObject({ cobradoPor: 'beto', faltaElegir: null })
+    expect(ids(de([null], { personas: [], elegido: 'beto' }))).toEqual(['beto'])
+    // Al encargado el server sólo le acepta al chofer de la boleta.
+    expect(de(['raul'], { personas: [], elegido: 'beto', esAdmin: false }).cobradoPor).toBe('raul')
+  })
 })
 
 describe('textoDeLaCaja', () => {
@@ -150,8 +157,10 @@ describe('textoDeLaCaja', () => {
     expect(textoDeLaCaja({ ...base, cobradoPor: 'yo' })).toBe('Entra en tu caja del 04/01/2027')
   })
   it('con la caja controlada no promete que entra en ésa', () => {
-    expect(textoDeLaCaja({ ...base, cobradoPor: 'raul', estado: 'disconformidad' }))
+    expect(textoDeLaCaja({ ...base, cobradoPor: 'raul', caja: { estado: 'disconformidad', cerradaHasta: null } }))
       .toBe('La caja de Raúl del 04/01/2027 ya se controló: este cobro entra en la siguiente')
-    expect(textoDeLaCaja({ ...base, cobradoPor: 'raul', estado: 'cerrada' })).toMatch(/ya está cerrada.*se va a rechazar/)
+    expect(textoDeLaCaja({ ...base, cobradoPor: 'raul', caja: { estado: 'cerrada', cerradaHasta: null } })).toMatch(/ya está cerrada.*se va a rechazar/)
+    expect(textoDeLaCaja({ ...base, cobradoPor: null, caja: { estado: 'cerrada', cerradaHasta: '2027-01-06' } }))
+      .toBe('Tu caja está cerrada hasta el 06/01/2027: este cobro se va a rechazar')
   })
 })

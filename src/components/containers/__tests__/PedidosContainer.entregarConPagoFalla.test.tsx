@@ -102,6 +102,9 @@ vi.mock('../../../hooks/queries', async (importOriginal) => ({
   useCrearPedidoCambioEnRutaMutation: () => emptyMutation,
   useCompletarCambioParadaMutation: () => completarCambioParada,
   useZonasEstandarizadasQuery: () => emptyQuery,
+  // Las cajas, abiertas: la respuesta genérica del stub de `rpc` se leía como «ya controlada».
+  useRendicionCerradaQuery: () => ({ data: false }),
+  useControlRendicionCerradoQuery: () => ({ data: false }),
 }))
 
 vi.mock('../../../hooks/queries/useUltimaFechaCajaCerradaQuery', () => ({

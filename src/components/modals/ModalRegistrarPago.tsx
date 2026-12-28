@@ -1,4 +1,5 @@
 import React, { useState, useRef, FormEvent, ChangeEvent } from 'react'
+import { errorDeFechaDePago } from '../../utils/fechaPago'
 import QuienCobroEnSuCaja from '../rendiciones/QuienCobroEnSuCaja'
 import { quienCobroDe, type PersonaQueCobra, type QuienCobro } from '../../utils/quienCobro'
 import { z } from 'zod'
@@ -349,6 +350,11 @@ export default function ModalRegistrarPago({
   const pedidoElegido = pedidoSeleccionado && !pedidoIdFijo
     ? (pedidos || []).find(p => String(p.id) === pedidoSeleccionado)
     : undefined
+  const [pagoDividido, setPagoDividido] = useState<boolean>(false)
+  // Se mira la forma elegida ahora, no sólo el permiso. El dividido no ofrece el adelanto (#1721): sólo el
+  // pago simple contra la boleta.
+  const adelantoElegido = permitirAdelantoSueldo && !!pedidoSeleccionado && !pagoDividido &&
+    formaPago === FORMA_ADELANTO_SUELDO.value
   const quien = quienCobroDe({
     choferes: pedidoElegido ? [pedidoElegido.transportista_id] : [],
     personas: quienesCobran ?? [],
@@ -356,9 +362,11 @@ export default function ModalRegistrarPago({
     esAdmin: isAdmin,
     elegido: cobradoPorElegido,
   })
-  const { cobradoPor } = quien
+  // Un adelanto de sueldo no es de ninguna caja: va a nombre de quien lo carga, y la caja cerrada del chofer
+  // no lo frena.
+  const cobradoPor = adelantoElegido ? null : quien.cobradoPor
   const quienCobro = quienesCobran ? { cobradoPor: cobradoPor ?? null } : {}
-  const faltaElegirQuienCobro = quienesCobran ? quien.faltaElegir : null
+  const faltaElegirQuienCobro = quienesCobran && !adelantoElegido ? quien.faltaElegir : null
   const faltaBoleta: number | null = !pedidoSeleccionado
     ? null
     : pedidoElegido
@@ -373,6 +381,7 @@ export default function ModalRegistrarPago({
   const [fechaElegida, setFecha] = useState<string>(fechaLocalISO())
   // Quien no es admin cobra con la fecha de hoy (cobros-B3): es lo que se ve y lo que se manda.
   const fecha = isAdmin ? fechaElegida : fechaLocalISO()
+  const errorFecha = errorDeFechaDePago(fecha)
   // Fecha minima: dia siguiente al ultimo cierre de la caja de quien cobra (mig 134; D6 de la T5: la
   // de quien eligió el admin en «Quién cobró», o la suya).
   const fechaMinima = useFechaMinimaPago(true, cobradoPor ?? yoId)
@@ -396,7 +405,6 @@ export default function ModalRegistrarPago({
     baseMedida <= intentoSinConfirmar.saldoAlIntentar - intentoSinConfirmar.total + 0.01
 
   // Pago dividido
-  const [pagoDividido, setPagoDividido] = useState<boolean>(false)
   const [pagos, setPagos] = useState<PagoDividido[]>([
     { monto: '', formaPago: 'efectivo' },
     { monto: '', formaPago: 'transferencia' },
@@ -428,11 +436,7 @@ export default function ModalRegistrarPago({
   const faltaConfirmarMonto = pideConfirmarMonto && montoConfirmado !== montoIngresado
 
   // El adelanto de sueldo se descuenta de la ficha del empleado: si el cliente no
-  // lo es (o todavía no se sabe), no se puede confirmar. Se mira la forma elegida
-  // ahora —en el pago simple o en alguna línea del dividido—, no sólo el permiso.
-  // El dividido no ofrece el adelanto (#1721): sólo el pago simple contra la boleta.
-  const adelantoElegido = permitirAdelantoSueldo && !!pedidoSeleccionado && !pagoDividido &&
-    formaPago === FORMA_ADELANTO_SUELDO.value
+  // lo es (o todavía no se sabe), no se puede confirmar.
   const adelantoSinEmpleado = adelantoElegido && clienteEsEmpleado === false
   const adelantoComprobando = adelantoElegido && clienteEsEmpleado == null
   const adelantoBloqueado = adelantoSinEmpleado || adelantoComprobando
@@ -502,10 +506,9 @@ export default function ModalRegistrarPago({
 
     // Huella del pago: todo lo que lo hace "este pago y no otro". Mientras no
     // cambie, los reintentos comparten UUID y el server los deduplica.
-    // Quién cobró es parte del pago: con otra caja es otro, y el server rechaza la clave repetida.
-    const huellaBase = [
-      cliente!.id, pedidoSeleccionado || 'general', fecha, notas, ...(quienCobro.cobradoPor ? [quienCobro.cobradoPor] : []),
-    ].join('|')
+    // Quién cobró no entra: un cobro cortado que se repite cambiándole la caja lleva la misma clave, y si
+    // el primero había entrado el server lo rechaza en vez de cobrar dos veces.
+    const huellaBase = [cliente!.id, pedidoSeleccionado || 'general', fecha, notas].join('|')
 
     if (usarFIFO) {
       const montoNumero = parsePrecio(monto)
@@ -839,8 +842,9 @@ export default function ModalRegistrarPago({
             id="quien-cobro-ficha"
             quien={quien}
             yoId={yoId}
-            fecha={fecha}
-            sinCaja={adelantoElegido ? 'Un adelanto de sueldo no es plata de ninguna caja.' : null}
+            // Una fecha futura no entra en ninguna caja: no se promete.
+            fecha={errorFecha ? '' : fecha}
+            soloAdelanto={adelantoElegido}
             onChange={setCobradoPorElegido}
           />
         )}
@@ -857,9 +861,13 @@ export default function ModalRegistrarPago({
             min={isAdmin ? fechaMinima : fechaLocalISO()}
             max={fechaLocalISO()}
             disabled={!isAdmin}
+            aria-invalid={errorFecha ? true : undefined}
             onChange={(e: ChangeEvent<HTMLInputElement>) => setFecha(e.target.value)}
             className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white"
           />
+          {errorFecha && (
+            <p role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">{errorFecha}</p>
+          )}
           <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
             Se imputa a la rendición de esa fecha. Por defecto hoy; otra fecha la carga solo un admin.
             {isAdmin && fechaMinima && ' No se permiten fechas con la caja ya cerrada.'}
@@ -1188,7 +1196,7 @@ export default function ModalRegistrarPago({
               type="submit"
               variant="success"
               size="touch"
-              disabled={loading || adelantoBloqueado || pasaDeLaBoleta || faltaConfirmarMonto || (pagoDividido ? totalDividido <= 0 : !monto) || ilegibles.hay}
+              disabled={loading || adelantoBloqueado || pasaDeLaBoleta || faltaConfirmarMonto || (pagoDividido ? totalDividido <= 0 : !monto) || !!errorFecha || ilegibles.hay}
               className="flex-1"
             >
               {loading ? (

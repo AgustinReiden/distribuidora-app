@@ -172,7 +172,7 @@ vi.mock('../../modals/ModalFichaCliente', () => ({
 }))
 
 import VistaRendiciones from '../VistaRendiciones'
-import { diaArgentino, fechaLocalISO, formatDateTime, formatPrecio } from '../../../utils/formatters'
+import { diaArgentino, fechaHaceDias, fechaLocalISO, formatDateTime, formatPrecio } from '../../../utils/formatters'
 
 function fila(overrides: Record<string, unknown>) {
   return {
@@ -1622,5 +1622,46 @@ describe('VistaRendiciones — desde qué día se cierran las cajas', () => {
     await waitFor(() => expect(cifraPendientes()).toBe('2'))
     expect(screen.queryByText(/sin controlar/i)).toBeNull()
     expect(screen.queryByText(/sin cerrar/)).toBeNull()
+    expect(screen.queryByRole('option', { name: 'Sin cerrar' })).toBeNull()
+  })
+})
+
+describe('VistaRendiciones — «Verlas» del aviso de cajas sin cerrar', () => {
+  const conAviso = (filas: unknown[]) => {
+    olvidarFiltrosRecordados()
+    rpcMock.mockImplementation((nombre: string) => Promise.resolve({
+      error: null,
+      data: nombre === 'cajas_sin_cerrar'
+        ? [{ sucursal: 'Tucumán', cierra_desde: '2026-01-05', cantidad: 1, mas_vieja: '2026-10-03', ultima_cerrada: null }]
+        : nombre === 'politica_comercial_reservada' ? [{ cierra_cajas_desde: '2026-01-05' }]
+          : nombre === 'obtener_resumen_rendiciones' ? filas : [],
+    }))
+  }
+
+  it('con sólo una caja en disconformidad, la muestra: el aviso la cuenta', async () => {
+    conAviso([DISCONFORME, CONFIRMADA, RESUELTA])
+    const user = userEvent.setup()
+    await renderVista()
+
+    await user.click(await screen.findByRole('button', { name: 'Verlas' }))
+
+    await waitFor(() => expect(screen.getByDisplayValue('Sin cerrar')).toBeInTheDocument())
+    expect(tarjeta('Tito Transportista', '2026-10-03')).toHaveTextContent('Disconformidad')
+    expect(screen.queryByText('No hay rendiciones en el rango seleccionado')).toBeNull()
+    expect(screen.queryByText('Pedro Chofer', { selector: 'span' })).toBeNull()
+  })
+
+  it('pone las sin cerrar desde que la sucursal cierra hasta hace 3 días (lo que cuenta el aviso), de todos los transportistas', async () => {
+    conAviso(resumenes)
+    const user = userEvent.setup()
+    await renderVista()
+    await user.selectOptions(filtroTransportista(), 'tr-1')
+
+    await user.click(await screen.findByRole('button', { name: 'Verlas' }))
+
+    await waitFor(() => expect(llamadas('obtener_resumen_rendiciones').slice(-1)[0]?.[1]).toEqual(
+      { p_fecha_desde: '2026-01-05', p_fecha_hasta: fechaHaceDias(3), p_transportista_id: null }))
+    expect(filtroTransportista()).toHaveValue('')
+    expect(screen.getByDisplayValue('Sin cerrar')).toBeInTheDocument()
   })
 })

@@ -17,7 +17,7 @@ import type {
   UsePagosReturnExtended
 } from '../../types'
 import { traerTodo } from '../../utils/paginacion'
-import { argQuienCobro } from '../../utils/quienCobro'
+import { errorDeCajaCerrada, argQuienCobro } from '../../utils/quienCobro'
 
 interface CobroPedidoInput {
   pedidoId: string
@@ -212,7 +212,8 @@ export function usePagos(): UsePagosReturnExtended {
       setPagos(prev => [...cobro.pagos, ...prev])
       return cobro
     } catch (error) {
-      notifyError('Error al registrar pagos: ' + (error as Error).message)
+      // El aviso no conoce los nombres: la caja cerrada es la propia o la de quien se eligió.
+      notifyError('Error al registrar pagos: ' + errorDeCajaCerrada((error as Error).message, input.cobradoPor ?? null, []))
       throw error
     }
   }

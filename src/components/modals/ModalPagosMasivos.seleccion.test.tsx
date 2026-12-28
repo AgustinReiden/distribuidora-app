@@ -13,6 +13,7 @@ const pedidos = [
   { id: '1', estado: 'entregado', estado_pago: 'pendiente', total: 100, monto_pagado: 0, fecha: hoy, cliente: { nombre_fantasia: 'Kiosco Norte', direccion: 'Calle 1' } },
   { id: '2', estado: 'entregado', estado_pago: 'pendiente', total: 250, monto_pagado: 0, fecha: hoy, cliente: { nombre_fantasia: 'Almacén Sur', direccion: 'Calle 2' } },
 ]
+vi.mock('../../hooks/queries/useUltimaFechaCajaCerradaQuery', () => ({ useFechaMinimaPago: () => undefined }))
 vi.mock('../../hooks/queries', () => ({
   usePedidosNoPagadosQuery: () => ({ data: pedidos, isLoading: false }),
   useRendicionCerradaQuery: () => ({ data: false }),

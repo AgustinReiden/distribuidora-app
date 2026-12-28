@@ -160,7 +160,9 @@ describe('EntregaDeBoleta con la fecha de la ruta', () => {
 
     const entrega = await screen.findByLabelText('Fecha de la entrega')
     expect(screen.getByLabelText('Fecha del cobro')).toHaveValue('2026-12-16')
-    expect(screen.getByText(/este cobro se va a rechazar/)).toBeInTheDocument()
+    // Lo dice el recuadro de la caja cerrada, y el botón que cobra queda apagado.
+    expect(await screen.findByRole('alert')).toHaveTextContent('está cerrada hasta el 16/12/2026: su cobro se rechazaría')
+    expect(screen.getByRole('button', { name: 'Entregar y registrar pago' })).toBeDisabled()
 
     fireEvent.change(entrega, { target: { value: '2026-12-14' } })
     expect(entrega).toHaveValue('2026-12-14')
