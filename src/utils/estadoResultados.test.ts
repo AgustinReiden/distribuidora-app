@@ -127,6 +127,11 @@ describe('IVA de las compras y consumo interno', () => {
     expect(renglonesQueNoCierran(filas, 'anterior')).toEqual([])
   })
 
+  it('la nota del IVA avisa que una factura cargada tarde no alcanza a lo ya vendido', () => {
+    const filas = renglonesEstadoResultados(periodo({ iva: 10 }), periodo())
+    expect(filas.find(f => f.id === 'iva_compras')!.nota).toContain('Una factura cargada después de vender no alcanza a lo ya vendido.')
+  })
+
   it('con un server anterior no aparecen y la tabla cierra igual', () => {
     const filas = renglonesEstadoResultados(periodo({ personal: 100 }), periodo())
     expect(filas.some(f => f.id === 'iva_compras' || f.id === 'consumo_interno')).toBe(false)

@@ -310,7 +310,7 @@ export function renglonesEstadoResultados(actual: EerrPeriodo, anterior: EerrPer
 
   // Después de la contribución: primero lo que es mercadería
   agregar('iva_compras', 'IVA de las compras (estimado)', 'linea', p => -num(p.iva_compras?.total),
-    { nota: 'El que se pagó por la mercadería que salió en el mes: vendida, regalada, rota o consumida. Un producto sin compras cargadas suma 0.' })
+    { nota: 'El que se pagó por la mercadería que salió en el mes: vendida, regalada, rota o consumida. Un producto sin compras cargadas suma 0. Una factura cargada después de vender no alcanza a lo ya vendido.' })
   agregar('consumo_interno', 'Consumo interno', 'linea', p => -num(p.consumo_interno?.total),
     { nota: notaConsumoInterno(actual) })
   agregar('envios', 'Envíos cobrados', 'linea', p => num(p.envios),
