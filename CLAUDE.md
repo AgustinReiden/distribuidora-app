@@ -760,8 +760,10 @@ suelta en `sucursales`.
   afuera. Una pantalla que diga cuánto va al resultado de un gasto usa `montoAlResultado` o
   `cuotaAlResultado` (`src/utils/gastos.ts`), nunca `costo`. Una compra, una devolución al proveedor o una
   anulación de hoy no cambian un mes cerrado; editar la compra sí. El último renglón dice «Ganancia» sólo
-  si el mes ya restó gastos y sueldos (`rotuloUltimoRenglon`), y en la Red el aviso dice a qué sucursal no
-  se le cargó nada (`aviso.sucursales`).
+  si el mes ya restó gastos y sueldos (`rotuloUltimoRenglon`); en la Red, los de cada
+  sucursal que vendió en el mes (decisiones del dueño del 28/12): con una sin gastos dice «Antes de gastos»,
+  con una sin sueldos «Antes de sueldos», y abajo a cuál le falta. El aviso de arriba sale de
+  `aviso.sucursales`.
 - **Un vale blanco está saldado por naturaleza** (migs 317/318): `tipo_factura = 'VB'` ⇒
   `monto_pagado = total`, `estado_pago = 'pagado'` y **cero** filas en `pagos` (lo fuerza
   `actualizar_estado_pago_pedido` y el CHECK `pedidos_vb_coherente`). No es deuda, no se

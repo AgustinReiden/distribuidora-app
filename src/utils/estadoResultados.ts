@@ -240,22 +240,62 @@ export function loCargado(p: EerrPeriodo): { gastos: boolean; sueldos: boolean }
   }
 }
 
-/** Cómo se llama el último renglón: «Ganancia» sólo si ya se restaron gastos y sueldos. */
-export function rotuloUltimoRenglon(p: EerrPeriodo): string {
-  const { gastos, sueldos } = loCargado(p)
-  if (gastos && sueldos) return 'Ganancia'
-  if (gastos) return 'Antes de sueldos'
-  return sueldos ? 'Antes de gastos' : 'Antes de gastos y sueldos'
+const TODAS = 'todas las sucursales'
+
+/** De qué sucursales falta restar cada cosa: vacío si no falta, `TODAS` si no se cargó en ninguna. */
+interface Falta { gastos: string; sueldos: string }
+
+/**
+ * En la Red tienen que estar los de cada sucursal, con la misma cuenta que al mirarla sola: con los de una,
+ * el total parece más de lo que es (decisiones del dueño, 28/12). La que no vendió en el mes no cuenta.
+ */
+function loQueFalta(p: EerrPeriodo): Falta {
+  const hay = loCargado(p)
+  const comparte = (tipo: EerrCompartidoItem['tipo'], id: number): boolean =>
+    p.compartidos.items.some(i => i.tipo === tipo && i.reparto.some(r => r.sucursal_id === id && num(r.parte) !== 0))
+  const gastosDe = new Set(p.gastos.grupos.flatMap(g => g.rubros.flatMap(r => r.gastos.map(x => x.sucursal_id))))
+  const sueldosDe = new Set(p.personal.empleados.map(e => e.sucursal_id))
+  const venden = p.ingresos_brutos.sucursales.filter(s => num(s.base) !== 0)
+  const sin = (de: Set<number>, tipo: EerrCompartidoItem['tipo']): string =>
+    venden.filter(s => !de.has(s.sucursal_id) && !comparte(tipo, s.sucursal_id)).map(s => s.sucursal).join(' y ')
+  return {
+    gastos: hay.gastos ? sin(gastosDe, 'gasto') : TODAS,
+    sueldos: hay.sueldos ? sin(sueldosDe, 'sueldo') : TODAS,
+  }
 }
 
-/** El rótulo es el del mes elegido: si la otra columna restó otras cosas, hay que decirlo. */
+/** Le falta a alguna y a otra no: el rótulo solo no alcanza para saber a cuál. */
+const faltaEnAlguna = (f: Falta): boolean => [f.gastos, f.sueldos].some(de => de !== '' && de !== TODAS)
+
+function fraseDeLoQueFalta(f: Falta): string {
+  if (f.gastos === f.sueldos) return `los gastos y los sueldos de ${f.gastos}`
+  return [f.gastos && `los gastos de ${f.gastos}`, f.sueldos && `los sueldos de ${f.sueldos}`].filter(Boolean).join(' y ')
+}
+
+/** Cómo se llama el último renglón: «Ganancia» sólo si ya se restaron gastos y sueldos. */
+export function rotuloUltimoRenglon(p: EerrPeriodo): string {
+  const falta = loQueFalta(p)
+  if (!falta.gastos && !falta.sueldos) return 'Ganancia'
+  if (!falta.gastos) return 'Antes de sueldos'
+  return falta.sueldos ? 'Antes de gastos y sueldos' : 'Antes de gastos'
+}
+
+/**
+ * El rótulo es el del mes elegido: si la otra columna restó otras cosas, hay que decirlo. En la Red dice
+ * además a qué sucursal le falta.
+ */
 export function notaUltimoRenglon(actual: EerrPeriodo, anterior: EerrPeriodo): string | undefined {
-  const rotulo = rotuloUltimoRenglon(anterior)
-  if (rotulo === rotuloUltimoRenglon(actual)) return undefined
-  const mes = rotuloMes(anterior.mes)
-  return rotulo === 'Ganancia'
-    ? `En ${mes} ya están restados los gastos y sueldos: la variación no compara lo mismo.`
-    : `En ${mes} es ${rotulo.toLowerCase()}: la variación no compara lo mismo.`
+  const falta = loQueFalta(actual)
+  const faltaba = loQueFalta(anterior)
+  const partes = faltaEnAlguna(falta) ? [`Faltan ${fraseDeLoQueFalta(falta)}.`] : []
+  if (falta.gastos !== faltaba.gastos || falta.sueldos !== faltaba.sueldos) {
+    const rotulo = rotuloUltimoRenglon(anterior)
+    let tiene = `es ${rotulo.toLowerCase()}`
+    if (rotulo === 'Ganancia') tiene = 'ya están restados los gastos y sueldos'
+    else if (faltaEnAlguna(falta) || faltaEnAlguna(faltaba)) tiene = `faltan ${fraseDeLoQueFalta(faltaba)}`
+    partes.push(`En ${rotuloMes(anterior.mes)} ${tiene}: la variación no compara lo mismo.`)
+  }
+  return partes.join(' ') || undefined
 }
 
 function notaConsumoInterno(p: EerrPeriodo): string {

@@ -14,6 +14,7 @@ import {
   rotuloMes,
   rotuloUltimoRenglon,
   type EerrCompartidoItem,
+  type EerrGasto,
   type EerrPeriodo,
   type EstadoResultados,
 } from './estadoResultados'
@@ -166,6 +167,59 @@ describe('el último renglón', () => {
     expect(notaUltimoRenglon(completo, periodo())).toMatch(/^En noviembre 2026 es antes de gastos y sueldos:/)
     expect(notaUltimoRenglon(periodo(), completo)).toMatch(/^En noviembre 2026 ya están restados los gastos y sueldos:/)
     expect(notaUltimoRenglon(completo, periodo(gasto))).toMatch(/es antes de sueldos:/)
+  })
+
+  // Decisiones del dueño (28/12): en la Red, con una sucursal sin gastos o sin sueldos, el total no es la ganancia.
+  describe('en la Red cuentan los de todas las sucursales', () => {
+    const TUC = 1
+    const TACO = 2
+    /** Un mes de la Red: a qué sucursales se les cargó cada cosa, y cómo se repartió lo compartido (% de Taco Pozo). */
+    const red = (o: { gastos?: number[]; sueldos?: number[]; gastoCompartido?: number; sueldoCompartido?: number; venden?: number[] } = {}): EerrPeriodo => {
+      const { gastos = [], sueldos = [], venden = [TUC, TACO] } = o
+      const p = periodo({ gastos: gastos.length ? [{ grupo: 'inmueble', total: 100 * gastos.length }] : [], personal: 100 * sueldos.length })
+      if (gastos.length) p.gastos.grupos[0].rubros = [{ rubro_id: 6, rubro: 'Alquiler', total: 100 * gastos.length, gastos: gastos.map(id => ({ sucursal_id: id, monto: 100 }) as EerrGasto) }]
+      p.personal.empleados = sueldos.map(id => ({ empleado_id: id, empleado: 'Ana', puesto: null, sucursal_id: id, monto: 100 }))
+      p.ingresos_brutos.sucursales = [TUC, TACO].map(id => ({
+        sucursal_id: id, sucursal: id === TUC ? 'Tucumán' : 'Taco Pozo', alicuota: 0, base: venden.includes(id) ? 5000 : 0, pago_real_cargado: false, monto: 0,
+      }))
+      const compartido = (tipo: EerrCompartidoItem['tipo'], pct: number | undefined) => pct === undefined ? [] : [{
+        tipo, parte: 100, monto: 100, reparto: [{ sucursal_id: TUC, sucursal: 'Tucumán', porcentaje: 100 - pct, parte: 100 - pct }, { sucursal_id: TACO, sucursal: 'Taco Pozo', porcentaje: pct, parte: pct }],
+      } as EerrCompartidoItem]
+      p.compartidos.items = [...compartido('gasto', o.gastoCompartido), ...compartido('sueldo', o.sueldoCompartido)]
+      return p
+    }
+    const completo = red({ gastos: [TUC, TACO], sueldos: [TUC, TACO] })
+    const NO_COMPARA = ': la variación no compara lo mismo.'
+
+    it.each([
+      ['a ninguna le falta nada', completo, 'Ganancia', undefined],
+      ['faltan los gastos de una', red({ gastos: [TUC], sueldos: [TUC, TACO] }), 'Antes de gastos', 'Faltan los gastos de Taco Pozo.'],
+      ['faltan los sueldos de una', red({ gastos: [TUC, TACO], sueldos: [TUC] }), 'Antes de sueldos', 'Faltan los sueldos de Taco Pozo.'],
+      ['faltan las dos cosas de una', red({ gastos: [TUC], sueldos: [TUC] }), 'Antes de gastos y sueldos', 'Faltan los gastos y los sueldos de Taco Pozo.'],
+      ['falta una cosa de cada una', red({ gastos: [TACO], sueldos: [TUC] }), 'Antes de gastos y sueldos', 'Faltan los gastos de Tucumán y los sueldos de Taco Pozo.'],
+      ['sin gastos de ninguna y con sueldos de una', red({ sueldos: [TUC] }), 'Antes de gastos y sueldos', 'Faltan los gastos de todas las sucursales y los sueldos de Taco Pozo.'],
+      ['sin nada de ninguna, alcanza con el rótulo', red(), 'Antes de gastos y sueldos', undefined],
+      ['lo compartido cuenta para las dos', red({ gastoCompartido: 40, sueldoCompartido: 40 }), 'Ganancia', undefined],
+      ['lo compartido con 0 % no le cuenta', red({ gastoCompartido: 0, sueldoCompartido: 0 }), 'Antes de gastos y sueldos', 'Faltan los gastos y los sueldos de Taco Pozo.'],
+      ['la que no vendió en el mes no cuenta', red({ gastos: [TUC], sueldos: [TUC], venden: [TUC] }), 'Ganancia', undefined],
+    ])('%s', (_, mes, rotulo, nota) => {
+      expect(rotuloUltimoRenglon(mes)).toBe(rotulo)
+      expect(notaUltimoRenglon(mes, mes)).toBe(nota)
+    })
+
+    it('si el mes anterior tenía otra cosa cargada lo dice, aunque los dos se llamen igual', () => {
+      const sinGastosDeTaco = red({ gastos: [TUC], sueldos: [TUC, TACO] })
+      const sinSueldosDeTaco = red({ gastos: [TUC, TACO], sueldos: [TUC] })
+      expect(notaUltimoRenglon(completo, sinGastosDeTaco)).toBe(`En noviembre 2026 faltan los gastos de Taco Pozo${NO_COMPARA}`)
+      expect(notaUltimoRenglon(red({ gastos: [TUC, TACO] }), sinSueldosDeTaco)).toBe(`En noviembre 2026 faltan los sueldos de Taco Pozo${NO_COMPARA}`)
+      expect(notaUltimoRenglon(sinSueldosDeTaco, completo))
+        .toBe(`Faltan los sueldos de Taco Pozo. En noviembre 2026 ya están restados los gastos y sueldos${NO_COMPARA}`)
+      expect(notaUltimoRenglon(sinGastosDeTaco, red({ gastos: [TACO], sueldos: [TUC, TACO] })))
+        .toBe(`Faltan los gastos de Taco Pozo. En noviembre 2026 faltan los gastos de Tucumán${NO_COMPARA}`)
+      expect(notaUltimoRenglon(sinGastosDeTaco, red({ sueldos: [TUC, TACO] })))
+        .toBe(`Faltan los gastos de Taco Pozo. En noviembre 2026 faltan los gastos de todas las sucursales${NO_COMPARA}`)
+      expect(notaUltimoRenglon(completo, red())).toBe(`En noviembre 2026 es antes de gastos y sueldos${NO_COMPARA}`)
+    })
   })
 })
 

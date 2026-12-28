@@ -7,7 +7,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import VistaEstadoResultados from '../VistaEstadoResultados'
-import type { EerrPeriodo, EstadoResultados } from '../../../utils/estadoResultados'
+import type { EerrGasto, EerrPeriodo, EstadoResultados } from '../../../utils/estadoResultados'
 
 const AVISO = 'Antes de confiar en el número'
 
@@ -82,12 +82,22 @@ describe('VistaEstadoResultados', () => {
   })
 
   it('en la Red, el cartel dice a qué sucursal no se le cargó nada', () => {
-    pantalla(periodo(NOV, { gasto: 800, sueldo: 1200 }), periodo(OCT, { gasto: 800, sueldo: 1200 }), {
+    const red = (mes: string): EerrPeriodo => {
+      const p = periodo(mes, { gasto: 800, sueldo: 1200 })
+      p.gastos.grupos[0].rubros[0].gastos = [{ gasto_id: 1, sucursal_id: 1, monto: 800 } as EerrGasto]
+      p.personal.empleados = [{ empleado_id: 1, empleado: 'Ana', puesto: null, sucursal_id: 1, monto: 1200 }]
+      p.ingresos_brutos.sucursales = [[1, 'Tucumán'], [2, 'Taco Pozo']].map(([id, nombre]) => (
+        { sucursal_id: Number(id), sucursal: String(nombre), alicuota: 0, base: 7500, pago_real_cargado: false, monto: 0 }))
+      return p
+    }
+    pantalla(red(NOV), red(OCT), {
       sin_gastos: false, empleados: { con_sueldo: 8, sin_liquidar: 0 },
       sucursales: [{ sucursal_id: 2, sucursal: 'Taco Pozo', sin_gastos: true, sin_sueldos: true }],
     })
     const items = within(screen.getByRole('region', { name: AVISO })).getAllByRole('listitem').map(li => li.textContent)
     expect(items).toEqual(['Taco Pozo: ningún gasto cargado en noviembre 2026.', 'Taco Pozo: no hay empleados cargados con sueldo en noviembre 2026.'])
+    expect(ultima()).toHaveTextContent('Antes de gastos y sueldosFaltan los gastos y los sueldos de Taco Pozo.')
+    expect(screen.queryByText('Ganancia')).not.toBeInTheDocument()
   })
 
   it('en el mes en curso los sueldos van en la línea de arriba, sin cartel', () => {
