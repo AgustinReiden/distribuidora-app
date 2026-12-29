@@ -1,7 +1,7 @@
 /** El aviso de caja cerrada sólo aconseja lo que se puede hacer: no hay fecha posterior a hoy que valga. */
 import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
-import { fechaLocalISO, sumarDiasAFechaISO } from '../../utils/formatters'
+import { fechaLocalISO, formatDate, sumarDiasAFechaISO } from '../../utils/formatters'
 import AvisoRendicionCerrada from './AvisoRendicionCerrada'
 
 const hoy = fechaLocalISO()
@@ -28,12 +28,18 @@ describe('AvisoRendicionCerrada · qué aconseja', () => {
   })
 
   it.each([
-    [hoy, true, 'hay que reabrir esa caja o corregir la fecha si se entregó otro día.'],
-    [hoy, false, 'hay que reabrir esa caja.'],
-    [null, true, 'hay que resolver o reabrir ese control o corregir la fecha si se entregó otro día.'],
-    [null, false, 'hay que resolver o reabrir ese control.'],
-  ])('una entrega con la caja cerrada hasta %s, sabiendo si otra fecha vale (%s)', (hasta, otraFecha, esperado) => {
-    render(<AvisoRendicionCerrada de="Raúl" esAdmin hasta={hasta} entregas={{ cuantas: 1, fecha: hoy, controlada: true, otraFecha }} />)
+    [true, 'hay que resolver o reabrir ese control, o corregir la fecha si se entregó un día que siga abierto.'],
+    [false, 'hay que resolver o reabrir ese control.'],
+  ])('una entrega frenada, si puede ir con otra fecha (%s)', (otraFecha, esperado) => {
+    render(<AvisoRendicionCerrada de="Raúl" esAdmin entregas={{ cuantas: 1, fecha: hoy, controlada: true, otraFecha }} />)
     expect(screen.getByRole('alert')).toHaveTextContent(`Para marcar esa entrega ${esperado}`)
+  })
+
+  it('las entregas de un día viejo con otros posteriores cerrados: nombra el de las entregas, y desde cuándo hay fecha', () => {
+    const [fecha, hasta] = [sumarDiasAFechaISO(hoy, -5), sumarDiasAFechaISO(hoy, -1)]
+    render(<AvisoRendicionCerrada de="Raúl" esAdmin hasta={hasta} entregas={{ cuantas: 2, fecha, controlada: true }} />)
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      `La rendición de Raúl del ${formatDate(fecha)} ya fue controlada o está en disconformidad: estas entregas la reabrirían. `
+      + `Para marcar esas entregas hay que resolver o reabrir ese control, o elegir una fecha posterior al ${formatDate(hasta)}.`)
   })
 })

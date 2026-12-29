@@ -172,6 +172,8 @@ vi.mock('../../modals/ModalFichaCliente', () => ({
 }))
 
 import VistaRendiciones from '../VistaRendiciones'
+import { rendicionCerradaKeys } from '../../../hooks/queries/useRendicionCerradaQuery'
+import { ultimaFechaCajaCerradaKeys } from '../../../hooks/queries/useUltimaFechaCajaCerradaQuery'
 import { diaArgentino, fechaHaceDias, fechaLocalISO, formatDateTime, formatPrecio } from '../../../utils/formatters'
 
 function fila(overrides: Record<string, unknown>) {
@@ -582,8 +584,15 @@ describe('VistaRendiciones — reabrir el control (#1342)', () => {
 
   it('pide confirmar, llama a desmarcar_rendicion_controlada con su día y chofer y refresca', async () => {
     const user = userEvent.setup()
-    await renderVista()
+    const queryClient = await renderVista()
     await screen.findAllByText('Pedro Chofer', { selector: 'span' })
+    // Lo que las ventanas de cobro y de entrega ya habían preguntado por esa caja.
+    const deLaCaja = [
+      rendicionCerradaKeys.forDate(1, '2026-10-04', 'tr-2'),
+      [...rendicionCerradaKeys.all, 'control', 1, 'tr-2', '2026-10-04'],
+      ultimaFechaCajaCerradaKeys.forSucursal(1, 'tr-2'),
+    ]
+    for (const key of deLaCaja) queryClient.setQueryData(key, true)
 
     await user.click(within(tarjeta('Pedro Chofer', '2026-10-04')).getByRole('button', { name: 'Reabrir control' }))
     expect(await screen.findByText(/¿Reabrir el control del 04\/10\/2026 de Pedro Chofer\?/)).toBeInTheDocument()
@@ -592,6 +601,8 @@ describe('VistaRendiciones — reabrir el control (#1342)', () => {
     // Ola 3 (#1730, decisión del dueño 01/12): sin motivo no se reabre.
     expect(screen.getByRole('button', { name: 'Reabrir' })).toBeDisabled()
     await user.type(screen.getByLabelText(/¿Por qué se reabre\?/), 'un cobro era transferencia')
+    const vencidas = () => deLaCaja.map(key => queryClient.getQueryState(key)?.isInvalidated)
+    expect(vencidas()).toEqual([false, false, false])
     await user.click(screen.getByRole('button', { name: 'Reabrir' }))
     await waitFor(() => expect(llamadas('desmarcar_rendicion_controlada')).toHaveLength(1))
     expect(llamadas('desmarcar_rendicion_controlada')[0][1]).toEqual({
@@ -600,6 +611,7 @@ describe('VistaRendiciones — reabrir el control (#1342)', () => {
     await waitFor(() => expect(notifyMock.success).toHaveBeenCalledWith('Control reabierto: la rendición vuelve a estar pendiente'))
     await waitFor(() => expect(llamadas('obtener_resumen_rendiciones')).toHaveLength(2))
     await waitFor(() => expect(screen.queryByText(/¿Reabrir el control/)).toBeNull())
+    await waitFor(() => expect(vencidas()).toEqual([true, true, true]))
   })
 
   it('cancelar no reabre nada', async () => {

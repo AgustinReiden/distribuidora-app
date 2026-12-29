@@ -5,6 +5,9 @@
  *
  * Cerrada no es sólo ese día: el server rechaza todo cobro hasta el último día que se le cerró a esa
  * persona (`guard_pago_fecha_cerrada`), aunque el del cobro haya quedado abierto.
+ *
+ * Para una entrega se pregunta por la rendición a la que va (la del chofer; la de quien la marca, si es un
+ * retiro en depósito) el día de la entrega, y la frena sólo ese día (`controladaEseDia`).
  */
 import { useControlRendicionCerradoQuery, useRendicionCerradaQuery } from './queries'
 import { useFechaMinimaPago } from './queries/useUltimaFechaCajaCerradaQuery'
@@ -24,19 +27,4 @@ export function useCajaDelCobro(
   const controladaEseDia = cerradaEseDia || controlada
   if (minima && fecha < minima) return { estado: 'cerrada', cerradaHasta: sumarDiasAFechaISO(minima, -1), controladaEseDia }
   return { estado: cerradaEseDia ? 'cerrada' : controlada ? 'disconformidad' : 'abierta', cerradaHasta: null, controladaEseDia }
-}
-
-/**
- * La caja del chofer el día de la entrega. Con ese día ya controlado (`controladaEseDia`) el server rechaza
- * marcarla, se cobre o no. `otraFechaSirve`: hoy —o ayer, si la entrega va con hoy— entra en `rango` y se
- * sabe que está abierto. Sin chofer (retiró en depósito, falta elegirlo) no hay caja que mirar.
- */
-export function useCajaDeLaEntrega(
-  chofer: string | null, yoId: string | null | undefined, fecha: string, rango: { min: string; max: string }, activa: boolean,
-): CajaDelCobro & { otraFechaSirve: boolean } {
-  const caja = useCajaDelCobro(chofer ?? undefined, yoId, fecha, activa)
-  const otra = fecha === rango.max ? sumarDiasAFechaISO(rango.max, -1) : rango.max
-  const mirarOtra = caja.controladaEseDia && otra >= rango.min
-  const { data: otraControlada } = useControlRendicionCerradoQuery(chofer, otra, mirarOtra)
-  return { ...caja, otraFechaSirve: mirarOtra && otraControlada === false }
 }

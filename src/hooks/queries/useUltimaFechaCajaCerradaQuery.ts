@@ -39,6 +39,8 @@ export function useUltimaFechaCajaCerradaQuery(enabled = true, cobradoPor?: stri
     queryFn: () => fetchUltimaFechaCajaCerrada(currentSucursalId, quien),
     enabled: enabled && currentSucursalId != null,
     staleTime: 60 * 1000,
+    // Reabrir o cerrar esa caja en otra pantalla (o en otra PC) tiene que verse al abrir la ventana.
+    refetchOnMount: 'always',
   })
 }
 
@@ -66,6 +68,7 @@ export function useFechasMinimasPorCobrador(cobradores: ReadonlyArray<string | n
       queryFn: () => fetchUltimaFechaCajaCerrada(currentSucursalId, quien),
       enabled: enabled && currentSucursalId != null,
       staleTime: 60 * 1000,
+      refetchOnMount: 'always' as const,
     })),
   })
   const mapa = new Map<string | null, string>()

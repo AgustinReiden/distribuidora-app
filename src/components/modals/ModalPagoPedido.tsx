@@ -30,7 +30,7 @@ import { formatPrecio, fechaLocalISO, formatDate, formatDateTime, getFormaPagoLa
 import { parsePrecio } from '../../utils/calculations'
 import AvisoRendicionCerrada from '../rendiciones/AvisoRendicionCerrada'
 import QuienCobroEnSuCaja from '../rendiciones/QuienCobroEnSuCaja'
-import { useCajaDelCobro, useCajaDeLaEntrega } from '../../hooks/useCajaDelCobro'
+import { useCajaDelCobro } from '../../hooks/useCajaDelCobro'
 import { errorDeFechaDePago } from '../../utils/fechaPago'
 import { errorDeCajaCerrada, cobradorDeLaEntrega, motivoCajaCerrada, quienCobroDe, type PersonaQueCobra, type QuienCobro } from '../../utils/quienCobro'
 import { esSaldoAFavorAplicado, notaCreditoAplicada, saldoAFavorAplicado, textoNotaCreditoAplicada, textoSaldoAFavorAplicado } from '../../utils/saldoAFavor'
@@ -310,7 +310,8 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
     elegido: cobradoPorElegido,
   })
   // Un adelanto de sueldo no es de ninguna caja: va a nombre de quien lo carga, y la caja cerrada del chofer
-  // no lo frena. Uno sin confirmar se repite como viajó.
+  // no lo frena. La de quien lo carga sí, pero en el server (`guard_pago_fecha_cerrada`): acá no se avisa.
+  // Uno sin confirmar se repite como viajó.
   const esAdelanto = (l: { formaPago: string }): boolean => l.formaPago === FORMA_ADELANTO_SUELDO.value
   const soloAdelanto = lineas.every(esAdelanto)
   // Quien no es de la oficina no elige: en la entrega, la caja es la del chofer; si no, la propia.
@@ -325,12 +326,12 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
   // día siguiente a su último cierre. Los cobros ya hechos miran la de quien los cobró (`cajaCerradaDe`).
   const fechaMinimaCobro = useFechaMinimaPago(true, cobradoPorVisible ?? yoId)
   // FRV-2: el server sólo deja a un admin cobrar con otra fecha que hoy. Para el
-  // resto la fecha del cobro es la de hoy. La propuesta que nadie tocó respeta la caja cerrada, sin
-  // pasar de hoy: con la de hoy ya cerrada, queda en hoy y «Quién cobró» dice que se va a rechazar.
+  // resto la fecha del cobro es la de hoy. Al entregar, la que nadie tocó respeta la caja cerrada de quien
+  // cobró, sin pasar de hoy: con la de hoy ya cerrada, queda en hoy y el aviso dice que se va a rechazar.
   const cobroPropuesto = fechaMinimaCobro && fechaElegida < fechaMinimaCobro ? fechaMinimaCobro : fechaElegida
   const fechaPago = !isAdmin
     ? hoy
-    : fechaPropuesta && !cobroTocado
+    : modoEntregaTransportista && !cobroTocado
       ? (cobroPropuesto > hoy ? hoy : cobroPropuesto)
       : fechaElegida
   // Contra el hoy de ahora, no el de cuando se abrió: pasada la medianoche el día nuevo no es futuro.
@@ -399,11 +400,14 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
   // La caja cerrada, cuando carga la oficina: como en Entrega y Pago Masivos, se dice y se frena antes de
   // que rebote. Quien reparte ve lo de siempre.
   const deLaOficina = !!quienesCobran && !soloAnulacion
-  const choferQueEntrega = modoEntregaTransportista && !faltaChofer ? choferDeLaBoleta ?? null : null
-  const cajaEntrega = useCajaDeLaEntrega(choferQueEntrega, yoId, fechaEntregaElegida, rangoEntrega, deLaOficina)
+  // En qué rendición entra la entrega: la del chofer, o la de quien la marca si se retiró en el depósito
+  // (mig 580). El control de ese día la frena, se cobre o quede a cuenta corriente.
+  const duenioDeLaEntrega = !modoEntregaTransportista || faltaChofer
+    ? null
+    : (eleccionChofer?.tipo === 'retiro' ? yoId : choferDeLaBoleta) ?? null
+  const cajaEntrega = useCajaDelCobro(duenioDeLaEntrega ?? undefined, yoId, fechaEntregaElegida, deLaOficina)
   const cajaCobro = useCajaDelCobro(cobradoPorVisible, yoId, fechaPago,
     deLaOficina && !faltaChofer && !soloAdelanto && !errorFechaPago && saldoPendiente > 0)
-  // El control del chofer ese día frena la entrega, se cobre o quede a cuenta corriente.
   const entregaFrenada = cajaEntrega.controladaEseDia
   const cobroCerrado = cajaCobro.estado === 'cerrada'
   // Un cobro sin confirmar, repetido igual, no se frena aunque la caja se haya cerrado después: el server
@@ -413,8 +417,9 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
     && (sinConfirmar.cobradoPor ?? null) === cobradoPorVisible
     && huellaCobroPedido({ pedidoId: String(pedido.id), fechaPago, observaciones, pagos: pagosDeLasLineas() }) === huellaCobroPedido(sinConfirmar)
   const cobroFrenado = cobroCerrado && !repiteSinConfirmar
-  // La misma caja se cuenta una sola vez: si es la del chofer, en el aviso de la entrega.
-  const contadaEnLaEntrega = entregaFrenada && (cobradoPorVisible ?? yoId ?? null) === choferQueEntrega
+  // La misma caja (de la misma persona y el mismo día) se cuenta una sola vez, en el aviso de la entrega.
+  const contadaEnLaEntrega = entregaFrenada && fechaPago === fechaEntregaElegida
+    && (cobradoPorVisible ?? yoId ?? null) === duenioDeLaEntrega
   const avisarCobro = cobroFrenado && !contadaEnLaEntrega
 
   /** De quién es esa caja; `null` = de quien carga. */
@@ -423,9 +428,9 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
     return [...quien.opciones, ...(quienesCobran ?? []), ...transportistas].find(p => p.id === id)?.nombre || sinNombre
   }
   const nombreDelCobro = nombreDe(cobradoPorVisible, 'quien cobró')
-  const nombreDelChofer = nombreDe(choferQueEntrega, 'quien repartió')
+  const nombreDeLaEntrega = nombreDe(duenioDeLaEntrega, 'quien repartió')
   const motivoFrenado = (): string | null => {
-    if (entregaFrenada) return motivoCajaCerrada(nombreDelChofer, cajaEntrega, 'entrega')
+    if (entregaFrenada) return motivoCajaCerrada(nombreDeLaEntrega, cajaEntrega, 'entrega')
     return cobroFrenado ? motivoCajaCerrada(nombreDelCobro, cajaCobro, 'cobro') : null
   }
   const motivo = motivoFrenado()
@@ -855,9 +860,7 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
                 setError('')
                 setFechaEntrega(nueva)
                 setEntregaTocada(true)
-                if (isAdmin && !cobroTocado && nueva) {
-                  setFechaPago(fechaMinimaCobro && nueva < fechaMinimaCobro ? fechaMinimaCobro : nueva > hoy ? hoy : nueva)
-                }
+                if (isAdmin && !cobroTocado && nueva) setFechaPago(nueva)
               }}
               className="w-full px-3 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600 dark:text-white"
             />
@@ -874,10 +877,9 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
 
         {entregaFrenada && (
           <AvisoRendicionCerrada
-            de={nombreDelChofer}
+            de={nombreDeLaEntrega}
             esAdmin={isAdmin}
-            hasta={cajaEntrega.cerradaHasta}
-            entregas={{ cuantas: 1, fecha: fechaEntregaElegida, controlada: true, otraFecha: cajaEntrega.otraFechaSirve }}
+            entregas={{ cuantas: 1, fecha: fechaEntregaElegida, controlada: true, otraFecha: rangoEntrega.min < rangoEntrega.max }}
           />
         )}
 
