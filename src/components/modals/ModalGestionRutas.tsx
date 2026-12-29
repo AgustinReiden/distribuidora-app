@@ -18,7 +18,8 @@ import type { RepartidorParam } from '../../hooks/useOptimizarRuta';
 import { horarioParaRutear } from '../../hooks/useOptimizarRuta';
 import { abreEnDia, barridasEfectivas, encajeEnHorario, ETIQUETA_BARRIDA, finJornadaSugerida } from '../../utils/barridas';
 import type { EncajeHorario } from '../../utils/barridas';
-import { fechaLocalISO, fechaHaceDias, formatFecha, formatPrecio } from '../../utils/formatters';
+import { fechaLocalISO, fechaHaceDias, formatDate, formatFecha, formatPrecio } from '../../utils/formatters';
+import { fechaPropuestaDeRuta } from '../../utils/fechaRuta';
 import { fechaQueFiltra, pedidoEnRangoDeFechas } from '../../utils/filtroFechaPedidos';
 import { pedidosVisiblesRuta, separarPorFiltroFecha } from '../../utils/pedidosVisiblesRuta';
 import type { PedidoDB, PerfilDB, ClienteDB, ProductoDB } from '../../types';
@@ -363,9 +364,17 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
   const [transportistaSeleccionado, setTransportistaSeleccionado] = useState<string>('');
   const [busquedaPedido, setBusquedaPedido] = useState<string>('');
   // Fecha de entrega de la ruta. Generalmente se arma el día anterior, así que
-  // el default es mañana; se puede elegir de hoy en adelante.
+  // el default es mañana (el sábado, el lunes: ver `fechaPropuestaDeRuta`); se
+  // puede elegir de hoy en adelante.
   const hoyISO = fechaLocalISO();
-  const [fechaEntrega, setFechaEntrega] = useState<string>(fechaHaceDias(-1));
+  const mananaISO = fechaHaceDias(-1);
+  const propuestaISO = fechaPropuestaDeRuta(hoyISO);
+  const [fechaEntrega, setFechaEntrega] = useState<string>(propuestaISO);
+  const atajosFecha = [
+    { nombre: 'Hoy', fecha: hoyISO },
+    { nombre: 'Mañana', fecha: mananaISO },
+    ...(propuestaISO !== mananaISO ? [{ nombre: 'Lunes', fecha: propuestaISO }] : []),
+  ];
   // Hora a la que arranca el recorrido (sale del depósito). Ancla las ventanas
   // horarias en la optimización para priorizar los horarios de entrega.
   const [horaInicio, setHoraInicio] = useState<string>('08:00');
@@ -961,7 +970,7 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
             /* Mientras optimiza o guarda no se toca nada de lo que define la ruta: si no, se guarda
                una y la pantalla muestra otra (03-2). El fieldset apaga todo lo de adentro. */
             <fieldset disabled={loading || guardando} className="space-y-4 min-w-0 disabled:opacity-60">
-              {/* Fecha de entrega de la ruta (default: mañana; de hoy en adelante) */}
+              {/* Fecha de entrega de la ruta (default: mañana, y el sábado el lunes; de hoy en adelante) */}
               <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
                 <label className="block text-sm font-medium mb-2 flex items-center gap-1.5 text-blue-900">
                   <CalendarDays className="w-4 h-4" />
@@ -976,23 +985,20 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
                     className="px-3 py-2 border rounded-lg text-sm"
                   />
                   <div className="flex gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setFechaEntrega(hoyISO)}
-                      className={`px-3 py-1.5 text-xs font-medium rounded-full border ${fechaEntrega === hoyISO ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-blue-700 border-blue-200'}`}
-                    >
-                      Hoy
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFechaEntrega(fechaHaceDias(-1))}
-                      className={`px-3 py-1.5 text-xs font-medium rounded-full border ${fechaEntrega === fechaHaceDias(-1) ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-blue-700 border-blue-200'}`}
-                    >
-                      Mañana
-                    </button>
+                    {atajosFecha.map(({ nombre, fecha }) => (
+                      <button
+                        key={nombre}
+                        type="button"
+                        aria-pressed={fechaEntrega === fecha}
+                        onClick={() => setFechaEntrega(fecha)}
+                        className={`px-3 py-1.5 text-xs font-medium rounded-full border ${fechaEntrega === fecha ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-blue-700 border-blue-200'}`}
+                      >
+                        {nombre}
+                      </button>
+                    ))}
                   </div>
                   <span className="text-xs text-blue-700">
-                    El transportista la verá el {formatFecha(fechaEntrega)}.
+                    El transportista la verá el {formatDate(fechaEntrega, { weekday: 'long' }).replace(',', '')}.
                   </span>
                 </div>
                 <div className="mt-3 flex flex-wrap items-center gap-3">

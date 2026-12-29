@@ -5,7 +5,9 @@
 --   Z2 · clientes_ritmo_compra da el nombre de la zona, o 'SIN ZONA'. Sólo lista clientes con
 --        compras: si no aparecen, el resultado lo dice.
 --   M1 · bot_metricas_admin_dia devuelve rendiciones_pendientes con count >= 0 y dias_mas_vieja
---        entre 0 y 7. Hasta #1455 era {count: 0, dias_mas_vieja: 0} fijo.
+--        entre 0 y el tope de la Red: 7 en una sucursal sin fecha de arranque, y los días que pasaron
+--        desde esa fecha en una que la tiene (politicas_comerciales.cierra_cajas_desde). Hasta #1455
+--        era {count: 0, dias_mas_vieja: 0} fijo.
 --   R1 · El preventista dueño le cambia notas y fecha programada a su pedido pendiente por
 --        actualizar_fechas_y_notas_pedido (455, INVOKER: pasa por pedidos_proteger_columnas):
 --        se guardan.
@@ -128,6 +130,7 @@ DECLARE
   v_j      jsonb;
   v_antes  text;
   v_txt    text;
+  v_tope   int;
   v_b      boolean := to_regclass('public.rendiciones') IS NULL;  -- el paso B está aplicado
   v_r2     text := '';
   v_z2     text := '';
@@ -194,11 +197,16 @@ BEGIN
 
   -- M1 · la métrica del digest
   v_j := public.bot_metricas_admin_dia(public._tablero_hoy() - 1, NULL)->'rendiciones_pendientes';
-  -- #1455: ya no es 0 fijo; cuenta sobre el sistema nuevo, con una ventana de 7 días.
+  -- #1455: ya no es 0 fijo; cuenta sobre el sistema nuevo. La ventana es de 7 días en una sucursal sin
+  -- fecha de arranque; con fecha, desde ese día (decisión del dueño del 24/12).
+  SELECT max(CASE WHEN pc.cierra_cajas_desde IS NULL THEN 7
+                  ELSE GREATEST(public._tablero_hoy() - pc.cierra_cajas_desde, 0) END) INTO v_tope
+    FROM sucursales s LEFT JOIN politicas_comerciales pc ON pc.sucursal_id = s.id
+   WHERE s.activa;
   IF jsonb_typeof(v_j->'count') IS DISTINCT FROM 'number'
      OR jsonb_typeof(v_j->'dias_mas_vieja') IS DISTINCT FROM 'number'
      OR (v_j->>'count')::int < 0
-     OR (v_j->>'dias_mas_vieja')::int NOT BETWEEN 0 AND 7 THEN
+     OR (v_j->>'dias_mas_vieja')::int NOT BETWEEN 0 AND v_tope THEN
     v_fallas := v_fallas || ('M1 rendiciones_pendientes dio ' || COALESCE(v_j::text, 'NULL'));
   END IF;
 

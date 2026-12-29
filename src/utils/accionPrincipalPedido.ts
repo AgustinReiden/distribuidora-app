@@ -21,6 +21,7 @@ import {
   FileMinus,
   History,
   Package,
+  PackageX,
   Printer,
   RotateCcw,
   XCircle,
@@ -49,6 +50,7 @@ export type AccionPedidoId =
   | 'volver_a_pendiente'
   | 'entregado'
   | 'entrega_con_salvedad'
+  | 'no_entregado'
   | 'revertir_entrega'
   | 'nota_credito_venta'
   | 'revertir_cancelacion'
@@ -82,6 +84,8 @@ export interface HandlersAccionesPedido {
   onVolverAPendiente?: (pedido: PedidoDB) => void;
   onEntregado?: (pedido: PedidoDB) => void;
   onEntregadoConSalvedad?: (pedido: PedidoDB) => void;
+  /** «No se pudo entregar» desde la oficina (el chofer lo marca en su ruta). */
+  onNoEntregado?: (pedido: PedidoDB) => void;
   onRevertir?: (pedido: PedidoDB) => void;
   onCancelarPedido?: (pedido: PedidoDB) => void;
   /** Revertir la cancelación (sólo admin, mig NNN_revertir_cancelacion). */
@@ -107,6 +111,7 @@ export function construirAccionesPedido(
     onVolverAPendiente,
     onEntregado,
     onEntregadoConSalvedad,
+    onNoEntregado,
     onRevertir,
     onCancelarPedido,
     onRevertirCancelacion,
@@ -265,6 +270,18 @@ export function construirAccionesPedido(
       icon: AlertCircle,
       onClick: () => onEntregadoConSalvedad(pedido),
       className: 'text-amber-700 dark:text-amber-400'
+    });
+  }
+
+  // Admin o encargado registran que una boleta en camino volvió sin entregar, por el chofer que no
+  // lo marcó. No es cancelar: vuelve a la lista para otro día.
+  if ((isAdmin || isEncargado) && pedido.estado === 'asignado' && onNoEntregado) {
+    items.push({
+      id: 'no_entregado',
+      label: 'No se pudo entregar',
+      icon: PackageX,
+      onClick: () => onNoEntregado(pedido),
+      className: 'text-rose-700 dark:text-rose-400'
     });
   }
 

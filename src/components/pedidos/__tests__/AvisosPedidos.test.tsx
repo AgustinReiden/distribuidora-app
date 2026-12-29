@@ -13,6 +13,14 @@ import { MemoryRouter } from 'react-router-dom'
 
 const usePedidosTrabadosQuery = vi.fn()
 const usePedidosSinResolverQuery = vi.fn()
+const useRutasAbiertasQuery = vi.fn()
+const { releer } = vi.hoisted(() => ({ releer: vi.fn() }))
+
+vi.mock('../../../hooks/queries/useRutasAbiertasQuery', () => ({
+  useRutasAbiertasQuery: (...args: unknown[]) => useRutasAbiertasQuery(...args),
+  useReleerRutasAbiertas: () => releer,
+}))
+vi.mock('../../../contexts/NotificationContext', () => ({ useNotification: () => ({ warning: vi.fn(), error: vi.fn() }) }))
 
 vi.mock('../../../hooks/queries/usePedidosTrabadosQuery', () => ({
   usePedidosTrabadosQuery: (...args: unknown[]) => usePedidosTrabadosQuery(...args),
@@ -37,7 +45,12 @@ const sinResolver = [
 function renderAvisos(props: Partial<AvisosPedidosProps> = {}) {
   return render(
     <MemoryRouter>
-      <AvisosPedidos enabled={props.enabled ?? true} onVolverAPendiente={props.onVolverAPendiente ?? vi.fn()} />
+      <AvisosPedidos
+        enabled={props.enabled ?? true}
+        onVolverAPendiente={props.onVolverAPendiente ?? vi.fn()}
+        onSeEntrego={props.onSeEntrego ?? vi.fn()}
+        onNoSeEntrego={props.onNoSeEntrego ?? vi.fn()}
+      />
     </MemoryRouter>,
   )
 }
@@ -45,6 +58,8 @@ function renderAvisos(props: Partial<AvisosPedidosProps> = {}) {
 beforeEach(() => {
   usePedidosTrabadosQuery.mockReset()
   usePedidosSinResolverQuery.mockReset()
+  useRutasAbiertasQuery.mockReset()
+  useRutasAbiertasQuery.mockReturnValue({ data: [] })
 })
 
 describe('AvisosPedidos', () => {
@@ -159,5 +174,114 @@ describe('AvisosPedidos', () => {
     expect(usePedidosTrabadosQuery.mock.calls.every(args => args.length === 1 && args[0] === true)).toBe(true)
     expect(usePedidosSinResolverQuery.mock.calls.length).toBeGreaterThanOrEqual(2)
     expect(usePedidosSinResolverQuery.mock.calls.every(args => args.length === 0)).toBe(true)
+  })
+})
+
+// 03-6: la ruta de un día anterior que quedó abierta.
+describe('AvisosPedidos · ruta que quedó abierta', () => {
+  const boleta = { id: '42', cliente: { nombre_fantasia: 'Kiosco de prueba' } }
+  const rutas = [{ id: '7', fecha: '2026-12-15', chofer: 'Chofer Uno', boletas: [{ pedido: boleta, cliente: 'Kiosco de prueba' }] }]
+
+  beforeEach(() => {
+    usePedidosTrabadosQuery.mockReturnValue({ data: [], isLoading: false })
+    usePedidosSinResolverQuery.mockReturnValue({ data: [], isLoading: false })
+    useRutasAbiertasQuery.mockReturnValue({ data: rutas })
+    releer.mockResolvedValue(rutas)
+  })
+
+  it('la cuenta en la línea y, al desplegar, cada botón lleva su boleta y la fecha de la ruta', async () => {
+    const onSeEntrego = vi.fn()
+    const onNoSeEntrego = vi.fn()
+    const user = userEvent.setup()
+    renderAvisos({ onSeEntrego, onNoSeEntrego })
+
+    await user.click(screen.getByRole('button', { name: '1 aviso: 1 ruta quedó abierta' }))
+    expect(screen.getByRole('heading', { name: 'La ruta de Chofer Uno del 15/12 quedó abierta 1 boleta sin marcar' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Se entregó: Kiosco de prueba' }))
+    expect(onSeEntrego).toHaveBeenCalledWith(boleta, '2026-12-15')
+    await user.click(screen.getByRole('button', { name: 'No se entregó: Kiosco de prueba' }))
+    expect(onNoSeEntrego).toHaveBeenCalledWith(boleta)
+  })
+
+  it('sin permiso no se muestra ni se cuenta, aunque la cache tenga datos', () => {
+    const { container } = renderAvisos({ enabled: false })
+
+    expect(useRutasAbiertasQuery).toHaveBeenCalledWith(false)
+    expect(container).toBeEmptyDOMElement()
+  })
+})
+
+describe('AvisosPedidos · plegado de las rutas', () => {
+  const ruta = (ids: string[]) => ({
+    id: '7', fecha: '2026-12-15', chofer: 'Chofer Uno',
+    boletas: ids.map(id => ({ pedido: { id: Number(id) }, cliente: `Cliente ${id}` })),
+  })
+
+  beforeEach(() => {
+    usePedidosTrabadosQuery.mockReturnValue({ data: trabados, isLoading: false })
+    usePedidosSinResolverQuery.mockReturnValue({ data: [], isLoading: false })
+  })
+
+  it('plegar y volver a abrir los avisos deja cada ruta como estaba', async () => {
+    useRutasAbiertasQuery.mockReturnValue({ data: [ruta(['1', '2', '3', '4', '5', '6'])] })
+    renderAvisos()
+    const resumen = screen.getByRole('button', { name: /aviso/ })
+    const encabezado = () => screen.getByRole('button', { name: /La ruta de Chofer Uno/ })
+
+    await userEvent.click(resumen)
+    expect(encabezado()).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(encabezado())
+    await userEvent.click(resumen)
+    await userEvent.click(resumen)
+
+    expect(encabezado()).toHaveAttribute('aria-expanded', 'true')
+  })
+})
+
+describe('AvisosPedidos · la misma boleta no sale dos veces', () => {
+  /** Una ruta abierta que nombra las boletas 3001 y 3002, que además son trabadas. */
+  const ruta = (ids: string[]) => ({
+    id: '7', fecha: '2026-12-15', chofer: 'Chofer Uno',
+    boletas: ids.map(id => ({ pedido: { id: Number(id) }, cliente: `Cliente ${id}` })),
+  })
+
+  beforeEach(() => {
+    usePedidosTrabadosQuery.mockReturnValue({ data: trabados, isLoading: false })
+    usePedidosSinResolverQuery.mockReturnValue({ data: [], isLoading: false })
+  })
+
+  it('las de una ruta abierta no van en trabados, ni en la línea ni en el panel', async () => {
+    useRutasAbiertasQuery.mockReturnValue({ data: [ruta(['3001', '3002'])] })
+    renderAvisos()
+
+    await userEvent.click(screen.getByRole('button', {
+      name: '2 avisos: 1 ruta quedó abierta · 2 pedidos trabados en asignado',
+    }))
+
+    expect(screen.getByText(/2 pedidos quedaron trabados/)).toBeInTheDocument()
+    expect(screen.queryByText('#3001')).not.toBeInTheDocument()
+    expect(screen.queryByText('#3002')).not.toBeInTheDocument()
+    expect(screen.getByText('#3003')).toBeInTheDocument()
+    expect(screen.getByText('#3004')).toBeInTheDocument()
+  })
+
+  it('si todas las trabadas están en rutas abiertas, ese panel no se dibuja ni se cuenta', async () => {
+    useRutasAbiertasQuery.mockReturnValue({ data: [ruta(['3001', '3002', '3003', '3004'])] })
+    renderAvisos()
+
+    await userEvent.click(screen.getByRole('button', { name: '1 aviso: 1 ruta quedó abierta' }))
+
+    expect(screen.queryByText(/quedaron trabados|quedó trabado/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /volver a pendiente/i })).not.toBeInTheDocument()
+  })
+
+  it('si las rutas no cargaron, trabados se ve como siempre', async () => {
+    useRutasAbiertasQuery.mockReturnValue({ data: undefined, isError: true })
+    renderAvisos()
+
+    await userEvent.click(screen.getByRole('button', { name: '1 aviso: 4 pedidos trabados en asignado' }))
+
+    expect(screen.getByText(/4 pedidos quedaron trabados/)).toBeInTheDocument()
   })
 })

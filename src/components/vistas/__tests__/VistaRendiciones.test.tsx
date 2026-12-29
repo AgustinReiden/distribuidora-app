@@ -26,6 +26,14 @@ const { rpcMock, notifyMock } = vi.hoisted(() => ({
   notifyMock: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
 }))
 
+// La política de la sucursal se guarda también en el teléfono (Dexie) y se muestra hasta que contesta el
+// server. Acá no se guarda nada: la fecha de arranque de una prueba se veía en la siguiente.
+vi.mock('../../../lib/offlineDb', async (original) => ({
+  ...await original<typeof import('../../../lib/offlineDb')>(),
+  cacheData: () => Promise.resolve(),
+  getCachedData: () => Promise.resolve(null),
+}))
+
 // El barrel de hooks/supabase arrastra SucursalContext, que importa lib/supabase
 // y crea el cliente real (sin .env: "supabaseUrl is required").
 vi.mock('../../../lib/supabase', () => ({
@@ -35,7 +43,11 @@ vi.mock('../../../lib/supabase', () => ({
 }))
 
 vi.mock('../../../hooks/supabase/base', () => ({
-  supabase: { rpc: rpcMock },
+  supabase: {
+    rpc: rpcMock,
+    // La política comercial (desde qué día se cierran las cajas) lee su fila además de la RPC.
+    from: () => ({ select: () => ({ maybeSingle: () => Promise.resolve({ data: null, error: null }) }) }),
+  },
   setErrorNotifier: vi.fn(),
   notifyError: vi.fn(),
   handleSupabaseError: vi.fn(),
@@ -168,7 +180,9 @@ vi.mock('../../modals/ModalFichaCliente', () => ({
 }))
 
 import VistaRendiciones from '../VistaRendiciones'
-import { diaArgentino, fechaLocalISO, formatDateTime, formatPrecio } from '../../../utils/formatters'
+import { rendicionCerradaKeys } from '../../../hooks/queries/useRendicionCerradaQuery'
+import { ultimaFechaCajaCerradaKeys } from '../../../hooks/queries/useUltimaFechaCajaCerradaQuery'
+import { diaArgentino, fechaHaceDias, fechaLocalISO, formatDateTime, formatPrecio } from '../../../utils/formatters'
 
 function fila(overrides: Record<string, unknown>) {
   return {
@@ -578,8 +592,15 @@ describe('VistaRendiciones — reabrir el control (#1342)', () => {
 
   it('pide confirmar, llama a desmarcar_rendicion_controlada con su día y chofer y refresca', async () => {
     const user = userEvent.setup()
-    await renderVista()
+    const queryClient = await renderVista()
     await screen.findAllByText('Pedro Chofer', { selector: 'span' })
+    // Lo que las ventanas de cobro y de entrega ya habían preguntado por esa caja.
+    const deLaCaja = [
+      rendicionCerradaKeys.forDate(1, '2026-10-04', 'tr-2'),
+      [...rendicionCerradaKeys.all, 'control', 1, 'tr-2', '2026-10-04'],
+      ultimaFechaCajaCerradaKeys.forSucursal(1, 'tr-2'),
+    ]
+    for (const key of deLaCaja) queryClient.setQueryData(key, true)
 
     await user.click(within(tarjeta('Pedro Chofer', '2026-10-04')).getByRole('button', { name: 'Reabrir control' }))
     expect(await screen.findByText(/¿Reabrir el control del 04\/10\/2026 de Pedro Chofer\?/)).toBeInTheDocument()
@@ -588,6 +609,8 @@ describe('VistaRendiciones — reabrir el control (#1342)', () => {
     // Ola 3 (#1730, decisión del dueño 01/12): sin motivo no se reabre.
     expect(screen.getByRole('button', { name: 'Reabrir' })).toBeDisabled()
     await user.type(screen.getByLabelText(/¿Por qué se reabre\?/), 'un cobro era transferencia')
+    const vencidas = () => deLaCaja.map(key => queryClient.getQueryState(key)?.isInvalidated)
+    expect(vencidas()).toEqual([false, false, false])
     await user.click(screen.getByRole('button', { name: 'Reabrir' }))
     await waitFor(() => expect(llamadas('desmarcar_rendicion_controlada')).toHaveLength(1))
     expect(llamadas('desmarcar_rendicion_controlada')[0][1]).toEqual({
@@ -596,6 +619,7 @@ describe('VistaRendiciones — reabrir el control (#1342)', () => {
     await waitFor(() => expect(notifyMock.success).toHaveBeenCalledWith('Control reabierto: la rendición vuelve a estar pendiente'))
     await waitFor(() => expect(llamadas('obtener_resumen_rendiciones')).toHaveLength(2))
     await waitFor(() => expect(screen.queryByText(/¿Reabrir el control/)).toBeNull())
+    await waitFor(() => expect(vencidas()).toEqual([true, true, true]))
   })
 
   it('cancelar no reabre nada', async () => {
@@ -1585,5 +1609,79 @@ describe('VistaRendiciones — los filtros al volver', () => {
     expect(filtroEstado()).toHaveValue('todas')
     await waitFor(() => expect(ultimoResumen()).toEqual(fabrica))
     expect(screen.queryByRole('button', { name: 'Limpiar' })).toBeNull()
+  })
+})
+
+describe('VistaRendiciones — desde qué día se cierran las cajas', () => {
+  const conFecha = (cierra: string | null) => {
+    rpcMock.mockImplementation((nombre: string) => Promise.resolve({
+      error: null,
+      data: nombre === 'obtener_resumen_rendiciones' ? [PENDIENTE, fila({ fecha: '2026-10-01', transportista_id: 'tr-2', transportista_nombre: 'Pedro Chofer' }), DISCONFORME]
+        : nombre === 'politica_comercial_reservada' ? [{ cierra_cajas_desde: cierra }]
+        : nombre === 'cajas_sin_cerrar' ? [{ sucursal: 'Tucumán', cierra_desde: cierra, cantidad: cierra ? 1 : 0, mas_vieja: cierra, ultima_cerrada: null }]
+        : null,
+    }))
+  }
+  const cifraPendientes = () => screen.getByText('Pendientes', { selector: 'p' }).nextElementSibling?.textContent
+
+  it('lo anterior queda «Sin controlar», fuera de «Pendientes», y se puede cerrar igual; una diferencia vieja no se esconde', async () => {
+    conFecha('2026-10-05')
+    await renderVista()
+    await waitFor(() => expect(tarjeta('Pedro Chofer', '2026-10-01')).toHaveTextContent('Sin controlar'))
+    expect(tarjeta('Pedro Chofer', '2026-10-01')).not.toHaveTextContent('Pendiente')
+    expect(within(tarjeta('Pedro Chofer', '2026-10-01')).getByRole('button', { name: 'Cerrar rendición' })).toBeEnabled()
+    expect(cifraPendientes()).toBe('1')
+    expect(screen.getByText('Pendiente de control')).toBeInTheDocument()
+    expect(screen.getAllByText('Disconformidad', { selector: 'span' })).toHaveLength(1)
+    expect(await screen.findByText('Tucumán: 1 caja sin cerrar desde el 05/10/2026 · última cerrada: nunca')).toBeInTheDocument()
+  })
+
+  it('sin fecha de arranque, todo como siempre', async () => {
+    conFecha(null)
+    await renderVista()
+    await waitFor(() => expect(cifraPendientes()).toBe('2'))
+    expect(screen.queryByText(/sin controlar/i)).toBeNull()
+    expect(screen.queryByText(/sin cerrar/)).toBeNull()
+    expect(screen.queryByRole('option', { name: 'Sin cerrar' })).toBeNull()
+  })
+})
+
+describe('VistaRendiciones — «Verlas» del aviso de cajas sin cerrar', () => {
+  const conAviso = (filas: unknown[]) => {
+    olvidarFiltrosRecordados()
+    rpcMock.mockImplementation((nombre: string) => Promise.resolve({
+      error: null,
+      data: nombre === 'cajas_sin_cerrar'
+        ? [{ sucursal: 'Tucumán', cierra_desde: '2026-01-05', cantidad: 1, mas_vieja: '2026-10-03', ultima_cerrada: null }]
+        : nombre === 'politica_comercial_reservada' ? [{ cierra_cajas_desde: '2026-01-05' }]
+          : nombre === 'obtener_resumen_rendiciones' ? filas : [],
+    }))
+  }
+
+  it('con sólo una caja en disconformidad, la muestra: el aviso la cuenta', async () => {
+    conAviso([DISCONFORME, CONFIRMADA, RESUELTA])
+    const user = userEvent.setup()
+    await renderVista()
+
+    await user.click(await screen.findByRole('button', { name: 'Verlas' }))
+
+    await waitFor(() => expect(screen.getByDisplayValue('Sin cerrar')).toBeInTheDocument())
+    expect(tarjeta('Tito Transportista', '2026-10-03')).toHaveTextContent('Disconformidad')
+    expect(screen.queryByText('No hay rendiciones en el rango seleccionado')).toBeNull()
+    expect(screen.queryByText('Pedro Chofer', { selector: 'span' })).toBeNull()
+  })
+
+  it('pone las sin cerrar desde que la sucursal cierra hasta hace 3 días (lo que cuenta el aviso), de todos los transportistas', async () => {
+    conAviso(resumenes)
+    const user = userEvent.setup()
+    await renderVista()
+    await user.selectOptions(filtroTransportista(), 'tr-1')
+
+    await user.click(await screen.findByRole('button', { name: 'Verlas' }))
+
+    await waitFor(() => expect(llamadas('obtener_resumen_rendiciones').slice(-1)[0]?.[1]).toEqual(
+      { p_fecha_desde: '2026-01-05', p_fecha_hasta: fechaHaceDias(3), p_transportista_id: null }))
+    expect(filtroTransportista()).toHaveValue('')
+    expect(screen.getByDisplayValue('Sin cerrar')).toBeInTheDocument()
   })
 })

@@ -320,6 +320,28 @@ describe('usePagos', () => {
     })
   })
 
+  describe('registrarPagosBatch — caja cerrada', () => {
+    it('el aviso no dice «la caja de la sucursal», y el error sigue llegando entero', async () => {
+      const rechazo = 'La caja de la sucursal esta cerrada hasta el 28/12/2026 para quien cobró (su rendicion esta controlada). '
+        + 'No se puede registrar/editar un pago con fecha 27/12/2026. Reabri la rendicion de ese dia para hacer cambios.'
+      ;(supabase.rpc as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ data: null, error: { message: rechazo, code: '42501' } })
+      const { result } = renderHook(() => usePagos())
+
+      let error: Error | null = null
+      await act(async () => {
+        await result.current.registrarPagosBatch({
+          clienteId: 'c1', pedidoId: 'p1', fecha: '2026-12-27',
+          pagos: [{ formaPago: 'efectivo', monto: 100 }], cobradoPor: 'u-chofer',
+        }).catch((e: Error) => { error = e })
+      })
+
+      expect(notifyError).toHaveBeenCalledWith(
+        'Error al registrar pagos: La caja de quien cobró está cerrada hasta el 28/12/2026: '
+        + 'no se puede cargar un cobro con fecha 27/12/2026. Hay que reabrir esa rendición.')
+      expect((error as Error | null)?.message).toBe(rechazo)
+    })
+  })
+
   describe('registrarPagoFIFO — idempotencia', () => {
     it('manda p_client_request_id y expone idempotent_replay', async () => {
       ;(supabase.rpc as ReturnType<typeof vi.fn>).mockResolvedValueOnce({

@@ -62,8 +62,9 @@ const EXCLUIDO = path.join(SRC, 'components', 'ui') + path.sep
  *  - 2026-10-16, #1204: 37 (ModalPagoPedido deja un solo botón de entrega; el
  *    ámbar de "cuenta corriente (sin cobrar)" se va y "Confirmar entrega" pasa
  *    a `Button`).
+ *  - 2026-12-29, #1847: 36 (los atajos de fecha de «Armar ruta» salen de un solo botón).
  */
-const TECHO_BOTONES_CRUDOS = 37
+const TECHO_BOTONES_CRUDOS = 36
 
 // Colores SATURADOS, con o sin `hover:`/`active:`. Los neutros (gray, stone,
 // slate, zinc, neutral) quedan afuera: `hover:bg-gray-700` es un ghost en modo

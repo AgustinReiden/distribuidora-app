@@ -11,6 +11,9 @@
  * esto va arriba de /pedidos, donde el admin ya está parado, y dispara la misma
  * acción que la fila del pedido.
  *
+ * Las boletas de una ruta que quedó abierta no van acá: todavía falta marcar
+ * qué pasó con ellas, y eso se hace en el aviso de la ruta.
+ *
  * Hermano de PanelPedidosNoEntregados, que muestra lo del preventista; este es
  * la vista de admin/encargado.
  */
@@ -18,18 +21,22 @@ import { useState } from 'react'
 import { AlertTriangle, ChevronDown, ChevronUp, Undo2 } from 'lucide-react'
 import { usePedidosTrabadosQuery, type PedidoTrabado } from '../../hooks/queries/usePedidosTrabadosQuery'
 import { formatPrecio, formatFecha } from '../../utils/formatters'
+import { sinLasDeRutasAbiertas, type RutaAbierta } from '../../utils/rutaAbierta'
 
 const VISIBLES_POR_DEFECTO = 3
 
 export interface PanelPedidosTrabadosProps {
   /** Sólo admin/encargado: la acción de rescate es suya. */
   enabled: boolean
+  /** Las que están a la vista arriba: sus boletas no se repiten acá. */
+  rutasAbiertas?: RutaAbierta[]
   /** Mismo handler que la fila del pedido; abre la confirmación. */
   onVolverAPendiente: (pedido: { id: string; transportista_id: string | null }) => void
 }
 
-export default function PanelPedidosTrabados({ enabled, onVolverAPendiente }: PanelPedidosTrabadosProps) {
-  const { data: pedidos = [], isLoading } = usePedidosTrabadosQuery(enabled)
+export default function PanelPedidosTrabados({ enabled, rutasAbiertas = [], onVolverAPendiente }: PanelPedidosTrabadosProps) {
+  const { data = [], isLoading } = usePedidosTrabadosQuery(enabled)
+  const pedidos = sinLasDeRutasAbiertas(data, rutasAbiertas)
   const [expandido, setExpandido] = useState(false)
 
   if (!enabled || isLoading || pedidos.length === 0) return null

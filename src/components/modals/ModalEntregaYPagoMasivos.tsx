@@ -1,16 +1,17 @@
 import { useState, useMemo, memo } from 'react'
-import { Loader2, Search, Calendar, AlertTriangle, Truck } from 'lucide-react'
+import { Loader2, Search, Calendar, Truck } from 'lucide-react'
 import ModalBase from './ModalBase'
 import QueryErrorState from '../layout/QueryErrorState'
 import { Button } from '../ui/Button'
 // DENTRO del ModalBase: es un Radix Dialog portaleado con z-50 y un hermano
 // `fixed inset-0 z-50` queda detrás del overlay. Ver ModalPedido.
 import ModalConfirmacion, { type ModalConfirmacionConfig } from './ModalConfirmacion'
-import { usePedidosParaEntregaYPagoQuery, useRendicionCerradaQuery, useControlRendicionCerradoQuery } from '../../hooks/queries'
+import { usePedidosParaEntregaYPagoQuery } from '../../hooks/queries'
+import { useCajaDelCobro } from '../../hooks/useCajaDelCobro'
 import {
   getEstadoLabel,
   getEstadoPagoLabel,
-  formatPrecio, fechaLocalISO,
+  formatDate, formatPrecio, fechaLocalISO,
 } from '../../utils/formatters'
 import { Badge } from '../ui/Badge'
 import FiltrosMasivos from './FiltrosMasivos'
@@ -18,7 +19,11 @@ import { filtrarPedidosMasivos, TIPO_FECHA_MASIVAS_POR_DEFECTO, type FiltroMasiv
 import { toneDeEstadoPedido, toneDeEstadoPago } from '../../lib/estadoTones'
 import { FORMAS_PAGO_SELECCIONABLES } from '../../constants/formasPago'
 import { errorDeFechaEntrega, rangoFechaEntrega } from '../../utils/fechaEntrega'
+import { errorDeFechaDePago } from '../../utils/fechaPago'
 import { avisosCambioDeChofer, nombreDelChofer } from '../../utils/cambioDeChofer'
+import CampoQuienCobro from '../rendiciones/CampoQuienCobro'
+import AvisoRendicionCerrada from '../rendiciones/AvisoRendicionCerrada'
+import { motivoCajaCerrada, quienCobroDe, textoDeLaCaja, type PersonaQueCobra, type QuienCobro } from '../../utils/quienCobro'
 import type { PerfilDB } from '../../types'
 
 export interface ModalEntregaYPagoMasivosProps {
@@ -30,18 +35,27 @@ export interface ModalEntregaYPagoMasivosProps {
    * @param ids - IDs partidos por acción: `idsEntregar` (no entregados → entregar+cobrar)
    *   e `idsCobrar` (ya entregados, p.ej. entrega con salvedad → solo cobrar).
    * @param fecha - Fecha contable de entrega y pago (YYYY-MM-DD)
+   * @param cobradoPor - Quién cobró las `idsCobrar` (`null` = quien carga). Lo que se entrega
+   *   ahora lo cobra siempre el transportista elegido.
    */
   onConfirm: (
     transportistaId: string,
     formaPago: string,
     ids: { idsEntregar: string[]; idsCobrar: string[] },
     fecha: string,
+    cobradoPor?: string | null,
   ) => Promise<void>
   onClose: () => void
   guardando: boolean
   /** Si el caller es encargado (no admin): fecha bloqueada a hoy y check de rendicion. */
   isEncargado?: boolean
   isAdmin?: boolean
+  /**
+   * Las personas de la sucursal, para «Quién cobró» las ya entregadas (`quienCobroDe`). Sin esto no
+   * se ofrece y son de quien lo carga.
+   */
+  quienesCobran?: PersonaQueCobra[]
+  yoId?: string | null
 }
 
 const ModalEntregaYPagoMasivos = memo(function ModalEntregaYPagoMasivos({
@@ -51,6 +65,8 @@ const ModalEntregaYPagoMasivos = memo(function ModalEntregaYPagoMasivos({
   guardando,
   isEncargado = false,
   isAdmin = false,
+  quienesCobran,
+  yoId,
 }: ModalEntregaYPagoMasivosProps) {
   const hoy = fechaLocalISO()
   const fechaBloqueada = isEncargado && !isAdmin
@@ -67,13 +83,13 @@ const ModalEntregaYPagoMasivos = memo(function ModalEntregaYPagoMasivos({
     formaPago: '',
   })
   const [fecha, setFecha] = useState<string>(hoy)
+  // Lo que se eligió a mano en «Quién cobró» (`undefined`: no se tocó el campo).
+  const [cobradoPorElegido, setCobradoPorElegido] = useState<QuienCobro>(undefined)
   const [confirmConfig, setConfirmConfig] = useState<ModalConfirmacionConfig | null>(null)
 
   // Universo: pedidos que aún requieren acción = NO cancelados y NO (entregado Y pagado).
   // Incluye entregados-con-salvedad impagos (solo se cobran, sin re-entregar).
   const { data: pedidos = [], isLoading, isError, refetch } = usePedidosParaEntregaYPagoQuery(true)
-  // D6 (T5): los cobros son del chofer elegido; sin elegirlo, la de cualquiera de la sucursal.
-  const { data: rendicionCerrada = false } = useRendicionCerradaQuery(fecha, fechaBloqueada, selectedTransportista || null)
 
   const pedidosFiltrados = useMemo(() => {
     // Fecha (de entrega por defecto, como «Armar ruta») y forma de pago: #1698.
@@ -112,31 +128,60 @@ const ModalEntregaYPagoMasivos = memo(function ModalEntregaYPagoMasivos({
   }
 
   const allSelected = pedidosFiltrados.length > 0 && selectedIds.size === pedidosFiltrados.length
-  const bloqueadoPorRendicion = fechaBloqueada && rendicionCerrada
 
   // Los ya entregados (p.ej. entrega con salvedad impaga) solo se cobran; los demás
   // se entregan + cobran. El transportista solo aplica al segundo grupo.
-  const { idsEntregar, idsCobrar } = useMemo(() => {
+  const { idsEntregar, idsCobrar, choferesCobrar, montoEntregar, montoCobrar } = useMemo(() => {
     const sel = pedidos.filter(p => selectedIds.has(p.id))
+    const entregar = sel.filter(p => p.estado !== 'entregado')
+    const cobrar = sel.filter(p => p.estado === 'entregado')
+    // A cobrar = el saldo pendiente de cada una.
+    const saldo = (ps: typeof sel): number =>
+      ps.reduce((sum, p) => sum + Math.max(0, (p.total || 0) - (p.monto_pagado ?? 0)), 0)
     return {
-      idsEntregar: sel.filter(p => p.estado !== 'entregado').map(p => p.id),
-      idsCobrar: sel.filter(p => p.estado === 'entregado').map(p => p.id),
+      idsEntregar: entregar.map(p => p.id),
+      idsCobrar: cobrar.map(p => p.id),
+      choferesCobrar: cobrar.map(p => p.transportista_id),
+      montoEntregar: saldo(entregar),
+      montoCobrar: saldo(cobrar),
     }
   }, [pedidos, selectedIds])
+  const totalACobrar = montoEntregar + montoCobrar
   const requiereTransportista = idsEntregar.length > 0
+  const hayYaEntregadas = idsCobrar.length > 0
+
+  // Lo que se entrega ahora lo cobra el chofer elegido; quién cobró se pregunta por las ya entregadas.
+  const quien = useMemo(() => quienCobroDe({
+    choferes: quienesCobran ? choferesCobrar : [],
+    entrega: requiereTransportista ? selectedTransportista : null,
+    personas: quienesCobran ?? [],
+    yoId,
+    esAdmin: isAdmin,
+    elegido: cobradoPorElegido,
+  }), [choferesCobrar, requiereTransportista, selectedTransportista, quienesCobran, yoId, isAdmin, cobradoPorElegido])
+  const { cobradoPor, faltaElegir } = quien
+  // Con una fecha futura no hay caja que mirar ni que prometer.
+  const cajaCobro = useCajaDelCobro(cobradoPor, yoId, fecha, hayYaEntregadas && !errorDeFechaDePago(fecha, hoy))
+  const cajaChofer = useCajaDelCobro(selectedTransportista || undefined, yoId, fecha, requiereTransportista)
+  // D6 (T5): la rendición de quien cobra cada parte, no la de cualquiera de la sucursal.
+  // La entrega y el cobro son dos llamadas: con la caja del cobro cerrada, la entrega entraría y el cobro
+  // no. Con sólo cobros no entraría nada, y también se dice antes.
+  const cobroCerrado = cajaCobro.estado === 'cerrada' && (fechaBloqueada || montoCobrar > 0)
   // D8 (T5): el control del chofer ese día ya está cerrado (confirmado, resuelto o en
   // disconformidad): el server rechaza la entrega, así que se avisa y no se manda.
-  const { data: controlDelChofer = false } = useControlRendicionCerradoQuery(
-    selectedTransportista || null, fecha, requiereTransportista)
-  const bloqueadoPorControl = requiereTransportista && controlDelChofer
+  const bloqueadoPorControl = cajaChofer.controladaEseDia
+  // Ese día quedó abierto, pero se le cerró uno posterior: la entrega sola entra; con cobro, no.
+  const cobroDelChoferCerrado = cajaChofer.estado === 'cerrada' &&
+    (fechaBloqueada || (!bloqueadoPorControl && montoEntregar > 0))
+  const bloqueadoPorRendicion = cobroCerrado || cobroDelChoferCerrado
 
   // GTO-15 / 1598-b2: el admin fecha la entrega hasta 60 días atrás y nunca después de hoy
   // (el encargado ya va fijo en hoy). Rige si hay algo que entregar: el solo cobro sigue la
-  // regla del pago.
+  // regla del pago, que tampoco admite una fecha futura.
   const rangoFecha = fechaBloqueada ? { min: hoy, max: hoy } : rangoFechaEntrega({ esAdmin: isAdmin, diasAtras: null })
   const errorFecha = requiereTransportista && !fechaBloqueada
     ? errorDeFechaEntrega(fecha, { esAdmin: isAdmin, diasAtras: null })
-    : null
+    : errorDeFechaDePago(fecha, hoy)
 
   const canConfirm =
     (!requiereTransportista || !!selectedTransportista) &&
@@ -145,15 +190,47 @@ const ModalEntregaYPagoMasivos = memo(function ModalEntregaYPagoMasivos({
     !guardando &&
     !!fecha &&
     !errorFecha &&
+    !faltaElegir &&
     !bloqueadoPorRendicion &&
     !bloqueadoPorControl
 
-  // Total a cobrar = suma del saldo pendiente de los pedidos seleccionados
-  const totalACobrar = useMemo(() => {
-    return pedidos
-      .filter(p => selectedIds.has(p.id))
-      .reduce((sum, p) => sum + Math.max(0, (p.total || 0) - (p.monto_pagado ?? 0)), 0)
-  }, [pedidos, selectedIds])
+  const nombreDe = (id: string | null | undefined): string | null =>
+    (id && id !== yoId
+      ? quienesCobran?.find(p => p.id === id)?.nombre ?? transportistas.find(t => t.id === id)?.nombre
+      : null) || null
+
+  // En qué cajas entra la plata: la del chofer que entrega y la de quien cobró las ya entregadas. Si
+  // son dos, con cuánto va a cada una.
+  const textosDeCaja = (): string[] => {
+    if (!quienesCobran || !fecha) return []
+    const texto = (id: string | null, caja: typeof cajaCobro): string => textoDeLaCaja({
+      cobradoPor: id, personas: id ? [{ id, nombre: nombreDe(id) ?? '' }] : [], yoId, fecha, caja,
+    })
+    const partes = [
+      ...(montoEntregar > 0 ? [{ quien: selectedTransportista, caja: cajaChofer, monto: montoEntregar }] : []),
+      ...(montoCobrar > 0 ? [{ quien: cobradoPor ?? yoId ?? null, caja: cajaCobro, monto: montoCobrar }] : []),
+    ]
+    return partes.length === 2 && partes[0].quien !== partes[1].quien
+      ? partes.map(p => `${texto(p.quien, p.caja)}: ${formatPrecio(p.monto)}`)
+      : partes.slice(0, 1).map(p => texto(p.quien, p.caja))
+  }
+
+  // La entrega la frena la caja del chofer, cobre quien cobre: cambiar «Quién cobró» no la destraba.
+  const entregasFrenadas = bloqueadoPorControl || cobroDelChoferCerrado
+  const cobraElChofer = cobradoPor !== undefined && (cobradoPor ?? yoId ?? null) === selectedTransportista
+  // La caja cerrada se cuenta una sola vez: si es la del chofer, en el aviso de las entregas.
+  const avisarCobro = cobroCerrado && !(entregasFrenadas && cobraElChofer)
+  const cajaYaAvisada = avisarCobro || (entregasFrenadas && cobraElChofer)
+
+  // Por qué está apagado el botón, a la vista al lado de él.
+  const motivoFrenado = (): string | null => {
+    if (errorFecha) return 'Revisá la fecha'
+    // Antes que «quién cobró»: elegirlo no destraba las entregas.
+    if (entregasFrenadas) return motivoCajaCerrada(nombreDe(selectedTransportista), cajaChofer, 'entrega')
+    if (faltaElegir) return 'Elegí quién cobró'
+    return cobroCerrado ? motivoCajaCerrada(nombreDe(cobradoPor), cajaCobro, 'cobro') : null
+  }
+  const motivo = motivoFrenado()
 
   // Entrega + cobro en un solo paso: mueve stock, fecha contable y plata. Se
   // confirma diciendo el desglose exacto. Antes iba de un solo toque.
@@ -176,10 +253,17 @@ const ModalEntregaYPagoMasivos = memo(function ModalEntregaYPagoMasivos({
       visible: true,
       tipo: 'warning',
       titulo: `Confirmar ${selectedIds.size} ${selectedIds.size === 1 ? 'boleta' : 'boletas'}`,
-      mensaje: `Se va a ${partes.join(' y ')}, con fecha ${fecha}. ${cambios.map(c => `${c}. `).join('')}Esta acción no se puede deshacer en bloque.`,
+      mensaje: [
+        `Se va a ${partes.join(' y ')}, con fecha ${formatDate(fecha)}. ${cambios.map(c => `${c}. `).join('')}`.trim(),
+        ...textosDeCaja().map(t => `${t}.`),
+        'Esta acción no se puede deshacer en bloque.',
+      ].join('\n'),
       onConfirm: () => {
         setConfirmConfig(null)
-        void onConfirm(selectedTransportista, selectedFormaPago, { idsEntregar, idsCobrar }, fecha)
+        const ids = { idsEntregar, idsCobrar }
+        void (quienesCobran
+          ? onConfirm(selectedTransportista, selectedFormaPago, ids, fecha, cobradoPor ?? null)
+          : onConfirm(selectedTransportista, selectedFormaPago, ids, fecha))
       },
     })
   }
@@ -257,24 +341,38 @@ const ModalEntregaYPagoMasivos = memo(function ModalEntregaYPagoMasivos({
           </div>
         </div>
 
-        {bloqueadoPorRendicion && (
-          <div className="flex items-start gap-2 p-3 rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-900/20 dark:border-amber-700">
-            <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" />
-            <div className="text-sm text-amber-900 dark:text-amber-200">
-              <p className="font-medium">Rendición cerrada</p>
-              <p>La rendición de hoy ya fue confirmada. No podés registrar más pagos a esta fecha. Pedile a un admin si necesitás corregir algo.</p>
-            </div>
-          </div>
+        {quienesCobran && hayYaEntregadas && (
+          <CampoQuienCobro
+            id="quien-cobro-entrega"
+            personas={quien.opciones}
+            value={cobradoPor}
+            yoId={yoId}
+            onChange={setCobradoPorElegido}
+            ayuda={faltaElegir ?? `Por lo ya entregado (${formatPrecio(montoCobrar)}).${
+              cobradoPor === undefined || !fecha || errorFecha || cajaYaAvisada
+                ? ''
+                : ` ${textoDeLaCaja({ cobradoPor, personas: quien.opciones, yoId, fecha, caja: cajaCobro })}`}`}
+            aviso={!cajaYaAvisada && !errorFecha && cajaCobro.estado !== 'abierta'}
+          />
         )}
 
-        {bloqueadoPorControl && !bloqueadoPorRendicion && (
-          <div role="alert" className="flex items-start gap-2 p-3 rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-900/20 dark:border-amber-700">
-            <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" />
-            <div className="text-sm text-amber-900 dark:text-amber-200">
-              <p className="font-medium">Rendición del chofer cerrada</p>
-              <p>La rendición de ese chofer en esa fecha ya fue controlada o está en disconformidad: esta entrega la reabriría. Elegí otra fecha, o resolvé o reabrí primero ese control.</p>
-            </div>
-          </div>
+        {entregasFrenadas && (
+          <AvisoRendicionCerrada
+            de={nombreDe(selectedTransportista)}
+            esAdmin={!fechaBloqueada}
+            hasta={cajaChofer.cerradaHasta}
+            entregas={{ cuantas: idsEntregar.length, fecha, controlada: bloqueadoPorControl }}
+          />
+        )}
+
+        {avisarCobro && (
+          <AvisoRendicionCerrada
+            de={nombreDe(cobradoPor)}
+            puedeSerMio={!!cobradoPor}
+            esAdmin={!fechaBloqueada}
+            hasta={cajaCobro.cerradaHasta}
+            sePuedeElegir
+          />
         )}
 
         {/* Filtros: fecha (entrega o pedido) y forma de pago */}
@@ -374,7 +472,7 @@ const ModalEntregaYPagoMasivos = memo(function ModalEntregaYPagoMasivos({
       </div>
 
       {/* Footer */}
-      <div className="flex items-center justify-between p-4 border-t bg-gray-50 dark:bg-gray-800 dark:border-gray-700">
+      <div className="flex flex-wrap items-center justify-between gap-3 p-4 border-t bg-gray-50 dark:bg-gray-800 dark:border-gray-700">
         <div className="text-sm text-gray-600 dark:text-gray-400">
           <span>{selectedIds.size} pedido{selectedIds.size !== 1 ? 's' : ''} seleccionado{selectedIds.size !== 1 ? 's' : ''}</span>
           {selectedIds.size > 0 && (
@@ -382,8 +480,11 @@ const ModalEntregaYPagoMasivos = memo(function ModalEntregaYPagoMasivos({
               A cobrar: {formatPrecio(totalACobrar)}
             </span>
           )}
+          {motivo && (
+            <span className="block text-xs text-amber-700 dark:text-amber-400">{motivo}</span>
+          )}
         </div>
-        <div className="flex space-x-3">
+        <div className="ml-auto flex flex-wrap justify-end gap-2 sm:gap-3">
           <Button onClick={onClose} variant="ghost" size="md">
             Cancelar
           </Button>

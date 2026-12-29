@@ -6,7 +6,20 @@
  * cliente de Supabase sólo para importarla. En CI —donde no hay `.env`— eso
  * explota al importar, y el test ni siquiera llega a correr.
  */
-import { fechaLocalISO } from './formatters';
+import { fechaLocalISO, sumarDiasAFechaISO } from './formatters';
+
+/**
+ * La fecha que propone «Armar ruta»: mañana, salvo que mañana sea domingo. La ruta se arma el día
+ * anterior y los domingos no se reparte, así que la del sábado es la del lunes (decisión del dueño,
+ * 29/12). Con la fecha del domingo, el lunes el chofer no la ve en su teléfono y para la oficina es
+ * una ruta de ayer sin cerrar. Es sólo lo que se propone: el domingo se puede elegir. Los feriados no
+ * se conocen acá; esa fecha se cambia a mano.
+ */
+export function fechaPropuestaDeRuta(hoy = fechaLocalISO()): string {
+  const manana = sumarDiasAFechaISO(hoy, 1);
+  const esDomingo = new Date(`${manana}T12:00:00Z`).getUTCDay() === 0;
+  return esDomingo ? sumarDiasAFechaISO(hoy, 2) : manana;
+}
 
 /** Hasta esta hora local, una ruta de ayer todavía puede estar en curso. */
 export const HORA_CORTE_RUTA_DE_AYER = 6;

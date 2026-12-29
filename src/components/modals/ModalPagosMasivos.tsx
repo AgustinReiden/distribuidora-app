@@ -1,5 +1,5 @@
 import { useState, useMemo, memo } from 'react'
-import { Loader2, Search, Calendar, AlertTriangle } from 'lucide-react'
+import { Loader2, Search, Calendar } from 'lucide-react'
 import ModalBase from './ModalBase'
 import QueryErrorState from '../layout/QueryErrorState'
 import { Button } from '../ui/Button'
@@ -8,14 +8,18 @@ import { Button } from '../ui/Button'
 // z-50` pierde el empate de z-index y queda inalcanzable. Misma convención que
 // ModalPedido/ModalEditarPedido.
 import ModalConfirmacion, { type ModalConfirmacionConfig } from './ModalConfirmacion'
-import { usePedidosNoPagadosQuery, useRendicionCerradaQuery } from '../../hooks/queries'
-import { getEstadoPagoLabel, formatPrecio, fechaLocalISO } from '../../utils/formatters'
+import { usePedidosNoPagadosQuery } from '../../hooks/queries'
+import { useCajaDelCobro } from '../../hooks/useCajaDelCobro'
+import { getEstadoPagoLabel, formatDate, formatPrecio, fechaLocalISO } from '../../utils/formatters'
 import { Badge } from '../ui/Badge'
 import FiltrosMasivos from './FiltrosMasivos'
 import { filtrarPedidosMasivos, TIPO_FECHA_MASIVAS_POR_DEFECTO, type FiltroMasivo } from '../../utils/filtroMasivas'
 import { toneDeEstadoPago } from '../../lib/estadoTones'
 import { FORMAS_PAGO_SELECCIONABLES } from '../../constants/formasPago'
-import CampoQuienCobro, { type PersonaQueCobra } from '../rendiciones/CampoQuienCobro'
+import CampoQuienCobro from '../rendiciones/CampoQuienCobro'
+import AvisoRendicionCerrada from '../rendiciones/AvisoRendicionCerrada'
+import { errorDeFechaDePago } from '../../utils/fechaPago'
+import { motivoCajaCerrada, quienCobroDe, textoDeLaCaja, type PersonaQueCobra, type QuienCobro } from '../../utils/quienCobro'
 
 export interface ModalPagosMasivosProps {
   /**
@@ -30,7 +34,10 @@ export interface ModalPagosMasivosProps {
   /** Si el caller es encargado (no admin): fecha bloqueada a hoy y check de rendicion. */
   isEncargado?: boolean
   isAdmin?: boolean
-  /** T4 (#1710): con esto (sólo el admin) se elige «Quién cobró»; sin elegir, de quien lo carga. */
+  /**
+   * Las personas de la sucursal, para «Quién cobró»: se propone al chofer de las boletas y, si son de
+   * más de uno, hay que elegir (`quienCobroDe`). Sin esto no se ofrece y es de quien lo carga.
+   */
   quienesCobran?: PersonaQueCobra[]
   yoId?: string | null
 }
@@ -44,7 +51,8 @@ const ModalPagosMasivos = memo(function ModalPagosMasivos({
   quienesCobran,
   yoId,
 }: ModalPagosMasivosProps) {
-  const [cobradoPor, setCobradoPor] = useState<string | null>(null)
+  // Lo que se eligió a mano en «Quién cobró» (`undefined`: no se tocó el campo).
+  const [cobradoPorElegido, setCobradoPorElegido] = useState<QuienCobro>(undefined)
   const hoy = fechaLocalISO()
   const fechaBloqueada = isEncargado && !isAdmin
   const [selectedFormaPago, setSelectedFormaPago] = useState('')
@@ -66,8 +74,6 @@ const ModalPagosMasivos = memo(function ModalPagosMasivos({
   const [confirmConfig, setConfirmConfig] = useState<ModalConfirmacionConfig | null>(null)
 
   const { data: pedidos = [], isLoading, isError, refetch } = usePedidosNoPagadosQuery(true)
-  // D6 (T5): la rendición de quien cobra (la elegida o la propia), no la de cualquiera de la sucursal.
-  const { data: rendicionCerrada = false } = useRendicionCerradaQuery(fechaPago, fechaBloqueada, cobradoPor ?? yoId)
 
   const pedidosFiltrados = useMemo(() => {
     // Fecha (de entrega por defecto, como «Armar ruta») y forma de pago: #1698.
@@ -105,14 +111,41 @@ const ModalPagosMasivos = memo(function ModalPagosMasivos({
     }
   }
 
+  const quien = useMemo(() => quienCobroDe({
+    choferes: quienesCobran ? pedidos.filter(p => selectedIds.has(p.id)).map(p => p.transportista_id) : [],
+    personas: quienesCobran ?? [],
+    yoId,
+    esAdmin: isAdmin,
+    elegido: cobradoPorElegido,
+  }), [pedidos, selectedIds, quienesCobran, yoId, isAdmin, cobradoPorElegido])
+  const { cobradoPor, faltaElegir } = quien
+  const errorFecha = errorDeFechaDePago(fechaPago, hoy)
+  // D6 (T5): la rendición de quien cobra (la elegida o la propia), no la de cualquiera de la sucursal.
+  const caja = useCajaDelCobro(cobradoPor, yoId, fechaPago, !errorFecha)
+  const textoCaja = cobradoPor === undefined || !fechaPago || errorFecha
+    ? null
+    : textoDeLaCaja({ cobradoPor, personas: quien.opciones, yoId, fecha: fechaPago, caja })
+
   const allSelected = pedidosFiltrados.length > 0 && selectedIds.size === pedidosFiltrados.length
-  const bloqueadoPorRendicion = fechaBloqueada && rendicionCerrada
+  // Al admin lo frena el server igual que al encargado: se lo dice antes, cuando hay algo que cobrar.
+  const bloqueadoPorRendicion = caja.estado === 'cerrada' && (fechaBloqueada || selectedIds.size > 0)
   const canConfirm =
     !!selectedFormaPago &&
     selectedIds.size > 0 &&
     !guardando &&
     !!fechaPago &&
+    !errorFecha &&
+    !faltaElegir &&
     !bloqueadoPorRendicion
+
+  const nombreDeLaCaja = cobradoPor ? quien.opciones.find(p => p.id === cobradoPor)?.nombre ?? null : null
+  // Por qué está apagado el botón, a la vista al lado de él.
+  const motivoFrenado = (): string | null => {
+    if (faltaElegir) return 'Elegí quién cobró'
+    if (errorFecha) return 'Revisá la fecha del pago'
+    return bloqueadoPorRendicion ? motivoCajaCerrada(nombreDeLaCaja, caja, 'cobro') : null
+  }
+  const motivo = motivoFrenado()
 
   // Lo que se va a cobrar es el SALDO, no el total: un pedido con pago parcial
   // sólo aporta lo que le falta. Antes sumaba `p.total` e inflaba el número que
@@ -136,23 +169,29 @@ const ModalPagosMasivos = memo(function ModalPagosMasivos({
 
   const pedirConfirmacion = (): void => {
     const n = selectedIds.size
-    const rango =
-      rangoSeleccionado && rangoSeleccionado.desde !== rangoSeleccionado.hasta
-        ? ` con fecha entre ${rangoSeleccionado.desde} y ${rangoSeleccionado.hasta}`
-        : rangoSeleccionado
-          ? ` del ${rangoSeleccionado.desde}`
-          : ''
+    // Las boletas tienen su fecha y el pago la suya: cada una con su nombre.
+    let fechaDeLasBoletas = ''
+    if (rangoSeleccionado) {
+      const { desde, hasta } = rangoSeleccionado
+      fechaDeLasBoletas = desde === hasta
+        ? `${n === 1 ? 'Fecha de la boleta' : 'Fecha de las boletas'}: ${formatDate(desde)}.`
+        : `Fecha de las boletas: entre el ${formatDate(desde)} y el ${formatDate(hasta)}.`
+    }
     setConfirmConfig({
       visible: true,
       tipo: 'warning',
       titulo: `Cobrar ${n} ${n === 1 ? 'boleta' : 'boletas'}`,
-      mensaje:
-        `Se van a registrar ${n} ${n === 1 ? 'pago' : 'pagos'} por ${formatPrecio(totalSeleccionado)}` +
-        `${rango}, con fecha ${fechaPago}. Esta acción no se puede deshacer en bloque.`,
+      mensaje: [
+        `Se ${n === 1 ? 'va' : 'van'} a registrar ${n} ${n === 1 ? 'pago' : 'pagos'} por ${formatPrecio(totalSeleccionado)}.`,
+        fechaDeLasBoletas,
+        `Fecha del pago: ${formatDate(fechaPago)}.`,
+        quienesCobran && textoCaja ? `${textoCaja}.` : '',
+        'Esta acción no se puede deshacer en bloque.',
+      ].filter(Boolean).join('\n'),
       onConfirm: () => {
         setConfirmConfig(null)
         void (quienesCobran
-          ? onConfirm(selectedFormaPago, Array.from(selectedIds), fechaPago, cobradoPor)
+          ? onConfirm(selectedFormaPago, Array.from(selectedIds), fechaPago, cobradoPor ?? null)
           : onConfirm(selectedFormaPago, Array.from(selectedIds), fechaPago))
       },
     })
@@ -182,44 +221,53 @@ const ModalPagosMasivos = memo(function ModalPagosMasivos({
           {quienesCobran && (
             <CampoQuienCobro
               id="quien-cobro-masivo"
-              personas={quienesCobran}
+              personas={quien.opciones}
               value={cobradoPor}
               yoId={yoId}
-              onChange={setCobradoPor}
+              onChange={setCobradoPorElegido}
+              // Con la caja cerrada lo cuenta el aviso de abajo, una sola vez.
+              ayuda={faltaElegir ?? (selectedIds.size > 0 && !bloqueadoPorRendicion ? textoCaja ?? undefined : undefined)}
+              aviso={selectedIds.size > 0 && !bloqueadoPorRendicion && caja.estado !== 'abierta'}
             />
           )}
 
           {/* Fecha contable del pago */}
           <div>
-            <label className="block text-sm font-medium mb-1 text-gray-700 dark:text-gray-300 flex items-center gap-1">
+            <label htmlFor="fecha-pago-masivo" className="block text-sm font-medium mb-1 text-gray-700 dark:text-gray-300 flex items-center gap-1">
               <Calendar className="w-4 h-4" />
               Fecha del pago
             </label>
             <input
+              id="fecha-pago-masivo"
               type="date"
               value={fechaPago}
               onChange={e => setFechaPago(e.target.value)}
               disabled={fechaBloqueada}
               min={fechaBloqueada ? hoy : undefined}
-              max={fechaBloqueada ? hoy : undefined}
+              max={hoy}
+              aria-invalid={errorFecha ? true : undefined}
               className="w-full px-3 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600 dark:text-white disabled:bg-gray-100 dark:disabled:bg-gray-800 disabled:cursor-not-allowed"
             />
-            <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-              {fechaBloqueada
-                ? 'Como encargado solo podés registrar pagos con fecha de hoy. Si necesitás otra fecha, pedíselo a un admin.'
-                : 'Se imputa a la rendición de esa fecha. Por defecto hoy.'}
-            </p>
+            {errorFecha ? (
+              <p role="alert" className="text-xs text-red-600 dark:text-red-400 mt-1">{errorFecha}</p>
+            ) : (
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                {fechaBloqueada
+                  ? 'Como encargado solo podés registrar pagos con fecha de hoy. Si necesitás otra fecha, pedíselo a un admin.'
+                  : 'Se imputa a la rendición de esa fecha. Por defecto hoy.'}
+              </p>
+            )}
           </div>
         </div>
 
         {bloqueadoPorRendicion && (
-          <div className="flex items-start gap-2 p-3 rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-900/20 dark:border-amber-700">
-            <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" />
-            <div className="text-sm text-amber-900 dark:text-amber-200">
-              <p className="font-medium">Rendición cerrada</p>
-              <p>La rendición de hoy ya fue confirmada. No podés registrar más pagos a esta fecha. Pedile a un admin si necesitás corregir algo.</p>
-            </div>
-          </div>
+          <AvisoRendicionCerrada
+            de={nombreDeLaCaja}
+            puedeSerMio={!!cobradoPor}
+            esAdmin={!fechaBloqueada}
+            hasta={caja.cerradaHasta}
+            sePuedeElegir={!!quienesCobran}
+          />
         )}
 
         {/* Filtros: fecha (entrega o pedido) y forma de pago */}
@@ -307,7 +355,7 @@ const ModalPagosMasivos = memo(function ModalPagosMasivos({
       </div>
 
       {/* Footer */}
-      <div className="flex items-center justify-between p-4 border-t bg-gray-50 dark:bg-gray-800 dark:border-gray-700">
+      <div className="flex flex-wrap items-center justify-between gap-3 p-4 border-t bg-gray-50 dark:bg-gray-800 dark:border-gray-700">
         <div className="text-sm text-gray-600 dark:text-gray-400">
           <span>{selectedIds.size} pedido{selectedIds.size !== 1 ? 's' : ''} seleccionado{selectedIds.size !== 1 ? 's' : ''}</span>
           {selectedIds.size > 0 && (
@@ -315,8 +363,11 @@ const ModalPagosMasivos = memo(function ModalPagosMasivos({
               Total: {formatPrecio(totalSeleccionado)}
             </span>
           )}
+          {motivo && (
+            <span className="block text-xs text-amber-700 dark:text-amber-400">{motivo}</span>
+          )}
         </div>
-        <div className="flex space-x-3">
+        <div className="ml-auto flex flex-wrap justify-end gap-2 sm:gap-3">
           <Button variant="ghost" size="md" onClick={onClose}>
             Cancelar
           </Button>

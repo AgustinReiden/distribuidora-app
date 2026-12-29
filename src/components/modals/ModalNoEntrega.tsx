@@ -8,6 +8,8 @@ import { EnCapa } from '../ui/vidrio';
 export interface ModalNoEntregaProps {
   abierto: boolean;
   clienteNombre: string;
+  /** En la oficina el nombre va entero: se marca eligiendo entre varios. */
+  nombreCompleto?: boolean;
   guardando?: boolean;
   error?: string | null;
   onCancelar: () => void;
@@ -24,6 +26,7 @@ export interface ModalNoEntregaProps {
 export default function ModalNoEntrega({
   abierto,
   clienteNombre,
+  nombreCompleto = false,
   guardando = false,
   error = null,
   onCancelar,
@@ -45,7 +48,7 @@ export default function ModalNoEntrega({
           <div className="sticky top-0 bg-white dark:bg-gray-800 flex items-center justify-between px-4 py-3 border-b dark:border-gray-700">
             <div className="min-w-0">
               <h3 className="font-semibold text-stone-800 dark:text-white">No se pudo entregar</h3>
-              <p className="text-sm text-stone-500 dark:text-gray-400 truncate">{clienteNombre}</p>
+              <p className={`text-sm text-stone-500 dark:text-gray-400 ${nombreCompleto ? 'break-words' : 'truncate'}`}>{clienteNombre}</p>
             </div>
             <Button
               type="button"

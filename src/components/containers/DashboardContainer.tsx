@@ -7,6 +7,7 @@
 import React, { Suspense, useMemo } from 'react'
 import { filtrarProductosOperativos } from '../../utils/productosOperativos'
 import { Loader2 } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
 import { useMetricasQuery, useClientesOperativosQuery, useAvanceMetasQuery, useProductosQuery, periodoMensual } from '../../hooks/queries'
 import { useAuthData } from '../../contexts/AuthDataContext'
 import { useSucursal } from '../../contexts/SucursalContext'
@@ -15,6 +16,9 @@ import { useBackup } from '../../hooks/supabase'
 import { lazyWithReload } from '../../utils/lazyWithReload'
 import QueryErrorState from '../layout/QueryErrorState'
 import { stockBajo } from '../../utils/stockMinimo'
+import AvisoCajasSinCerrar from '../rendiciones/AvisoCajasSinCerrar'
+import { dejarFiltros } from '../../hooks/useFiltrosRecordados'
+import { filtrosDeCajasSinCerrar } from '../../utils/cajasSinCerrar'
 
 const VistaDashboard = lazyWithReload(() => import('../vistas/VistaDashboard'))
 
@@ -23,6 +27,20 @@ function LoadingState() {
     <div className="flex items-center justify-center py-20">
       <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
     </div>
+  )
+}
+
+/** El aviso de cajas en el tablero: «Verlas» lleva a Rendiciones con esas cajas filtradas. */
+function AvisoCajasDelTablero({ usuarioId }: { usuarioId: string | undefined }) {
+  const { currentSucursalId } = useSucursal()
+  const navigate = useNavigate()
+  return (
+    <AvisoCajasSinCerrar
+      onVerlas={desde => {
+        dejarFiltros('rendiciones', { usuarioId, sucursalId: currentSucursalId }, filtrosDeCajasSinCerrar(desde))
+        navigate('/rendiciones')
+      }}
+    />
   )
 }
 
@@ -132,6 +150,7 @@ export default function DashboardContainer(): React.ReactElement {
         totalClientes={clientes.length}
         avanceMetas={avanceMetas}
         productosStockBajo={productosStockBajo}
+        avisoCajas={isAdmin || isEncargado ? <AvisoCajasDelTablero usuarioId={user?.id} /> : null}
       />
     </Suspense>
   )

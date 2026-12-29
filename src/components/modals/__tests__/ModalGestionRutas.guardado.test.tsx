@@ -23,9 +23,11 @@ vi.mock('../../../hooks/queries', () => ({
 vi.mock('../../../hooks/useOptimizarRuta', () => ({ horarioParaRutear: () => null }))
 
 import ModalGestionRutas from '../ModalGestionRutas'
-import { fechaHaceDias, formatFecha } from '../../../utils/formatters'
+import { fechaPropuestaDeRuta } from '../../../utils/fechaRuta'
+import { formatFecha } from '../../../utils/formatters'
 
-const MANANA = fechaHaceDias(-1)
+// La fecha con la que abre el modal: mañana, y el lunes si la prueba corre un sábado.
+const PROPUESTA = fechaPropuestaDeRuta()
 const CHOFER = { id: 't1', nombre: 'Chofer Uno' } as PerfilDB
 const OTRO_CHOFER = { id: 't2', nombre: 'Chofer Dos' } as PerfilDB
 const pedido = (id: string, conPunto = true): PedidoDB => ({
@@ -38,7 +40,7 @@ const PEDIDOS = [pedido('1'), pedido('2')]
 const CHOFERES = [CHOFER]
 // La ruta guardada trae lo suyo: de quién es, para qué día y sus paradas.
 const RESULTADO = {
-  transportista_id: 't1', fecha: MANANA, pedidos: PEDIDOS,
+  transportista_id: 't1', fecha: PROPUESTA, pedidos: PEDIDOS,
   duracion_formato: '1h 30m', distancia_formato: '1.5 km',
   orden_optimizado: [{ pedido_id: '2', orden: 1 }, { pedido_id: '1', orden: 2 }],
 }
@@ -65,7 +67,7 @@ async function elegirTodo() {
 const boton = (name: string | RegExp) => screen.getByRole('button', { name })
 const sinBoton = (name: string | RegExp) => expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
 
-const FALLIDO = { mensaje: 'La ruta no se guardó: motivo.', transportistaId: 't1', fecha: MANANA, pedidoIds: ['2', '1'], horaInicio: '08:00', horaFin: '18:00' }
+const FALLIDO = { mensaje: 'La ruta no se guardó: motivo.', transportistaId: 't1', fecha: PROPUESTA, pedidoIds: ['2', '1'], horaInicio: '08:00', horaFin: '18:00' }
 
 describe('ModalGestionRutas — guardar la ruta (03-2)', () => {
   it('mientras guarda dice «Guardando la ruta…»', () => {
@@ -130,7 +132,7 @@ describe('ModalGestionRutas — lo que se guardó es lo que se ve y se imprime (
     cambiar(enCurso)
 
     expect(screen.getByRole('combobox')).toBeDisabled()
-    expect(screen.getByDisplayValue(MANANA)).toBeDisabled()
+    expect(screen.getByDisplayValue(PROPUESTA)).toBeDisabled()
     for (const b of screen.getAllByRole('button', { name: /^(Hoy|Mañana)$/ })) expect(b).toBeDisabled()
     for (const c of screen.getAllByRole('checkbox')) expect(c).toBeDisabled()
     expect(boton('Dividir entre varios')).toBeDisabled()
@@ -152,7 +154,7 @@ describe('ModalGestionRutas — lo que se guardó es lo que se ve y se imprime (
     await user.click(screen.getByRole('checkbox', { name: /#3 - Cliente 3/ }))
     await user.click(boton(/Ruta guardada/))
 
-    expect(screen.getByText('Chofer Uno', { exact: false })).toHaveTextContent(formatFecha(MANANA))
+    expect(screen.getByText('Chofer Uno', { exact: false })).toHaveTextContent(formatFecha(PROPUESTA))
     expect(screen.queryByText(/Chofer Dos/)).not.toBeInTheDocument()
     expect(screen.queryByText(/Cliente 3/)).not.toBeInTheDocument()
 
@@ -162,7 +164,7 @@ describe('ModalGestionRutas — lo que se guardó es lo que se ve y se imprime (
     await user.click(boton('Comandas'))
     const paradas = [expect.objectContaining({ id: '2', orden_optimizado: 1 }), expect.objectContaining({ id: '1', orden_optimizado: 2 })]
     for (const exportar of [props.onExportarPDF, props.onExportarManifiesto, props.onExportarHojaRutaYManifiesto]) {
-      expect(exportar).toHaveBeenCalledWith(CHOFER, paradas, expect.objectContaining({ fecha: MANANA }))
+      expect(exportar).toHaveBeenCalledWith(CHOFER, paradas, expect.objectContaining({ fecha: PROPUESTA }))
     }
     await waitFor(() => expect(props.onImprimirComandas).toHaveBeenCalledWith(paradas))
   })
@@ -186,7 +188,7 @@ describe('ModalGestionRutas — si el optimizador falla (03-5)', () => {
     // Al lado del botón de armar, no abajo de la lista.
     expect(aviso.parentElement).toContainElement(boton(/Armar ruta del día/))
     await user.click(within(aviso).getByRole('button', { name: 'Guardar en este orden, sin optimizar' }))
-    expect(props.onGuardarSinOptimizar).toHaveBeenCalledWith('t1', PEDIDOS, MANANA)
+    expect(props.onGuardarSinOptimizar).toHaveBeenCalledWith('t1', PEDIDOS, PROPUESTA)
     expect(props.onArmarRuta).not.toHaveBeenCalled()
   })
 

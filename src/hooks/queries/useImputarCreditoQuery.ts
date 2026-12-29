@@ -39,7 +39,7 @@ export function usePedidosParaImputarQuery(clienteId: string | undefined, enable
       traerTodo<PedidoParaImputar>(
         () => supabase
           .from('pedidos')
-          .select('id, fecha, created_at, total, monto_pagado, estado')
+          .select('id, fecha, created_at, total, monto_pagado, estado, transportista_id')
           .eq('cliente_id', clienteId!)
           // imputar_credito_a_pedido_impl rechaza un pedido cancelado.
           .neq('estado', 'cancelado')

@@ -1,8 +1,9 @@
-import { useState, memo } from 'react'
+import { useState, useRef, memo } from 'react'
 import { AlertTriangle } from 'lucide-react'
 import ModalBase from './ModalBase'
 import { Button } from '../ui/Button'
-import { formatPrecio } from '../../utils/formatters'
+import { formatPrecio, fechaLocalISO, sumarDiasAFechaISO } from '../../utils/formatters'
+import { diaMes } from '../../utils/rutaAbierta'
 import { MOTIVO_FALTA_STOCK, tieneRegaloConPromo, unidadesQueNoVuelvenAlStock } from '../../utils/cancelacionFaltaStock'
 import { MOTIVOS_NO_ENTREGA, MOTIVOS_CANCELACION_ADMIN } from '../../constants/motivosNoEntrega'
 import type { PedidoDB } from '../../types'
@@ -13,6 +14,11 @@ export interface ModalCancelarPedidoProps {
   onConfirm: (motivo: string, tipo: string) => Promise<void>
   onClose: () => void
   guardando: boolean
+  /**
+   * «Estaba cerrado» casi nunca es para cancelar: registra la no entrega y la boleta queda para otro
+   * día. Si el server lo rechaza, tiene que tirar el error: se muestra acá adentro.
+   */
+  onDejarParaOtroDia?: (nota: string) => Promise<void>
 }
 
 /** Motivos elegibles al cancelar: los logísticos + los administrativos (mig 143). */
@@ -26,7 +32,8 @@ const ModalCancelarPedido = memo(function ModalCancelarPedido({
   pedido,
   onConfirm,
   onClose,
-  guardando,
+  guardando: cancelando,
+  onDejarParaOtroDia,
 }: ModalCancelarPedidoProps) {
   const [tipo, setTipo] = useState('')
   const [nota, setNota] = useState('')
@@ -37,6 +44,12 @@ const ModalCancelarPedido = memo(function ModalCancelarPedido({
   // de Radix y fallaria en silencio.
   const [paso, setPaso] = useState<'motivo' | 'confirmar_falta_stock'>('motivo')
   const [confirmoInexistente, setConfirmoInexistente] = useState(false)
+  const [dejando, setDejando] = useState(false)
+  const [errorOtroDia, setErrorOtroDia] = useState<string | null>(null)
+  // El estado llega tarde para un doble toque: el ref corta en el acto.
+  const dejandoRef = useRef(false)
+  // Mientras se guarda cualquiera de las dos salidas no entra la otra.
+  const guardando = cancelando || dejando
 
   const esFaltaStock = tipo === MOTIVO_FALTA_STOCK
   const unidades = esFaltaStock ? unidadesQueNoVuelvenAlStock(pedido.items) : []
@@ -49,7 +62,32 @@ const ModalCancelarPedido = memo(function ModalCancelarPedido({
   const motivoValido = tipo !== '' && !faltaNota && !guardando
   const canConfirm = motivoValido && (!esFaltaStock || (paso === 'confirmar_falta_stock' && confirmoInexistente))
 
+  // Sólo una boleta en camino tiene una parada que marcar (lo exige `marcar_no_entregado`).
+  const ofreceOtroDia = !!onDejarParaOtroDia && tipo === 'cerrado' && pedido.estado === 'asignado'
+  // La regla es del server: una programada posterior a hoy queda; si no, pasa a mañana.
+  const hoy = fechaLocalISO()
+  const programada = pedido.fecha_entrega_programada?.slice(0, 10)
+  const queDiaQueda = programada && programada > hoy
+    ? `la entrega sigue para el ${diaMes(programada)}`
+    : `la entrega pasa a mañana, ${diaMes(sumarDiasAFechaISO(hoy, 1))}`
+
+  const dejarParaOtroDia = async (): Promise<void> => {
+    if (!onDejarParaOtroDia || dejandoRef.current || cancelando) return
+    dejandoRef.current = true
+    setDejando(true)
+    setErrorOtroDia(null)
+    try {
+      await onDejarParaOtroDia(nota.trim())
+    } catch (e) {
+      setErrorOtroDia((e as Error).message)
+    } finally {
+      dejandoRef.current = false
+      setDejando(false)
+    }
+  }
+
   const elegirTipo = (valor: string): void => {
+    setErrorOtroDia(null)
     setTipo(valor)
     setPaso('motivo')
     setConfirmoInexistente(false)
@@ -63,7 +101,7 @@ const ModalCancelarPedido = memo(function ModalCancelarPedido({
   }
 
   return (
-    <ModalBase title="Cancelar Pedido" onClose={onClose}>
+    <ModalBase title="Cancelar Pedido" onClose={onClose} guardando={dejando}>
       <div className="p-4 space-y-4">
         {/* Warning */}
         <div className="flex items-start gap-3 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg">
@@ -98,7 +136,7 @@ const ModalCancelarPedido = memo(function ModalCancelarPedido({
             id="motivo-cancelacion"
             value={tipo}
             onChange={e => elegirTipo(e.target.value)}
-            disabled={paso === 'confirmar_falta_stock'}
+            disabled={paso === 'confirmar_falta_stock' || dejando}
             className="w-full px-3 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600 dark:text-white"
           >
             <option value="">Elegí un motivo…</option>
@@ -118,11 +156,40 @@ const ModalCancelarPedido = memo(function ModalCancelarPedido({
               value={nota}
               onChange={e => setNota(e.target.value)}
               rows={2}
+              disabled={dejando}
               className="w-full px-3 py-2 border rounded-lg resize-none dark:bg-gray-700 dark:border-gray-600 dark:text-white"
             />
             {faltaNota && nota.length > 0 && (
               <p className="text-xs text-red-500 mt-1">Escribí al menos 3 caracteres</p>
             )}
+          </div>
+        )}
+
+        {ofreceOtroDia && (
+          <div className="p-3 space-y-2 rounded-lg border border-blue-200 bg-blue-50 dark:border-blue-800/50 dark:bg-blue-900/20">
+            <p className="text-sm text-blue-900 dark:text-blue-200">
+              Si sólo estaba cerrado, no hace falta cancelar: la boleta vuelve a la lista y {queDiaQueda}.
+            </p>
+            {errorOtroDia && (
+              // Arriba del botón y a la vista: en un teléfono lo de abajo queda fuera de la ventana.
+              <p
+                role="alert"
+                ref={el => el?.scrollIntoView?.({ block: 'nearest' })}
+                className="text-sm font-medium text-rose-700 dark:text-rose-300"
+              >
+                {errorOtroDia}
+              </p>
+            )}
+            <Button
+              variant="primary"
+              size="touch"
+              className="w-full"
+              onClick={() => { void dejarParaOtroDia() }}
+              disabled={guardando}
+              loading={dejando}
+            >
+              Dejarlo para otro día
+            </Button>
           </div>
         )}
 
@@ -182,6 +249,7 @@ const ModalCancelarPedido = memo(function ModalCancelarPedido({
           variant="ghost"
           size="md"
           onClick={() => (paso === 'confirmar_falta_stock' ? elegirTipo(tipo) : onClose())}
+          disabled={dejando}
         >
           Volver
         </Button>
@@ -200,7 +268,7 @@ const ModalCancelarPedido = memo(function ModalCancelarPedido({
             size="md"
             onClick={() => canConfirm && confirmar()}
             disabled={!canConfirm}
-            loading={guardando}
+            loading={cancelando}
           >
             Cancelar Pedido
           </Button>

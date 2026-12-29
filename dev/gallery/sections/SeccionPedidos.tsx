@@ -308,10 +308,10 @@ export default function SeccionPedidos() {
         <Subtitulo>Paneles de rescate (alimentados por cache)</Subtitulo>
         <div className="mt-3 space-y-4">
           <Marco etiqueta="AvisosPedidos · admin/encargado · plegado; al desplegar muestra los dos paneles">
-            <AvisosPedidos enabled onVolverAPendiente={noop} />
+            <AvisosPedidos enabled onVolverAPendiente={noop} onSeEntrego={noop} onNoSeEntrego={noop} />
           </Marco>
           <Marco etiqueta="AvisosPedidos · sin permiso de rescate · los trabados no cuentan">
-            <AvisosPedidos enabled={false} onVolverAPendiente={noop} />
+            <AvisosPedidos enabled={false} onVolverAPendiente={noop} onSeEntrego={noop} onNoSeEntrego={noop} />
           </Marco>
           <Marco etiqueta="PanelPedidosTrabados · admin/encargado · 4 pedidos, el más viejo de 23 días">
             <PanelPedidosTrabados enabled onVolverAPendiente={noop} />

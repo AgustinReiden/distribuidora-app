@@ -39,6 +39,7 @@ export interface AccionesDropdownProps {
   onVolverAPendiente?: (pedido: PedidoDB) => void;
   onEntregado?: (pedido: PedidoDB) => void;
   onEntregadoConSalvedad?: (pedido: PedidoDB) => void;
+  onNoEntregado?: (pedido: PedidoDB) => void;
   onRevertir?: (pedido: PedidoDB) => void;
   onCancelarPedido?: (pedido: PedidoDB) => void;
   onRevertirCancelacion?: (pedido: PedidoDB) => void;
@@ -65,6 +66,7 @@ function AccionesDropdown({
   onVolverAPendiente,
   onEntregado,
   onEntregadoConSalvedad,
+  onNoEntregado,
   onRevertir,
   onCancelarPedido,
   onRevertirCancelacion,
@@ -86,6 +88,7 @@ function AccionesDropdown({
         onVolverAPendiente,
         onEntregado,
         onEntregadoConSalvedad,
+        onNoEntregado,
         onRevertir,
         onCancelarPedido,
         onRevertirCancelacion,
@@ -94,7 +97,7 @@ function AccionesDropdown({
         onNotaCreditoVenta,
       },
     ),
-    [pedido, isAdmin, isPreventista, isTransportista, isEncargado, currentUserId, onHistorial, onEditar, onEditarNotas, onPreparar, onVolverAPendiente, onEntregado, onEntregadoConSalvedad, onRevertir, onCancelarPedido, onRevertirCancelacion, onRegistrarPago, onImprimirComanda, onNotaCreditoVenta],
+    [pedido, isAdmin, isPreventista, isTransportista, isEncargado, currentUserId, onHistorial, onEditar, onEditarNotas, onPreparar, onVolverAPendiente, onEntregado, onEntregadoConSalvedad, onNoEntregado, onRevertir, onCancelarPedido, onRevertirCancelacion, onRegistrarPago, onImprimirComanda, onNotaCreditoVenta],
   );
 
   return (

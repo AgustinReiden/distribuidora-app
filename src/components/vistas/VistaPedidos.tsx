@@ -108,6 +108,7 @@ export interface VistaPedidosProps {
   onVolverAPendiente: (pedido: PedidoDB) => void;
   onMarcarEntregado: (pedido: PedidoDB) => void;
   onMarcarEntregadoConSalvedad?: (pedido: PedidoDB) => void;
+  onNoEntregado?: (pedido: PedidoDB) => void;
   onDesmarcarEntregado: (pedido: PedidoDB) => void;
   onAnularSalvedad?: (pedido: PedidoDB, salvedad: PedidoSalvedadResumen) => void;
   /** Nota de crédito de venta sobre un pedido entregado (#833). */
@@ -196,6 +197,7 @@ export default function VistaPedidos({
   onVolverAPendiente,
   onMarcarEntregado,
   onMarcarEntregadoConSalvedad,
+  onNoEntregado,
   onDesmarcarEntregado,
   onAnularSalvedad,
   onNotaCreditoVenta,
@@ -363,6 +365,7 @@ export default function VistaPedidos({
                   onVolverAPendiente={onVolverAPendiente}
                   onMarcarEntregado={onMarcarEntregado}
                   onMarcarEntregadoConSalvedad={onMarcarEntregadoConSalvedad}
+                  onNoEntregado={onNoEntregado}
                   onDesmarcarEntregado={onDesmarcarEntregado}
                   onAnularSalvedad={onAnularSalvedad}
                   onCancelarPedido={onCancelarPedido}
