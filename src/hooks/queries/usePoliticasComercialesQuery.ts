@@ -116,6 +116,11 @@ export interface PoliticasComerciales {
    * Sólo lo edita el admin.
    */
   cierraCajasDesde: string | null
+  /**
+   * Si la ruta se arma y sale el mismo día: «Armar ruta» propone hoy; si no (default), el día siguiente.
+   * Reservado: lo da `politica_comercial_reservada()` a quienes la arman. Sólo lo edita el admin.
+   */
+  rutaSaleMismoDia: boolean
 }
 
 const CACHE_KEY = 'politicas_comerciales'
@@ -147,6 +152,7 @@ export const POLITICAS_POR_DEFECTO: PoliticasComerciales = {
   ventaEmpleadosCuentaMetas: false,
   alicuotaIibbPct: 0,
   cierraCajasDesde: null,
+  rutaSaleMismoDia: false,
 }
 
 function modoValido(modo: unknown): ModoMinimoPedido {
@@ -164,7 +170,7 @@ export const POLITICA_COLUMNAS_PARA_VENDER =
 
 /** Lo que sólo ven admin y encargado: lo da la RPC `politica_comercial_reservada()`. */
 export const POLITICA_COLUMNAS_RESERVADAS =
-  'comision_pct_preventista, comision_pct_otros, ventana_precio_anterior_horas, combo_margen_minimo_pct, combo_descuento_maximo_pct, comision_pct_simulacion, dias_aviso_transferencia, venta_empleados_cuenta_metas, alicuota_iibb_pct, cierra_cajas_desde'
+  'comision_pct_preventista, comision_pct_otros, ventana_precio_anterior_horas, combo_margen_minimo_pct, combo_descuento_maximo_pct, comision_pct_simulacion, dias_aviso_transferencia, venta_empleados_cuenta_metas, alicuota_iibb_pct, cierra_cajas_desde, ruta_sale_mismo_dia'
 
 const SIN_CONEXION_POLITICA = 'Sin conexión: no se pudo cargar la política comercial. Revisá la señal e intentá de nuevo.'
 
@@ -244,6 +250,8 @@ async function fetchPoliticas(sucursalId: number | null): Promise<PoliticasComer
     alicuotaIibbPct: Number(data?.alicuota_iibb_pct ?? 0) || 0,
     // Un server de antes de la migración (o quien no es de la oficina) no lo trae: sin fecha.
     cierraCajasDesde: typeof data?.cierra_cajas_desde === 'string' ? data.cierra_cajas_desde : null,
+    // Un server de antes de la migración (o quien no es de la oficina) no lo trae: al día siguiente.
+    rutaSaleMismoDia: data?.ruta_sale_mismo_dia === true,
   }
 
   // Sin expiración a propósito: un valor viejo es infinitamente mejor que
@@ -255,17 +263,27 @@ async function fetchPoliticas(sucursalId: number | null): Promise<PoliticasComer
   return politicas
 }
 
-export function usePoliticasComercialesQuery() {
-  const { currentSucursalId } = useSucursal()
-  const [cacheado, setCacheado] = useState<PoliticasComerciales | null>(null)
+/**
+ * La última política que este teléfono guardó de la sucursal, o `null`. Va con el id de su sucursal: al
+ * cambiar de una a otra no se devuelve lo de la anterior mientras se lee lo de la nueva, ni si no hay nada.
+ */
+function usePoliticaGuardada(sucursalId: number | null): PoliticasComerciales | null {
+  const [guardada, setGuardada] = useState<{ sucursalId: number | null; valor: PoliticasComerciales } | null>(null)
 
   useEffect(() => {
     let vigente = true
-    getCachedData<PoliticasComerciales>(CACHE_KEY, currentSucursalId)
-      .then(valor => { if (vigente && valor) setCacheado(valor) })
+    getCachedData<PoliticasComerciales>(CACHE_KEY, sucursalId)
+      .then(valor => { if (vigente && valor) setGuardada({ sucursalId, valor }) })
       .catch(() => { /* sin caché se usa el default */ })
     return () => { vigente = false }
-  }, [currentSucursalId])
+  }, [sucursalId])
+
+  return guardada?.sucursalId === sucursalId ? guardada.valor : null
+}
+
+export function usePoliticasComercialesQuery() {
+  const { currentSucursalId } = useSucursal()
+  const cacheado = usePoliticaGuardada(currentSucursalId)
 
   const query = useQuery({
     queryKey: politicasComercialesKeys.all(currentSucursalId),
@@ -305,15 +323,7 @@ export function usePoliticasComercialesQuery() {
  */
 export function useParametrosVencimientoQuery() {
   const { currentSucursalId } = useSucursal()
-  const [cacheado, setCacheado] = useState<PoliticasComerciales | null>(null)
-
-  useEffect(() => {
-    let vigente = true
-    getCachedData<PoliticasComerciales>(CACHE_KEY, currentSucursalId)
-      .then(valor => { if (vigente && valor) setCacheado(valor) })
-      .catch(() => { /* sin caché se usan los defaults */ })
-    return () => { vigente = false }
-  }, [currentSucursalId])
+  const cacheado = usePoliticaGuardada(currentSucursalId)
 
   const query = useQuery({
     queryKey: [...politicasComercialesKeys.all(currentSucursalId), 'vencimiento'] as const,
@@ -738,6 +748,26 @@ export function useActualizarCierraCajasDesdeMutation() {
       queryClient.invalidateQueries({ queryKey: politicasComercialesKeys.all(currentSucursalId) })
       // El aviso cuenta desde esa fecha.
       queryClient.invalidateQueries({ queryKey: cajasSinCerrarKeys.all(currentSucursalId) })
+    },
+  })
+}
+
+/**
+ * Si la ruta se arma y sale el mismo día en la sucursal activa: es la fecha que propone «Armar ruta».
+ * Sólo admin (lo hace cumplir la RPC).
+ */
+export function useActualizarRutaSaleMismoDiaMutation() {
+  const queryClient = useQueryClient()
+  const { currentSucursalId } = useSucursal()
+
+  return useMutation({
+    mutationFn: async (mismoDia: boolean) => {
+      const { error } = await supabase.rpc('actualizar_ruta_sale_mismo_dia', { p_mismo_dia: mismoDia })
+      if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar que la configuración de la ruta se haya guardado. Revisá antes de reintentar.')
+      return mismoDia
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: politicasComercialesKeys.all(currentSucursalId) })
     },
   })
 }

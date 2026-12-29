@@ -59,4 +59,12 @@ describe('fechaPropuestaDeRuta', () => {
     expect(fechaPropuestaDeRuta('2027-01-02')).toBe('2027-01-04');
     expect(fechaPropuestaDeRuta('2027-01-30')).toBe('2027-02-01');
   });
+
+  it.each([
+    ['martes', '2027-01-05', '2027-01-05'],
+    ['sábado', '2027-01-02', '2027-01-02'],
+    ['domingo', '2027-01-31', '2027-02-01'],
+  ])('en la sucursal que reparte el mismo día, el %s %s propone %s', (_dia, hoy, propuesta) => {
+    expect(fechaPropuestaDeRuta(hoy, true)).toBe(propuesta);
+  });
 });

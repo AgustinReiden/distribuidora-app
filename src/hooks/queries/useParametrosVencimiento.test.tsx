@@ -8,9 +8,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
-const { rpc, from, getCachedData } = vi.hoisted(() => ({ rpc: vi.fn(), from: vi.fn(), getCachedData: vi.fn() }))
+const { rpc, from, getCachedData, sucursal } = vi.hoisted(() => ({ rpc: vi.fn(), from: vi.fn(), getCachedData: vi.fn(), sucursal: { id: 1 } }))
 vi.mock('../supabase/base', () => ({ supabase: { rpc, from } }))
-vi.mock('../../contexts/SucursalContext', () => ({ useSucursal: () => ({ currentSucursalId: 1 }) }))
+vi.mock('../../contexts/SucursalContext', () => ({ useSucursal: () => ({ currentSucursalId: sucursal.id }) }))
 vi.mock('../../lib/offlineDb', () => ({ cacheData: vi.fn(() => Promise.resolve()), getCachedData }))
 
 import { useParametrosVencimientoQuery, politicasComercialesKeys } from './usePoliticasComercialesQuery'
@@ -21,6 +21,7 @@ function envoltorio(qc: QueryClient) {
 
 describe('useParametrosVencimientoQuery', () => {
   beforeEach(() => {
+    sucursal.id = 1
     rpc.mockReset(); from.mockReset()
     getCachedData.mockReset(); getCachedData.mockResolvedValue(null)
   })
@@ -52,6 +53,23 @@ describe('useParametrosVencimientoQuery', () => {
     const { result } = renderHook(() => useParametrosVencimientoQuery(), { wrapper: envoltorio(qc) })
     await waitFor(() => expect(result.current.diasAlertaVencimiento).toBe(30))
     expect(result.current.diasCriticoVencimiento).toBe(5)
+  })
+
+  it('al cambiar de sucursal no usa los días de la anterior, aunque la lectura del teléfono tarde', async () => {
+    let contestar!: (v: unknown) => void
+    getCachedData.mockImplementation((_clave: string, id: number) => (id === 1
+      ? Promise.resolve({ diasAlertaVencimiento: 30, diasCriticoVencimiento: 5 })
+      : new Promise(r => { contestar = r })))
+    rpc.mockReturnValue(new Promise(() => { /* sin red: nunca resuelve */ }))
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const { result, rerender } = renderHook(() => useParametrosVencimientoQuery(), { wrapper: envoltorio(qc) })
+    await waitFor(() => expect(result.current.diasAlertaVencimiento).toBe(30))
+    sucursal.id = 2
+    rerender()
+    expect(result.current.diasAlertaVencimiento).toBe(60)
+    contestar({ diasAlertaVencimiento: 20, diasCriticoVencimiento: 4 })
+    await waitFor(() => expect(result.current.diasAlertaVencimiento).toBe(20))
+    expect(result.current.diasCriticoVencimiento).toBe(4)
   })
 
   it('cuelga de la clave de políticas: editar la política en /configuracion la refresca', () => {

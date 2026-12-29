@@ -43,6 +43,7 @@ import {
   useActualizarAlertasCombosMutation,
   useActualizarDiasAtrasFechaPedidoMutation,
   useActualizarComisionPctSimulacionMutation,
+  useActualizarRutaSaleMismoDiaMutation,
   POLITICAS_POR_DEFECTO,
   POLITICA_COLUMNAS_PARA_VENDER,
   POLITICA_COLUMNAS_RESERVADAS,
@@ -102,6 +103,28 @@ describe('usePoliticasComercialesQuery — lo reservado va por RPC (1564-b6, pla
     const sin = renderHook(() => usePoliticasComercialesQuery(), { wrapper })
     await waitFor(() => expect(sin.result.current.isSuccess).toBe(true))
     expect(sin.result.current.politicas.cierraCajasDesde).toBeNull()
+  })
+
+  it('si la ruta sale el mismo día sale de la RPC; una base sin la columna queda en «al día siguiente»', async () => {
+    expect(POLITICA_COLUMNAS_RESERVADAS.split(', ')).toContain('ruta_sale_mismo_dia')
+    m.reservada = { data: [{ ruta_sale_mismo_dia: true }], error: null }
+    const con = renderHook(() => usePoliticasComercialesQuery(), { wrapper })
+    await waitFor(() => expect(con.result.current.politicas.rutaSaleMismoDia).toBe(true))
+    m.reservada = { data: [{ comision_pct_otros: 3 }], error: null }
+    const sin = renderHook(() => usePoliticasComercialesQuery(), { wrapper })
+    await waitFor(() => expect(sin.result.current.isSuccess).toBe(true))
+    expect(sin.result.current.politicas.rutaSaleMismoDia).toBe(false)
+  })
+
+  it('cambiar si la ruta sale el mismo día va por su RPC, y el rechazo llega con su motivo', async () => {
+    m.rpc.mockResolvedValue({ data: true, error: null })
+    const { result } = renderHook(() => useActualizarRutaSaleMismoDiaMutation(), { wrapper })
+    await act(async () => { await result.current.mutateAsync(true) })
+    expect(m.rpc).toHaveBeenCalledWith('actualizar_ruta_sale_mismo_dia', { p_mismo_dia: true })
+    m.rpc.mockResolvedValue({ data: null, error: { message: 'Sólo un admin puede cambiar qué fecha propone «Armar ruta»', code: '42501' } })
+    await act(async () => {
+      await expect(result.current.mutateAsync(false)).rejects.toThrow('Sólo un admin')
+    })
   })
 
   it('nunca pide lo reservado por REST: si la RPC falla (también PGRST202) es un error de la carga y manda el caché', async () => {

@@ -19,6 +19,7 @@ import {
   useActualizarComisionPctSimulacionMutation,
   useActualizarDiasAvisoTransferenciaMutation,
   useActualizarCierraCajasDesdeMutation,
+  useActualizarRutaSaleMismoDiaMutation,
   useActualizarAlicuotaIibbMutation,
   useActualizarMargenRedondeoCobroMutation,
   useActualizarVentaEmpleadosCuentaMetasMutation,
@@ -57,6 +58,7 @@ export default function ConfiguracionContainer() {
   const actualizarDiasAtrasFechaPedido = useActualizarDiasAtrasFechaPedidoMutation()
   const actualizarDiasAvisoTransferencia = useActualizarDiasAvisoTransferenciaMutation()
   const actualizarCierraCajasDesde = useActualizarCierraCajasDesdeMutation()
+  const actualizarRutaSaleMismoDia = useActualizarRutaSaleMismoDiaMutation()
   const actualizarAlicuotaIibb = useActualizarAlicuotaIibbMutation()
   const actualizarMargenRedondeoCobro = useActualizarMargenRedondeoCobroMutation()
   const actualizarVentaEmpleadosMetas = useActualizarVentaEmpleadosCuentaMetasMutation()
@@ -193,6 +195,15 @@ export default function ConfiguracionContainer() {
     }
   }, [actualizarCierraCajasDesde, notify])
 
+  const handleGuardarRutaSaleMismoDia = useCallback(async (mismoDia: boolean) => {
+    try {
+      await actualizarRutaSaleMismoDia.mutateAsync(mismoDia)
+      notify.success(mismoDia ? '«Armar ruta» propone la fecha de hoy' : '«Armar ruta» propone el día siguiente')
+    } catch (err) {
+      notify.error(err instanceof Error ? err.message : 'No se pudo guardar la configuración')
+    }
+  }, [actualizarRutaSaleMismoDia, notify])
+
   const handleGuardarAlicuotaIibb = useCallback(async (pct: number) => {
     try {
       const guardada = await actualizarAlicuotaIibb.mutateAsync(pct)
@@ -291,6 +302,10 @@ export default function ConfiguracionContainer() {
         puedeEditarCierraCajasDesde={isAdmin}
         guardandoCierraCajasDesde={actualizarCierraCajasDesde.isPending}
         onGuardarCierraCajasDesde={handleGuardarCierraCajasDesde}
+        rutaSaleMismoDia={politicas.rutaSaleMismoDia}
+        puedeEditarRutaSaleMismoDia={isAdmin}
+        guardandoRutaSaleMismoDia={actualizarRutaSaleMismoDia.isPending}
+        onGuardarRutaSaleMismoDia={handleGuardarRutaSaleMismoDia}
         alicuotaIibbPct={politicas.alicuotaIibbPct}
         puedeEditarAlicuotaIibb={isAdmin}
         guardandoAlicuotaIibb={actualizarAlicuotaIibb.isPending}

@@ -33,18 +33,19 @@ const PEDIDO = {
 type Props = ComponentProps<typeof ModalGestionRutas>
 
 /** Abre el modal un día dado, a la hora argentina en que se arma la ruta. */
-function abrir(dia: string, hora = '14:30') {
+function abrir(dia: string, hora = '14:30', extra: Partial<Props> = {}) {
   vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${dia}T${hora}:00-03:00`) })
   const onArmarRuta = vi.fn<Props['onArmarRuta']>()
-  render(
+  const modal = (p: Partial<Props>) => (
     <ModalGestionRutas
       transportistas={[CHOFER]} pedidos={[PEDIDO]} onArmarRuta={onArmarRuta} onArmarRutaMulti={vi.fn()}
       onExportarPDF={vi.fn()} onExportarManifiesto={vi.fn()} onExportarHojaRutaYManifiesto={vi.fn()}
       onImprimirComandas={vi.fn()} onGuardarSinOptimizar={vi.fn()} onReintentarGuardado={vi.fn()}
-      onClose={vi.fn()} loading={false} guardando={false} rutaOptimizada={null} error={null}
-    />,
+      onClose={vi.fn()} loading={false} guardando={false} rutaOptimizada={null} error={null} {...p}
+    />
   )
-  return { onArmarRuta }
+  const { rerender } = render(modal(extra))
+  return { onArmarRuta, cambiar: (p: Partial<Props>) => rerender(modal({ ...extra, ...p })) }
 }
 const boton = (name: string | RegExp) => screen.getByRole('button', { name })
 
@@ -81,6 +82,64 @@ describe('ModalGestionRutas — la fecha que propone', () => {
     expect(screen.getByDisplayValue(manana)).toBeInTheDocument()
     expect(boton('Mañana')).toHaveAttribute('aria-pressed', 'true')
     expect(screen.queryByRole('button', { name: 'Lunes' })).not.toBeInTheDocument()
+  })
+
+  // La ruta ya se pidió con la fecha que se veía: cambiarla ahí la mostraba guardada para otro día.
+  it.each([
+    [/Armar ruta del día/, 'onArmarRuta'],
+    [/sin optimizar/i, 'onGuardarSinOptimizar'],
+  ] as const)('con %s ya tocado, la configuración que llega tarde no cambia la fecha', (nombre, aviso) => {
+    const pedida = vi.fn()
+    const { cambiar } = abrir('2027-01-05', '14:30', { [aviso]: pedida, error: 'No se pudo optimizar' })
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 't1' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: /#1 - Cliente 1/ }))
+    fireEvent.click(boton(nombre))
+    expect(pedida.mock.calls[0][2]).toBe('2027-01-06')
+    cambiar({ rutaSaleMismoDia: true })
+    expect(screen.getByDisplayValue('2027-01-06')).toBeInTheDocument()
+  })
+
+  // Elegido el chofer (o «Dividir»), la fecha es la de lo que se está armando: si se movía, se perdía lo
+  // tildado, y en «Dividir» volvía a entrar un pedido que se había sacado.
+  const tildado = () => (screen.getByRole('checkbox', { name: /#1 - Cliente 1/ }) as HTMLInputElement).checked
+  it('con el chofer elegido, la configuración que llega tarde no mueve la fecha ni lo tildado', () => {
+    const { cambiar } = abrir('2027-01-05')
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 't1' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: /#1 - Cliente 1/ }))
+    cambiar({ rutaSaleMismoDia: true })
+    expect(screen.getByDisplayValue('2027-01-06')).toBeInTheDocument()
+    expect(tildado()).toBe(true)
+  })
+
+  it('dividiendo, tampoco vuelve a entrar un pedido que se sacó', () => {
+    const { cambiar } = abrir('2027-01-05')
+    fireEvent.click(boton(/Dividir entre varios/))
+    expect(tildado()).toBe(true)
+    fireEvent.click(screen.getByRole('checkbox', { name: /#1 - Cliente 1/ }))
+    cambiar({ rutaSaleMismoDia: true })
+    expect(screen.getByDisplayValue('2027-01-06')).toBeInTheDocument()
+    expect(tildado()).toBe(false)
+  })
+
+  // El servidor la rechaza, pero recién después de calcular toda la ruta.
+  it.each([
+    ['pasada', '2027-01-04', /Esa fecha ya pasó/],
+    ['vacía', '', /Elegí la fecha de la ruta/],
+  ])('con una fecha %s avisa y no deja armar', (_cual, fecha, aviso) => {
+    abrir('2027-01-05')
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 't1' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: /#1 - Cliente 1/ }))
+    expect(boton(/Armar ruta del día/)).toBeEnabled()
+    fireEvent.change(screen.getByDisplayValue('2027-01-06'), { target: { value: fecha } })
+    expect(screen.getByText(aviso)).toBeInTheDocument()
+    expect(screen.queryByText(/La verá el/i)).not.toBeInTheDocument()
+    // Al cambiar la fecha se destilda: se vuelve a tildar, así lo único que frena es la fecha.
+    const tildar = () => fireEvent.click(screen.getByRole('checkbox', { name: /#1 - Cliente 1/ }))
+    tildar()
+    expect(boton(/Armar ruta del día \(1\)/)).toBeDisabled()
+    fireEvent.click(boton('Mañana'))
+    tildar()
+    expect(boton(/Armar ruta del día \(1\)/)).toBeEnabled()
   })
 
   // A las 22 de Argentina en UTC ya es domingo: el día que manda es el argentino.

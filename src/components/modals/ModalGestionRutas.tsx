@@ -134,6 +134,8 @@ export interface ModalGestionRutasProps {
   /** Para el modal de cambio/devolución embebido (agregar parada). */
   clientes?: ClienteDB[];
   productos?: ProductoDB[];
+  /** La sucursal arma la ruta y la reparte el mismo día: propone la fecha de hoy. Sin dato, mañana. */
+  rutaSaleMismoDia?: boolean;
   /**
    * Crea una parada de cambio (pedido especial canal='cambio') y devuelve su
    * pedido_id, que se agrega automáticamente a la selección de la ruta.
@@ -336,6 +338,7 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
   pedidos,
   clientes = [],
   productos = [],
+  rutaSaleMismoDia,
   onCrearCambio,
   onArmarRuta,
   onGuardarSinOptimizar,
@@ -363,17 +366,26 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
   const [paramsPorChofer, setParamsPorChofer] = useState<Record<string, { maxParadas: string; zonas: string[] }>>({});
   const [transportistaSeleccionado, setTransportistaSeleccionado] = useState<string>('');
   const [busquedaPedido, setBusquedaPedido] = useState<string>('');
-  // Fecha de entrega de la ruta. Generalmente se arma el día anterior, así que
-  // el default es mañana (el sábado, el lunes: ver `fechaPropuestaDeRuta`); se
-  // puede elegir de hoy en adelante.
+  // Fecha de entrega de la ruta: la propuesta (mañana, o hoy en la sucursal que la reparte el mismo día:
+  // ver `fechaPropuestaDeRuta`) hasta que se elige otra, de hoy en adelante. Se propone desde el día en
+  // que se abrió: a medianoche no se corre sola. Y no es el valor inicial del estado, porque la
+  // configuración de la sucursal puede llegar con la ventana ya abierta.
   const hoyISO = fechaLocalISO();
   const mananaISO = fechaHaceDias(-1);
-  const propuestaISO = fechaPropuestaDeRuta(hoyISO);
-  const [fechaEntrega, setFechaEntrega] = useState<string>(propuestaISO);
+  const siguienteISO = fechaPropuestaDeRuta(hoyISO);
+  const [hoyAlAbrir] = useState<string>(hoyISO);
+  const [fechaElegida, setFechaEntrega] = useState<string | null>(null);
+  const fechaEntrega = fechaElegida ?? fechaPropuestaDeRuta(hoyAlAbrir, rutaSaleMismoDia);
+  // Elegido el chofer (o «Dividir»), la fecha es la de lo que se está armando y ya no se mueve sola: con
+  // otra fecha se vuelve a tildar desde cero, y en «Dividir» entraba de nuevo un pedido que se había sacado.
+  const fijarFecha = (): void => setFechaEntrega(fechaEntrega);
+  const errorDeFecha = fechaEntrega === '' ? 'Elegí la fecha de la ruta.'
+    : fechaEntrega < hoyISO ? 'Esa fecha ya pasó: elegí otra.' : null;
   const atajosFecha = [
     { nombre: 'Hoy', fecha: hoyISO },
     { nombre: 'Mañana', fecha: mananaISO },
-    ...(propuestaISO !== mananaISO ? [{ nombre: 'Lunes', fecha: propuestaISO }] : []),
+    // El sábado, mañana es domingo y no se reparte.
+    ...(siguienteISO !== mananaISO ? [{ nombre: 'Lunes', fecha: siguienteISO }] : []),
   ];
   // Hora a la que arranca el recorrido (sale del depósito). Ancla las ventanas
   // horarias en la optimización para priorizar los horarios de entrega.
@@ -755,7 +767,7 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
     };
   }, [vistaActiva, pedidosOrdenados, pedidosSeleccionados]);
 
-  const sePuedeArmar = !!transportistaSeleccionado && !loading && !guardando
+  const sePuedeArmar = !!transportistaSeleccionado && !loading && !guardando && !errorDeFecha
     && pedidosSeleccionados.length > 0 && !rutaExistenteDesconocida;
 
   // «Guardar de nuevo» guarda la ruta que se calculó, así que sólo vale si lo que se ve es esa.
@@ -997,9 +1009,13 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
                       </button>
                     ))}
                   </div>
-                  <span className="text-xs text-blue-700">
-                    El transportista la verá el {formatDate(fechaEntrega, { weekday: 'long' }).replace(',', '')}.
-                  </span>
+                  {errorDeFecha ? (
+                    <span role="alert" className="text-xs font-medium text-red-700">{errorDeFecha}</span>
+                  ) : (
+                    <span className="text-xs text-blue-700">
+                      El transportista la verá el {formatDate(fechaEntrega, { weekday: 'long' }).replace(',', '')}.
+                    </span>
+                  )}
                 </div>
                 <div className="mt-3 flex flex-wrap items-center gap-3">
                   <label className="text-sm font-medium flex items-center gap-1.5 text-blue-900">
@@ -1168,8 +1184,10 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
                   </div>
                 </div>
                 <div className="flex items-center gap-2 mt-2">
+                  {/* Con su nombre: la fecha de la ruta tiene otro botón «Hoy» en la misma ventana. */}
                   <button
                     type="button"
+                    aria-label="Hoy, en el filtro de pedidos"
                     onClick={() => {
                       setFiltroDesde(hoyISO);
                       setFiltroHasta(hoyISO);
@@ -1202,7 +1220,7 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setModoDividir(true)}
+                    onClick={() => { fijarFecha(); setModoDividir(true); }}
                     className={`flex-1 px-3 py-2 text-sm font-medium rounded-lg transition-colors ${modoDividir ? 'bg-blue-600 text-white' : 'text-gray-600 hover:bg-gray-100'}`}
                   >
                     Dividir entre varios
@@ -1216,7 +1234,7 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
                   <label className="block text-sm font-medium mb-2">Seleccionar Transportista</label>
                   <select
                     value={transportistaSeleccionado}
-                    onChange={(e: ChangeEvent<HTMLSelectElement>) => setTransportistaSeleccionado(e.target.value)}
+                    onChange={(e: ChangeEvent<HTMLSelectElement>) => { fijarFecha(); setTransportistaSeleccionado(e.target.value); }}
                     className="w-full px-3 py-2 border rounded-lg"
                     disabled={loading}
                   >
@@ -2019,7 +2037,7 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
                 modoDividir ? (
                   <Button
                     onClick={handleDividir}
-                    disabled={repartidoresSel.size === 0 || loading || guardando || jornadaInvalida || pedidosSeleccionados.length === 0 || rutasDeLosRepartidoresDesconocidas || maxParadasIlegible}
+                    disabled={repartidoresSel.size === 0 || !!errorDeFecha || loading || guardando || jornadaInvalida || pedidosSeleccionados.length === 0 || rutasDeLosRepartidoresDesconocidas || maxParadasIlegible}
                     variant="primary"
                     size="lg"
                     loading={loading || guardando}

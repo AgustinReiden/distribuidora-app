@@ -30,6 +30,7 @@ vi.mock('../../../hooks/queries/usePoliticasComercialesQuery', () => {
     useActualizarComisionPctSimulacionMutation: mutacion,
     useActualizarDiasAvisoTransferenciaMutation: mutacion,
     useActualizarCierraCajasDesdeMutation: mutacion,
+    useActualizarRutaSaleMismoDiaMutation: mutacion,
     useActualizarAlicuotaIibbMutation: mutacion,
     useActualizarMargenRedondeoCobroMutation: mutacion,
     useActualizarVentaEmpleadosCuentaMetasMutation: mutacion,
