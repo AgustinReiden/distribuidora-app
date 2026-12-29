@@ -56,6 +56,16 @@ const boleta = (extra: Record<string, unknown> = {}) => ({
   transportista_id: 't-1', cliente: { nombre_fantasia: 'Kiosco de prueba' }, ...extra,
 }) as unknown as PedidoDB
 
+/**
+ * Radix pone `pointer-events: none` en el body apenas monta el diálogo y habilita el contenido en el
+ * dibujo siguiente: quien toca en el medio falla, y en el CI pasó. Se espera a que el botón reciba el puntero.
+ */
+const botonListo = async (nombre: string) => {
+  const boton = await screen.findByRole('button', { name: nombre })
+  await waitFor(() => expect(getComputedStyle(boton).pointerEvents).not.toBe('none'))
+  return boton
+}
+
 // Las ventanas se cargan diferidas: en frío tardan más que la espera de un test.
 beforeAll(async () => {
   await Promise.all([
@@ -85,7 +95,7 @@ describe('EntregaDeBoleta con la fecha de la ruta', () => {
     render(<EntregaDeBoleta pedido={boleta({ estado_pago: 'pagado' })} fechaInicial="2026-12-15" onCerrar={onCerrar} />)
 
     expect(await screen.findByLabelText('Fecha de entrega')).toHaveValue('2026-12-15')
-    await user.click(screen.getByRole('button', { name: 'Confirmar' }))
+    await user.click(await botonListo('Confirmar'))
 
     await waitFor(() => expect(onCerrar).toHaveBeenCalled())
     expect(cambiarEstado).toHaveBeenCalledWith({ pedidoId: 42, nuevoEstado: 'entregado', fechaEntrega: '2026-12-15' })
@@ -136,7 +146,7 @@ describe('EntregaDeBoleta con la fecha de la ruta', () => {
     const user = userEvent.setup()
     render(<EntregaDeBoleta pedido={boleta({ estado_pago: 'pagado' })} fechaInicial="2026-12-15" onCerrar={vi.fn()} />)
 
-    await user.click(await screen.findByRole('button', { name: 'Confirmar' }))
+    await user.click(await botonListo('Confirmar'))
 
     await waitFor(() => expect(notify.error).toHaveBeenCalledWith('La rendición de ese día ya está cerrada'))
     expect(notify.success).not.toHaveBeenCalled()
@@ -146,7 +156,7 @@ describe('EntregaDeBoleta con la fecha de la ruta', () => {
     const user = userEvent.setup()
     render(<EntregaDeBoleta pedido={boleta({ canal: 'cambio', total: 0 })} fechaInicial="2026-12-15" onCerrar={vi.fn()} />)
 
-    await user.click(await screen.findByRole('button', { name: 'Confirmar' }))
+    await user.click(await botonListo('Confirmar'))
 
     await waitFor(() => expect(completarCambio).toHaveBeenCalledWith({
       pedidoId: '42', transportistaId: 't-1', fecha: '2026-12-15',
@@ -191,7 +201,7 @@ describe('EntregaDeBoleta abierta un rato largo', () => {
     const user = userEvent.setup()
     render(<EntregaDeBoleta pedido={boleta()} onCerrar={onCerrar} />)
 
-    const guardar = await screen.findByRole('button', { name: 'Entregar y registrar pago' })
+    const guardar = await botonListo('Entregar y registrar pago')
     await waitFor(() => expect(guardar).toBeEnabled())
     await user.click(guardar)
     await waitFor(() => expect(cambiarEstado).toHaveBeenCalled())
