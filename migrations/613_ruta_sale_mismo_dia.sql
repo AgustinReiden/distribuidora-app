@@ -1,5 +1,5 @@
 -- =========================================================================
--- NNN · SI LA RUTA QUE SE ARMA SALE EL MISMO DÍA O AL DÍA SIGUIENTE, POR SUCURSAL (sobre la 611)
+-- 613 · SI LA RUTA QUE SE ARMA SALE EL MISMO DÍA O AL DÍA SIGUIENTE, POR SUCURSAL (sobre la 612)
 --
 -- Se aplica en LF. Ensayo: scripts/test-ruta-sale-mismo-dia.sql (sin esta migración falla).
 --
@@ -40,7 +40,7 @@ DECLARE
 BEGIN
   SELECT md5(prosrc) INTO v FROM pg_proc WHERE oid = to_regprocedure('public.politica_comercial_reservada()');
   IF v IS DISTINCT FROM '2c9c84d7d377726ec06c9b23e017c057' THEN
-    RAISE EXCEPTION 'mig NNN · politica_comercial_reservada() cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', v;
+    RAISE EXCEPTION 'mig 613 · politica_comercial_reservada() cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', v;
   END IF;
 END
 $premisas$;
@@ -127,10 +127,10 @@ DO $post$
 BEGIN
   IF EXISTS (SELECT 1 FROM public.sucursales WHERE id = 2)
      AND (SELECT ruta_sale_mismo_dia FROM public.politicas_comerciales WHERE sucursal_id = 2) IS DISTINCT FROM true THEN
-    RAISE EXCEPTION 'mig NNN · la sucursal 2 no quedó con la ruta del mismo día';
+    RAISE EXCEPTION 'mig 613 · la sucursal 2 no quedó con la ruta del mismo día';
   END IF;
   IF EXISTS (SELECT 1 FROM public.politicas_comerciales WHERE sucursal_id <> 2 AND ruta_sale_mismo_dia) THEN
-    RAISE EXCEPTION 'mig NNN · otra sucursal quedó con la ruta del mismo día';
+    RAISE EXCEPTION 'mig 613 · otra sucursal quedó con la ruta del mismo día';
   END IF;
 END
 $post$;
