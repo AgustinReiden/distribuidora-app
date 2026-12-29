@@ -76,15 +76,15 @@ afterEach(() => {
 describe('ModalPagoPedido · la entrega con el control del chofer cerrado ese día', () => {
   it.each([['admin', true], ['encargado', false]] as const)('el %s: un solo aviso, los dos botones apagados y el motivo al lado', (_rol, isAdmin) => {
     cerrar('c-raul', hoy)
-    caja.controlada.add(`c-raul|${dia(-1)}`)
     const { onConfirmar, onEntregarSinPago } = montar({ isAdmin })
     expect(entregarYCobrar()).toBeDisabled()
     expect(aCuenta()).toBeDisabled()
     expect(screen.getAllByRole('alert')).toHaveLength(1)
-    expect(screen.getByRole('alert')).toHaveTextContent(`La caja de Raúl está cerrada hasta el ${formatDate(hoy)}: esta entrega la reabriría.`)
-    // Ayer también está cerrado: no se aconseja otra fecha.
-    expect(screen.getByRole('alert')).toHaveTextContent('Para marcar esa entrega hay que reabrir esa caja.')
-    expect(veces(/está cerrada hasta/g)).toBe(1)
+    expect(screen.getByRole('alert')).toHaveTextContent(`La rendición de Raúl del ${formatDate(hoy)} ya fue controlada o está en disconformidad: esta entrega la reabriría.`)
+    // No se miró si los otros días siguen abiertos: se dice así, sin prometerlo.
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Para marcar esa entrega hay que resolver o reabrir ese control, o corregir la fecha si se entregó un día que siga abierto.')
+    expect(document.body).not.toHaveTextContent(/está cerrada hasta/)
     expect(document.body).not.toHaveTextContent(/se va a rechazar/)
     expect(pie()).toHaveTextContent('La caja de Raúl está cerrada: no se puede marcar la entrega')
     fireEvent.click(entregarYCobrar())
@@ -99,12 +99,39 @@ describe('ModalPagoPedido · la entrega con el control del chofer cerrado ese d�
     ponerEntrega(dia(-3))
     expect(entregarYCobrar()).toBeDisabled()
     expect(aCuenta()).toBeDisabled()
-    expect(screen.getByRole('alert')).toHaveTextContent('hay que reabrir esa caja o corregir la fecha si se entregó otro día.')
+    expect(screen.getByRole('alert')).toHaveTextContent('o corregir la fecha si se entregó un día que siga abierto.')
     ponerEntrega(hoy)
     expect(screen.queryByRole('alert')).toBeNull()
     expect(entregarYCobrar()).toBeEnabled()
     fireEvent.click(aCuenta())
     await waitFor(() => expect(onEntregarSinPago).toHaveBeenCalledWith({ fechaEntrega: hoy }))
+  })
+
+  it('con días posteriores ya cerrados nombra el de la entrega: es el único que la frena', () => {
+    for (const n of [-5, -4, -3, -2, -1]) cerrar('c-raul', dia(n))
+    montar()
+    ponerEntrega(dia(-5))
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(screen.getByRole('alert')).toHaveTextContent(`La rendición de Raúl del ${formatDate(dia(-5))} ya fue controlada`)
+    expect(screen.getByRole('alert')).not.toHaveTextContent(formatDate(dia(-1)))
+    // Reabierta la de ese día, la entrega entra aunque los otros sigan cerrados.
+    cleanup()
+    caja.controlada.delete(`c-raul|${dia(-5)}`)
+    montar()
+    ponerEntrega(dia(-5))
+    expect(aCuenta()).toBeEnabled()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('si además está cerrada la caja del día del cobro, son dos días: dice los dos', () => {
+    cerrar('c-raul', dia(-3))
+    cerrar('c-raul', hoy)
+    montar({ isAdmin: false })
+    ponerEntrega(dia(-3))
+    const avisos = screen.getAllByRole('alert').map(a => a.textContent)
+    expect(avisos).toHaveLength(2)
+    expect(avisos.join(' ')).toContain(`La rendición de Raúl del ${formatDate(dia(-3))} ya fue controlada`)
+    expect(avisos.join(' ')).toContain('La rendición de hoy de Raúl ya fue confirmada')
   })
 
   it('si el rango de la entrega es sólo hoy, no aconseja otra fecha', () => {
@@ -137,18 +164,29 @@ describe('ModalPagoPedido · la entrega con el control del chofer cerrado ese d�
     expect(screen.getByRole('button', { name: 'Confirmar entrega' })).toBeDisabled()
   })
 
-  it('una boleta sin chofer mira la caja del que se elige; retiró en depósito no tiene caja', () => {
+  it('una boleta sin chofer mira la caja del que se elige; retiró en depósito, la de quien la marca (mig 580)', () => {
     cerrar('c-beto', hoy)
     montar({ pedirChofer: true, pedido: { ...pedido, transportista_id: null } as unknown as PedidoDB })
     expect(screen.queryByRole('alert')).toBeNull()
     const repartio = screen.getAllByRole('combobox').find(c => c.querySelector('option[value="c-beto"]') && c !== quien()) as HTMLSelectElement
     fireEvent.change(repartio, { target: { value: 'c-beto' } })
     expect(aCuenta()).toBeDisabled()
-    expect(screen.getByRole('alert')).toHaveTextContent('La caja de Beto está cerrada')
+    expect(screen.getByRole('alert')).toHaveTextContent('La rendición de Beto del')
     const retiro = Array.from(repartio.options).find(o => /retir/i.test(o.textContent ?? '')) as HTMLOptionElement
     fireEvent.change(repartio, { target: { value: retiro.value } })
     expect(screen.queryByRole('alert')).toBeNull()
     expect(aCuenta()).toBeEnabled()
+    cleanup()
+    cerrar('yo', hoy)
+    montar({ pedirChofer: true, pedido: { ...pedido, transportista_id: null } as unknown as PedidoDB })
+    const otra = screen.getAllByRole('combobox').find(c => c.querySelector('option[value="c-beto"]') && c !== quien()) as HTMLSelectElement
+    fireEvent.change(otra, { target: { value: retiro.value } })
+    expect(aCuenta()).toBeDisabled()
+    expect(entregarYCobrar()).toBeDisabled()
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(screen.getByRole('alert')).toHaveTextContent(`Tu rendición del ${formatDate(hoy)} ya fue controlada`)
+    expect(screen.getByRole('alert')).not.toHaveTextContent(/chofer/)
+    expect(pie()).toHaveTextContent('Tu caja está cerrada: no se puede marcar la entrega')
   })
 })
 
@@ -191,9 +229,28 @@ describe('ModalPagoPedido · el cobro con la caja de quien cobró cerrada', () =
     expect(pie()).toHaveTextContent('Tu caja está cerrada: el cobro se rechazaría')
   })
 
-  it('un adelanto de sueldo no es de ninguna caja: no lo frena', () => {
+  it('el admin corre la entrega a un día abierto con la caja de hoy cerrada: el cobro queda en hoy, lo dice, y en «Yo» se cobra', async () => {
     cerrar('c-raul', hoy)
-    cerrar('yo', hoy)
+    const { onConfirmar } = montar()
+    ponerEntrega(dia(-1))
+    const cobro = screen.getByLabelText('Fecha del cobro')
+    expect(cobro).toHaveValue(hoy)
+    expect(document.body).not.toHaveTextContent(/no puede ser posterior a hoy/)
+    expect(screen.getByRole('alert')).toHaveTextContent(`La caja de Raúl está cerrada hasta el ${formatDate(hoy)}: su cobro se rechazaría.`)
+    expect(entregarYCobrar()).toBeDisabled()
+    expect(pie()).toHaveTextContent('La caja de Raúl está cerrada: el cobro se rechazaría')
+    expect(aCuenta()).toBeEnabled()
+    // La propia está abierta: el cobro vuelve a acompañar a la entrega.
+    fireEvent.change(quien(), { target: { value: '' } })
+    expect(cobro).toHaveValue(dia(-1))
+    expect(screen.queryByRole('alert')).toBeNull()
+    fireEvent.click(entregarYCobrar())
+    await waitFor(() => expect(onConfirmar).toHaveBeenCalledTimes(1))
+    expect(onConfirmar.mock.calls[0][0]).toMatchObject({ fechaPago: dia(-1), fechaEntrega: dia(-1), cobradoPor: null })
+  })
+
+  it('un adelanto de sueldo va a nombre de quien lo carga: no lo frena la caja del chofer', () => {
+    cerrar('c-raul', hoy)
     montar({ ...cobrarSolo, admiteAdelantoSueldo: true })
     expect(registrar()).toBeDisabled()
     fireEvent.change(screen.getByLabelText('Forma de pago'), { target: { value: 'adelanto_sueldo' } })

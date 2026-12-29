@@ -58,6 +58,8 @@ import DiferenciasCajaMes from '../rendiciones/DiferenciasCajaMes'
 import AvisoCajasSinCerrar from '../rendiciones/AvisoCajasSinCerrar'
 import { usePoliticasComercialesQuery } from '../../hooks/queries/usePoliticasComercialesQuery'
 import { cajasSinCerrarKeys } from '../../hooks/queries/useCajasSinCerrarQuery'
+import { rendicionCerradaKeys } from '../../hooks/queries/useRendicionCerradaQuery'
+import { ultimaFechaCajaCerradaKeys } from '../../hooks/queries/useUltimaFechaCajaCerradaQuery'
 import { filtrosDeCajasSinCerrar, quedaSinCerrar, quedaSinControlar } from '../../utils/cajasSinCerrar'
 import TransferenciasAVerificar from '../rendiciones/TransferenciasAVerificar'
 import RedondeosDeRendicion from '../rendiciones/RedondeosDeRendicion'
@@ -1193,9 +1195,12 @@ export default function VistaRendiciones(): React.ReactElement {
     totalEntregado: resumenes.reduce((sum, r) => sum + r.total_entregado, 0)
   }), [resumenes, cierraCajasDesde])
 
-  // Cerrar, reabrir o resolver una caja cambia la cuenta del aviso.
+  // Cerrar, reabrir o resolver una caja cambia la cuenta del aviso, y lo que las ventanas de cobro y de
+  // entrega saben de esa caja (con lo viejo, dejaban apagado lo que el server ya acepta).
   useEffect(() => {
-    queryClient.invalidateQueries({ queryKey: cajasSinCerrarKeys.all(currentSucursalId) })
+    for (const queryKey of [cajasSinCerrarKeys.all(currentSucursalId), rendicionCerradaKeys.all, ultimaFechaCajaCerradaKeys.all]) {
+      queryClient.invalidateQueries({ queryKey })
+    }
   }, [resumenes, queryClient, currentSucursalId])
 
   return (

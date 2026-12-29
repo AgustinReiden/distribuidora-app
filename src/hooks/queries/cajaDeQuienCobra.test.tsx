@@ -16,7 +16,7 @@ vi.mock('../supabase/base', () => ({
 vi.mock('../../contexts/SucursalContext', () => ({ useSucursal: () => ({ currentSucursalId: 1 }) }))
 
 import { useFechaMinimaPago, useFechasMinimasPorCobrador } from './useUltimaFechaCajaCerradaQuery'
-import { useRendicionCerradaQuery } from './useRendicionCerradaQuery'
+import { useControlRendicionCerradoQuery, useRendicionCerradaQuery } from './useRendicionCerradaQuery'
 
 function envoltorio() {
   const cliente = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -76,5 +76,27 @@ describe('la caja de quien cobra (D6)', () => {
 
     await waitFor(() => expect(rpc).toHaveBeenCalled())
     expect(rpc).toHaveBeenCalledWith('rendicion_dia_cerrada', { p_fecha: '2026-11-27', p_sucursal_id: 1 })
+  })
+
+  it('al volver a abrir la ventana pregunta de nuevo: la caja que otro reabrió recién deja de figurar cerrada', async () => {
+    let cerrada = true
+    rpc.mockImplementation(async (fn: string) =>
+      ({ data: fn === 'ultima_fecha_caja_cerrada' ? (cerrada ? '2026-11-27' : null) : cerrada, error: null }))
+    const wrapper = envoltorio()
+    const abrir = () => renderHook(() => ({
+      minima: useFechaMinimaPago(true, 'chofer-b'),
+      dia: useRendicionCerradaQuery('2026-11-27', true, 'chofer-b').data,
+      control: useControlRendicionCerradoQuery('chofer-b', '2026-11-27').data,
+      cobrado: useFechasMinimasPorCobrador(['chofer-c']).get('chofer-c'),
+    }), { wrapper })
+    const primera = abrir()
+    await waitFor(() => expect(primera.result.current).toEqual(
+      { minima: '2026-11-28', dia: true, control: true, cobrado: '2026-11-28' }))
+    primera.unmount()
+
+    cerrada = false
+    const segunda = abrir()
+    await waitFor(() => expect(segunda.result.current).toEqual(
+      { minima: undefined, dia: false, control: false, cobrado: undefined }))
   })
 })
