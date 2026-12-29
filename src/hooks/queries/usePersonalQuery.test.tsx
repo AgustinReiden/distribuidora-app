@@ -638,16 +638,16 @@ describe('useLiquidarEmpleadoMutation', () => {
 })
 
 describe('useAnularLiquidacionMutation', () => {
-  it('manda { p_liquidacion_id, p_motivo } e invalida el personal y las rendiciones', async () => {
+  it('manda la liquidación, el motivo y si se conserva el pago, e invalida el personal y las rendiciones', async () => {
     rpcResult = { data: null, error: null }
     const qc = nuevoCliente()
     const invalidar = vi.spyOn(qc, 'invalidateQueries')
     const { result } = renderHook(() => useAnularLiquidacionMutation(), { wrapper: makeWrapper(qc) })
 
-    await result.current.mutateAsync({ liquidacionId: 31, motivo: 'Faltó una boleta' })
+    await result.current.mutateAsync({ liquidacionId: 31, motivo: 'Faltó una boleta', conservarPago: true })
 
     expect(rpcCalls).toEqual([
-      { fn: 'anular_liquidacion', args: { p_liquidacion_id: 31, p_motivo: 'Faltó una boleta' } },
+      { fn: 'anular_liquidacion', args: { p_liquidacion_id: 31, p_motivo: 'Faltó una boleta', p_conservar_pago: true } },
     ])
     await waitFor(() => expect(invalidar).toHaveBeenCalled())
     const keys = clavesInvalidadas(invalidar)
@@ -655,11 +655,22 @@ describe('useAnularLiquidacionMutation', () => {
     expect(keys).toContainEqual(['gastos', 1])
   })
 
+  it.each([false, null])('conservarPago %s viaja tal cual: null es que no había nada que preguntar', async (conservarPago) => {
+    rpcResult = { data: null, error: null }
+    const { result } = renderHook(() => useAnularLiquidacionMutation(), { wrapper: makeWrapper(nuevoCliente()) })
+
+    await result.current.mutateAsync({ liquidacionId: 31, motivo: 'x', conservarPago })
+
+    expect(rpcCalls).toEqual([
+      { fn: 'anular_liquidacion', args: { p_liquidacion_id: 31, p_motivo: 'x', p_conservar_pago: conservarPago } },
+    ])
+  })
+
   it('un error de red da el mensaje "Sin conexión" de la anulación', async () => {
     rpcResult = { data: null, error: ERROR_DE_RED }
     const { result } = renderHook(() => useAnularLiquidacionMutation(), { wrapper: makeWrapper(nuevoCliente()) })
 
-    const error = await result.current.mutateAsync({ liquidacionId: 31, motivo: 'x' }).catch((e: unknown) => e)
+    const error = await result.current.mutateAsync({ liquidacionId: 31, motivo: 'x', conservarPago: null }).catch((e: unknown) => e)
 
     expect((error as Error).message).toContain('Sin conexión')
     expect((error as Error).message).toContain('la anulación')
@@ -781,7 +792,7 @@ describe('las mutations de plata invalidan también cuando fallan', () => {
     const invalidar = vi.spyOn(qc, 'invalidateQueries')
     const { result } = renderHook(() => useAnularLiquidacionMutation(), { wrapper: makeWrapper(qc) })
 
-    await result.current.mutateAsync({ liquidacionId: 31, motivo: 'x' }).catch(() => undefined)
+    await result.current.mutateAsync({ liquidacionId: 31, motivo: 'x', conservarPago: null }).catch(() => undefined)
 
     await waitFor(() => expect(invalidar).toHaveBeenCalled())
     expect(claves(invalidar)).toContainEqual(['personal', 1])

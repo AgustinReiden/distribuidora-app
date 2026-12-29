@@ -767,6 +767,13 @@ suelta en `sucursales`.
   cada sucursal paga lo que se vendió en ella), ni se le saca o se le cambia el usuario (26/11: lo
   pendiente quedaría sin ficha que lo liquide): un camino nuevo que mueva la ficha o su usuario mira
   `_empleado_comision_sin_liquidar`.
+- **Anular una liquidación pagada pregunta si la plata ya se entregó** (decisión del dueño, 29/12/2026: «Sí,
+  conservarlo»), con el «sí» marcado. Con el sí el pago queda y la próxima liquidación lo descuenta: ya lo
+  hace `_liquidacion_json` con el pago de una anulada que no tiene reversa. Si volvió, se revierte. El de una
+  rendición cerrada queda siempre. `anular_liquidacion` sin la respuesta (`p_conservar_pago` NULL) se rechaza
+  si hay un pago por decidir, para que una app de antes no lo borre callada. El conservado queda marcado en
+  `empleado_liquidaciones.pago_conservado`, que es lo que LIQ-D no cuenta: un camino nuevo que deje sin
+  reversa un movimiento de una anulada lo marca igual, o LIQ-D se pone rojo.
 - **El IVA de lo comprado con factura es costo sólo en el estado de resultados** (decisión del dueño del
   24/12). Ahí restan, después de la contribución: el IVA de la mercadería que SALIÓ en el mes
   (`_eerr_iva_compras`: en promedio con lo que había en el depósito cuando la línea tomó su costo, no el de
