@@ -152,7 +152,7 @@ type Resultado = {
 const escenario: { pedidos: unknown[] } = { pedidos: [] }
 
 vi.mock('../../modals/ModalGestionRutas', () => ({
-  default: ({ onArmarRuta, onArmarRutaMulti, rutaMulti, onGuardarSinOptimizar, onReintentarGuardado, onClose, rutaOptimizada, guardadoFallido, guardando, error }: {
+  default: ({ onArmarRuta, onArmarRutaMulti, rutaMulti, onGuardarSinOptimizar, onReintentarGuardado, onClose, rutaOptimizada, guardadoFallido, guardando, error, rutaSaleMismoDia }: {
     onArmarRuta: (...a: unknown[]) => void
     onArmarRutaMulti?: (...a: unknown[]) => void
     rutaMulti?: { recorridos: unknown[] } | null
@@ -163,6 +163,7 @@ vi.mock('../../modals/ModalGestionRutas', () => ({
     guardadoFallido?: { mensaje: string; transportistaId: string; fecha: string; pedidoIds: string[]; horaInicio?: string; horaFin?: string } | null
     guardando: boolean
     error: string | null
+    rutaSaleMismoDia?: boolean
   }) => (
     <div>
       <button type="button" onClick={() => onArmarRuta('t1', escenario.pedidos, '2026-11-13', '08:00', '18:00')}>Armar</button>
@@ -183,6 +184,7 @@ vi.mock('../../modals/ModalGestionRutas', () => ({
       <p data-testid="dividida">{rutaMulti ? String(rutaMulti.recorridos.length) : 'nada'}</p>
       <p data-testid="guardando">{String(guardando)}</p>
       <p data-testid="error">{error ?? 'nada'}</p>
+      <p data-testid="mismo-dia">{String(rutaSaleMismoDia)}</p>
     </div>
   ),
 }))
@@ -243,6 +245,18 @@ beforeEach(() => {
   guardar = () => GUARDADA
   rpc.mockImplementation(async (nombre: string, args: Guardado) =>
     nombre === 'aplicar_ordenes_rutas' ? guardar(args) : { data: null, error: null })
+})
+
+describe('PedidosContainer — la fecha que propone «Armar ruta»', () => {
+  it('le llega a la ventana si la sucursal reparte el mismo día', async () => {
+    const paraVender = { select: vi.fn(() => ({ maybeSingle: () => Promise.resolve({ data: null, error: null }) })) }
+    supabaseStub.from.mockImplementation(() => paraVender as never)
+    rpc.mockImplementation(async (nombre: string) => ({
+      data: nombre === 'politica_comercial_reservada' ? [{ ruta_sale_mismo_dia: true }] : null, error: null,
+    }))
+    await abrir()
+    await waitFor(() => expect(texto('mismo-dia')).toBe('true'))
+  })
 })
 
 describe('PedidosContainer — «Ruta guardada» sólo cuando se guardó (03-2)', () => {

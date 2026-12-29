@@ -3465,6 +3465,7 @@ export default function PedidosContainer(): React.ReactElement {
             clientes={clientes}
             productos={productos}
             zonas={zonasRuta}
+            rutaSaleMismoDia={politicas.rutaSaleMismoDia}
             onCrearCambio={handleCrearCambioEnRuta}
             onArmarRuta={handleArmarRutaDelDia as Parameters<typeof ModalGestionRutas>[0]['onArmarRuta']}
             onGuardarSinOptimizar={handleGuardarSinOptimizar as Parameters<typeof ModalGestionRutas>[0]['onGuardarSinOptimizar']}

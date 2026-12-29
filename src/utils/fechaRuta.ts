@@ -8,17 +8,22 @@
  */
 import { fechaLocalISO, sumarDiasAFechaISO } from './formatters';
 
+const esDomingo = (fecha: string): boolean => new Date(`${fecha}T12:00:00Z`).getUTCDay() === 0;
+
 /**
  * La fecha que propone «Armar ruta»: mañana, salvo que mañana sea domingo. La ruta se arma el día
  * anterior y los domingos no se reparte, así que la del sábado es la del lunes (decisión del dueño,
  * 29/12). Con la fecha del domingo, el lunes el chofer no la ve en su teléfono y para la oficina es
  * una ruta de ayer sin cerrar. Es sólo lo que se propone: el domingo se puede elegir. Los feriados no
  * se conocen acá; esa fecha se cambia a mano.
+ *
+ * `mismoDia`: la sucursal arma la ruta y la reparte ese día (`politicas_comerciales.ruta_sale_mismo_dia`,
+ * decisión del dueño, 29/12). Propone hoy, también el sábado; el domingo, el lunes.
  */
-export function fechaPropuestaDeRuta(hoy = fechaLocalISO()): string {
+export function fechaPropuestaDeRuta(hoy = fechaLocalISO(), mismoDia = false): string {
+  if (mismoDia && !esDomingo(hoy)) return hoy;
   const manana = sumarDiasAFechaISO(hoy, 1);
-  const esDomingo = new Date(`${manana}T12:00:00Z`).getUTCDay() === 0;
-  return esDomingo ? sumarDiasAFechaISO(hoy, 2) : manana;
+  return esDomingo(manana) ? sumarDiasAFechaISO(hoy, 2) : manana;
 }
 
 /** Hasta esta hora local, una ruta de ayer todavía puede estar en curso. */

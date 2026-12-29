@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef, ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { supabase, setSucursalHeader } from '../lib/supabase'
 import type { UsuarioSucursalDB, RolUsuario } from '../types'
@@ -359,9 +360,12 @@ export function SucursalProvider({ children, userId, globalRol }: SucursalProvid
       }
 
       olvidarFiltrosRecordados()
-      setCurrentSucursalId(sucursalId)
       setSucursalHeader(sucursalId)
       activaRef.current = { userId, id: sucursalId }
+      // Se redibuja ya, antes de invalidar: si no, las consultas en pantalla todavía llevan la clave de la
+      // sucursal anterior, salen con el encabezado de la nueva y la respuesta queda a nombre de la vieja,
+      // también en el teléfono (la configuración, los combos).
+      flushSync(() => setCurrentSucursalId(sucursalId))
       localStorage.setItem(SUCURSAL_STORAGE_KEY, String(sucursalId))
 
       // Invalidate ALL queries so data refetches for new sucursal

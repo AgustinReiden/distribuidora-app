@@ -7,7 +7,7 @@
  * un campo acá.
  */
 import { useState, useEffect, type FormEvent, type ReactNode } from 'react';
-import { Loader2, Settings, AlertTriangle, Percent, CalendarClock, CalendarRange, PackageX, History, Boxes, Banknote } from 'lucide-react';
+import { Loader2, Settings, AlertTriangle, Percent, CalendarClock, CalendarRange, PackageX, History, Boxes, Banknote, Truck } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { formatCurrency, formatDate } from '../../utils/formatters';
 import { leerPlataTipeada, numeroEditable, parsePrecio } from '../../utils/calculations';
@@ -104,6 +104,15 @@ export interface VistaConfiguracionProps {
   puedeEditarCierraCajasDesde?: boolean;
   guardandoCierraCajasDesde?: boolean;
   onGuardarCierraCajasDesde?: (fecha: string | null) => void;
+  /**
+   * Si la ruta se arma y sale el mismo día: qué fecha propone «Armar ruta». Sin `onGuardarRutaSaleMismoDia`
+   * no se muestra. Reservado: lo ven admin y encargado.
+   */
+  rutaSaleMismoDia?: boolean;
+  /** Solo el admin lo cambia (la RPC rechaza al resto); el encargado lo ve. */
+  puedeEditarRutaSaleMismoDia?: boolean;
+  guardandoRutaSaleMismoDia?: boolean;
+  onGuardarRutaSaleMismoDia?: (mismoDia: boolean) => void;
   /**
    * #1269: la alícuota de ingresos brutos con que el estado de resultados estima el impuesto, en %.
    * Sin `onGuardarAlicuotaIibb` no se muestra. Reservado: lo ven admin y encargado; la cambia el admin.
@@ -949,6 +958,84 @@ function FormCierraCajasDesde({
 }
 
 /**
+ * Si la ruta se arma y sale el mismo día (decisión del dueño, 29/12): es sólo la fecha que propone «Armar
+ * ruta»; se puede elegir otra. Solo el admin lo cambia.
+ */
+function FormRutaSaleMismoDia({
+  mismoDia,
+  puedeEditar,
+  guardando,
+  onGuardar,
+}: {
+  mismoDia: boolean;
+  puedeEditar: boolean;
+  guardando: boolean;
+  onGuardar: (mismoDia: boolean) => void;
+}) {
+  const [valor, setValor] = useState(mismoDia);
+  useEffect(() => { setValor(mismoDia); }, [mismoDia]);
+  useTrabajoEnCurso(valor !== mismoDia, 'configuración: la fecha que propone «Armar ruta» sin guardar');
+  const cambio = valor !== mismoDia;
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!cambio || !puedeEditar) return;
+    onGuardar(valor);
+  }
+
+  return (
+    <form
+      onSubmit={handleSubmit}
+      className="bg-white dark:bg-gray-800 border border-stone-200/80 dark:border-gray-700 rounded-xl p-5 space-y-4 shadow-warm"
+    >
+      <div>
+        <h2 className="text-sm font-semibold text-stone-900 dark:text-white flex items-center gap-2">
+          <Truck className="w-4 h-4 text-stone-500" aria-hidden="true" />
+          Qué día sale la ruta
+        </h2>
+        <p className="text-xs text-stone-500 dark:text-stone-400 mt-1">
+          Es la fecha que propone «Armar ruta», y siempre se puede elegir otra. Con la casilla marcada
+          propone hoy; sin marcar, el día siguiente. Los domingos no se proponen: pasan al lunes.
+        </p>
+        {!puedeEditar && (
+          <p className="text-xs text-stone-500 dark:text-stone-400 mt-2">
+            Solo un admin puede cambiarlo.
+          </p>
+        )}
+      </div>
+
+      <label className="flex items-center gap-2 text-sm text-stone-900 dark:text-white">
+        <input
+          type="checkbox"
+          checked={valor}
+          onChange={(e) => setValor(e.target.checked)}
+          disabled={!puedeEditar}
+          className="w-4 h-4 rounded border-stone-300 dark:border-gray-600"
+        />
+        La ruta se arma y sale el mismo día
+      </label>
+
+      <div className="flex items-center gap-3">
+        <Button
+          type="submit"
+          variant="primary"
+          size="md"
+          disabled={guardando || !cambio || !puedeEditar}
+          loading={guardando}
+        >
+          Guardar
+        </Button>
+        {!cambio && (
+          <span className="text-xs text-stone-500 dark:text-stone-400">
+            Vigente: «Armar ruta» propone {mismoDia ? 'hoy' : 'el día siguiente'}
+          </span>
+        )}
+      </div>
+    </form>
+  );
+}
+
+/**
  * #1727 (decisión del dueño 02/12): si la venta a empleados (un cliente que es la ficha de un empleado)
  * cuenta para las metas. Por defecto no. Lo pagado con adelanto de sueldo nunca cuenta. Solo el admin
  * lo cambia; las metas cerradas o ya cumplidas siguen con la regla con que se midieron.
@@ -1592,6 +1679,10 @@ export default function VistaConfiguracion({
   puedeEditarCierraCajasDesde = false,
   guardandoCierraCajasDesde = false,
   onGuardarCierraCajasDesde,
+  rutaSaleMismoDia = false,
+  puedeEditarRutaSaleMismoDia = false,
+  guardandoRutaSaleMismoDia = false,
+  onGuardarRutaSaleMismoDia,
   alicuotaIibbPct = 0,
   puedeEditarAlicuotaIibb = false,
   guardandoAlicuotaIibb = false,
@@ -1930,6 +2021,15 @@ export default function VistaConfiguracion({
           puedeEditar={puedeEditarCierraCajasDesde}
           guardando={guardandoCierraCajasDesde}
           onGuardar={onGuardarCierraCajasDesde}
+        />
+      )}
+
+      {onGuardarRutaSaleMismoDia && (
+        <FormRutaSaleMismoDia
+          mismoDia={rutaSaleMismoDia}
+          puedeEditar={puedeEditarRutaSaleMismoDia}
+          guardando={guardandoRutaSaleMismoDia}
+          onGuardar={onGuardarRutaSaleMismoDia}
         />
       )}
 
