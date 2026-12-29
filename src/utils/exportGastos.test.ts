@@ -54,6 +54,15 @@ describe('armarFilasGastos', () => {
   })
 })
 
+describe('armarFilasGastos — factura A', () => {
+  it('la cuota del mes lleva el IVA y no las percepciones, como la lista', () => {
+    const nafta: Gasto = {
+      ...base, id: 9, comprobante: 'factura_a', monto_total: 124000, iva: 21000, percepcion_iva: 3000, neto: 100000, costo: 100000,
+    }
+    expect(armarFilasGastos([nafta], '2026-10-01')[0]).toMatchObject({ 'Total': 124000, 'Cuota del mes': 121000 })
+  })
+})
+
 describe('armarFilasGastos — con qué plata', () => {
   it('un gasto de rendición dice de quién y de qué día', () => {
     const deRendicion: Gasto = {
