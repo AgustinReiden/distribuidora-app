@@ -108,12 +108,15 @@ const PERMITIDOS: Record<string, number> = {
   'components/containers/ProductosContainer.tsx': 4,
   'components/containers/UsuariosContainer.tsx': 1,
   'components/containers/VistaBotTelegramContainer.tsx': 3,
-  // 7 de 8 son el mismo catch (e) { notify.error(...); throw e } que relanza lo ya normalizado
-  // (mutateAsync, usePagos y los handlers de arriba, que ahora lanzan errorDeSupabase). El 8º
+  // 6 de 7 son el mismo catch (e) { notify.error(...); throw e } que relanza lo ya normalizado
+  // (mutateAsync, usePagos y los handlers de arriba, que ahora lanzan errorDeSupabase). El 7º
   // es el de handleSaveSalvedades: `new Error(response.error.message)` a propósito CRUDO para
   // que retryWithBackoff lo reconozca como transitorio; el catch de abajo lo traduce a
   // "Sin conexion estable" y nunca llega a la UI.
-  'components/containers/PedidosContainer.tsx': 8,
+  'components/containers/PedidosContainer.tsx': 7,
+  // El mismo catch (e) { notify.error(...); throw e }, mudado desde PedidosContainer con la entrega:
+  // relanza lo de mutateAsync/usePagos, ya normalizado.
+  'components/pedidos/EntregaDeBoleta.tsx': 1,
   // cargo_2_edicion: catch (err) { if (esRechazoDeEnvio(err)) ...pregunta; throw err } en
   // doGuardar. Relanza lo que onSaveItems (handleGuardarItemsEdicion) ya normalizó con
   // errorDeSupabase o armó como Error propio; el catch de afuera lo muestra.
@@ -126,7 +129,7 @@ const PERMITIDOS: Record<string, number> = {
   // el import() dinámico de un chunk. El otro `throw err` es el mismo caso.
   'utils/lazyWithReload.ts': 2,
   // retryWithBackoff es genérico: relanza lo que lanzó `fn`, sea lo que sea. Quien lo llama
-  // decide cómo mostrarlo (ver el 8º de PedidosContainer).
+  // decide cómo mostrarlo (ver el 7º de PedidosContainer).
   'utils/retryWithBackoff.ts': 2,
   // #1410: cobrarRecordandoSinConfirmar es genérico: guarda el cobro sin confirmar y relanza lo
   // que lanzó `cobrar` (registrarPagosBatch/registrarPago, que ya salen de errorDeSupabase).

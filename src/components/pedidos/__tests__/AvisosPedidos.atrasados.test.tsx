@@ -80,7 +80,7 @@ afterEach(() => { vi.useRealTimers() })
 describe('el cartel de atrasados', () => {
   it('de tres sin resolver, cuenta y muestra sólo los dos atrasados', async () => {
     responder([fila(1, 'Cliente vencido', true), fila(2, 'Cliente de mañana', false), fila(3, 'Cliente cerrado', true)])
-    const user = montar(<AvisosPedidos enabled={false} onVolverAPendiente={vi.fn()} />)
+    const user = montar(<AvisosPedidos enabled={false} onVolverAPendiente={vi.fn()} onSeEntrego={vi.fn()} onNoSeEntrego={vi.fn()} />)
 
     await user.click(await screen.findByRole('button', { name: '1 aviso: 2 atrasados' }))
 
@@ -92,7 +92,7 @@ describe('el cartel de atrasados', () => {
 
   it('si ninguno está atrasado, no hay cartel', async () => {
     responder([fila(2, 'Cliente de mañana', false)])
-    montar(<><AvisosPedidos enabled={false} onVolverAPendiente={vi.fn()} /><VistaMisEntregas /></>)
+    montar(<><AvisosPedidos enabled={false} onVolverAPendiente={vi.fn()} onSeEntrego={vi.fn()} onNoSeEntrego={vi.fn()} /><VistaMisEntregas /></>)
 
     // «Mis entregas» al lado prueba que la lista ya llegó: el cartel no está por falta de datos.
     expect(await screen.findByText('Cliente de mañana')).toBeInTheDocument()
@@ -103,7 +103,7 @@ describe('el cartel de atrasados', () => {
   // están atrasados, se muestran todos, como hoy, en vez de callarse.
   it('si la base todavía no dice cuáles están atrasados, los muestra todos', async () => {
     responder([fila(1, 'Cliente vencido'), fila(2, 'Cliente de mañana')])
-    montar(<AvisosPedidos enabled={false} onVolverAPendiente={vi.fn()} />)
+    montar(<AvisosPedidos enabled={false} onVolverAPendiente={vi.fn()} onSeEntrego={vi.fn()} onNoSeEntrego={vi.fn()} />)
     expect(await screen.findByRole('button', { name: '1 aviso: 2 atrasados' })).toBeInTheDocument()
   })
 
@@ -111,7 +111,7 @@ describe('el cartel de atrasados', () => {
   it('con la pantalla abierta de un día para el otro, el atrasado aparece solo', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     responder([fila(1, 'Cliente de hoy', false)])
-    montar(<AvisosPedidos enabled={false} onVolverAPendiente={vi.fn()} />)
+    montar(<AvisosPedidos enabled={false} onVolverAPendiente={vi.fn()} onSeEntrego={vi.fn()} onNoSeEntrego={vi.fn()} />)
     await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
     expect(screen.queryByRole('button', { name: /aviso/ })).not.toBeInTheDocument()
 

@@ -9,6 +9,7 @@ import type { EstadisticasRecorridos } from '../../types'
 import { lazyWithReload } from '../../utils/lazyWithReload'
 import { errorDeSupabase } from '../../utils/errorDeSupabase'
 import { useFiltrosRecordados } from '../../hooks/useFiltrosRecordados'
+import RutasAbiertasEnRecorridos from '../recorridos/RutasAbiertasEnRecorridos'
 
 const VistaRecorridos = lazyWithReload(() => import('../vistas/VistaRecorridos'))
 
@@ -27,7 +28,7 @@ function getToday(): string {
 const diaDeFabrica = () => ({ fecha: getToday() })
 
 export default function RecorridosContainer(): React.ReactElement {
-  const { isAdmin, user, currentSucursalId } = useAuthData()
+  const { isAdmin, isEncargado, user, currentSucursalId } = useAuthData()
   const ambito = { usuarioId: user?.id, sucursalId: currentSucursalId }
   const notify = useNotification()
   const {
@@ -101,18 +102,21 @@ export default function RecorridosContainer(): React.ReactElement {
   }, [cargarRecorridos, fechaSeleccionada, notify])
 
   return (
-    <Suspense fallback={<LoadingState />}>
-      <VistaRecorridos
-        recorridos={recorridos}
-        loading={loading || loadingStats}
-        error={error}
-        fechaSeleccionada={fechaSeleccionada}
-        estadisticas={estadisticas}
-        onRefresh={handleRefresh}
-        onFechaChange={handleFechaChange}
-        onRecalcular={isAdmin ? handleRecalcular : undefined}
-        ambito={ambito}
-      />
-    </Suspense>
+    <>
+      <RutasAbiertasEnRecorridos enabled={isAdmin || isEncargado} onCerrar={() => { void handleRefresh() }} />
+      <Suspense fallback={<LoadingState />}>
+        <VistaRecorridos
+          recorridos={recorridos}
+          loading={loading || loadingStats}
+          error={error}
+          fechaSeleccionada={fechaSeleccionada}
+          estadisticas={estadisticas}
+          onRefresh={handleRefresh}
+          onFechaChange={handleFechaChange}
+          onRecalcular={isAdmin ? handleRecalcular : undefined}
+          ambito={ambito}
+        />
+      </Suspense>
+    </>
   )
 }

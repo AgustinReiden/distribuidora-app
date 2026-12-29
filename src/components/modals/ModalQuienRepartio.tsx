@@ -20,6 +20,8 @@ export interface ModalQuienRepartioProps {
   esAdmin?: boolean
   /** `politicas_comerciales.dias_atras_fecha_pedido` de la sucursal (7 por defecto). */
   diasAtrasFechaEntrega?: number | null
+  /** La fecha que se propone en vez de hoy (la de la ruta que quedó abierta). */
+  fechaInicial?: string
 }
 
 /**
@@ -35,10 +37,11 @@ const ModalQuienRepartio = memo(function ModalQuienRepartio({
   onClose,
   esAdmin = false,
   diasAtrasFechaEntrega,
+  fechaInicial,
 }: ModalQuienRepartioProps) {
   const [eleccion, setEleccion] = useState<EleccionChofer | null>(null)
   const [hoy] = useState<string>(fechaLocalISO)
-  const [fecha, setFecha] = useState<string>(hoy)
+  const [fecha, setFecha] = useState<string>(fechaInicial ?? hoy)
   // La regla del server (`_fecha_entrega_fuera_de_rango`), no sólo un `max`.
   const regla = { esAdmin, diasAtras: diasAtrasFechaEntrega, hoy }
   const rango = rangoFechaEntrega(regla)

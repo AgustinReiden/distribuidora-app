@@ -26,6 +26,14 @@ const { rpcMock, notifyMock } = vi.hoisted(() => ({
   notifyMock: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
 }))
 
+// La política de la sucursal se guarda también en el teléfono (Dexie) y se muestra hasta que contesta el
+// server. Acá no se guarda nada: la fecha de arranque de una prueba se veía en la siguiente.
+vi.mock('../../../lib/offlineDb', async (original) => ({
+  ...await original<typeof import('../../../lib/offlineDb')>(),
+  cacheData: () => Promise.resolve(),
+  getCachedData: () => Promise.resolve(null),
+}))
+
 // El barrel de hooks/supabase arrastra SucursalContext, que importa lib/supabase
 // y crea el cliente real (sin .env: "supabaseUrl is required").
 vi.mock('../../../lib/supabase', () => ({

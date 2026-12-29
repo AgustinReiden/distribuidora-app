@@ -44,6 +44,20 @@ describe('resumenAvisosPedidos', () => {
     })
   })
 
+  it('la ruta que quedó abierta va primero y cuenta como un aviso', () => {
+    expect(resumenAvisosPedidos({ trabados: 1, noEntregados: 3, rutasAbiertas: 1 })).toEqual({
+      total: 3,
+      partes: ['1 ruta quedó abierta', '1 pedido trabado en asignado', '3 atrasados'],
+    })
+  })
+
+  it('plural: varias rutas abiertas', () => {
+    expect(resumenAvisosPedidos({ trabados: 0, noEntregados: 0, rutasAbiertas: 2 })).toEqual({
+      total: 1,
+      partes: ['2 rutas quedaron abiertas'],
+    })
+  })
+
   it('un conteo negativo no genera aviso', () => {
     expect(resumenAvisosPedidos({ trabados: -1, noEntregados: 0 })).toBeNull()
   })

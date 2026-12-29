@@ -136,6 +136,11 @@ export interface ModalPagoPedidoProps {
    * atrás quien no es admin puede fechar una entrega sin cobro (`fechaEntrega.ts`, L6 #1603).
    */
   diasAtrasFechaEntrega?: number | null
+  /**
+   * Modo entrega: la fecha que se propone en vez de hoy (la de la ruta que quedó abierta). No se
+   * acota al rango del rol: si queda afuera, se dice en rojo y no se guarda.
+   */
+  fechaEntregaInicial?: string
   /** Activa el flujo "Entregar sin pago / Entregar y registrar pago". */
   modoEntregaTransportista?: boolean
   /** Solo aplica con modoEntregaTransportista. */
@@ -194,6 +199,7 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
   soloAnulacion,
   isAdmin = false,
   diasAtrasFechaEntrega,
+  fechaEntregaInicial,
   modoEntregaTransportista,
   onEntregarSinPago,
   pedirChofer,
@@ -236,14 +242,17 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
   // render, un cobro reintentado pasada la medianoche cambiaba de huella y viajaba
   // con otra clave. Si cambió el día, se avisa en vez de cobrar (`handleSubmit`).
   const [hoy] = useState(fechaLocalISO)
-  const [fechaElegida, setFechaPago] = useState<string>(sinConfirmar?.fechaPago ?? hoy)
+  const fechaPropuesta = modoEntregaTransportista ? fechaEntregaInicial : undefined
+  // Las dos fechas van juntas (ver abajo): con una entrega de otro día, el cobro del admin la sigue.
+  const [fechaElegida, setFechaPago] = useState<string>(sinConfirmar?.fechaPago ?? fechaPropuesta ?? hoy)
   // La fecha de la ENTREGA es otra que la del cobro (L6 #1603, 1598): tiene su propio rango
   // (`fechaEntrega.ts`: quien no es admin, hasta N días atrás) y la elige quien entrega. La del
   // cobro sigue la regla de siempre: hoy para quien no es admin.
   const reglaEntrega = { esAdmin: isAdmin, diasAtras: diasAtrasFechaEntrega, hoy }
   const rangoEntrega = rangoFechaEntrega(reglaEntrega)
   const diasEntrega = diasDeLaEntrega(reglaEntrega)
-  const [fechaEntregaElegida, setFechaEntrega] = useState<string>(hoy)
+  const [fechaEntregaElegida, setFechaEntrega] = useState<string>(fechaPropuesta ?? hoy)
+  const errorFechaPropuesta = fechaPropuesta ? errorDeFechaEntrega(fechaEntregaElegida, reglaEntrega) : null
   // Las dos fechas se acompañan por defecto, en los dos sentidos (decisión del dueño, H3): cambio la
   // del cobro y la entrega la sigue, cambio la de la entrega y la del cobro la sigue. Pero pueden
   // ser distintas: un campo que el usuario editó a mano no se vuelve a pisar. Cada una se acota a
@@ -327,6 +336,11 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
       : fechaElegida
   // Contra el hoy de ahora, no el de cuando se abrió: pasada la medianoche el día nuevo no es futuro.
   const errorFechaPago = errorDeFechaDePago(fechaPago)
+  // Al admin se le propone otro día para el cobro porque el de la entrega cae en una caja ya cerrada y él
+  // no tocó la fecha: se dice por qué. Si no queda día abierto, ya lo dice el aviso de la caja.
+  const cobroCorridoPorCaja = !!modoEntregaTransportista && isAdmin && !cobroTocado && !faltaChofer
+    && !!fechaMinimaCobro && !!fechaEntregaElegida
+    && fechaEntregaElegida < fechaMinimaCobro && fechaPago >= fechaMinimaCobro && !errorFechaPago
   // pagoId en curso de edicion de forma_pago (para mostrar spinner inline).
   const [editandoPagoId, setEditandoPagoId] = useState<string | null>(null)
 
@@ -850,10 +864,14 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
               }}
               className="w-full px-3 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600 dark:text-white"
             />
-            <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-              La entrega puede ir hasta{' '}
-              {diasEntrega === 0 ? 'hoy' : `${diasEntrega} ${diasEntrega === 1 ? 'día' : 'días'} atrás`}.
-            </p>
+            {errorFechaPropuesta ? (
+              <p role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">{errorFechaPropuesta}</p>
+            ) : (
+              <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                La entrega puede ir hasta{' '}
+                {diasEntrega === 0 ? 'hoy' : `${diasEntrega} ${diasEntrega === 1 ? 'día' : 'días'} atrás`}.
+              </p>
+            )}
           </div>
         )}
 
@@ -918,6 +936,12 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
               {!isAdmin && modoEntregaTransportista && (
                 <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
                   El cobro va con la fecha de hoy, aunque la entrega sea de otro día.
+                </p>
+              )}
+              {cobroCorridoPorCaja && (
+                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  El cobro va con otra fecha que la entrega: {nombreDelCobro ? `la caja de ${nombreDelCobro}` : 'tu caja'} ya
+                  está cerrada ese día.
                 </p>
               )}
             </div>

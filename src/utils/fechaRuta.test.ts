@@ -7,7 +7,7 @@
  * cargado y media ruta sin entregar.
  */
 import { describe, it, expect } from 'vitest';
-import { fechaDeRuta } from './fechaRuta';
+import { fechaDeRuta, fechaPropuestaDeRuta } from './fechaRuta';
 
 describe('fechaDeRuta', () => {
   describe('en la madrugada acepta la ruta de ayer', () => {
@@ -42,5 +42,21 @@ describe('fechaDeRuta', () => {
     it.each([6, 10, 15, 23])('a las %i hs devuelve ayer = null', hora => {
       expect(fechaDeRuta('2026-08-19', hora)).toEqual({ hoy: '2026-08-19', ayer: null });
     });
+  });
+});
+
+describe('fechaPropuestaDeRuta', () => {
+  it.each([
+    ['lunes', '2026-12-28', '2026-12-29'],
+    ['jueves, fin de año', '2026-12-31', '2027-01-01'],
+    ['viernes', '2027-01-01', '2027-01-02'],
+    ['domingo', '2027-01-03', '2027-01-04'],
+  ])('el %s propone el día siguiente', (_dia, hoy, propuesta) => {
+    expect(fechaPropuestaDeRuta(hoy)).toBe(propuesta);
+  });
+
+  it('el sábado propone el lunes: los domingos no se reparte', () => {
+    expect(fechaPropuestaDeRuta('2027-01-02')).toBe('2027-01-04');
+    expect(fechaPropuestaDeRuta('2027-01-30')).toBe('2027-02-01');
   });
 });

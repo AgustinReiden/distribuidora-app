@@ -83,6 +83,9 @@ async function fetchPedidosTrabados(sucursalId: number | null): Promise<PedidoTr
   })
 }
 
+export const pedidosTrabadosKey = (sucursalId: number | null) =>
+  [...pedidosKeys.all(sucursalId), 'trabados'] as const
+
 /**
  * Solo para admin/encargado: la acción de rescate (volver a pendiente) es suya.
  * Un preventista vería únicamente los propios por RLS, pero no puede resolverlos,
@@ -91,7 +94,7 @@ async function fetchPedidosTrabados(sucursalId: number | null): Promise<PedidoTr
 export function usePedidosTrabadosQuery(enabled = false) {
   const { currentSucursalId } = useSucursal()
   return useQuery({
-    queryKey: [...pedidosKeys.all(currentSucursalId), 'trabados'] as const,
+    queryKey: pedidosTrabadosKey(currentSucursalId),
     queryFn: () => fetchPedidosTrabados(currentSucursalId),
     enabled,
     staleTime: 5 * 60 * 1000,

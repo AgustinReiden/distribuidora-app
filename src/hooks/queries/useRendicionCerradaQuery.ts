@@ -28,7 +28,8 @@ async function fetchRendicionCerrada(fecha: string, sucursalId: number | null, c
     ...(cobradoPor ? { p_cobrado_por: cobradoPor } : {}),
   })
   if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo verificar si la rendición está cerrada. Revisá la señal e intentá de nuevo.')
-  return Boolean(data)
+  // Sólo un `true` cierra: con otra cosa no se frena un cobro que el server puede aceptar.
+  return data === true
 }
 
 /**
@@ -51,7 +52,7 @@ export function useControlRendicionCerradoQuery(
         p_fecha: fecha,
       })
       if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo verificar si la rendición de ese chofer está cerrada. Revisá la señal e intentá de nuevo.')
-      return Boolean(data)
+      return data === true
     },
     enabled: enabled && !!transportistaId && !!fecha && currentSucursalId != null,
     staleTime: 30 * 1000,
