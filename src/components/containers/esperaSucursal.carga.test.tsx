@@ -18,6 +18,7 @@ vi.mock('../../contexts/SucursalContext', () => ({
 // Lo que da TanStack con la query apagada: ni cargando ni con datos.
 const apagada = { data: undefined, isLoading: false, error: null, refetch: vi.fn() }
 
+vi.mock('../../lib/supabase', () => ({ supabase: {}, setSucursalHeader: vi.fn(), getSucursalHeader: () => 1 }))
 vi.mock('../../hooks/queries', () => ({
   useMetricasQuery: () => apagada,
   useClientesQuery: () => ({ data: [] }),

@@ -237,7 +237,6 @@ BEGIN
       RAISE EXCEPTION 'El stock contado del producto % tiene que ser un entero mayor o igual a 0, y vino %',
         v_ajuste->>'producto_id', v_num;
     END IF;
-
     IF jsonb_typeof(v_ajuste->'stock_planilla') IS DISTINCT FROM 'number' THEN
       RAISE EXCEPTION 'Falta el stock que traía la planilla para el producto % (columna "Stock Sistema"). Actualizá la app y volvé a cargar la planilla.',
         v_ajuste->>'producto_id';

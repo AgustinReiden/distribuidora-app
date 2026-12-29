@@ -21,7 +21,7 @@ import {
   useUsuariosQuery,
   type RegistrarCambioInput,
 } from '../../hooks/queries'
-import { quienesCobranDe } from '../../utils/quienCobro'
+import { personasDeLaSucursal } from '../../utils/quienCobro'
 import { useAuthData } from '../../contexts/AuthDataContext'
 import { useNotification } from '../../contexts/NotificationContext'
 import { usePagos } from '../../hooks/supabase'
@@ -73,9 +73,12 @@ export default function ClientesContainer(): React.ReactElement {
   const notify = useNotification()
   const queryClient = useQueryClient()
   const { registrarPago, registrarPagoFIFO, registrarPagoCombinadoFIFO, obtenerResumenCuenta } = usePagos()
-  // T4 (#1710): el admin elige «Quién cobró» en la ficha.
-  const { data: usuariosTodos = [] } = useUsuariosQuery()
-  const quienesCobran = useMemo(() => (isAdmin ? quienesCobranDe(usuariosTodos) : []), [isAdmin, usuariosTodos])
+  // T4 (#1710): la oficina elige «Quién cobró» en la ficha; el modal decide a quién ofrece y propone.
+  const { data: usuariosTodos } = useUsuariosQuery()
+  const quienesCobran = useMemo(
+    () => (isAdmin || isEncargado ? personasDeLaSucursal(usuariosTodos ?? []) : undefined),
+    [isAdmin, isEncargado, usuariosTodos],
+  )
   const rol = perfil?.rol
   const puedePago = puedeRegistrarPagoCliente(rol)
   // Preventista editando un cliente existente: solo puede tocar datos de
@@ -136,6 +139,7 @@ export default function ClientesContainer(): React.ReactElement {
       total: p.total,
       monto_pagado: p.montoPagado,
       fecha: p.fecha,
+      transportista_id: p.transportistaId,
     }) as unknown as Pedido)
   }, [clientePago, clienteEsEmpleado, boletasDelEmpleado])
   // Cambio/devolución como parada, desde la ficha del cliente.
@@ -727,7 +731,7 @@ export default function ClientesContainer(): React.ReactElement {
             permitirAdelantoSueldo
             isAdmin={isAdmin}
             clienteEsEmpleado={clienteEsEmpleado ?? null}
-            quienesCobran={isAdmin ? quienesCobran : undefined}
+            quienesCobran={quienesCobran}
             yoId={user?.id ?? null}
           />
         </Suspense>

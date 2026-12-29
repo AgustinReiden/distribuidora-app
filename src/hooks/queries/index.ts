@@ -545,6 +545,9 @@ export {
   useControlRendicionCerradoQuery,
 } from './useRendicionCerradaQuery'
 
+// Cajas sin cerrar de la sucursal (aviso del tablero y de Rendiciones)
+export { cajasSinCerrarKeys, useCajasSinCerrarQuery } from './useCajasSinCerrarQuery'
+
 // Bot Telegram - Vinculación
 export {
   botVinculacionKeys,

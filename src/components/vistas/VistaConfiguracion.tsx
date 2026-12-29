@@ -7,9 +7,9 @@
  * un campo acá.
  */
 import { useState, useEffect, type FormEvent, type ReactNode } from 'react';
-import { Loader2, Settings, AlertTriangle, Percent, CalendarClock, CalendarRange, PackageX, History, Boxes } from 'lucide-react';
+import { Loader2, Settings, AlertTriangle, Percent, CalendarClock, CalendarRange, PackageX, History, Boxes, Banknote } from 'lucide-react';
 import { Button } from '../ui/Button';
-import { formatCurrency } from '../../utils/formatters';
+import { formatCurrency, formatDate } from '../../utils/formatters';
 import { leerPlataTipeada, numeroEditable, parsePrecio } from '../../utils/calculations';
 import { leerDecimalSinMiles, leerEntero, numeroConMiles } from '../../utils/normalizarNumero';
 import { CampoNumero } from '../ui/CampoNumero';
@@ -95,6 +95,15 @@ export interface VistaConfiguracionProps {
   puedeEditarDiasAvisoTransferencia?: boolean;
   guardandoDiasAvisoTransferencia?: boolean;
   onGuardarDiasAvisoTransferencia?: (dias: number) => void;
+  /**
+   * Desde qué día la sucursal cierra sus cajas (`null` = sin fecha). Sin `onGuardarCierraCajasDesde` no
+   * se muestra. Reservado: lo ven admin y encargado.
+   */
+  cierraCajasDesde?: string | null;
+  /** Solo el admin lo cambia; el encargado lo ve deshabilitado. */
+  puedeEditarCierraCajasDesde?: boolean;
+  guardandoCierraCajasDesde?: boolean;
+  onGuardarCierraCajasDesde?: (fecha: string | null) => void;
   /**
    * #1269: la alícuota de ingresos brutos con que el estado de resultados estima el impuesto, en %.
    * Sin `onGuardarAlicuotaIibb` no se muestra. Reservado: lo ven admin y encargado; la cambia el admin.
@@ -859,6 +868,87 @@ function FormDiasAvisoTransferencia({
 }
 
 /**
+ * El día en que la sucursal empieza a cerrar sus cajas. Es de cada sucursal; solo lo cambia el admin, y
+ * vacío quita la fecha.
+ */
+function FormCierraCajasDesde({
+  fecha,
+  puedeEditar,
+  guardando,
+  onGuardar,
+}: {
+  fecha: string | null;
+  puedeEditar: boolean;
+  guardando: boolean;
+  onGuardar: (fecha: string | null) => void;
+}) {
+  const [valor, setValor] = useState(fecha ?? '');
+  useEffect(() => { setValor(fecha ?? ''); }, [fecha]);
+  const cambio = valor !== (fecha ?? '');
+  useTrabajoEnCurso(cambio, 'configuración: fecha de arranque de las cajas sin guardar');
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!cambio || !puedeEditar) return;
+    onGuardar(valor || null);
+  }
+
+  return (
+    <form
+      onSubmit={handleSubmit}
+      className="bg-white dark:bg-gray-800 border border-stone-200/80 dark:border-gray-700 rounded-xl p-5 space-y-4 shadow-warm"
+    >
+      <div>
+        <h2 className="text-sm font-semibold text-stone-900 dark:text-white flex items-center gap-2">
+          <Banknote className="w-4 h-4 text-stone-500" aria-hidden="true" />
+          Cierre de cajas
+        </h2>
+        <p className="text-xs text-stone-500 dark:text-stone-400 mt-1">
+          Las cajas de antes de ese día quedan «Sin controlar» en Rendiciones y no se piden. Desde ese día,
+          si quedan cajas sin cerrar, el tablero y Rendiciones lo avisan. Sin fecha, no hay aviso.
+        </p>
+        {!puedeEditar && (
+          <p className="text-xs text-stone-500 dark:text-stone-400 mt-2">
+            Solo un admin puede cambiarla.
+          </p>
+        )}
+      </div>
+
+      <div>
+        <label htmlFor="cierra-cajas-desde" className="block text-sm font-medium text-stone-900 dark:text-white">
+          Desde qué día se cierran las cajas
+        </label>
+        <input
+          id="cierra-cajas-desde"
+          type="date"
+          value={valor}
+          onChange={(e) => setValor(e.target.value)}
+          disabled={!puedeEditar}
+          className="mt-2 w-full max-w-48 px-3 py-2 rounded-lg border border-stone-300 dark:border-gray-600 dark:bg-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:opacity-60"
+        />
+      </div>
+
+      <div className="flex items-center gap-3">
+        <Button
+          type="submit"
+          variant="primary"
+          size="md"
+          disabled={guardando || !cambio || !puedeEditar}
+          loading={guardando}
+        >
+          Guardar
+        </Button>
+        <span className="text-xs text-stone-500 dark:text-stone-400">
+          {cambio
+            ? (valor === '' && 'Vas a quitar la fecha.')
+            : `Vigente: ${fecha ? `desde el ${formatDate(fecha)}` : 'sin fecha'}`}
+        </span>
+      </div>
+    </form>
+  );
+}
+
+/**
  * #1727 (decisión del dueño 02/12): si la venta a empleados (un cliente que es la ficha de un empleado)
  * cuenta para las metas. Por defecto no. Lo pagado con adelanto de sueldo nunca cuenta. Solo el admin
  * lo cambia; las metas cerradas o ya cumplidas siguen con la regla con que se midieron.
@@ -1498,6 +1588,10 @@ export default function VistaConfiguracion({
   puedeEditarDiasAvisoTransferencia = false,
   guardandoDiasAvisoTransferencia = false,
   onGuardarDiasAvisoTransferencia,
+  cierraCajasDesde = null,
+  puedeEditarCierraCajasDesde = false,
+  guardandoCierraCajasDesde = false,
+  onGuardarCierraCajasDesde,
   alicuotaIibbPct = 0,
   puedeEditarAlicuotaIibb = false,
   guardandoAlicuotaIibb = false,
@@ -1827,6 +1921,15 @@ export default function VistaConfiguracion({
           puedeEditar={puedeEditarDiasAvisoTransferencia}
           guardando={guardandoDiasAvisoTransferencia}
           onGuardar={onGuardarDiasAvisoTransferencia}
+        />
+      )}
+
+      {onGuardarCierraCajasDesde && (
+        <FormCierraCajasDesde
+          fecha={cierraCajasDesde}
+          puedeEditar={puedeEditarCierraCajasDesde}
+          guardando={guardandoCierraCajasDesde}
+          onGuardar={onGuardarCierraCajasDesde}
         />
       )}
 

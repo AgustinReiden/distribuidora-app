@@ -28,6 +28,7 @@ import { REGLA_MINIMO_POR_DEFECTO, reglaMinimoDe, ventaDePedido, type ModoMinimo
 import { DIAS_ATRAS_FECHA_PEDIDO_POR_DEFECTO } from '../../utils/fechaPedido'
 import { MULTIPLO_REDONDEO_PRECIO } from '../../utils/precios'
 import { DIAS_AVISO_TRANSFERENCIA_POR_DEFECTO } from '../../utils/transferenciasAVerificar'
+import { cajasSinCerrarKeys } from './useCajasSinCerrarQuery'
 
 export interface PoliticasComerciales {
   /** Monto mínimo en $ que debe alcanzar un pedido. 0 = sin política. */
@@ -109,6 +110,12 @@ export interface PoliticasComerciales {
    * Sólo lo edita el admin.
    */
   alicuotaIibbPct: number
+  /**
+   * Desde qué día la sucursal cierra sus cajas (`AAAA-MM-DD`): lo anterior queda «Sin controlar».
+   * `null` = sin fecha de arranque, como siempre. Reservado: lo da `politica_comercial_reservada()`.
+   * Sólo lo edita el admin.
+   */
+  cierraCajasDesde: string | null
 }
 
 const CACHE_KEY = 'politicas_comerciales'
@@ -139,6 +146,7 @@ export const POLITICAS_POR_DEFECTO: PoliticasComerciales = {
   margenRedondeoCobro: 70,
   ventaEmpleadosCuentaMetas: false,
   alicuotaIibbPct: 0,
+  cierraCajasDesde: null,
 }
 
 function modoValido(modo: unknown): ModoMinimoPedido {
@@ -156,7 +164,7 @@ export const POLITICA_COLUMNAS_PARA_VENDER =
 
 /** Lo que sólo ven admin y encargado: lo da la RPC `politica_comercial_reservada()`. */
 export const POLITICA_COLUMNAS_RESERVADAS =
-  'comision_pct_preventista, comision_pct_otros, ventana_precio_anterior_horas, combo_margen_minimo_pct, combo_descuento_maximo_pct, comision_pct_simulacion, dias_aviso_transferencia, venta_empleados_cuenta_metas, alicuota_iibb_pct'
+  'comision_pct_preventista, comision_pct_otros, ventana_precio_anterior_horas, combo_margen_minimo_pct, combo_descuento_maximo_pct, comision_pct_simulacion, dias_aviso_transferencia, venta_empleados_cuenta_metas, alicuota_iibb_pct, cierra_cajas_desde'
 
 const SIN_CONEXION_POLITICA = 'Sin conexión: no se pudo cargar la política comercial. Revisá la señal e intentá de nuevo.'
 
@@ -234,6 +242,8 @@ async function fetchPoliticas(sucursalId: number | null): Promise<PoliticasComer
     ventaEmpleadosCuentaMetas: data?.venta_empleados_cuenta_metas === true,
     // `??`: 0 es un valor (no se estima). Un server de antes de la migración no lo trae: 0.
     alicuotaIibbPct: Number(data?.alicuota_iibb_pct ?? 0) || 0,
+    // Un server de antes de la migración (o quien no es de la oficina) no lo trae: sin fecha.
+    cierraCajasDesde: typeof data?.cierra_cajas_desde === 'string' ? data.cierra_cajas_desde : null,
   }
 
   // Sin expiración a propósito: un valor viejo es infinitamente mejor que
@@ -706,6 +716,28 @@ export function useActualizarDiasAvisoTransferenciaMutation() {
       queryClient.invalidateQueries({ queryKey: politicasComercialesKeys.all(currentSucursalId) })
       // La lista de transferencias a verificar (useTransferenciasAVerificarQuery) calcula el aviso con X.
       queryClient.invalidateQueries({ queryKey: ['transferencias-a-verificar', currentSucursalId] })
+    },
+  })
+}
+
+/**
+ * Desde qué día cierra sus cajas la sucursal activa (`null` = sin fecha). Sólo admin (lo hace cumplir la
+ * RPC); es reservado, así que se lee por `politica_comercial_reservada`.
+ */
+export function useActualizarCierraCajasDesdeMutation() {
+  const queryClient = useQueryClient()
+  const { currentSucursalId } = useSucursal()
+
+  return useMutation({
+    mutationFn: async (fecha: string | null) => {
+      const { error } = await supabase.rpc('actualizar_cierra_cajas_desde', { p_fecha: fecha })
+      if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar que la fecha se haya guardado. Revisá antes de reintentar.')
+      return fecha
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: politicasComercialesKeys.all(currentSucursalId) })
+      // El aviso cuenta desde esa fecha.
+      queryClient.invalidateQueries({ queryKey: cajasSinCerrarKeys.all(currentSucursalId) })
     },
   })
 }

@@ -94,6 +94,16 @@ describe('usePoliticasComercialesQuery — lo reservado va por RPC (1564-b6, pla
     expect(result.current.politicas.comisionPctOtros).toBe(POLITICAS_POR_DEFECTO.comisionPctOtros)
   })
 
+  it('la fecha de arranque del cierre de cajas sale de la RPC; una base sin la columna queda sin fecha', async () => {
+    m.reservada = { data: [{ cierra_cajas_desde: '2027-01-04' }], error: null }
+    const con = renderHook(() => usePoliticasComercialesQuery(), { wrapper })
+    await waitFor(() => expect(con.result.current.politicas.cierraCajasDesde).toBe('2027-01-04'))
+    m.reservada = { data: [{ comision_pct_otros: 3 }], error: null }
+    const sin = renderHook(() => usePoliticasComercialesQuery(), { wrapper })
+    await waitFor(() => expect(sin.result.current.isSuccess).toBe(true))
+    expect(sin.result.current.politicas.cierraCajasDesde).toBeNull()
+  })
+
   it('nunca pide lo reservado por REST: si la RPC falla (también PGRST202) es un error de la carga y manda el caché', async () => {
     m.reservada = { data: null, error: { code: 'PGRST202', message: 'Could not find the function' } }
     m.cache = { montoMinimoPedido: 7000 }

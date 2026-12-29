@@ -14,6 +14,7 @@ const pedidos = [
   { id: '2', estado: 'asignado', estado_pago: 'pendiente', total: 250, monto_pagado: 0, fecha: '2026-11-26', fecha_entrega_programada: '2026-11-27', forma_pago: 'transferencia', cliente: cli('Almacén Sur') },
   { id: '3', estado: 'entregado', estado_pago: 'pendiente', total: 400, monto_pagado: 0, fecha: '2026-11-26', fecha_entrega_programada: '2026-11-26', forma_pago: 'efectivo', cliente: cli('Despensa Este') },
 ]
+vi.mock('../../hooks/queries/useUltimaFechaCajaCerradaQuery', () => ({ useFechaMinimaPago: () => undefined }))
 vi.mock('../../hooks/queries', () => ({
   usePedidosParaEntregaYPagoQuery: () => ({ data: pedidos, isLoading: false }),
   useRendicionCerradaQuery: () => ({ data: false }),

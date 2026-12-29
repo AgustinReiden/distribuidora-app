@@ -55,6 +55,8 @@ export function useControlRendicionCerradoQuery(
     },
     enabled: enabled && !!transportistaId && !!fecha && currentSucursalId != null,
     staleTime: 30 * 1000,
+    // Reabrir o cerrar esa caja en otra pantalla (o en otra PC) tiene que verse al abrir la ventana.
+    refetchOnMount: 'always',
   })
 }
 
@@ -67,5 +69,7 @@ export function useRendicionCerradaQuery(fecha: string | null | undefined, enabl
     queryFn: () => fetchRendicionCerrada(fechaSafe, currentSucursalId, quien),
     enabled: enabled && !!fechaSafe && currentSucursalId != null,
     staleTime: 30 * 1000,
+    // Reabrir o cerrar esa caja en otra pantalla (o en otra PC) tiene que verse al abrir la ventana.
+    refetchOnMount: 'always',
   })
 }

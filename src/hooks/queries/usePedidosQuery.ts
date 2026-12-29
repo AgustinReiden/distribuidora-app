@@ -1520,13 +1520,15 @@ export function useEntregaYPagoMasivosMutation() {
   return useMutation({
     mutationFn: async ({
       idsEntregar, idsCobrar, transportistaId, formaPago, fecha,
-      clientRequestIdCobrar, clientRequestIdEntregar,
+      cobradoPor, clientRequestIdCobrar, clientRequestIdEntregar,
     }: {
       idsEntregar: string[];
       idsCobrar: string[];
       transportistaId: string;
       formaPago: string;
       fecha?: string | null;
+      /** Quién cobró las `idsCobrar` (`null` = quien carga). Las que se entregan son del transportista. */
+      cobradoPor?: string | null;
       /** UUIDs de idempotencia (mig 167). Son dos RPCs distintas, un UUID cada una. */
       clientRequestIdCobrar?: string;
       clientRequestIdEntregar?: string;
@@ -1549,7 +1551,7 @@ export function useEntregaYPagoMasivosMutation() {
       // toca estado / transportista_id / fecha_entrega.
       if (idsCobrar.length) {
         try {
-          cobrados = await marcarPagosMasivo(idsCobrar, formaPago, fecha, clientRequestIdCobrar)
+          cobrados = await marcarPagosMasivo(idsCobrar, formaPago, fecha, clientRequestIdCobrar, cobradoPor)
         } catch (e) {
           return { entregados, cobrados: 0, error: { paso: 'cobrar', mensaje: (e as Error).message } }
         }

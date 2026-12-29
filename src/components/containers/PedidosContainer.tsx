@@ -35,7 +35,7 @@ import { puedeAlternarRuta as puedeAlternarRutaPorRoles } from '../../utils/ruta
 import { mensajeCancelacion } from '../../utils/cancelacionFaltaStock'
 import { mensajeCancelacionRevertida, mensajeConfirmarRevertirCancelacion } from '../../utils/revertirCancelacion'
 import { datosDeEntrega, necesitaElegirChofer, type EleccionChofer } from '../../utils/choferDeEntrega'
-import { cobradorDeLaEntrega, quienesCobranDe } from '../../utils/quienCobro'
+import { cobradorDeLaEntrega, personasDeLaSucursal } from '../../utils/quienCobro'
 import type { PagoPedidoPayload, EntregaSinPagoPayload } from '../modals/ModalPagoPedido'
 import {
   clienteHabilitadoVB,
@@ -420,8 +420,12 @@ export default function PedidosContainer(): React.ReactElement {
     () => cambiarFiltros({ usuarioId: 'todos' }),
     ['todos'],
   )
-  // T4 (#1710): a quién puede poner el admin en «Quién cobró»: los usuarios activos que no son del depósito.
-  const quienesCobran = useMemo(() => quienesCobranDe(usuarios), [usuarios])
+  // T4 (#1710): las personas para «Quién cobró», cuando carga la oficina. Cada ventana decide con
+  // `quienCobroDe` a quién ofrece y a quién propone.
+  const quienesCobran = useMemo(
+    () => (isAdmin || isEncargado ? personasDeLaSucursal(usuariosTodos) : undefined),
+    [isAdmin, isEncargado, usuariosTodos],
+  )
 
   // Mutations
   const crearPedido = useCrearPedidoMutation()
@@ -1434,14 +1438,16 @@ export default function PedidosContainer(): React.ReactElement {
     formaPago: string,
     ids: { idsEntregar: string[]; idsCobrar: string[] },
     fecha: string,
+    cobradoPor?: string | null,
   ) => {
     setGuardando(true)
     try {
       const huella = `${fecha}|${formaPago}|${transportistaId}`
-      const huellaCobrar = `cobrar|${huella}|${[...ids.idsCobrar].sort().join(',')}`
+      // Quién cobró las ya entregadas es parte de ese cobro (otra caja, otro cobro), como en Pagos Masivos.
+      const huellaCobrar = `cobrar|${huella}|${[...ids.idsCobrar].sort().join(',')}${cobradoPor ? `|${cobradoPor}` : ''}`
       const huellaEntregar = `entregar|${huella}|${[...ids.idsEntregar].sort().join(',')}`
       const resultado = await entregaYPagoMasivos.mutateAsync({
-        ...ids, transportistaId, formaPago, fecha,
+        ...ids, transportistaId, formaPago, fecha, cobradoPor,
         // Son dos RPCs distintas dentro de la misma mutation: un UUID cada una.
         clientRequestIdCobrar: requestIdMasivo(huellaCobrar),
         clientRequestIdEntregar: requestIdMasivo(huellaEntregar),
@@ -1846,7 +1852,7 @@ export default function PedidosContainer(): React.ReactElement {
   const handleConfirmarPago = useCallback(async (payload: { pedidoId: string; clienteId: string; fechaPago: string; observaciones?: string; pagos: Array<{ formaPago: string; monto: number }>; clientRequestIds?: string[]; pagadoAntes: number; cobradoPor?: string | null }) => {
     setGuardando(true)
     try {
-      // T4: el cobro de la oficina es de quien lo carga, salvo que el admin elija otro. Se recuerda
+      // T4: el cobro de la oficina va a la caja que dice «Quién cobró» (sin nadie, quien carga). Se recuerda
       // con el cobro sin confirmar: el reintento con su clave lo manda igual.
       const cobradoPor = payload.cobradoPor ?? null
       const cobro = await cobrarRecordandoSinConfirmar({ ...payload, cobradoPor }, () => registrarPagosBatch({
@@ -3578,7 +3584,7 @@ export default function PedidosContainer(): React.ReactElement {
             pedirChofer={!!pedidoEntregaConPago && necesitaElegirChofer(pedidoEntregaConPago)}
             transportistas={transportistas}
             permitirRetiro={isAdmin || isEncargado}
-            quienesCobran={isAdmin ? quienesCobran : undefined}
+            quienesCobran={quienesCobran}
             yoId={user?.id ?? null}
             admiteAdelantoSueldo={clientePagoEsEmpleado === true && !pedidoEntregaConPago && (isAdmin || isEncargado)}
             onClose={() => {
@@ -3752,7 +3758,7 @@ export default function PedidosContainer(): React.ReactElement {
             guardando={guardando}
             isEncargado={isEncargado}
             isAdmin={isAdmin}
-            quienesCobran={isAdmin ? quienesCobran : undefined}
+            quienesCobran={quienesCobran}
             yoId={user?.id ?? null}
           />
         </Suspense>
@@ -3768,6 +3774,8 @@ export default function PedidosContainer(): React.ReactElement {
             guardando={guardando}
             isEncargado={isEncargado}
             isAdmin={isAdmin}
+            quienesCobran={quienesCobran}
+            yoId={user?.id ?? null}
           />
         </Suspense>
       )}

@@ -6,6 +6,7 @@ import {
   FORMAS_PAGO_SELECCIONABLES,
 } from './formasPago'
 // El modal importa hooks que crean el cliente de Supabase; acá sólo hace falta su schema.
+vi.mock('../lib/supabase', () => ({ supabase: {}, setSucursalHeader: vi.fn(), getSucursalHeader: () => 1 }))
 vi.mock('../hooks/queries/useUltimaFechaCajaCerradaQuery', () => ({
   useFechaMinimaPago: () => undefined,
 }))
