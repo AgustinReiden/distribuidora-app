@@ -4,6 +4,7 @@ import {
   COMPROBANTES_GASTO,
   ALICUOTAS_IVA_GASTO,
   daCreditoFiscal,
+  etiquetaComprobante,
   ivaDesdeNeto,
   ivaSugerido,
   costoDeGasto,
@@ -13,7 +14,9 @@ import {
   etiquetaMes,
   mesSugerido,
   cuotaDeGasto,
+  cuotaAlResultado,
   cuotaDelMes,
+  montoAlResultado,
   normalizarPatente,
   errorDeDesglose,
   errorDeFechaGasto,
@@ -41,6 +44,13 @@ describe('constantes', () => {
 
   it('las alícuotas son 21, 10,5 y 27', () => {
     expect([...ALICUOTAS_IVA_GASTO]).toEqual([21, 10.5, 27])
+  })
+})
+
+describe('etiquetaComprobante', () => {
+  it('un código sin rótulo se muestra tal cual, no vacío', () => {
+    expect(etiquetaComprobante('factura_a')).toBe('Factura A')
+    expect(etiquetaComprobante('nota_nueva' as ComprobanteGasto)).toBe('nota_nueva')
   })
 })
 
@@ -177,6 +187,34 @@ describe('cuotas del reparto', () => {
   it('un gasto de un mes cae entero en su mes', () => {
     expect(cuotaDelMes({ costo: 8500, mes_imputado: '2026-10-01', repartir_meses: 1 }, '2026-10-01'))
       .toEqual({ k: 1, n: 1, monto: 8500 })
+  })
+})
+
+describe('lo que un gasto le resta al estado de resultados', () => {
+  const nafta = { costo: 100000, iva: 21000, comprobante: 'factura_a' as ComprobanteGasto, mes_imputado: '2026-10-01', repartir_meses: 1 }
+
+  it('con factura A o M suma el IVA; las percepciones no están en el costo ni entran', () => {
+    expect(montoAlResultado(nafta)).toBe(121000)
+    expect(montoAlResultado({ ...nafta, comprobante: 'factura_m' })).toBe(121000)
+    expect(montoAlResultado({ costo: 0.1, iva: 0.2, comprobante: 'factura_a' })).toBe(0.3)
+  })
+
+  it('los otros comprobantes restan su costo, sin IVA de más', () => {
+    for (const comprobante of ['factura_b', 'factura_c', 'recibo', 'ticket', 'ninguno'] as const) {
+      expect(montoAlResultado({ costo: 121000, iva: 0, comprobante })).toBe(121000)
+    }
+  })
+
+  it('en cuotas el IVA se reparte con el costo y las cuotas suman lo pagado', () => {
+    const g = { ...nafta, costo: 826.53, iva: 173.57, repartir_meses: 3 }
+    const cuotas = ['2026-10-01', '2026-11-01', '2026-12-01'].map(m => cuotaAlResultado(g, m)!.monto)
+    expect(cuotas).toEqual([333.37, 333.37, 333.36])
+    expect(cuotaAlResultado(g, '2027-01-01')).toBeNull()
+  })
+
+  it('el costo que se guarda y la cuota de los vehículos no cambian', () => {
+    expect(costoDeGasto({ monto_total: 121000, iva: 21000, percepcion_iva: 0, percepcion_iibb: 0 })).toBe(100000)
+    expect(cuotaDelMes(nafta, '2026-10-01')?.monto).toBe(100000)
   })
 })
 

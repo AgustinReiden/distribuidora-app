@@ -2,10 +2,10 @@
  * Exportación a Excel de los gastos de un mes.
  *
  * Una fila por gasto que toca el mes. "Cuota del mes" es lo que el gasto aporta
- * al resultado de ese mes (`cuotaDelMes`); "Total" es el monto del comprobante.
+ * al resultado de ese mes (`cuotaAlResultado`: con el IVA de la factura A o M); "Total" es el monto del comprobante.
  */
 import { createAndDownloadExcel } from './excel'
-import { cuotaDelMes, etiquetaComprobante, etiquetaGrupo, etiquetaMes } from './gastos'
+import { cuotaAlResultado, etiquetaComprobante, etiquetaGrupo, etiquetaMes } from './gastos'
 import { nombreDeTransportista } from './rendicionGastos'
 import type { Gasto } from '../types/gastos'
 
@@ -44,7 +44,7 @@ export function armarFilasGastos(
   { sucursales = [], transportistas = [], empleados = [] }: OpcionesExportGastos = {},
 ): Record<string, unknown>[] {
   return gastos.flatMap(g => {
-    const cuota = cuotaDelMes(g, mes)
+    const cuota = cuotaAlResultado(g, mes)
     if (!cuota) return []
     const sucursal = g.compartido
       ? 'Compartido'
