@@ -1,6 +1,6 @@
 name: SQL local
 
-# Los gates de SQL y los ensayos de SQL sobre una base LOCAL, en cada PR que toca SQL (#1601
+# Los gates de SQL y los ensayos de SQL sobre una base LOCAL, en cada PR (#1601
 # 1601-b7, #1563 1563-b9, decisión D60 del dueño: «los ensayos de SQL se suman a CI sobre una
 # base local»). Antes los gates corrían sólo en el cron de las 08:00 contra prod
 # (integridad.yml) y los ensayos no corrían en ningún lado: un PR que abría una función se
@@ -19,8 +19,14 @@ name: SQL local
 #
 # No usa ningún secret: puede correr en PRs de forks. Cuánto tarda: unos 8 a 15 minutos
 # (bajar la imagen de Postgres ~1 min, cargar el esquema ~1 min, los gates ~2 min y los
-# ensayos el resto). Corre sólo si el PR toca migrations/, scripts/ o estos workflows, y en
-# cada push a main que los toque.
+# ensayos el resto).
+#
+# Corre en TODOS los PR, sin filtro de carpetas, para poder exigirlo en `main`: un control exigido que
+# no corre deja el PR esperando para siempre. Si el PR no toca nada de SQL (scripts/ci/toca-sql.sh),
+# los pasos se saltean y el job termina bien en segundos. El salto va en los pasos y no en el job
+# porque GitHub cuenta un job salteado como aprobado: el último paso, «Resultado», da verde sólo si no
+# había SQL o si corrió todo y pasó. Un paso nuevo que sea un control se suma ahí. En `push` a main
+# sigue corriendo sólo si se tocan esas carpetas.
 #
 # Hasta que esquema-base.yml haya corrido una vez (se dispara a mano la primera vez) no hay
 # foto que restaurar, y el job FALLA diciendo cómo generarla (un gate que no puede mirar es rojo,
@@ -28,11 +34,6 @@ name: SQL local
 
 on:
   pull_request:
-    paths:
-      - 'migrations/**'
-      - 'scripts/**'
-      - '.github/workflows/sql-local.yml'
-      - '.github/workflows/esquema-base.yml'
   push:
     branches: [main]
     paths:
@@ -61,14 +62,32 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # el commit de merge del PR y sus dos padres, para compararlo con la base
+
+      # En un PR, HEAD es el merge de la rama con su base y HEAD^1 es la base: la diferencia es lo que el
+      # PR cambia. En un push a main o a mano corre todo.
+      - name: Ver si hay algo de SQL
+        id: toca
+        env:
+          EVENTO: ${{ github.event_name }}
+        run: |
+          if [ "$EVENTO" = "pull_request" ]; then
+            git rev-parse --verify --quiet 'HEAD^2' > /dev/null || { echo "::error::El checkout no es el merge del PR: no se puede saber si toca SQL."; exit 1; }
+            bash scripts/ci/toca-sql.sh 'HEAD^1' HEAD
+          else
+            echo "sql=true" | tee -a "$GITHUB_OUTPUT"
+          fi
 
       - name: Setup Node.js
+        if: steps.toca.outputs.sql == 'true'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '20'
 
       - name: Restaurar la foto del esquema de prod
         id: foto
+        if: steps.toca.outputs.sql == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: esquema-base
@@ -79,26 +98,9 @@ jobs:
       # tilde sin haber corrido nada se lee como «verificado» (el mismo error de las 52 corridas de
       # integridad.yml sin secrets). Pasa hasta que alguien dispara «Esquema base» por primera vez, y
       # de nuevo si GitHub desaloja el cache (lo hace a los 7 días sin uso).
-      #
-      # Única excepción, que se apaga sola: el PR que TRAE `esquema-base.yml` no puede tener foto, porque
-      # un workflow sólo se puede disparar a mano si está en la rama por defecto, y todavía no está. En
-      # ese caso (pull_request, sin foto, y el archivo no existe en la rama base del PR) avisa y termina
-      # en verde. En cuanto `esquema-base.yml` está en la base, deja de aplicar: sin foto, rojo. En `push`
-      # y `workflow_dispatch` no hay excepción. Lo único del PR que se interpola es `github.base_ref`,
-      # por `env:` y entre comillas.
       - name: Sin foto del esquema
-        if: steps.foto.outputs.cache-matched-key == ''
-        env:
-          EVENTO: ${{ github.event_name }}
-          BASE: ${{ github.base_ref }}
+        if: steps.toca.outputs.sql == 'true' && steps.foto.outputs.cache-matched-key == ''
         run: |
-          if [ "$EVENTO" = "pull_request" ] && [ -n "$BASE" ]; then
-            git fetch --no-tags --depth=1 origin "$BASE"
-            if ! git cat-file -e "FETCH_HEAD:.github/workflows/esquema-base.yml" 2>/dev/null; then
-              echo "::warning::Primer PR que trae el workflow de la foto: los gates de SQL no corrieron. Después del merge, disparar «Esquema base» una vez (Actions > Esquema base > Run workflow)."
-              exit 0
-            fi
-          fi
           echo "::error::No hay foto del esquema de prod en el cache, así que este PR NO pudo correr los gates ni los ensayos de SQL. Generarla: Actions > «Esquema base» > Run workflow (tarda un minuto), y después volver a correr este job."
           exit 1
 
@@ -189,10 +191,12 @@ jobs:
       # falla no sirve): se arma, se comprueba que da rojo y se deshace. Va después de los gates
       # y antes de los ensayos, que tienen que ver la base como estaba.
       - name: Los gates muerden (controles negativos)
+        id: muerden
         if: always() && steps.migr.outcome == 'success'
         run: bash scripts/ci/gates-muerden.sh
 
       - name: Ensayos de SQL
+        id: ensayos
         # Corre aunque los gates hayan fallado (una corrida dice todo lo que está mal), pero no
         # si la base no se armó.
         if: always() && steps.migr.outcome == 'success'
@@ -201,3 +205,25 @@ jobs:
       - name: Apagar Postgres local
         if: always() && steps.foto.outputs.cache-matched-key != ''
         run: node scripts/concurrencia/docker-local.mjs down
+
+      # Último paso, siempre: un paso salteado no pone el job en rojo, así que acá se pide que cada
+      # control haya corrido de verdad. Sin la respuesta de toca-sql.sh, rojo.
+      - name: Resultado
+        if: always()
+        env:
+          TOCA: ${{ steps.toca.outputs.sql }}
+          MIGRACIONES: ${{ steps.migr.outcome }}
+          GATES: ${{ steps.gates.outcome }}
+          MUERDEN: ${{ steps.muerden.outcome }}
+          ENSAYOS: ${{ steps.ensayos.outcome }}
+        run: |
+          if [ "$TOCA" = "false" ]; then
+            echo "Este PR no toca nada de SQL: no había nada que correr."
+            exit 0
+          fi
+          if [ "$TOCA" = "true" ] && [ "$MIGRACIONES" = "success" ] && [ "$GATES" = "success" ] && [ "$MUERDEN" = "success" ] && [ "$ENSAYOS" = "success" ]; then
+            echo "Corrieron las migraciones, los gates, sus controles negativos y los ensayos: todo bien."
+            exit 0
+          fi
+          echo "::error::Los controles de SQL no corrieron completos o fallaron. ¿Toca SQL?: ${TOCA:-no se pudo saber} · migraciones: $MIGRACIONES · gates: $GATES · controles negativos: $MUERDEN · ensayos: $ENSAYOS"
+          exit 1
