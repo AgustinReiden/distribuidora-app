@@ -29,6 +29,7 @@ vi.mock('../../hooks/queries', () => ({
   useCalcularComisionesQuery: () => apagada,
   useVendedoresComisionablesQuery: () => ({ data: [] }),
   useRendimientoPreventistasQuery: () => apagada,
+  useCopiaMetasQuery: () => apagada,
   useDesactivarMetaPreventistaMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }))
 

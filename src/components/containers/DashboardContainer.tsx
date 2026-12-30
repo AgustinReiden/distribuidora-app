@@ -149,6 +149,7 @@ export default function DashboardContainer(): React.ReactElement {
         isEncargado={isEncargado}
         totalClientes={clientes.length}
         avanceMetas={avanceMetas}
+        avisarSinMetas={isPreventista && !isAdmin}
         productosStockBajo={productosStockBajo}
         avisoCajas={isAdmin || isEncargado ? <AvisoCajasDelTablero usuarioId={user?.id} /> : null}
       />
