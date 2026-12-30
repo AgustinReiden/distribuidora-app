@@ -15,8 +15,9 @@ E2E: `npm run test:e2e` (Playwright, chromium).
 `SUPABASE_SERVICE_ROLE_KEY`, que no están en `.env`. Es un gate de CI
 (`.github/workflows/integridad.yml`), no un comando de desarrollo.
 
-Los gates de SQL y los ensayos `scripts/test-*.sql` corren **en cada PR que toca `migrations/` o
-`scripts/`** (`.github/workflows/sql-local.yml`, #1601): sobre una base local de Docker armada con
+Los gates de SQL y los ensayos `scripts/test-*.sql` corren **en cada PR que toca SQL**
+(`.github/workflows/sql-local.yml`, #1601; qué es SQL lo dice `scripts/ci/toca-sql.sh`, y si no hay
+nada el job termina bien enseguida, porque es un control exigido): sobre una base local de Docker armada con
 la foto del esquema de prod (`esquema-base.yml`, sin datos; sin foto, o con más de 48 horas, el job
 falla: se dispara a mano) más las migraciones que la foto no tiene (las numeradas que se aplicaron
 después de tomarla y las `NNN_*.sql` del PR). El PR tiene que estar al día con main.
