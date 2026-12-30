@@ -27,7 +27,7 @@
 --     calcular como «monto − lo vivo»: un cobro que un admin borró por error de carga no es una devolución.
 -- Marcar «Entró» (de a una, en bloque, o «Apareció la plata» de lo que debía quien cobró) acredita lo anotado.
 -- Si la boleta era de otro cliente («pedido_nuevo»), lo devuelto viaja con el cobro, salvo que fuera un pago a cuenta
--- o un saldo a favor del cliente original (#1489). Al aplicarse carga lo ya devuelto de las que siguen sin verificar.
+-- o un saldo a favor del cliente original (#1489). Al aplicarse carga lo ya devuelto de las que no están en «Entró».
 -- anular_salvedad repone lo que siga sin acreditar, como hasta ahora, y vuelve a aplicar lo que ya se acreditó y
 -- sigue suelto.
 -- LOCKS: marcar «Entró» ahora toma las boletas (las de la transferencia y las abiertas del cliente) por id, sus
@@ -38,13 +38,17 @@
 -- se puede prender (la opción está en la nueva). La función de Telegram no se toca.
 --
 -- PREMISAS: el md5 de prosrc de cada función que se reemplaza o se parchea.
--- LOCKS DE LA MIGRACIÓN: dos ADD COLUMN con default constante sobre politicas_comerciales (una fila por
--- sucursal), breves, con lock_timeout.
+-- LOCKS DE LA MIGRACIÓN (ACCESS EXCLUSIVE hasta el COMMIT, con lock_timeout de 5 s): politicas_comerciales, por dos
+-- ADD COLUMN con default constante (una fila por sucursal), y transferencias_verificacion, por el UNIQUE
+-- (id, sucursal_id), que además arma su índice. Mientras corre, un cobro por transferencia y la pantalla de
+-- Transferencias a verificar esperan.
 --
 -- Revertir: volver las funciones de la lista de premisas al cuerpo anterior (están en el ledger; cada parche dice
--- su ancla), politica_comercial_reservada() de la 613, y DROP de las funciones, las dos tablas y las dos columnas
+-- su ancla), politica_comercial_reservada() como estaba antes de ésta, y DROP de las funciones, las dos tablas y las dos columnas
 -- nuevas. Antes de borrar transferencia_devoluciones: lo pendiente (acreditado_at IS NULL) deja de acreditarse; lo
--- ya acreditado son pagos del cliente y quedan.
+-- ya acreditado son pagos del cliente y quedan. Si ya se aplicó la de Compras, que parte de esta versión de
+-- politica_comercial_reservada(), no se vuelve a la de antes: al cuerpo vigente se le sacan sólo las dos columnas de Caja
+-- (dias_atras_cobro_encargado y contar_antes_de_ver), antes de borrarlas de la tabla.
 -- =========================================================================
 
 BEGIN;
@@ -1050,7 +1054,8 @@ $b$);
 END
 $devoluciones$;
 
--- 4g · Lo que ya se devolvió de las transferencias que siguen sin verificar, para que también quede a favor si entran.
+-- 4g · Lo que ya se devolvió de las transferencias que no están en «Entró», para que también quede a favor si entran: también
+-- las que ya se le cargaron a quien cobró. Las que debe el cliente no: «Apareció la plata» ya repone lo recortado de la salvedad.
 -- Las ediciones de pedido de antes no dejaron rastro. Si el cobro ya no está y no lo borró una devolución vigente, es el
 -- que lo repuso (el vivo de esa boleta); sin ninguno, no se anota: alguien lo borró por mal cargado. Con la cuenta de «Apareció la plata» no se duplica: mira esta tabla.
 INSERT INTO public.transferencia_devoluciones (sucursal_id, transferencia_id, salvedad_id, pedido_id, pago_id, pago_vivo_id, pago_borrado,
@@ -1067,7 +1072,7 @@ SELECT t.sucursal_id, t.id, s.id, s.pedido_id, (x->>'pago_id')::bigint, vivo.id,
                   FROM public.transferencia_pagos tp
                   JOIN public.transferencias_verificacion tv ON tv.id = tp.transferencia_id
                  WHERE tp.pago_id IN ((x->>'pago_id')::bigint, (x->'marcas'->>'pago_origen_id')::bigint)
-                   AND tv.sucursal_id = s.sucursal_id AND tv.estado <> 'entro' AND tv.decision IS NULL
+                   AND tv.sucursal_id = s.sucursal_id AND tv.estado <> 'entro' AND tv.decision IS DISTINCT FROM 'cliente'
                  ORDER BY (tp.pago_id = (x->>'pago_id')::bigint) DESC LIMIT 1) t ON true
   JOIN LATERAL (SELECT CASE
                   WHEN EXISTS (SELECT 1 FROM public.pagos pg WHERE pg.id = (x->>'pago_id')::bigint)
