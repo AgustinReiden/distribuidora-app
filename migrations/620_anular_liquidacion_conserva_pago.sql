@@ -1,5 +1,5 @@
 -- =========================================================================
--- NNN · ANULAR UNA LIQUIDACIÓN PAGADA PREGUNTA SI LA PLATA YA SE ENTREGÓ (sobre la 613)
+-- 620 · ANULAR UNA LIQUIDACIÓN PAGADA PREGUNTA SI LA PLATA YA SE ENTREGÓ (después de la 619)
 --
 -- Se aplica en LF, en una sola transacción. Ensayo: scripts/test-anular-liquidacion-conserva-pago.sql
 -- (sin esta migración falla).
@@ -64,7 +64,7 @@ BEGIN
   LOOP
     SELECT md5(prosrc) INTO v FROM pg_proc WHERE oid = to_regprocedure(r.f);
     IF v IS DISTINCT FROM r.h THEN
-      RAISE EXCEPTION 'mig NNN · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
+      RAISE EXCEPTION 'mig 620 · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
     END IF;
   END LOOP;
 END
@@ -200,7 +200,7 @@ DECLARE
   n int := (length(p_def) - length(replace(p_def, p_viejo, ''))) / length(p_viejo);
 BEGIN
   IF n <> 1 THEN
-    RAISE EXCEPTION 'mig NNN · un ancla aparece % veces (esperaba 1): %', n, left(p_viejo, 120);
+    RAISE EXCEPTION 'mig 620 · un ancla aparece % veces (esperaba 1): %', n, left(p_viejo, 120);
   END IF;
   RETURN replace(p_def, p_viejo, p_nuevo);
 END
@@ -234,12 +234,12 @@ DECLARE
   v_res jsonb;
 BEGIN
   IF (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname = 'anular_liquidacion') <> 1 THEN
-    RAISE EXCEPTION 'mig NNN · quedó más de una anular_liquidacion';
+    RAISE EXCEPTION 'mig 620 · quedó más de una anular_liquidacion';
   END IF;
   IF (SELECT count(*) FROM pg_proc
        WHERE oid IN ('public.anular_liquidacion(bigint,text,boolean)'::regprocedure, 'public.auditoria_integridad()'::regprocedure)
          AND prosecdef AND 'search_path=public, pg_temp' = ANY(proconfig)) <> 2 THEN
-    RAISE EXCEPTION 'mig NNN · una función perdió SECURITY DEFINER o el search_path terminado en pg_temp';
+    RAISE EXCEPTION 'mig 620 · una función perdió SECURITY DEFINER o el search_path terminado en pg_temp';
   END IF;
   -- auditoria_integridad() es sólo del server desde la 602.
   IF EXISTS (SELECT 1 FROM (VALUES ('public.anular_liquidacion(bigint,text,boolean)', true),
@@ -247,11 +247,11 @@ BEGIN
               WHERE has_function_privilege('anon', f, 'EXECUTE')
                  OR has_function_privilege('authenticated', f, 'EXECUTE') <> autenticado
                  OR NOT has_function_privilege('service_role', f, 'EXECUTE')) THEN
-    RAISE EXCEPTION 'mig NNN · los permisos no son los de antes';
+    RAISE EXCEPTION 'mig 620 · los permisos no son los de antes';
   END IF;
   v_res := public.auditoria_integridad();
   IF (SELECT (e->>'violaciones')::bigint FROM jsonb_array_elements(v_res->'checks') e WHERE e->>'id' = 'LIQ-D') IS DISTINCT FROM 0 THEN
-    RAISE EXCEPTION 'mig NNN · LIQ-D no queda en verde: %',
+    RAISE EXCEPTION 'mig 620 · LIQ-D no queda en verde: %',
       (SELECT e FROM jsonb_array_elements(v_res->'checks') e WHERE e->>'id' = 'LIQ-D');
   END IF;
 END
