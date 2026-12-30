@@ -37,6 +37,8 @@ import userEvent, { PointerEventsCheckLevel } from '@testing-library/user-event'
 // imports, así que las factories no pueden capturar consts de este módulo.
 const { estadoMock } = vi.hoisted(() => ({
   estadoMock: {
+    /** Lo vencido que hay, por producto. */
+    vencidos: undefined as undefined | Array<{ producto_id: number; vencidas: number; desde: string }>,
     /** Compra mínima de la sucursal (migs 204/205). 0 = sin política. */
     montoMinimoPedido: 0,
     /** #1656: modo y cargo de la compra mínima (por defecto: bloquear, sin envío). */
@@ -352,6 +354,7 @@ function Harness({
 
   return (
     <ModalPedido
+      vencidos={estadoMock.vencidos}
       productos={[...PRODUCTOS, ...estadoMock.productosExtra] as ProductoDB[]}
       clientes={clientes}
       categorias={CATEGORIAS}
@@ -548,6 +551,7 @@ async function tabHasta(user: ReturnType<typeof userEvent.setup>, destino: HTMLE
 }
 
 beforeEach(() => {
+  estadoMock.vencidos = undefined
   estadoMock.montoMinimoPedido = 0
   estadoMock.modoMinimoPedido = 'bloquear'
   estadoMock.montoEnvioGratis = 0
@@ -2448,5 +2452,50 @@ describe('ModalPedido — excepciones a la compra mínima y al envío (#1656, D4
     await agregarProducto(user, 'Gaseosa')
     await user.click(botonCarrito())
     expect(screen.queryByRole('checkbox', { name: /Sin cargo de envío/ })).not.toBeInTheDocument()
+  })
+})
+
+/** El renglón del buscador, por el nombre del producto. */
+const enElBuscador = (nombre: RegExp) => screen.findByRole('button', { name: nombre })
+
+describe('quien carga el pedido ve las vencidas', () => {
+  beforeEach(() => { estadoMock.vencidos = [{ producto_id: 1, vencidas: 12, desde: '2026-12-17' }] })
+
+  it('en el buscador: de 40, 12 vencidas y 28 buenas, y se puede agregar', async () => {
+    const { user } = montar()
+    await elegirCliente(user, 'Kiosco El Sol')
+    await user.type(screen.getByPlaceholderText(/buscar producto/i), 'Gaseosa')
+    const fila = await enElBuscador(/Gaseosa Cola 2L/)
+    expect(fila).toHaveTextContent(/12 vencidas/i)
+    expect(fila).toHaveTextContent(/28/)
+    expect(fila).not.toHaveTextContent(/Stock: 40/)
+    expect(fila).toHaveAttribute('aria-disabled', 'false')
+  })
+
+  it('en el pedido el aviso queda a la vista y se confirma igual, sin otro paso', async () => {
+    const { user, onGuardarSpy } = montar()
+    await elegirCliente(user, 'Kiosco El Sol')
+    await agregarProducto(user, 'Gaseosa')
+    await user.click(botonCarrito())
+    expect(document.body.textContent).toMatch(/12 vencidas/i)
+    await user.click(screen.getByRole('button', { name: 'Confirmar' }))
+    await waitFor(() => expect(onGuardarSpy).toHaveBeenCalledTimes(1))
+  })
+
+  it('(cuidar) sin el dato (sin señal o un servidor de antes) se ve como siempre', async () => {
+    estadoMock.vencidos = undefined
+    const { user } = montar()
+    await elegirCliente(user, 'Kiosco El Sol')
+    await user.type(screen.getByPlaceholderText(/buscar producto/i), 'Gaseosa')
+    const fila = await enElBuscador(/Gaseosa Cola 2L/)
+    expect(fila).toHaveTextContent('Stock: 40')
+    expect(fila).not.toHaveTextContent(/vencid/i)
+  })
+
+  it('(cuidar) un producto sin vencidas no dice nada', async () => {
+    const { user } = montar()
+    await elegirCliente(user, 'Kiosco El Sol')
+    await user.type(screen.getByPlaceholderText(/buscar producto/i), 'Galletitas')
+    expect(await enElBuscador(/Galletitas Surtidas/)).not.toHaveTextContent(/vencid/i)
   })
 })

@@ -7,11 +7,12 @@
  * Estructura:
  *   - Header: titulo + descripción ("N productos requieren reposición")
  *   - Filtros internos: búsqueda + dropdown de categoría
- *   - Lista ordenada por urgencia (sin stock → stock bajo → bajo de minimo)
- *   - Cada fila: código, nombre, categoría, stock actual / mínimo, % cobertura
+ *   - Dos grupos: «Se venden y no hay», de más a menos vendido, y el resto
+ *   - Cada fila: código, nombre, categoría, stock actual / mínimo, % cobertura y,
+ *     con `reposicion`, lo vendido, el proveedor, la otra sucursal y para cuánto alcanza
  *   - Acción rápida: chip "Editar" que cierra el modal y abre ModalProducto
  *
- * No hace nuevos queries — recibe `productos` ya filtrados desde el container.
+ * No hace nuevos queries: `productos` y `reposicion` los trae el container.
  */
 import React, { memo, useMemo, useState } from 'react';
 import { Edit2, Search, X, AlertTriangle } from 'lucide-react';
@@ -20,10 +21,13 @@ import { Button } from '../ui/Button';
 import { cn } from '../../lib/utils';
 import type { ProductoDB } from '../../types';
 import { stockBajo, stockMinimoEfectivo } from '../../utils/stockMinimo';
+import { DIAS_DE_VENTA, diasQueAlcanza, productosParaReponer, reposicionPorProducto, type Reposicion } from '../../utils/paraReponer';
 
 export interface ModalStockBajoProps {
   /** Productos con stock bajo, ya filtrados por el container. */
   productos: ProductoDB[];
+  /** Lo que se vende de cada uno y dónde hay. Sin el dato, la lista se ve como siempre. */
+  reposicion?: Reposicion[];
   /**
    * Click en "Editar" de una fila: cierra el modal y abre ModalProducto.
    * Si no se provee (ej. rol encargado, solo lectura) no se muestra el botón.
@@ -81,8 +85,35 @@ const URGENCIA_STYLES: Record<ProductoConUrgencia['urgencia'], {
   },
 };
 
+function Grupo({ titulo, cantidad, children }: { titulo: string; cantidad: number; children: React.ReactNode }): React.ReactElement {
+  return (
+    <section aria-label={titulo}>
+      <h3 className="mb-2 text-sm font-semibold text-stone-800 dark:text-gray-100">
+        {titulo} <span className="font-normal tabular-nums text-stone-500 dark:text-gray-400">({cantidad})</span>
+      </h3>
+      <ul className="space-y-2">{children}</ul>
+    </section>
+  );
+}
+
+/** Cuánto se vende, de quién se compra y dónde hay: lo que hace falta para pedirlo. */
+function DatosReposicion({ stock, dato }: { stock: number; dato: Reposicion | undefined }): React.ReactElement {
+  const vendido = dato?.vendido ?? 0;
+  const dias = diasQueAlcanza(stock, vendido);
+  const partes = [
+    vendido > 0
+      ? `${vendido.toLocaleString('es-AR')} ${vendido === 1 ? 'vendido' : 'vendidos'} en ${DIAS_DE_VENTA} días`
+      : `Sin ventas en ${DIAS_DE_VENTA} días`,
+    dias !== null && stock > 0 && (dias === 0 ? 'no alcanza para un día' : `alcanza para ${dias} ${dias === 1 ? 'día' : 'días'}`),
+    dato && (dato.proveedor ?? 'sin proveedor'),
+    ...(dato?.otras ?? []).map(o => (o.stock > 0 ? `en ${o.sucursal} hay ${o.stock.toLocaleString('es-AR')}` : `en ${o.sucursal} tampoco hay`)),
+  ].filter(Boolean);
+  return <p className="mt-1.5 text-xs text-stone-600 dark:text-gray-300">{partes.join(' · ')}</p>;
+}
+
 const ModalStockBajo = memo(function ModalStockBajo({
   productos,
+  reposicion,
   onEditarProducto,
   onClose,
 }: ModalStockBajoProps): React.ReactElement {
@@ -96,15 +127,19 @@ const ModalStockBajo = memo(function ModalStockBajo({
     return ['todas', ...Array.from(set).sort()];
   }, [productos]);
 
-  // Enriquecer y ordenar por urgencia
+  const datos = useMemo(() => reposicionPorProducto(reposicion), [reposicion]);
+  const vendidoDe = (p: ProductoDB): number => datos.get(String(p.id))?.vendido ?? 0;
+
+  // Con lo vendido, primero lo que se vende y no hay. Sin ese dato, por urgencia.
   const productosOrdenados = useMemo<ProductoConUrgencia[]>(() => {
+    if (reposicion) return productosParaReponer(productos, reposicion).map(clasificarUrgencia);
     const enriched = productos.map(clasificarUrgencia);
     return enriched.sort((a, b) => {
       const orderDiff = URGENCIA_ORDER[a.urgencia] - URGENCIA_ORDER[b.urgencia];
       if (orderDiff !== 0) return orderDiff;
       return a.cobertura - b.cobertura;
     });
-  }, [productos]);
+  }, [productos, reposicion]);
 
   // Aplicar filtros internos del modal
   const productosFiltrados = useMemo(() => {
@@ -118,9 +153,72 @@ const ModalStockBajo = memo(function ModalStockBajo({
     });
   }, [productosOrdenados, busqueda, filtroCategoria]);
 
+  const seVendenYNoHay = productosFiltrados.filter(p => p.stock <= 0 && vendidoDe(p) > 0);
+  const elResto = productosFiltrados.filter(p => !seVendenYNoHay.includes(p));
+
   const totalLabel = productos.length === 1
     ? '1 producto requiere reposición'
     : `${productos.length.toLocaleString('es-AR')} productos requieren reposición`;
+
+  const renderFila = (p: ProductoConUrgencia): React.ReactElement => {
+    const styles = URGENCIA_STYLES[p.urgencia];
+    const coberturaWidth = Math.min(100, Math.max(0, p.cobertura));
+    return (
+      <li
+        key={p.id}
+        // Sin franja lateral (estetica de cash-flow): la urgencia la dicen
+        // el badge con su palabra y la barra de cobertura.
+        className="flex items-center gap-3 bg-white dark:bg-gray-800 border border-stone-200 dark:border-gray-700 rounded-xl px-3 py-2.5 shadow-xs"
+      >
+        <div className="min-w-0 flex-1">
+          <div className="flex items-baseline gap-2 flex-wrap">
+            {p.codigo && (
+              <span className="text-[11px] font-mono font-semibold tabular-nums text-stone-500 dark:text-gray-400">
+                #{p.codigo}
+              </span>
+            )}
+            <span className="font-semibold text-stone-900 dark:text-white text-[14px] truncate">
+              {p.nombre}
+            </span>
+          </div>
+          <div className="flex items-center gap-3 mt-1.5 flex-wrap">
+            {p.categoria && (
+              <span className="text-[11px] text-stone-500 dark:text-gray-400">
+                {p.categoria}
+              </span>
+            )}
+            <span className={cn('text-[11px] font-semibold px-1.5 py-0.5 rounded', styles.badgeBg, styles.badgeText)}>
+              {styles.label}
+            </span>
+          </div>
+          {/* Mini barra de cobertura */}
+          <div className="mt-2 flex items-center gap-2">
+            <div className="flex-1 h-1.5 rounded-full bg-stone-100 dark:bg-gray-700 overflow-hidden">
+              <div
+                className={cn('h-full rounded-full transition-all', styles.barBg)}
+                style={{ width: `${coberturaWidth}%` }}
+              />
+            </div>
+            <span className="text-[11px] tabular-nums text-stone-600 dark:text-gray-300 font-medium whitespace-nowrap">
+              {p.stock} / {p.stockMinimo}
+            </span>
+          </div>
+          {reposicion && <DatosReposicion stock={p.stock} dato={datos.get(String(p.id))} />}
+        </div>
+        {onEditarProducto && (
+          <button
+            type="button"
+            onClick={() => { onEditarProducto(p); onClose(); }}
+            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md text-xs font-medium bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300 border border-blue-200/70 dark:border-blue-800/40 hover:bg-blue-100 dark:hover:bg-blue-900/30 hover:border-blue-300 transition-[transform,background-color,border-color] flex-shrink-0"
+            title={`Editar ${p.nombre}`}
+          >
+            <Edit2 className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Editar</span>
+          </button>
+        )}
+      </li>
+    );
+  };
 
   return (
     <ModalBase
@@ -163,71 +261,25 @@ const ModalStockBajo = memo(function ModalStockBajo({
       </div>
 
       {/* Lista */}
-      <div className="flex-1 overflow-y-auto px-5 py-3 space-y-2">
+      <div className="flex-1 overflow-y-auto px-5 py-3 space-y-4">
         {productosFiltrados.length === 0 ? (
           <div className="text-center py-12 text-stone-500 dark:text-gray-400">
             <AlertTriangle className="w-10 h-10 mx-auto mb-3 opacity-40" aria-hidden="true" />
             <p className="text-sm">No se encontraron productos con los filtros actuales</p>
           </div>
         ) : (
-          productosFiltrados.map(p => {
-            const styles = URGENCIA_STYLES[p.urgencia];
-            const coberturaWidth = Math.min(100, Math.max(0, p.cobertura));
-            return (
-              <div
-                key={p.id}
-                // Sin franja lateral (estetica de cash-flow): la urgencia la dicen
-                // el badge con su palabra y la barra de cobertura.
-                className="flex items-center gap-3 bg-white dark:bg-gray-800 border border-stone-200 dark:border-gray-700 rounded-xl px-3 py-2.5 shadow-xs"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-baseline gap-2 flex-wrap">
-                    {p.codigo && (
-                      <span className="text-[11px] font-mono font-semibold tabular-nums text-stone-500 dark:text-gray-400">
-                        #{p.codigo}
-                      </span>
-                    )}
-                    <span className="font-semibold text-stone-900 dark:text-white text-[14px] truncate">
-                      {p.nombre}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-3 mt-1.5 flex-wrap">
-                    {p.categoria && (
-                      <span className="text-[11px] text-stone-500 dark:text-gray-400">
-                        {p.categoria}
-                      </span>
-                    )}
-                    <span className={cn('text-[11px] font-semibold px-1.5 py-0.5 rounded', styles.badgeBg, styles.badgeText)}>
-                      {styles.label}
-                    </span>
-                  </div>
-                  {/* Mini barra de cobertura */}
-                  <div className="mt-2 flex items-center gap-2">
-                    <div className="flex-1 h-1.5 rounded-full bg-stone-100 dark:bg-gray-700 overflow-hidden">
-                      <div
-                        className={cn('h-full rounded-full transition-all', styles.barBg)}
-                        style={{ width: `${coberturaWidth}%` }}
-                      />
-                    </div>
-                    <span className="text-[11px] tabular-nums text-stone-600 dark:text-gray-300 font-medium whitespace-nowrap">
-                      {p.stock} / {p.stockMinimo}
-                    </span>
-                  </div>
-                </div>
-                {onEditarProducto && (
-                  <button
-                    type="button"
-                    onClick={() => { onEditarProducto(p); onClose(); }}
-                    className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md text-xs font-medium bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300 border border-blue-200/70 dark:border-blue-800/40 hover:bg-blue-100 dark:hover:bg-blue-900/30 hover:border-blue-300 transition-[transform,background-color,border-color] flex-shrink-0"
-                    title={`Editar ${p.nombre}`}
-                  >
-                    <Edit2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Editar</span>
-                  </button>
-                )}
-              </div>
-            );
-          })
+          <>
+            {seVendenYNoHay.length > 0 && (
+              <Grupo titulo="Se venden y no hay" cantidad={seVendenYNoHay.length}>
+                {seVendenYNoHay.map(renderFila)}
+              </Grupo>
+            )}
+            {elResto.length > 0 && (
+              <Grupo titulo="Stock bajo" cantidad={elResto.length}>
+                {elResto.map(renderFila)}
+              </Grupo>
+            )}
+          </>
         )}
       </div>
 

@@ -50,6 +50,11 @@ export interface AplicarControlStockResult {
   total_items: number
   total_altas: number
   total_bajas: number
+  /** La plata que falta y la que sobra, al costo de hoy. Faltan con un servidor anterior. */
+  faltante_costo?: number
+  sobrante_costo?: number
+  /** Productos con diferencia y sin costo cargado: no entran en la plata. */
+  sin_costo?: number
   /** Ajustes aplicados sobre un stock que se movió desde la descarga. */
   movidos_desde_descarga: number
   aplicados: Array<{
@@ -86,6 +91,14 @@ export interface ControlStockSesion {
   usuario?: { nombre: string } | null
 }
 
+/** La plata de una sesión. La que no viene es de antes de que se guardara. */
+export interface ControlStockValor {
+  sesion_id: number
+  faltante: number
+  sobrante: number
+  sin_costo: number
+}
+
 export interface ControlStockDetalle {
   id: number
   producto_id: number
@@ -98,6 +111,7 @@ export interface ControlStockDetalle {
 const controlStockKeys = {
   all: (sucursalId: number | null) => ['control_stock', sucursalId] as const,
   sesiones: (sucursalId: number | null, limite: number) => [...controlStockKeys.all(sucursalId), 'sesiones', limite] as const,
+  valores: (sucursalId: number | null, sesionIds: number[]) => [...controlStockKeys.all(sucursalId), 'valores', sesionIds] as const,
   detalle: (sucursalId: number | null, sesionId: number) => [...controlStockKeys.all(sucursalId), 'detalle', sesionId] as const,
   planilla: (sucursalId: number | null, planillaId: string) => [...controlStockKeys.all(sucursalId), 'planilla', planillaId] as const,
 }
@@ -166,6 +180,23 @@ export function useControlStockSesionesQuery(enabled = true, limite = SESIONES_P
   })
 }
 
+/** Cuánta plata faltó y sobró en esas sesiones. Es costo: la da una RPC, sólo a admin y encargado. */
+export function useControlStockValoresQuery(sesionIds: number[]) {
+  const { currentSucursalId } = useSucursal()
+  return useQuery({
+    queryKey: controlStockKeys.valores(currentSucursalId, sesionIds),
+    enabled: currentSucursalId != null && sesionIds.length > 0,
+    staleTime: 60 * 1000,
+    // Las unidades se ven igual: sin la plata, el historial queda como antes.
+    meta: { silentError: true },
+    queryFn: async (): Promise<ControlStockValor[]> => {
+      const { data, error } = await supabase.rpc('control_stock_valores', { p_sesion_ids: sesionIds })
+      if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo cargar la plata de los conteos.')
+      return (data as ControlStockValor[] | null) ?? []
+    },
+  })
+}
+
 export function useControlStockDetalleQuery(sesionId: number | null) {
   const { currentSucursalId } = useSucursal()
   return useQuery({
@@ -216,6 +247,8 @@ export function useAplicarControlStockMutation() {
       // gestion-B7: el trigger de stock mueve también los contadores de los lotes (como en una
       // merma, STK-15). Literal, como allá: este módulo no depende del de lotes.
       queryClient.invalidateQueries({ queryKey: ['lotes', currentSucursalId] })
+      // Lo que faltó resta del resultado del mes.
+      queryClient.invalidateQueries({ queryKey: ['estado-resultados'] })
     },
   })
 }

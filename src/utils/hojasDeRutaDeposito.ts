@@ -31,6 +31,8 @@ export interface ItemDeposito extends ItemParaCarga {
   id: string
   producto_id: string | null
   cantidad: number
+  /** De esas, las que van a estar vencidas el día del camión. */
+  vencidas: number
   es_bonificacion: boolean
   descripcion_regalo: string | null
   unidades_por_bloque_al_crear: number | null
@@ -110,6 +112,7 @@ function normalizarItem(raw: unknown): ItemDeposito {
     id: String(i.id ?? ''),
     producto_id: texto(i.producto_id),
     cantidad: numero(i.cantidad) ?? 0,
+    vencidas: numero(i.vencidas) ?? 0,
     es_bonificacion: Boolean(i.es_bonificacion),
     descripcion_regalo: texto(i.descripcion_regalo),
     unidades_por_bloque_al_crear: numero(i.unidades_por_bloque_al_crear),

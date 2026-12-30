@@ -521,3 +521,31 @@ describe('ModalEditarPedido — con combos', () => {
     expect(screen.queryByRole('button', { name: BOTON_HOY })).not.toBeInTheDocument()
   })
 })
+
+describe('quien edita el pedido ve las vencidas', () => {
+  const vencidos = [{ producto_id: 101, vencidas: 12, desde: '2026-12-17' }, { producto_id: 668, vencidas: 5, desde: '2026-12-01' }]
+
+  it('en el renglón que ya estaba: 12 vencidas', async () => {
+    await abrir(armarPedido([linea(101, 2, 13900), linea(160, 1, 8700)]), { vencidos })
+    expect(screen.getByText('Papas 1 kg').closest('.p-3')).toHaveTextContent(/12 vencidas/i)
+    expect(screen.getByText('Galletas').closest('.p-3')).not.toHaveTextContent(/vencid/i)
+  })
+
+  it('al agregar otro, el buscador dice 5 vencidas y 45 buenas; se agrega y se guarda', async () => {
+    const { user, onSaveItems } = await abrir(armarPedido([linea(160, 1, 8700)]), { vencidos })
+    await user.click(screen.getAllByText('Agregar')[0])
+    await user.type(screen.getByPlaceholderText(/buscar producto/i), 'Rollo')
+    const fila = await screen.findByRole('button', { name: /Rollo de cocina/ })
+    expect(fila).toHaveTextContent(/5 vencidas/i)
+    expect(fila).toHaveTextContent(/45/)
+    await user.click(fila)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Guardar Todo' })).toBeEnabled())
+    await user.click(screen.getByRole('button', { name: 'Guardar Todo' }))
+    await waitFor(() => expect(onSaveItems).toHaveBeenCalled())
+  })
+
+  it('(cuidar) sin el dato se ve como siempre', async () => {
+    await abrir(armarPedido([linea(101, 2, 13900)]))
+    expect(document.body.textContent).not.toMatch(/vencid/i)
+  })
+})

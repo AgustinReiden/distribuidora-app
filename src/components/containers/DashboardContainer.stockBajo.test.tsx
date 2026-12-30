@@ -56,6 +56,9 @@ vi.mock('../../contexts/NotificationContext', () => ({
   useNotification: () => ({ error: vi.fn(), success: vi.fn() }),
 }))
 
+// Sin lo vendido, rige la regla del mínimo.
+vi.mock('../../hooks/queries/useReposicionQuery', () => ({ useReposicionQuery: () => ({ data: undefined }) }))
+
 vi.mock('../../hooks/supabase', () => ({
   useBackup: () => ({ exportando: false, descargarJSON: vi.fn() }),
 }))

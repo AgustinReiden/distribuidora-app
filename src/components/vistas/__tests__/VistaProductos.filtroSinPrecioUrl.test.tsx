@@ -21,6 +21,7 @@ vi.mock('../../../lib/supabase', () => ({
 const datos = vi.hoisted(() => ({ productos: [] as unknown[] }))
 const mutacion = vi.hoisted(() => () => ({ mutateAsync: vi.fn(), mutate: vi.fn(), isPending: false }))
 
+vi.mock('../../../hooks/queries/useReposicionQuery', () => ({ useReposicionQuery: () => ({ data: undefined }) }))
 vi.mock('../../../hooks/queries', () => ({
   useProductosQuery: () => ({ data: datos.productos, isLoading: false, isError: false, refetch: vi.fn() }),
   useCatalogoDepositoQuery: () => ({ data: undefined, isLoading: false, isError: false, refetch: vi.fn() }),

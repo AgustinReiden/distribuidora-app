@@ -1,6 +1,7 @@
 import { useState, useMemo, memo, useRef, useEffect, useCallback } from 'react';
 import { flushSync } from 'react-dom';
 import { X, Loader2, Search, MapPin, Tag, Calendar, Trash2, Pencil, Gift, Truck, ChevronLeft, ChevronRight, ShoppingCart, ChevronUp, LocateFixed, AlertCircle, UserCheck, Percent, Plus, Layers } from 'lucide-react';
+import { avisoVencidas, textoStock, vencidasPorProducto, type VencidasDeProducto } from '../../utils/vencidas';
 import { formatPrecio, fechaLocalISO, formatFecha } from '../../utils/formatters';
 import { fechaPedidoFueraDeRango, mensajeFechaAnteriorAlPiso, pisoFechaPedido } from '../../utils/fechaPedido';
 import { techoFechaEntregaProgramada } from '../../utils/fechaEntregaProgramada';
@@ -139,6 +140,8 @@ export type CategoriaOption = string | { id: string; nombre: string; descripcion
 export interface ModalPedidoProps {
   /** Lista de productos disponibles */
   productos: ProductoDB[];
+  /** Lo vencido que hay de cada producto: se avisa y no frena. Sin el dato, no se dice nada. */
+  vencidos?: VencidasDeProducto[];
   /** Lista de clientes */
   clientes: ClienteDB[];
   /** Categorías disponibles */
@@ -261,6 +264,7 @@ interface GrupoBonificacion {
 
 const ModalPedido = memo(function ModalPedido({
   productos,
+  vencidos,
   clientes,
   categorias,
   nuevoPedido,
@@ -432,6 +436,8 @@ const ModalPedido = memo(function ModalPedido({
   // `mostrarSinStock` está prendida (src/utils/productosOperativos.ts).
   const { politicas } = usePoliticasComercialesQuery();
   const mostrarSinStock = politicas.mostrarSinStock;
+  const vencidas = useMemo(() => vencidasPorProducto(vencidos), [vencidos]);
+
   const productosFiltrados = useMemo(() => {
     const listables = productos.filter(p => {
       if (!esProductoMostrable(p, { mostrarSinStock })) return false;
@@ -1431,7 +1437,7 @@ const ModalPedido = memo(function ModalPedido({
                     <span className="min-w-0 flex-1">
                       <span className="block font-medium text-sm dark:text-white truncate">{p.nombre}</span>
                       <span className="block text-xs text-gray-500 dark:text-gray-400">
-                        Stock: {p.stock}
+                        <span className={vencidas.has(String(p.id)) ? 'font-medium text-amber-700 dark:text-amber-300' : undefined}>{textoStock(p.stock, vencidas.get(String(p.id)))}</span>
                         {p.categoria && <span className="ml-1.5 px-1.5 py-0.5 bg-gray-100 dark:bg-gray-600 dark:text-gray-200 rounded text-xs">{p.categoria}</span>}
                         {moq && moq > 1 && <span className="ml-1.5 px-1.5 py-0.5 bg-amber-100 text-amber-700 rounded text-xs font-medium">Min: {moq}</span>}
                         {paso && <span className="ml-1.5 px-1.5 py-0.5 bg-sky-100 text-sky-700 rounded text-xs font-medium">De a {paso}</span>}
@@ -1651,6 +1657,7 @@ const ModalPedido = memo(function ModalPedido({
                         // El − no baja del primer múltiplo del paso que alcanza el mínimo.
                         const pisoMenos = cantidadInicialDeA(minCantidad, pasoItem);
                         const isEditingPrice = editingPriceId === item.productoId;
+                        const vencidaDelItem = vencidas.get(String(item.productoId));
                         return (
                           <div key={item.productoId} className="px-3 py-2.5">
                             <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2">
@@ -1827,6 +1834,7 @@ const ModalPedido = memo(function ModalPedido({
                                 else motivosCantidadRef.current.delete(String(item.productoId));
                               }}
                             />
+                            {vencidaDelItem && <p className="text-xs mt-1 text-amber-700 dark:text-amber-300">{avisoVencidas(vencidaDelItem)}</p>}
                             {warning && <p className={`text-xs mt-1 ${warning.tipo === 'error' ? 'text-red-600' : 'text-yellow-600'}`}>{warning.mensaje}</p>}
                           </div>
                         );

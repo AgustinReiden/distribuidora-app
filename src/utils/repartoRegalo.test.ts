@@ -75,6 +75,14 @@ describe('validarRepartoRegalo', () => {
     expect(validarRepartoRegalo([{ productoId: '1', cantidad: 15 }], 15, '1').errores)
       .toContain('Elegí un producto distinto del actual')
   })
+
+  it('el admin puede dejar el mismo producto si cambia la cantidad', () => {
+    expect(validarRepartoRegalo([{ productoId: '1', cantidad: 10 }], 5, '1', { mismoProducto: true }))
+      .toMatchObject({ ok: true, esReparto: false })
+    expect(validarRepartoRegalo([{ productoId: '1', cantidad: 5 }], 5, '1', { mismoProducto: true }).errores)
+      .toEqual(['Cambiá el producto o la cantidad'])
+    expect(validarRepartoRegalo([{ productoId: '1', cantidad: 10 }], 5, '1').ok).toBe(false)
+  })
 })
 
 // Las filas vienen de la más nueva a la más vieja, como las trae la query.

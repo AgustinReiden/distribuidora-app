@@ -6,6 +6,7 @@ import {
   topePorValor,
   topeSustitutoRegalo,
   regaloSinBulto,
+  moverBarra,
   textoRegaloSinBulto,
   type ProductoConEmpaque,
 } from './regaloOtroEmpaque'
@@ -223,5 +224,11 @@ describe('regaloSinBulto · promos-B1 en el alta y la edición (tanda 6 bis de #
   it('una promo que mueve stock o sin unidades por bloque no lo pide', () => {
     expect(regaloSinBulto({ ...base, promo: { ...promo, regaloMueveStock: true }, producto: { id: 'X' } })).toBe(false)
     expect(regaloSinBulto({ ...base, promo: { ...promo, unidadesPorBloque: null }, producto: { id: 'X' } })).toBe(false)
+  })
+})
+
+describe('moverBarra', () => {
+  it.each([[5, 1], [15, 3], [1, 0], [-5, -1], [-4, 0]])('con la barra en 4 de 6, moverla %i mueve %i del stock', (delta, bultos) => {
+    expect(moverBarra(4, delta, 6)).toBe(bultos)
   })
 })
