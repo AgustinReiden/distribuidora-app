@@ -1,5 +1,5 @@
 -- =========================================================================
--- NNN · EL HISTORIAL: LO QUE HOY CAMBIA SIN RASTRO, Y LA PANTALLA QUE LO MUESTRA (sobre la 613)
+-- 622 · EL HISTORIAL: LO QUE HOY CAMBIA SIN RASTRO, Y LA PANTALLA QUE LO MUESTRA (sobre la 613)
 --
 -- Se aplica en LF. Ensayo: scripts/test-historial-y-rastro.sql (sin esta migración falla).
 --

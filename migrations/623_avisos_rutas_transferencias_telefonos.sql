@@ -1,5 +1,5 @@
 -- =========================================================================
--- NNN · AVISOS: LA RUTA QUE QUEDÓ ABIERTA, LAS TRANSFERENCIAS SIN VERIFICAR, LOS PEDIDOS TRABADOS EN UN
+-- 623 · AVISOS: LA RUTA QUE QUEDÓ ABIERTA, LAS TRANSFERENCIAS SIN VERIFICAR, LOS PEDIDOS TRABADOS EN UN
 -- TELÉFONO Y EL TAMAÑO DE LA BASE (auditoría 2026-12, tercera tanda: 13-2, 13-M1, 02-M1, 02-2 y 13-3)
 --
 -- Ensayo: scripts/test-avisos-rutas-transferencias-telefonos.sql (sin esta migración falla).

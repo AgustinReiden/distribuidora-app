@@ -1,7 +1,7 @@
 -- =========================================================================
--- NNN · CLAVE PROVISORIA, ALTA DESDE LA APP Y CAMBIO DE SUCURSALES (sobre la del historial)
+-- 624 · CLAVE PROVISORIA, ALTA DESDE LA APP Y CAMBIO DE SUCURSALES (sobre la del historial)
 --
--- Se aplica en LF, DESPUÉS de NNN_historial_y_rastro. Ensayo: scripts/test-usuarios-claves-y-sucursales.sql.
+-- Se aplica en LF, DESPUÉS de 622_historial_y_rastro. Ensayo: scripts/test-usuarios-claves-y-sucursales.sql.
 --
 -- Decisiones del dueño (29/12): un admin le pone una clave provisoria a cualquiera de los suyos menos a otro
 -- admin; un admin da de alta usuarios de su sucursal desde la app, menos administradores.

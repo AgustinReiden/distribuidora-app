@@ -1,5 +1,5 @@
 -- Vuelta atrás de la clave provisoria, el alta desde la app y el cambio de sucursales (la migración
--- NNN_usuarios_claves_y_sucursales).
+-- 624_usuarios_claves_y_sucursales).
 --
 -- Va en DOS pasos. El primero es todo lo de acá abajo hasta el COMMIT. El segundo, que saca la columna
 -- perfiles.clave_provisoria, está comentado al final y se corre días después: un teléfono que quedó abierto con la app
