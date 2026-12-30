@@ -1921,7 +1921,9 @@ INSERT INTO casos VALUES
  ('7.50','Un rechazo en otra boleta le había sacado parte a ese cobro'), ('7.51','Una de las boletas del cobro pasó a otro cliente con su plata'),
  ('7.52','Aceptado, anulado, corregido a que quedó debiendo y otra vez a que pagó'), ('7.53','La oficina descartó la entrega y el pedido sigue en la calle con él'),
  ('7.54','Un administrador le sacó el saldo a favor a la boleta, y se corrige la mercadería'), ('7.55','No se entregó, y la oficina la había marcado entregada'),
- ('7.56','Aceptado en la caja de hoy, anulado, y al final sí había pagado');
+ ('7.56','Aceptado en la caja de hoy, anulado, y al final sí había pagado'),
+ ('7.57','La oficina cargó después un rechazo en la misma boleta, y se corrige el cobro'), ('7.58','El rechazo de la parada se aplicó después de aceptar el cobro: se corrige igual'),
+ ('7.59','De un saldo a favor, la parada soltó una parte y un administrador el resto'), ('7.60','No se entregó, la oficina la había marcado y además tenía un cobro');
 CREATE FUNCTION pg_temp.de_nuevo(p bigint, p_k text DEFAULT 'CH', p_dias int DEFAULT 0) RETURNS void LANGUAGE plpgsql AS $f$
 DECLARE k jsonb;
 BEGIN
@@ -2353,6 +2355,67 @@ BEGIN
   k := pg_temp.anular('AD', pg_temp.cobro_de(p)); v := v || pg_temp.paso('anular', k) || pg_temp.paso('quedó debiendo', pg_temp.corrige(i, 'plata', e || pg_temp.sin_pago('queda_debiendo')));
   k := pg_temp.corrige(i, 'plata', e || pg_temp.pago(pg_temp.ef(1000)));
   RETURN v || pg_temp.paso('sí había pagado', k) || pg_temp.n('en la de hoy, donde entró', 1000, pg_temp.caja('CH')) || pg_temp.n('debe', 0, pg_temp.debe(p));
+END $f$;
+CREATE FUNCTION pg_temp.c7_57() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10); e jsonb := pg_temp.envio(p) || pg_temp.pago(pg_temp.ef(1000)); i bigint := pg_temp.hecha('CH', e); k jsonb; l jsonb; v text;
+BEGIN
+  k := pg_temp.r('EN', format('SELECT public.registrar_salvedad(%s, %s, 2, ''cliente_rechaza'', ''lo devolvió después'', NULL, true, gen_random_uuid())', p, pg_temp.renglon(p)));
+  v := pg_temp.paso('el rechazo de la oficina', k) || pg_temp.n('el total', 800, pg_temp.total(p)) || pg_temp.n('le devolvió 200', 800, pg_temp.caja('CH'));
+  k := pg_temp.corrige(i, 'plata', e || pg_temp.pago(pg_temp.ef(900)));
+  v := v || pg_temp.rechazo('cobró 900', k, 'corregilo desde la boleta') || pg_temp.n('la caja', 800, pg_temp.caja('CH')) || pg_temp.n('a favor', 0, pg_temp.a_favor(c)) || pg_temp.n('debe', 0, pg_temp.debe(p));
+  l := pg_temp.corrige(i, 'mercaderia', e || pg_temp.menos(pg_temp.renglon(p), 1, 'rechazo'));
+  RETURN v || pg_temp.rechazo('rechazó 1', l, 'corregilo desde la boleta') || pg_temp.n('la caja sigue', 800, pg_temp.caja('CH')) || pg_temp.n('el total sigue', 800, pg_temp.total(p));
+END $f$;
+CREATE FUNCTION pg_temp.c7_58() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10); e jsonb := pg_temp.envio(p); j jsonb; k jsonb; i bigint; h text := pg_temp.integridad(); v text;
+BEGIN
+  -- Pasó a otro chofer con el pedido ya en la puerta: la entrega y el cobro esperan a la oficina, que acepta primero el cobro.
+  PERFORM pg_temp.de_nuevo(p, 'C2');
+  j := pg_temp.manda(e || pg_temp.menos(pg_temp.renglon(p), 2, 'rechazo') || pg_temp.pago(pg_temp.ef(1000))); i := (j->>'parada_id')::bigint;
+  v := pg_temp.paso('terminar', j) || pg_temp.t('la entrega espera', 'sin_aplicar', j->>'entrega');
+  k := pg_temp.resolver('AD', (j->'cobro'->>'revisar_id')::bigint, 'aceptar'); v := v || pg_temp.paso('aceptar el cobro', k) || pg_temp.n('entró', 1000, pg_temp.caja('CH'));
+  k := pg_temp.aplicar('AD', i, true); v := v || pg_temp.paso('aplicar la entrega', k) || pg_temp.n('el total', 800, pg_temp.total(p)) || pg_temp.n('su rechazo le sacó 200', 800, pg_temp.caja('CH'));
+  k := pg_temp.corrige(i, 'plata', e || pg_temp.menos(pg_temp.renglon(p), 2, 'rechazo') || pg_temp.pago(pg_temp.ef(900)));
+  v := v || pg_temp.paso('cobró 900', k) || pg_temp.n('la caja', 900, pg_temp.caja('CH')) || pg_temp.n('a favor', 100, pg_temp.a_favor(c)) || pg_temp.n('debe', 0, pg_temp.debe(p));
+  -- Y otra vez, ahora la mercadería: el rechazo nuevo también es de ella.
+  k := pg_temp.corrige(i, 'mercaderia', e || pg_temp.menos(pg_temp.renglon(p), 3, 'rechazo') || pg_temp.pago(pg_temp.ef(900)));
+  v := v || pg_temp.paso('rechazó 3', k) || pg_temp.n('el total nuevo', 700, pg_temp.total(p)) || pg_temp.n('la caja no cambia', 900, pg_temp.caja('CH')) || pg_temp.n('a favor después', 200, pg_temp.a_favor(c));
+  k := pg_temp.corrige(i, 'plata', e || pg_temp.menos(pg_temp.renglon(p), 3, 'rechazo') || pg_temp.pago(pg_temp.ef(700)));
+  RETURN v || pg_temp.paso('cobró 700', k) || pg_temp.n('la caja al final', 700, pg_temp.caja('CH')) || pg_temp.n('nada a favor', 0, pg_temp.a_favor(c)) || pg_temp.n('nada debe', 0, pg_temp.debe(p)) || pg_temp.t('los controles de la base', h, pg_temp.integridad());
+END $f$;
+CREATE FUNCTION pg_temp.c7_59() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE c bigint := pg_temp.cliente(); p bigint; e jsonb; i bigint; g bigint; k jsonb; h text := pg_temp.integridad(); v text;
+BEGIN
+  INSERT INTO public.pagos (cliente_id, monto, forma_pago, fecha, usuario_id, cobrado_por, sucursal_id) VALUES (c, 1100, 'efectivo', pg_temp.hoy() - 5, pg_temp.u('AD'), pg_temp.u('AD'), 1);
+  p := pg_temp.boleta(c, 11);
+  -- Antes de que llegue, la oficina ya le había sacado un fardo: esos 100 no los soltó la parada.
+  k := pg_temp.r('AD', format('SELECT public.actualizar_pedido_items(%s, %L::jsonb, %L::uuid)', p,
+         jsonb_build_array(jsonb_build_object('producto_id', pg_temp.x('fardo'), 'cantidad', 10, 'precio_unitario', 100)), pg_temp.u('AD')));
+  v := pg_temp.paso('editar', k) || pg_temp.n('suelto de antes', 100, pg_temp.a_favor(c)) || pg_temp.n('sigue paga', 0, pg_temp.debe(p));
+  e := pg_temp.envio(p, pg_temp.sin_pago('nada'));
+  i := pg_temp.hecha('CH', e || pg_temp.menos(pg_temp.renglon(p), 1, 'rechazo')); v := v || pg_temp.n('soltó otros 100', 200, pg_temp.a_favor(c));
+  SELECT max(id) INTO g FROM public.pagos WHERE pedido_id = p;
+  v := v || pg_temp.paso('desimputar', pg_temp.r('AD', format('SELECT to_jsonb(public.desimputar_pago(%s, %s))', g, p))) || pg_temp.n('todo suelto', 1100, pg_temp.a_favor(c)) || pg_temp.n('debe todo', 900, pg_temp.debe(p));
+  k := pg_temp.corrige(i, 'mercaderia', e);
+  RETURN v || pg_temp.paso('no rechazó nada', k) || pg_temp.n('el total', 1000, pg_temp.total(p)) || pg_temp.n('vuelve lo que soltó la parada', 900, pg_temp.debe(p)) || pg_temp.n('lo demás sigue suelto', 1000, pg_temp.a_favor(c))
+      || pg_temp.n('la caja', 0, pg_temp.caja('CH')) || pg_temp.t('los controles de la base', h, pg_temp.integridad());
+END $f$;
+CREATE FUNCTION pg_temp.c7_60() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10); e jsonb := pg_temp.envio(p); no jsonb := '{"resultado": "no_entregado", "motivo": "cerrado", "cobro": {"tipo": "nada"}}'; i bigint; j jsonb; k jsonb; v text;
+        c2 bigint := pg_temp.cliente(); q bigint := pg_temp.boleta(c2, 10); f jsonb := pg_temp.envio(q); k2 jsonb; c3 bigint := pg_temp.cliente(); o bigint := pg_temp.boleta(c3, 10); w jsonb := pg_temp.envio(o); k3 jsonb;
+BEGIN
+  PERFORM pg_temp.la_marca(p); i := pg_temp.hecha('CH', e || pg_temp.pago(pg_temp.ef(1000)));
+  j := pg_temp.corregir('CH', i, 'no_se_entrego', e || no); k := pg_temp.aceptar('AD', (j->>'correccion_id')::bigint);
+  v := pg_temp.paso('pedir', j) || pg_temp.rechazo('con un cobro', k, 'anul. el cobro .*que el chofer la termine de nuevo') || pg_temp.n('nada cambió', 1000, pg_temp.caja('CH'));
+  -- Lo que dice, hecho: no queda plata de un cobro que no existió.
+  v := v || pg_temp.paso('rechazarla', pg_temp.aceptar('AD', (j->>'correccion_id')::bigint, false, 'prueba: que la termine de nuevo')) || pg_temp.paso('anular el cobro', pg_temp.anular('AD', pg_temp.cobro_de(p)));
+  PERFORM pg_temp.revierte(p); k := pg_temp.manda(pg_temp.envio(p, no));
+  v := v || pg_temp.paso('de nuevo', k) || pg_temp.n('la caja', 0, pg_temp.caja('CH')) || pg_temp.n('a favor', 0, pg_temp.a_favor(c)) || pg_temp.n('debe', 1000, pg_temp.debe(p)) || pg_temp.t('vuelve al depósito', 'pendiente', pg_temp.estado(p));
+  -- Sin cobro no lo nombra, y uno que quedó para revisar se descarta.
+  PERFORM pg_temp.la_marca(q); k2 := pg_temp.corrige(pg_temp.hecha('CH', f || pg_temp.sin_pago('queda_debiendo')), 'no_se_entrego', f || no);
+  v := v || pg_temp.rechazo('sin cobro', k2, 'que el chofer la termine de nuevo') || pg_temp.b('sin cobro no lo nombra', k2->>'error' !~* 'cobro');
+  PERFORM pg_temp.la_marca(o); PERFORM pg_temp.oficina('AD', o, pg_temp.ef(1000)); k3 := pg_temp.corrige(pg_temp.hecha('CH', w || pg_temp.pago(pg_temp.ef(1000))), 'no_se_entrego', w || no);
+  RETURN v || pg_temp.rechazo('con uno para revisar', k3, 'descart. el cobro .*que el chofer la termine de nuevo');
 END $f$;
 
 -- ================================================================== 8 · el cierre, lo que no estaba en la lista aprobada =

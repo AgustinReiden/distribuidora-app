@@ -170,13 +170,12 @@ LANGUAGE sql
 STABLE
 SET search_path TO 'public', 'pg_temp'
 AS $function$
-  -- El saldo a favor que pagaba la boleta antes de la parada, que se soltó al bajarle el total, y que sigue suelto. Si la
-  -- parada no le bajó nada, lo soltó un administrador a propósito y no vuelve solo.
+  -- El saldo a favor que pagaba la boleta y que soltó la parada al bajarle el total, si sigue suelto. El que soltó un
+  -- administrador a propósito, antes o después, no vuelve solo.
   SELECT g.id, g.monto
     FROM public.paradas_terminadas p
     JOIN public.pagos g ON g.cliente_id = p.cliente_id AND g.sucursal_id = p.sucursal_id AND g.pedido_id IS NULL
-   WHERE p.id = p_parada_id AND p.entrega = 'aplicada' AND p.resultado = 'entregado' AND p.salvedades <> '{}'
-     AND (p.antes->'pagos' @> to_jsonb(g.id) OR p.antes->'pagos' @> to_jsonb(g.pago_padre_id))
+   WHERE p.id = p_parada_id AND p.entrega = 'aplicada' AND p.resultado = 'entregado' AND p.antes->'soltados' @> to_jsonb(g.id)
    ORDER BY g.fecha, g.id;
 $function$;
 REVOKE ALL ON FUNCTION public._parada_credito_suelto(bigint) FROM PUBLIC, anon, authenticated;
@@ -210,8 +209,8 @@ SET search_path TO 'public', 'pg_temp'
 AS $function$
   -- como: qué fue del cobro de la parada. no_hubo · revisar (está para revisar) · descartado (era la plata que ya había
   -- cargado la oficina) · anulado (no queda nada) · cobrado (está como lo cargó el teléfono) · cambiado (la oficina le tocó
-  -- el monto, la forma, el día o la caja, una parte pasó a otro cliente, o un rechazo de otra boleta le sacó plata: cargarlo
-  -- de nuevo entero la haría aparecer otra vez).
+  -- el monto, la forma, el día o la caja, una parte pasó a otro cliente, o le sacó plata un rechazo que no es de esta parada,
+  -- de otra boleta o de ésta: cargarlo de nuevo entero la haría aparecer otra vez).
   WITH k AS (
     SELECT p.*, c.propuesta AS q,
            c.propuesta IS NULL OR c.propuesta->>'resultado' <> p.resultado OR c.propuesta->'no_entregado' <> p.no_entregado AS ce,
@@ -230,7 +229,8 @@ AS $function$
         FROM public.pagos g WHERE g.id = ANY (public._cobro_pagos(co.id, k.sucursal_id))
       UNION ALL
       SELECT r.recorte->>'forma_pago', (r.recorte->>'monto')::numeric + COALESCE((r.recorte->>'redondeo')::numeric, 0),
-             EXISTS (SELECT 1 FROM public.salvedades_items s WHERE s.id = r.salvedad_id AND s.pedido_id = k.pedido_id)
+             -- Los suyos: los aplica siempre _parada_entregar (al llegar, cuando la oficina aplica la entrega, o al corregirla).
+             r.salvedad_id = ANY (k.salvedades)
         FROM public._cobro_recortes(co.id, k.sucursal_id) r) z
      GROUP BY z.forma
   )
@@ -580,7 +580,7 @@ BEGIN
   -- 1 · El cobro que había. Se deshace si cambió, o si cambia la mercadería (se vuelve a cargar igual, sobre el total nuevo).
   v_toca := (m.cambia_cobro OR m.cambia_entrega) AND m.como NOT IN ('no_hubo', 'anulado', 'descartado');
   IF v_toca AND m.como = 'cambiado' THEN
-    RAISE EXCEPTION 'El cobro de esta parada ya no está como se cargó (lo cambió la oficina, o un rechazo en otra boleta): corregilo desde la boleta.' USING ERRCODE = 'P0001', HINT = 'cobro_cambiado';
+    RAISE EXCEPTION 'El cobro de esta parada ya no está como se cargó (lo cambió la oficina, o le sacó plata un rechazo que no es de esta parada): corregilo desde la boleta.' USING ERRCODE = 'P0001', HINT = 'cobro_cambiado';
   ELSIF m.cambia_cobro AND q IS NOT NULL AND m.como = 'descartado' THEN
     RAISE EXCEPTION 'El cobro de esta parada se descartó porque era la misma plata que ya había cargado la oficina: lo que hay que corregir es el cobro de la oficina.'
       USING ERRCODE = 'P0001', HINT = 'cobro_descartado';
@@ -646,7 +646,9 @@ BEGIN
         SELECT * INTO r2 FROM paradas_terminadas WHERE id = r.id;
         RAISE EXCEPTION '%', CASE r2.entrega_motivo
             WHEN 'caja_cerrada' THEN 'La caja de ese chofer está cerrada: para aceptar esta corrección, primero reabrí esa rendición.'
-            WHEN 'ya_entregado' THEN 'El pedido lo marcó entregado la oficina: rechazá la corrección, revertí esa entrega y que el chofer la termine de nuevo.'
+            -- Terminarla de nuevo no deshace el cobro que ya tenía: hay que sacarlo aparte.
+            WHEN 'ya_entregado' THEN format('El pedido lo marcó entregado la oficina: rechazá la corrección, %srevertí esa entrega y que el chofer la termine de nuevo.',
+              CASE m.como WHEN 'cobrado' THEN 'anulá el cobro de esta parada, ' WHEN 'revisar' THEN 'descartá el cobro que quedó para revisar, ' ELSE '' END)
             WHEN 'renglones'    THEN 'Los renglones del pedido cambiaron después de la parada: arreglalo desde el pedido.'
             WHEN 'otro'         THEN COALESCE(r2.entrega_detalle, 'No se pudo aplicar')
             ELSE 'El pedido cambió después de la parada (es de otro chofer, de otra hoja de ruta, o se canceló): arreglalo desde el pedido.' END

@@ -586,6 +586,7 @@ DECLARE
   v_s          jsonb;
   v_salvedades bigint[] := '{}';
   v_antes      jsonb;
+  v_sueltos    bigint[];
 BEGIN
   SELECT * INTO r FROM paradas_terminadas WHERE id = p_parada_id;
   SELECT * INTO v_ped FROM pedidos WHERE id = r.pedido_id AND sucursal_id = r.sucursal_id;
@@ -594,6 +595,7 @@ BEGIN
   -- saldo a favor que la pagaba se suelta).
   v_antes := jsonb_build_object('entregado', v_ped.estado = 'entregado', 'pagado', COALESCE(v_ped.monto_pagado, 0),
                                 'pagos', (SELECT COALESCE(jsonb_agg(g.id ORDER BY g.id), '[]'::jsonb) FROM pagos g WHERE g.pedido_id = r.pedido_id));
+  v_sueltos := ARRAY(SELECT g.id FROM pagos g WHERE g.cliente_id = r.cliente_id AND g.sucursal_id = r.sucursal_id AND g.pedido_id IS NULL);
 
   IF v_ped.tipo_factura = 'VB' AND (v_rechazos OR v_ped.estado <> 'entregado') THEN
     v_motivo := 'vale_blanco';
@@ -682,7 +684,12 @@ BEGIN
      SET entrega = CASE WHEN v_motivo IS NULL THEN v_entrega ELSE 'sin_aplicar' END,
          entrega_motivo = v_motivo, entrega_detalle = v_detalle, salvedades = v_salvedades,
          -- Hasta dónde llegaba su historial: si más adelante dice que esta entrega se revirtió (_parada_volvio).
-         antes = v_antes || jsonb_build_object('historial', (SELECT COALESCE(max(h.id), 0) FROM pedido_historial h WHERE h.pedido_id = r.pedido_id)),
+         -- Y qué saldo a favor soltó ella al bajar el total (como pedidos_reconciliar_pagos: un pago de la boleta, o un pedazo de
+         -- uno, que antes no estaba suelto): sólo ése vuelve si se corrige (_parada_credito_suelto).
+         antes = v_antes || jsonb_build_object('historial', (SELECT COALESCE(max(h.id), 0) FROM pedido_historial h WHERE h.pedido_id = r.pedido_id),
+                   'soltados', (SELECT COALESCE(jsonb_agg(g.id ORDER BY g.id), '[]'::jsonb) FROM pagos g
+                                 WHERE g.cliente_id = r.cliente_id AND g.sucursal_id = r.sucursal_id AND g.pedido_id IS NULL AND g.id <> ALL (v_sueltos)
+                                   AND (v_antes->'pagos' @> to_jsonb(g.id) OR v_antes->'pagos' @> to_jsonb(g.pago_padre_id)))),
          total_antes = v_ped.total, total_despues = (SELECT o.total FROM pedidos o WHERE o.id = r.pedido_id)
    WHERE p.id = r.id;
 END
