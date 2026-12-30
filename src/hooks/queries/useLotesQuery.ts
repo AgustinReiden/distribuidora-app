@@ -28,7 +28,7 @@ import { errorDeSupabase } from '../../utils/errorDeSupabase'
 import { useSucursal } from '../../contexts/SucursalContext'
 import { productosKeys } from './useProductosQuery'
 import { mermasKeys } from './useMermasQuery'
-import { notasCreditoKeys } from './useNotasCreditoQuery'
+import { invalidarReportesDeNotas, notasCreditoKeys } from './useNotasCreditoQuery'
 import { comprasKeys } from './useComprasQuery'
 
 /** Una fila de `producto_lotes`, como llega de la base. */
@@ -337,12 +337,15 @@ export function useRegistrarNotaCreditoLoteMutation() {
       cantidad: number
       numeroNota: string
       motivo?: string
+      /** La del papel (AAAA-MM-DD). Sin ella, hoy. */
+      fecha?: string
     }) => {
       const { data, error } = await supabase.rpc('registrar_nota_credito_lote', {
         p_lote_id: input.loteId,
         p_cantidad: input.cantidad,
         p_numero_nota: input.numeroNota,
         p_motivo: input.motivo ?? null,
+        p_fecha: input.fecha ?? null,
       })
       if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar la nota de crédito. Revisá las notas de la compra antes de reintentar.')
       return data as unknown as {
@@ -365,6 +368,7 @@ export function useRegistrarNotaCreditoLoteMutation() {
       invalidar()
       queryClient.invalidateQueries({ queryKey: notasCreditoKeys.all(currentSucursalId) })
       queryClient.invalidateQueries({ queryKey: comprasKeys.lists(currentSucursalId) })
+      invalidarReportesDeNotas(queryClient)
     },
   })
 }

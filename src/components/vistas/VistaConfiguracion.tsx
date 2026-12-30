@@ -15,6 +15,8 @@ import { leerDecimalSinMiles, leerEntero, numeroConMiles } from '../../utils/nor
 import { CampoNumero } from '../ui/CampoNumero';
 import { useTrabajoEnCurso } from '../../hooks/useTrabajoEnCurso';
 import { DIAS_ATRAS_FECHA_PEDIDO_MAXIMO, DIAS_ATRAS_FECHA_PEDIDO_POR_DEFECTO } from '../../utils/fechaPedido';
+import { DIAS_NOTA_COMPRA_MES_ANTERIOR_POR_DEFECTO } from '../../utils/fechaNotaCompra';
+import FormDiasNotaCompra from '../compras/FormDiasNotaCompra';
 import { errorDeMultiploRedondeo, MULTIPLO_REDONDEO_PRECIO } from '../../utils/precios';
 import { DIAS_AVISO_TRANSFERENCIA_POR_DEFECTO, errorDeDiasAvisoTransferencia } from '../../utils/transferenciasAVerificar';
 import { errorDeAlicuotaIibb } from '../../utils/estadoResultados';
@@ -86,6 +88,11 @@ export interface VistaConfiguracionProps {
   puedeEditarDiasAtrasFechaPedido?: boolean;
   guardandoDiasAtrasFechaPedido?: boolean;
   onGuardarDiasAtrasFechaPedido?: (dias: number) => void;
+  /** Hasta qué día del mes entra una nota de crédito de compra del mes anterior. Sin `onGuardar…` no se muestra. */
+  diasNotaCompraMesAnterior?: number;
+  puedeEditarDiasNotaCompraMesAnterior?: boolean;
+  guardandoDiasNotaCompraMesAnterior?: boolean;
+  onGuardarDiasNotaCompraMesAnterior?: (dias: number) => void;
   /**
    * Ola 3 (#1730): los días sin verificar después de los que avisa una transferencia (X, de 1 a 60).
    * Sin `onGuardarDiasAvisoTransferencia` no se muestra. Reservado: lo ven admin y encargado.
@@ -1671,6 +1678,10 @@ export default function VistaConfiguracion({
   puedeEditarDiasAtrasFechaPedido = false,
   guardandoDiasAtrasFechaPedido = false,
   onGuardarDiasAtrasFechaPedido,
+  diasNotaCompraMesAnterior = DIAS_NOTA_COMPRA_MES_ANTERIOR_POR_DEFECTO,
+  puedeEditarDiasNotaCompraMesAnterior = false,
+  guardandoDiasNotaCompraMesAnterior = false,
+  onGuardarDiasNotaCompraMesAnterior,
   diasAvisoTransferencia = DIAS_AVISO_TRANSFERENCIA_POR_DEFECTO,
   puedeEditarDiasAvisoTransferencia = false,
   guardandoDiasAvisoTransferencia = false,
@@ -2003,6 +2014,15 @@ export default function VistaConfiguracion({
           puedeEditar={puedeEditarDiasAtrasFechaPedido}
           guardando={guardandoDiasAtrasFechaPedido}
           onGuardar={onGuardarDiasAtrasFechaPedido}
+        />
+      )}
+
+      {onGuardarDiasNotaCompraMesAnterior && (
+        <FormDiasNotaCompra
+          dias={diasNotaCompraMesAnterior}
+          puedeEditar={puedeEditarDiasNotaCompraMesAnterior}
+          guardando={guardandoDiasNotaCompraMesAnterior}
+          onGuardar={onGuardarDiasNotaCompraMesAnterior}
         />
       )}
 

@@ -24,7 +24,8 @@ import { Combobox } from '../ui/Combobox'
 import { AvisoCamposEnRojo } from '../ui/AvisoCamposEnRojo'
 import { useCamposEnRojo } from '../../hooks/useRegistroIlegibles'
 import { formatPrecio } from '../../utils/formatters'
-import { tipoDeArchivoFactura, urlLocalDeArchivo } from '../../utils/archivoLocal'
+import { archivoParaMostrar } from '../../utils/escaneoFactura'
+import ProductoQueFalta from '../compras/ProductoQueFalta'
 import { buscarEnCatalogo, prepararCatalogo } from '../../utils/matchEscaneo'
 import type { CatalogoPreparado } from '../../utils/matchEscaneo'
 // Del módulo y no del barrel (modal lazy).
@@ -47,8 +48,10 @@ export interface RevisionEscaneoTablaProps {
   dispatch: (action: CompraActionType) => void;
   /** Formulario "Crear nuevo" de la línea; `cerrar` lo oculta. null = no se puede crear. */
   renderCrear: ((index: number, linea: LineaRevision, cerrar: () => void) => ReactNode) | null;
-  /** URL firmada y corta del archivo escaneado. */
-  obtenerUrlFactura: ((ruta: string) => Promise<string>) | null;
+  /** El archivo recién escaneado, para verlo al lado. null = borrador retomado: la foto no se guarda. */
+  archivo: File | null;
+  /** Trae el catálogo de nuevo, para quien no crea productos. */
+  onActualizarProductos?: () => Promise<void> | void;
 }
 
 const pct = (n: number) => `${Math.round(n * 100)}%`
@@ -198,37 +201,16 @@ function SelectorProductoLinea({ index, linea, productos, porId, preparado, alfa
 }
 
 /** La factura escaneada al lado de la tabla: imagen con zoom o el PDF. */
-function VisorFactura({ ruta, obtenerUrl, onCerrar }: {
-  ruta: string;
-  obtenerUrl: (ruta: string) => Promise<string>;
-  onCerrar: () => void;
-}) {
-  // `firmada` es la de Storage, para abrirla en otra pestaña (una navegación no
-  // pasa por la CSP); `local` es la `blob:` que se muestra acá (INF-7, #1563:
-  // la CSP no deja cargar Supabase en un `<img>` ni en un `<iframe>`).
-  const [url, setUrl] = useState<{ firmada: string; local: string } | null>(null)
-  const [error, setError] = useState('')
+function VisorFactura({ archivo, onCerrar }: { archivo: File; onCerrar: () => void }) {
+  const [url, setUrl] = useState<string | null>(null)
   const [zoom, setZoom] = useState(1)
+  const contenido = useMemo(() => archivoParaMostrar(archivo), [archivo])
   useEffect(() => {
-    let vivo = true
-    let local: string | null = null
-    obtenerUrl(ruta)
-      .then(async firmada => {
-        const bajada = await urlLocalDeArchivo(firmada, tipoDeArchivoFactura(ruta))
-        if (!vivo) {
-          URL.revokeObjectURL(bajada)
-          return
-        }
-        local = bajada
-        setUrl({ firmada, local: bajada })
-      })
-      .catch(() => { if (vivo) setError('No se pudo abrir la factura.') })
-    return () => {
-      vivo = false
-      if (local) URL.revokeObjectURL(local)
-    }
-  }, [ruta, obtenerUrl])
-  const esPdf = ruta.toLowerCase().endsWith('.pdf')
+    const local = URL.createObjectURL(contenido)
+    setUrl(local)
+    return () => URL.revokeObjectURL(local)
+  }, [contenido])
+  const esPdf = contenido.type === 'application/pdf'
   return (
     <div className="flex min-h-[18rem] flex-col rounded-lg border bg-white dark:border-gray-700 dark:bg-gray-800 lg:sticky lg:top-0 lg:max-h-[70vh]" aria-label="Factura escaneada">
       <div className="flex items-center gap-1 border-b px-2 py-1 dark:border-gray-700">
@@ -241,7 +223,7 @@ function VisorFactura({ ruta, obtenerUrl, onCerrar }: {
           </>
         )}
         {url && (
-          <a href={url.firmada} target="_blank" rel="noopener noreferrer" aria-label="Abrir la factura en otra pestaña"
+          <a href={url} target="_blank" rel="noopener noreferrer" aria-label="Abrir la factura en otra pestaña"
              className="inline-flex h-8 w-8 items-center justify-center rounded text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-700">
             <ExternalLink className="h-4 w-4" />
           </a>
@@ -249,18 +231,16 @@ function VisorFactura({ ruta, obtenerUrl, onCerrar }: {
         <Button type="button" variant="ghost" size="iconSm" aria-label="Cerrar la factura" onClick={onCerrar}><X className="h-4 w-4" /></Button>
       </div>
       <div className="flex-1 overflow-auto">
-        {error && <p className="p-3 text-sm text-red-600 dark:text-red-400">{error}</p>}
-        {!error && !url && <p className="p-3 text-sm text-gray-500">Abriendo la factura...</p>}
         {url && (esPdf
-          ? <iframe src={url.local} title="Factura escaneada" className="h-[60vh] w-full" />
-          : <img src={url.local} alt="Factura escaneada" style={{ width: `${zoom * 100}%`, maxWidth: 'none' }} className="block" />)}
+          ? <iframe src={url} title="Factura escaneada" className="h-[60vh] w-full" />
+          : <img src={url} alt="Factura escaneada" style={{ width: `${zoom * 100}%`, maxWidth: 'none' }} className="block" />)}
       </div>
     </div>
   )
 }
 
 export default function RevisionEscaneoTabla({
-  revision, productos, proveedorId, dispatch, renderCrear, obtenerUrlFactura,
+  revision, productos, proveedorId, dispatch, renderCrear, archivo, onActualizarProductos,
 }: RevisionEscaneoTablaProps) {
   const { lineas } = revision
   // Lo ya comprado al proveedor premia en el buscador, como en el matcher. Es
@@ -540,10 +520,12 @@ export default function RevisionEscaneoTabla({
           {estado.omitidas > 0 && ` · ${estado.omitidas} omitidas`}
         </span>
         <span className="flex-1" />
-        {revision.rutaArchivo && obtenerUrlFactura && (
+        {archivo ? (
           <Button type="button" size="sm" variant="ghost" onClick={() => setVerFactura(v => !v)} className="gap-1">
             <FileText className="h-4 w-4" />{verFactura ? 'Ocultar factura' : 'Ver factura'}
           </Button>
+        ) : (
+          <span className="text-xs text-gray-600 dark:text-gray-300">La foto no se guarda: compará con el papel.</span>
         )}
         <Button type="button" size="sm" variant="primary" disabled={estado.aceptablesEnLote.length === 0}
                 onClick={() => setConfirmarLote(true)}>
@@ -589,17 +571,18 @@ export default function RevisionEscaneoTabla({
         </p>
       )}
 
-      {verFactura && revision.rutaArchivo && obtenerUrlFactura ? (
+      {verFactura && archivo ? (
         <div className="grid gap-3 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
           {tabla}
-          <VisorFactura ruta={revision.rutaArchivo} obtenerUrl={obtenerUrlFactura} onCerrar={() => setVerFactura(false)} />
+          <VisorFactura archivo={archivo} onCerrar={() => setVerFactura(false)} />
         </div>
       ) : tabla}
 
       <p className="text-xs text-gray-500 dark:text-gray-400">
         Teclado: ↑ ↓ para moverse · Enter acepta la sugerencia y pasa a la próxima · B busca otro producto.
-        {pendientes > 0 && ` Faltan resolver ${pendientes} ${pendientes === 1 ? 'línea' : 'líneas'} para poder registrar (vinculá, creá u omití).`}
+        {pendientes > 0 && ` Faltan resolver ${pendientes} ${pendientes === 1 ? 'línea' : 'líneas'} para poder registrar (${renderCrear ? 'vinculá, creá' : 'vinculá'} u omití).`}
       </p>
+      {!renderCrear && pendientes > 0 && <ProductoQueFalta onActualizar={onActualizarProductos} />}
     </section>
   )
 }

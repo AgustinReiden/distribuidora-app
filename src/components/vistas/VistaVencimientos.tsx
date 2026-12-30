@@ -45,7 +45,9 @@ import type { LoteReporte } from '../../hooks/queries/useLotesQuery'
 import { bajaDeLotePideMotivo, estadoVencimiento, formatearFechaVencimiento } from '../../utils/vencimientos'
 import type { EstadoVencimiento } from '../../utils/vencimientos'
 import BadgeVencimiento from '../vencimientos/BadgeVencimiento'
-import { formatPrecio } from '../../utils/formatters'
+import { fechaLocalISO, formatPrecio } from '../../utils/formatters'
+import { motivoFechaNotaCompra } from '../../utils/fechaNotaCompra'
+import CampoFechaNotaCompra from '../compras/CampoFechaNotaCompra'
 import { textoEnMedidaFactura, type RazonRenglonNC } from '../../utils/notaCredito'
 
 // Schema CO-LOCADO a propósito (no en `lib/schemas.ts`): si viviera en ese chunk
@@ -108,7 +110,13 @@ export interface VistaVencimientosProps {
     cantidad: number,
     numeroNota: string,
     motivo: string,
+    /** La fecha del papel (AAAA-MM-DD): el mes en el que resta. */
+    fecha: string,
   ) => Promise<void>
+  /** Hasta qué día del mes entra una nota del mes anterior, para quien no es admin. Sin valor (admin), sin ese tope. */
+  diasMesAnteriorNota?: number | null
+  /** La fecha de la compra del lote cuya devolución está abierta: la nota no puede ser anterior. */
+  fechaCompra?: { compraId: number; fecha: string } | null
   nombreSucursal?: string | null
   /**
    * 1590-c (#1590): la compra del lote cuya devolución está abierta (null al
@@ -144,6 +152,8 @@ export default function VistaVencimientos({
   restanteCompra,
   onLoteDevolucion,
   razonLote,
+  diasMesAnteriorNota = null,
+  fechaCompra = null,
 }: VistaVencimientosProps) {
   const [filtro, setFiltro] = useState<Filtro>('todos')
   const [paginaActual, setPaginaActual] = useState(1)
@@ -159,6 +169,11 @@ export default function VistaVencimientos({
   const [numeroNota, setNumeroNota] = useState('')
   const [motivoDevolucion, setMotivoDevolucion] = useState('')
   const [errorDevolucion, setErrorDevolucion] = useState('')
+  const [fechaNota, setFechaNota] = useState('')
+  const reglaFechaNota = (lote: LoteReporte) => ({
+    fechaCompra: fechaCompra?.compraId === lote.compra_id ? fechaCompra?.fecha : null,
+    diasMesAnterior: diasMesAnteriorNota,
+  })
 
   // El estado se calcula acá y no viene de la RPC: la regla vive en
   // src/utils/vencimientos.ts, en un solo lugar. Ver el encabezado de ese
@@ -242,6 +257,7 @@ export default function VistaVencimientos({
     onLoteDevolucion?.(lote.compra_id == null ? null : { compraId: lote.compra_id, productoId: lote.producto_id })
     setCantidadDevolucion(numeroConMiles(Number(lote.cantidad_restante)))
     setNumeroNota('')
+    setFechaNota(fechaLocalISO())
     setMotivoDevolucion('')
     setErrorDevolucion('')
   }
@@ -275,11 +291,14 @@ export default function VistaVencimientos({
       return
     }
     setErrorDevolucion('')
+    // El motivo ya está en rojo debajo del campo.
+    if (motivoFechaNotaCompra(fechaNota, reglaFechaNota(lote)) !== null) return
     await onDevolverAlProveedor(
       lote.lote_id,
       parsed.data.cantidad,
       parsed.data.numeroNota,
       parsed.data.motivo ?? '',
+      fechaNota,
     )
     cerrarDevolucion()
   }
@@ -454,9 +473,9 @@ export default function VistaVencimientos({
                         </span>
                       </span>
                     ) : devolviendo === lote.lote_id ? (
-                      // El mini formulario de la devolución, con las tres cosas
-                      // que la nota de crédito necesita y que la baja no pide:
-                      // cuántas unidades se lleva el proveedor, con qué número
+                      // El mini formulario de la devolución, con lo que
+                      // la nota de crédito necesita y la baja no pide: cuántas
+                      // unidades se lleva el proveedor, con qué número y fecha
                       // de nota y por qué. El costo NO se pide — lo resuelve la
                       // RPC desde la factura de origen, que es la única que lo
                       // sabe.
@@ -487,6 +506,15 @@ export default function VistaVencimientos({
                           placeholder="N° de NC"
                           className="w-28 px-2 py-1 border rounded text-sm dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                         />
+                        <span className="inline-flex max-w-[16rem] flex-col items-end text-right">
+                          <CampoFechaNotaCompra
+                            value={fechaNota}
+                            onChange={setFechaNota}
+                            {...reglaFechaNota(lote)}
+                            labelClassName="text-xs text-stone-600 dark:text-gray-400"
+                            className="px-2 py-1 border rounded text-sm dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          />
+                        </span>
                         <input
                           type="text"
                           value={motivoDevolucion}

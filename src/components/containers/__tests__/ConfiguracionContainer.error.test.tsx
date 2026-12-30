@@ -31,6 +31,7 @@ vi.mock('../../../hooks/queries/usePoliticasComercialesQuery', () => {
     useActualizarDiasAvisoTransferenciaMutation: mutacion,
     useActualizarCierraCajasDesdeMutation: mutacion,
     useActualizarRutaSaleMismoDiaMutation: mutacion,
+    useActualizarDiasNotaCompraMesAnteriorMutation: mutacion,
     useActualizarAlicuotaIibbMutation: mutacion,
     useActualizarMargenRedondeoCobroMutation: mutacion,
     useActualizarVentaEmpleadosCuentaMetasMutation: mutacion,

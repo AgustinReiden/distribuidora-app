@@ -5,6 +5,7 @@
  */
 import React, { Suspense, useState, useCallback } from 'react'
 import { Loader2 } from 'lucide-react'
+import { onlineManager } from '@tanstack/react-query'
 import {
   useComprasQuery,
   useComprasTransferenciasQuery,
@@ -25,6 +26,7 @@ import {
   useCategoriasQuery,
   useMarcasQuery,
   useAsegurarCatalogo,
+  usePoliticasComercialesQuery,
 } from '../../hooks/queries'
 import type { ActualizarCompraItemsInput } from '../../hooks/queries'
 import type { CambiarProveedorPayload } from '../modals/ModalCambiarProveedor'
@@ -147,7 +149,8 @@ export default function ComprasContainer(): React.ReactElement {
   // Neto de transferencias entre sucursales (mig YYY). Si falla, la vista no lo muestra.
   const { data: transferenciasNetas } = useComprasTransferenciasQuery()
   const { data: proveedores = [] } = useProveedoresQuery()
-  const { data: productos = [] } = useProductosQuery()
+  const { data: productos = [], refetch: refrescarProductos } = useProductosQuery()
+  const { politicas } = usePoliticasComercialesQuery()
   // Para clasificar el producto que se crea desde la factura.
   const { data: categorias = [] } = useCategoriasQuery()
   const { data: marcas = [] } = useMarcasQuery()
@@ -230,6 +233,13 @@ export default function ComprasContainer(): React.ReactElement {
     : undefined
 
   // Handlers
+  // El encargado no crea productos: cuando un admin lo cargó, trae el catálogo sin salir de la carga.
+  const handleActualizarProductos = useCallback(async () => {
+    // Sin señal react-query deja el pedido en pausa y no contesta hasta que vuelve: el botón quedaba en «Buscando…».
+    const sinSenal = !onlineManager.isOnline() || navigator.onLine === false
+    if (sinSenal || (await refrescarProductos()).isError) notify.error('No se pudo actualizar la lista de productos. Revisá la conexión y probá de nuevo.')
+  }, [refrescarProductos, notify])
+
   const handleNuevaCompra = useCallback(() => {
     setModalCompraOpen(true)
   }, [])
@@ -499,6 +509,7 @@ export default function ComprasContainer(): React.ReactElement {
             onSave={handleGuardarCompra as unknown as Parameters<typeof ModalCompra>[0]['onSave']}
             onClose={() => setModalCompraOpen(false)}
             onCrearProductoRapido={puedeCrearProductoRapido ? handleCrearProductoRapido : undefined}
+            onActualizarProductos={handleActualizarProductos}
             onCrearProveedor={handleCrearProveedorDesdeCompra as unknown as Parameters<typeof ModalCompra>[0]['onCrearProveedor']}
             // El borrador local es por sucursal y usuario (useBorradorCompra).
             sucursalId={currentSucursalId}
@@ -583,6 +594,8 @@ export default function ComprasContainer(): React.ReactElement {
           <ModalNotaCredito
             compra={compraParaNC as Parameters<typeof ModalNotaCredito>[0]['compra']}
             notasExistentes={notasCreditoQuery.data || []}
+            // El admin no tiene ese tope.
+            diasMesAnterior={isAdmin ? null : politicas.diasNotaCompraMesAnterior}
             onSave={handleGuardarNC}
             onClose={() => {
               setModalNotaCreditoOpen(false)

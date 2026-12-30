@@ -26,6 +26,7 @@ import { useSucursal } from '../../contexts/SucursalContext'
 import { cacheData, getCachedData } from '../../lib/offlineDb'
 import { REGLA_MINIMO_POR_DEFECTO, reglaMinimoDe, ventaDePedido, type ModoMinimoPedido, type ReglaMinimoPedido } from '../../utils/montoMinimo'
 import { DIAS_ATRAS_FECHA_PEDIDO_POR_DEFECTO } from '../../utils/fechaPedido'
+import { DIAS_NOTA_COMPRA_MES_ANTERIOR_POR_DEFECTO } from '../../utils/fechaNotaCompra'
 import { MULTIPLO_REDONDEO_PRECIO } from '../../utils/precios'
 import { DIAS_AVISO_TRANSFERENCIA_POR_DEFECTO } from '../../utils/transferenciasAVerificar'
 import { cajasSinCerrarKeys } from './useCajasSinCerrarQuery'
@@ -121,6 +122,11 @@ export interface PoliticasComerciales {
    * Reservado: lo da `politica_comercial_reservada()` a quienes la arman. Sólo lo edita el admin.
    */
   rutaSaleMismoDia: boolean
+  /**
+   * Hasta qué día del mes quien no es admin carga una nota de crédito de compra con fecha del mes anterior
+   * (de 0 a 30, default 3). Reservado: lo da `politica_comercial_reservada()`. Sólo lo edita el admin.
+   */
+  diasNotaCompraMesAnterior: number
 }
 
 const CACHE_KEY = 'politicas_comerciales'
@@ -153,6 +159,7 @@ export const POLITICAS_POR_DEFECTO: PoliticasComerciales = {
   alicuotaIibbPct: 0,
   cierraCajasDesde: null,
   rutaSaleMismoDia: false,
+  diasNotaCompraMesAnterior: DIAS_NOTA_COMPRA_MES_ANTERIOR_POR_DEFECTO,
 }
 
 function modoValido(modo: unknown): ModoMinimoPedido {
@@ -170,7 +177,7 @@ export const POLITICA_COLUMNAS_PARA_VENDER =
 
 /** Lo que sólo ven admin y encargado: lo da la RPC `politica_comercial_reservada()`. */
 export const POLITICA_COLUMNAS_RESERVADAS =
-  'comision_pct_preventista, comision_pct_otros, ventana_precio_anterior_horas, combo_margen_minimo_pct, combo_descuento_maximo_pct, comision_pct_simulacion, dias_aviso_transferencia, venta_empleados_cuenta_metas, alicuota_iibb_pct, cierra_cajas_desde, ruta_sale_mismo_dia'
+  'comision_pct_preventista, comision_pct_otros, ventana_precio_anterior_horas, combo_margen_minimo_pct, combo_descuento_maximo_pct, comision_pct_simulacion, dias_aviso_transferencia, venta_empleados_cuenta_metas, alicuota_iibb_pct, cierra_cajas_desde, ruta_sale_mismo_dia, dias_nota_compra_mes_anterior'
 
 const SIN_CONEXION_POLITICA = 'Sin conexión: no se pudo cargar la política comercial. Revisá la señal e intentá de nuevo.'
 
@@ -252,6 +259,8 @@ async function fetchPoliticas(sucursalId: number | null): Promise<PoliticasComer
     cierraCajasDesde: typeof data?.cierra_cajas_desde === 'string' ? data.cierra_cajas_desde : null,
     // Un server de antes de la migración (o quien no es de la oficina) no lo trae: al día siguiente.
     rutaSaleMismoDia: data?.ruta_sale_mismo_dia === true,
+    // `??`: 0 es un valor (sólo las del mes en curso).
+    diasNotaCompraMesAnterior: Number(data?.dias_nota_compra_mes_anterior ?? DIAS_NOTA_COMPRA_MES_ANTERIOR_POR_DEFECTO),
   }
 
   // Sin expiración a propósito: un valor viejo es infinitamente mejor que
@@ -765,6 +774,23 @@ export function useActualizarRutaSaleMismoDiaMutation() {
       const { error } = await supabase.rpc('actualizar_ruta_sale_mismo_dia', { p_mismo_dia: mismoDia })
       if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar que la configuración de la ruta se haya guardado. Revisá antes de reintentar.')
       return mismoDia
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: politicasComercialesKeys.all(currentSucursalId) })
+    },
+  })
+}
+
+/** Hasta qué día del mes el encargado carga una nota de compra del mes anterior. Sólo admin (lo hace cumplir la RPC). */
+export function useActualizarDiasNotaCompraMesAnteriorMutation() {
+  const queryClient = useQueryClient()
+  const { currentSucursalId } = useSucursal()
+
+  return useMutation({
+    mutationFn: async (dias: number) => {
+      const { error } = await supabase.rpc('actualizar_dias_nota_compra_mes_anterior', { p_dias: dias })
+      if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar que los días se hayan guardado. Revisá antes de reintentar.')
+      return dias
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: politicasComercialesKeys.all(currentSucursalId) })

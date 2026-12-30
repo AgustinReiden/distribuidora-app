@@ -226,12 +226,12 @@ BEGIN
 
   -- L1 · el orden de los locks en los cuerpos
   v_src := (SELECT prosrc FROM pg_proc
-             WHERE oid = 'public.registrar_nota_credito(bigint,character varying,text,numeric,numeric,numeric,uuid,jsonb,numeric)'::regprocedure);
+             WHERE oid = 'public.registrar_nota_credito(bigint,character varying,text,numeric,numeric,numeric,uuid,jsonb,numeric,date)'::regprocedure);
   IF position('#1471 (STK-F-2)' IN v_src) NOT BETWEEN position('FOR SHARE' IN v_src) AND position('PERFORM 1 FROM compra_items' IN v_src)
      OR position('#1471: los lotes de la compra' IN v_src) NOT BETWEEN position('PERFORM 1 FROM compra_items' IN v_src) AND position('FOR v_linea IN' IN v_src) THEN
     v_fallas := v_fallas || 'L1 registrar_nota_credito no toma compra → productos → líneas → lotes'::text;
   END IF;
-  v_src := (SELECT prosrc FROM pg_proc WHERE oid = 'public.registrar_nota_credito_lote(bigint,numeric,text,text)'::regprocedure);
+  v_src := (SELECT prosrc FROM pg_proc WHERE oid = 'public.registrar_nota_credito_lote(bigint,numeric,text,text,date)'::regprocedure);
   IF position('#1471 (STK-F-1)' IN v_src) NOT BETWEEN position('FOR SHARE' IN v_src) AND position('SELECT * INTO v_lote' IN v_src) THEN
     v_fallas := v_fallas || 'L1 registrar_nota_credito_lote no toma el producto antes que el lote'::text;
   END IF;
