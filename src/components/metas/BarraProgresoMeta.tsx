@@ -1,21 +1,12 @@
 import { memo } from 'react';
 import { formatPrecio } from '../../utils/formatters';
 import type { AvanceMeta } from '../../hooks/queries';
+import { etiquetaMeta } from '../../utils/copiaMetas';
 
 export interface BarraProgresoMetaProps {
   meta: AvanceMeta;
   /** Compacta la fila (para las tablas del admin). */
   densa?: boolean;
-}
-
-/** Etiqueta legible del objetivo: "Facturación MANAOS", "Clientes nuevos". */
-function etiquetaMeta(meta: AvanceMeta): string {
-  const base =
-    meta.tipo_meta === 'facturacion' ? 'Facturación' :
-    meta.tipo_meta === 'unidades' ? 'Unidades' :
-    meta.tipo_meta === 'cobertura' ? 'Clientes visitados' :
-    'Clientes nuevos';
-  return meta.alcance.nombre ? `${base} ${meta.alcance.nombre}` : base;
 }
 
 /** Formatea un valor según la unidad de la meta. */
@@ -65,6 +56,10 @@ function rangoCorto(desde?: string, hasta?: string): string | null {
  * discrepar por un redondeo.
  */
 const BarraProgresoMeta = memo(function BarraProgresoMeta({ meta, densa = false }: BarraProgresoMetaProps) {
+  // Un mes que todavía no arrancó (el siguiente, preparado antes): el RPC lo da como «adelantado»
+  // —0 de logrado contra 0 de ritmo—, que se lee como que va bien.
+  const sinEmpezar = meta.dias_transcurridos === 0;
+  const colorTexto = sinEmpezar ? 'text-gray-600 dark:text-gray-400' : COLOR_TEXTO[meta.estado];
   const pctBarra = Math.min(100, Math.max(0, meta.pct));
   const pctRitmo = meta.objetivo > 0
     ? Math.min(100, Math.max(0, (meta.objetivo_prorrateado / meta.objetivo) * 100))
@@ -81,7 +76,7 @@ const BarraProgresoMeta = memo(function BarraProgresoMeta({ meta, densa = false 
             ? meta.alcance.productos.map(p => p.nombre).join('\n')
             : undefined}
         >
-          {etiquetaMeta(meta)}
+          {etiquetaMeta(meta.tipo_meta, meta.alcance.nombre)}
           {/* Sólo cuando NO es el mes completo: si no, es ruido en todas las filas. */}
           {meta.periodo_personalizado && (
             <span className="ml-1.5 text-xs font-normal px-1.5 py-0.5 rounded-full bg-violet-100 dark:bg-violet-900/40 text-violet-700 dark:text-violet-300">
@@ -89,7 +84,7 @@ const BarraProgresoMeta = memo(function BarraProgresoMeta({ meta, densa = false 
             </span>
           )}
         </span>
-        <span className={`shrink-0 text-sm font-semibold tabular-nums ${COLOR_TEXTO[meta.estado]}`}>
+        <span className={`shrink-0 text-sm font-semibold tabular-nums ${colorTexto}`}>
           {Math.round(meta.pct)}%
         </span>
       </div>
@@ -113,7 +108,7 @@ const BarraProgresoMeta = memo(function BarraProgresoMeta({ meta, densa = false 
         <span className="tabular-nums">
           {formatValorMeta(meta.logrado, meta.unidad)} de {formatValorMeta(meta.objetivo, meta.unidad)}
         </span>
-        <span className={COLOR_TEXTO[meta.estado]}>{LABEL_ESTADO[meta.estado]}</span>
+        <span className={colorTexto}>{sinEmpezar ? 'Todavía no empezó' : LABEL_ESTADO[meta.estado]}</span>
       </div>
     </div>
   );

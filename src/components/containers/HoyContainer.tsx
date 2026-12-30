@@ -72,6 +72,7 @@ export default function HoyContainer(): React.ReactElement {
           cargandoVisitas={cargandoVisitas}
           errorVisitas={errorVisitas}
           avanceMetas={avanceMetas}
+          avisarSinMetas={isPreventista && !isAdmin}
           onNuevoPedido={() => navigate('/pedidos', { state: { abrir: 'nuevoPedido' } })}
           onMarcarVisita={() => setMarcarVisitaAbierto(true)}
         />

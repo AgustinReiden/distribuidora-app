@@ -88,6 +88,8 @@ export interface VistaDashboardProps {
    * el dashboard queda exactamente como antes.
    */
   avanceMetas?: AvanceMetasResultado;
+  /** El preventista sin metas en el mes lo lee en el panel. */
+  avisarSinMetas?: boolean;
   isAdmin?: boolean;
   isPreventista?: boolean;
   isEncargado?: boolean;
@@ -292,6 +294,7 @@ export default function VistaDashboard({
   avisoCajas = null,
   totalClientes = 0,
   avanceMetas,
+  avisarSinMetas = false,
   isAdmin = false,
   isPreventista = false,
   isEncargado = false,
@@ -367,8 +370,12 @@ export default function VistaDashboard({
 
       {/* Objetivos del mes. Va arriba de todo porque es lo que el preventista
           tiene que mirar primero; si no hay metas cargadas no se renderiza. */}
-      {avanceMetas && avanceMetas.metas.length > 0 && (
-        <PanelMisMetas avance={avanceMetas} />
+      {avanceMetas && (avanceMetas.metas.length > 0 || avisarSinMetas) && (
+        <PanelMisMetas
+          // Sin metas va sólo el aviso: mostrar acá la venta a empleados es otro pendiente (#1863).
+          avance={avanceMetas.metas.length > 0 ? avanceMetas : { ...avanceMetas, venta_mes: undefined }}
+          avisarSinMetas={avisarSinMetas}
+        />
       )}
 
       {avisoCajas}

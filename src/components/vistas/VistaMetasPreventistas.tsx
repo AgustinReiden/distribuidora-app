@@ -13,10 +13,11 @@
  * Expandir la fila agrega el desglose por marca y por categoría.
  */
 import { memo, useState } from 'react';
-import { Loader2, ChevronRight, Target, Users, UserPlus, TrendingUp, Pencil, Trash2 } from 'lucide-react';
+import { Loader2, ChevronRight, Target, Users, UserPlus, TrendingUp, Pencil, Trash2, Copy } from 'lucide-react';
 import { formatPrecio } from '../../utils/formatters';
 import { textoVentaEmpleadosMetas } from '../../utils/ventaEmpleados';
 import { hoyArgentinaLocal } from '../../utils/fechaLocal';
+import { moverMes, nombreMes } from '../../utils/copiaMetas';
 import BarraProgresoMeta from '../metas/BarraProgresoMeta';
 import { Button } from '../ui/Button';
 import type { AvanceMeta, RendimientoPreventista, RendimientoResultado } from '../../hooks/queries';
@@ -31,6 +32,11 @@ export interface VistaMetasPreventistasProps {
   onEditarMeta: (meta: AvanceMeta, preventistaId: string) => void;
   onEliminarMeta: (meta: AvanceMeta) => void;
   eliminando?: boolean;
+  /**
+   * «Copiar las de <mes anterior>», sólo mirando el mes en curso o el siguiente. `sinMetas`: el mes
+   * anterior no tiene ninguna (el botón queda apagado y lo dice).
+   */
+  copiarMesAnterior?: { mes: string; disponible: boolean; sinMetas: boolean; onCopiar: () => void };
 }
 
 const FilaPreventista = memo(function FilaPreventista({
@@ -194,18 +200,14 @@ const FilaPreventista = memo(function FilaPreventista({
   );
 });
 
-/** Últimos 12 meses como opciones de período. */
+/** El mes siguiente (para prepararlo antes), el corriente y los 11 anteriores. */
 function opcionesPeriodo(): Array<{ valor: string; label: string }> {
-  const meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
-    'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
   const hoy = hoyArgentinaLocal();
-  const out: Array<{ valor: string; label: string }> = [];
-  for (let i = 0; i < 12; i++) {
-    const d = new Date(hoy.getFullYear(), hoy.getMonth() - i, 1);
-    const valor = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
-    out.push({ valor, label: `${meses[d.getMonth()]} ${d.getFullYear()}` });
-  }
-  return out;
+  const actual = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-01`;
+  return Array.from({ length: 13 }, (_, i) => {
+    const valor = moverMes(actual, 1 - i);
+    return { valor, label: `${nombreMes(valor)} ${valor.slice(0, 4)}` };
+  });
 }
 
 const VistaMetasPreventistas = memo(function VistaMetasPreventistas({
@@ -217,6 +219,7 @@ const VistaMetasPreventistas = memo(function VistaMetasPreventistas({
   onEditarMeta,
   onEliminarMeta,
   eliminando,
+  copiarMesAnterior,
 }: VistaMetasPreventistasProps) {
   const preventistas = resultado?.preventistas ?? [];
   const totalVenta = preventistas.reduce((t, p) => t + p.venta, 0);
@@ -233,7 +236,7 @@ const VistaMetasPreventistas = memo(function VistaMetasPreventistas({
             Sobre pedidos entregados del mes, sin bonificaciones.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <select
             value={periodo}
             onChange={e => onCambiarPeriodo(e.target.value)}
@@ -242,6 +245,19 @@ const VistaMetasPreventistas = memo(function VistaMetasPreventistas({
           >
             {opcionesPeriodo().map(o => <option key={o.valor} value={o.valor}>{o.label}</option>)}
           </select>
+          {copiarMesAnterior && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="md"
+              onClick={copiarMesAnterior.onCopiar}
+              disabled={!copiarMesAnterior.disponible}
+              className="gap-1.5"
+            >
+              <Copy className="w-4 h-4" />
+              Copiar las de {copiarMesAnterior.mes}
+            </Button>
+          )}
           <Button
             type="button"
             variant="primary"
@@ -254,6 +270,12 @@ const VistaMetasPreventistas = memo(function VistaMetasPreventistas({
           </Button>
         </div>
       </div>
+
+      {copiarMesAnterior?.sinMetas && (
+        <p className="text-sm text-gray-600 dark:text-gray-300">
+          {copiarMesAnterior.mes.charAt(0).toUpperCase() + copiarMesAnterior.mes.slice(1)} no tiene objetivos para copiar.
+        </p>
+      )}
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         {[
