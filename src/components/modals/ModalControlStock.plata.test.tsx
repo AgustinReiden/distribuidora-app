@@ -45,6 +45,10 @@ describe('al aplicar el conteo', () => {
     await aplicarConteo({ faltante_costo: 10000, sobrante_costo: 0, sin_costo: 1 })
     expect(texto()).toMatch(/1 producto sin costo/i)
   })
+  it('dice que un error se corrige con otro conteo, no desde la ficha', async () => {
+    await aplicarConteo({ faltante_costo: 10000, sobrante_costo: 0, sin_costo: 0 })
+    expect(texto()).toMatch(/corregilo con otro conteo y no desde la ficha/i)
+  })
   it('(cuidar) con un servidor de antes no inventa $ 0', async () => {
     await aplicarConteo({})
     expect(texto()).not.toMatch(/\$/)

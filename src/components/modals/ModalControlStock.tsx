@@ -339,6 +339,12 @@ const ModalControlStock = memo(function ModalControlStock({ productos, puedeCarg
                     {plataDelConteo({ faltante: resultado.faltante_costo, sobrante: resultado.sobrante_costo ?? 0, sin_costo: resultado.sin_costo ?? 0 })}
                   </p>
                 )}
+                {/* La plata sólo la compensa otro conteo: la edición de stock de la ficha no pasa por ahí. */}
+                {resultado.faltante_costo !== undefined && resultado.total_items > 0 && (
+                  <p className="text-xs text-gray-600 dark:text-gray-300 mt-1">
+                    Si algo quedó mal contado, corregilo con otro conteo y no desde la ficha del producto: así también se corrige la plata.
+                  </p>
+                )}
                 {resultado.movidos_desde_descarga > 0 && (
                   <p className="text-xs text-amber-600 mt-1">
                     En {resultado.movidos_desde_descarga} producto(s) cambiaron las ventas desde la descarga: el ajuste ya lo tiene en cuenta.
