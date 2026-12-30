@@ -468,6 +468,33 @@ suelta en `sucursales`.
   frena. Esos caminos toman antes el empleado de la ficha (`_adelanto_tomar_empleado`, GTO-E). Un
   camino nuevo que suelte pagos de una boleta hace lo mismo con sus adelantos; si no, lo frenan el
   CHECK `pagos_adelanto_con_boleta` y su trigger.
+- **La parada del chofer llega en un solo envío, y lo que no coincide lo decide una persona** (decisión del dueño del
+  30/12; migraciones chofer 1 a 5). `terminar_parada` recibe la entrega, lo que no se entregó y el cobro, todo o nada, y
+  una parada tiene una sola fila vigente en `paradas_terminadas`: el mismo envío no entrega ni cobra dos veces. El
+  teléfono devuelve en `visto` lo que le dio `mi_reparto`; si el cobro no coincide con lo que hay hoy, queda **entero** en
+  `cobros_para_revisar`. Eso **no es plata**: no va a `pagos`, a la caja ni al saldo, y ningún reporte lo suma. Un
+  administrador lo acepta (entra al día del cobro o, si esa caja cerró, a la de hoy) o lo descarta, con su motivo. La
+  entrega se marca igual aunque el cobro quede afuera; si no se puede, queda `sin_aplicar` y la oficina la ve en
+  `vuelta_del_reparto_pendientes`. Un camino nuevo que decida sobre esa lista manda la `huella` de lo que se vio.
+  El mismo envío es el mismo `contenido` con la misma `terminada_at`: con otra hora es otra vez que pasó. Si el pedido
+  volvió a quedar sin entregar (`_parada_volvio`), la parada se termina de nuevo y la de antes queda `superada_at`: ya no
+  cuenta como terminada, pero lo que se cobró en ella sigue. Una entrega que se revirtió tampoco se corrige, aunque hoy
+  figure entregada: la hizo otra parada o la marcó la oficina, y la corrección se la desharía. Una lectura nueva de «la parada
+  vigente» filtra `anulada_at IS NULL AND superada_at IS NULL`; una de su plata, sólo `anulada_at`.
+  **Todo cambio de la plata de una caja toma su rendición** (`pagos_en_caja`, trigger de `pagos`): compartida y sin
+  esperar, 40001 «volvé a intentar» si se está cerrando. Un camino nuevo de cobro no hace nada; uno que sólo mueve
+  plata ya cobrada entre boletas prende `app.reimputacion_pagos`.
+  **Un cobro del reparto se anula entero** (`anular_cobro`, sólo un administrador, con motivo): todos los pagos de su
+  `cobro_id`, con lo que fue a otras boletas o a favor, y la foto en `cobros_anulados`. Un camino que reponga un pago no
+  repone el de un cobro anulado (COBRO-ANULADO de `auditoria_integridad()`).
+  **Corregir una parada terminada** (`pedir_correccion_parada` y `resolver_correccion_parada`) la deshace y la vuelve a
+  aplicar en la misma fila: queda como si se hubiera cargado bien, con su hora y su caja, y el saldo a favor vuelve a la
+  boleta que pagaba. Si mueve plata la acepta sólo un administrador (`mueve_plata` de `_correccion_mirar`: también cuando
+  deshacer un rechazo le devuelve a la boleta un cobro o un saldo), y nunca quien hizo la parada. Cómo se anula una salvedad vive en
+  `anular_salvedad_impl` (`anular_salvedad` sólo mira quién): los cambios van ahí.
+  **La caja de quien usó la pantalla nueva ese día** no se cierra con paradas sin marcar o sin mandar, cobros para revisar
+  o cobros en la hoja sin cargar (`_caja_falta`), salvo con `motivo_incompleta`. Quien toma varias de estas filas usa
+  `_parada_tomar`, que tiene el orden de los locks.
 - **La diferencia de un canje es informativa** (#1329). `_aplicar_cambio_producto` mueve el
   stock y guarda `cambios_productos.diferencia_monto`, pero no toca `saldo_cuenta`: sin boleta
   ni pago detrás rompe CC-A y no se puede cobrar. Si hay que cobrarla, se hace un pedido.
