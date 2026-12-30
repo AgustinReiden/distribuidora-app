@@ -63,7 +63,7 @@ COMMENT ON COLUMN public.rendiciones_control.telefono_ultimo_contacto IS
   'La última vez que se había comunicado el teléfono del chofer cuando se cerró con algo pendiente.';
 
 COMMENT ON COLUMN public.rendiciones_control.correcciones_avisadas IS
-  'Las correcciones de plata que estaban sin resolver cuando se cerró, y quién confirmó cerrarla igual: {por, at, motivo, correcciones: [{id, parada_id, pedido_id, cobro, pide}]}. NULL: no había ninguna.';
+  'Las correcciones de plata que estaban sin resolver cuando se cerró, y quién confirmó cerrarla igual: {por, at, motivo, sin_lista, correcciones: [{id, parada_id, pedido_id, cobro, pide, cambia_entrega}]}. sin_lista: escribió por qué la cerraba, pero su pantalla no mandó cuáles vio. NULL: no había ninguna.';
 
 -- ---------------------------------------------------------------------------
 -- 2 · Qué le falta a una caja.
@@ -131,13 +131,13 @@ $function$;
 REVOKE ALL ON FUNCTION public._cobro_texto(jsonb) FROM PUBLIC, anon, authenticated;
 
 CREATE FUNCTION public._caja_correcciones(p_chofer uuid, p_sucursal_id bigint, p_fecha date)
-RETURNS TABLE(id bigint, parada_id bigint, pedido_id bigint, cliente text, cobro text, pide text)
+RETURNS TABLE(id bigint, parada_id bigint, pedido_id bigint, cliente text, cobro text, pide text, cambia_entrega boolean)
 LANGUAGE sql
 STABLE
 SET search_path TO 'public', 'pg_temp'
 AS $function$
   -- Las correcciones de plata sin resolver de esa caja: la del día en que entró el cobro, que no siempre es el de la parada.
-  SELECT c.id, p.id, p.pedido_id, k.nombre_fantasia::text, public._cobro_texto(p.cobro), public._cobro_texto(c.propuesta->'cobro')
+  SELECT c.id, p.id, p.pedido_id, k.nombre_fantasia::text, public._cobro_texto(p.cobro), public._cobro_texto(c.propuesta->'cobro'), m.cambia_entrega
     FROM public.paradas_correcciones c
     JOIN public.paradas_terminadas p ON p.id = c.parada_id
     CROSS JOIN LATERAL public._correccion_mirar(c.id) m
@@ -213,7 +213,7 @@ $a$),
                   WHERE rc.fecha = p_fecha AND rc.transportista_id = p_transportista_id AND rc.sucursal_id = v_sucursal_id) THEN
     SELECT jsonb_agg(to_jsonb(x) - 'cliente' ORDER BY x.id), bool_or(x.id <> ALL (COALESCE(v_vistas, '{}'))),
            string_agg(format('en la boleta #%s de %s cobró %s y el chofer pide %s', x.pedido_id, x.cliente, x.cobro,
-                             CASE WHEN x.pide = x.cobro THEN 'corregir lo que se entregó' ELSE 'corregirlo a ' || x.pide END), '; ' ORDER BY x.id)
+                             CASE WHEN x.pide <> x.cobro THEN 'corregirlo a ' || x.pide WHEN x.cambia_entrega THEN 'corregir lo que se entregó' ELSE 'otro cambio en esa parada' END), '; ' ORDER BY x.id)
       INTO v_correcciones, v_sin_ver, v_cuales
       FROM public._caja_correcciones(p_transportista_id, v_sucursal_id, p_fecha) x;
   END IF;
@@ -226,7 +226,8 @@ $a$),
     ELSIF v_falta IS NULL AND length(v_motivo_falta) NOT BETWEEN 3 AND 500 THEN
       RAISE EXCEPTION 'Escribí en pocas palabras por qué cerrás la caja igual' USING ERRCODE = '22023';
     END IF;
-    v_correcciones := jsonb_strip_nulls(jsonb_build_object('por', auth.uid(), 'at', now(), 'motivo', v_motivo_falta, 'correcciones', v_correcciones));
+    v_correcciones := jsonb_strip_nulls(jsonb_build_object('por', auth.uid(), 'at', now(), 'motivo', v_motivo_falta,
+      'sin_lista', CASE WHEN v_vistas IS NULL THEN true END, 'correcciones', v_correcciones));
     IF v_falta IS NULL THEN v_motivo_falta := NULL; END IF;
   END IF;
 

@@ -2658,7 +2658,8 @@ END $f$;
 INSERT INTO casos VALUES
  ('8.18','Además le falta una parada: el motivo no contesta por la corrección'), ('8.19','Con «contar antes de ver»: el aviso llega después de contar'),
  ('8.20','Las correcciones vistas, mal formadas o en null'), ('8.21','El cobro de ayer entró en la caja de hoy: avisa hoy'),
- ('8.22','Cómo lo dice: otra forma de pago, no era ésta, y sólo la mercadería'), ('8.23','Con diferencia: queda anotado, y corregir lo contado no vuelve a preguntar');
+ ('8.22','Cómo lo dice: otra forma de pago, no era ésta, y sólo la mercadería'), ('8.23','Con diferencia: queda anotado, y corregir lo contado no vuelve a preguntar'),
+ ('8.24','Cambia el cobro, pero no el monto: no dice que cambia la entrega'), ('8.25','Se cerró sin mandar qué correcciones se vieron: queda anotado');
 CREATE FUNCTION pg_temp.c8_18() RETURNS text LANGUAGE plpgsql AS $f$
 DECLARE b bigint[] := pg_temp.dos_paradas(); a jsonb := pg_temp.con_correccion('CH', 500, 300); c bigint := (a->>'correccion')::bigint; j jsonb; k jsonb; l jsonb; m jsonb;
 BEGIN
@@ -2713,6 +2714,23 @@ BEGIN
   l := pg_temp.r('AD', format(m, '{"efectivo_contado": 850, "motivo_contado": "conté mal"}'));
   RETURN pg_temp.rechazo('con diferencia también avisa', j, 'correcci.n de plata') || pg_temp.paso('confirmando', k) || pg_temp.paso('corregir lo contado', l) || pg_temp.n('lo contado', 850, (pg_temp.fila('CH')->>'efectivo_contado')::numeric)
       || pg_temp.t('sigue quién confirmó', pg_temp.u('EN')::text, pg_temp.avisadas('CH')->>'por') || pg_temp.b('igual que antes', w = pg_temp.avisadas('CH')) || pg_temp.t('lo que decía', '["$ 1.000,00 en efectivo", "$ 800,00 en efectivo"]', jsonb_build_array(w->'correcciones'->0->'cobro', w->'correcciones'->0->'pide')::text);
+END $f$;
+CREATE FUNCTION pg_temp.c8_24() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10); q bigint := pg_temp.boleta(c, 10); o bigint := pg_temp.boleta(pg_temp.cliente(), 5); e jsonb := pg_temp.envio(p); f jsonb := pg_temp.envio(o) || pg_temp.pago(pg_temp.tr(500)); j jsonb; k jsonb; l jsonb; v text;
+BEGIN
+  PERFORM pg_temp.hecha('CH', pg_temp.envio(q));
+  j := pg_temp.corregir('CH', pg_temp.hecha('CH', e || pg_temp.pago(pg_temp.ef(1000), ARRAY[p])), 'plata', e || pg_temp.pago(pg_temp.ef(1000), ARRAY[q]));
+  k := pg_temp.corregir('CH', pg_temp.hecha('CH', jsonb_set(f, '{cobro,referencia}', '"A-1"')), 'plata', jsonb_set(f, '{cobro,referencia}', '"A-2"'));
+  v := pg_temp.paso('era de la otra boleta', j) || pg_temp.t('mueve plata', 'true', j->>'mueve_plata') || pg_temp.paso('la referencia', k) || pg_temp.t('también', 'true', k->>'mueve_plata');
+  l := pg_temp.cerrar('EN', 'CH');
+  RETURN v || pg_temp.rechazo('avisa', l, '2 correcciones de plata') || pg_temp.b('la de la otra boleta', l->>'error' ~ ('#' || p || ' [^;]*1\.000,00 en efectivo y el chofer pide otro cambio en esa parada')) || pg_temp.b('la de la referencia', l->>'error' ~ ('#' || o || ' [^;]*500,00 por transferencia y el chofer pide otro cambio en esa parada'))
+      || pg_temp.b('no habla de la entrega', l->>'error' !~ 'lo que se entregó');
+END $f$;
+CREATE FUNCTION pg_temp.c8_25() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE a jsonb := pg_temp.con_correccion('CH', 1000, 800); b jsonb := pg_temp.con_correccion('C2', 500, 300); j jsonb; k jsonb;
+BEGIN
+  j := pg_temp.cerrar_igual('EN', 'CH'); k := pg_temp.cerrar_visto('EN', 'C2', ARRAY[(b->>'correccion')::bigint], '{"motivo_incompleta": "lo hablé con el chofer"}');
+  RETURN pg_temp.paso('sin la lista', j) || pg_temp.paso('con la lista', k) || pg_temp.t('queda que no las mandó', 'true', pg_temp.avisadas('CH')->>'sin_lista') || pg_temp.b('la otra no lo dice', NOT pg_temp.avisadas('C2') ? 'sin_lista') || pg_temp.t('y las dos dicen por qué', 'lo hablé con el chofer', pg_temp.avisadas('C2')->>'motivo');
 END $f$;
 
 -- ================================================================== 9 · qué movimientos de plata toman la caja (chofer 1) =
