@@ -836,7 +836,7 @@ BEGIN
   IF v_mu IS NOT DISTINCT FROM v_real OR v_mu LIKE 'NO SE ARMÓ%' THEN v_fallas := v_fallas || ('M9 · SA (sin plata) no muerde: ' || v_mu); END IF;
   v_sql := format('SELECT pg_temp.r(%L, %L) || ''|'' || pg_temp.n_tv(%s) || ''|'' || pg_temp.vivo(%s)',
                   v_ad, format('SELECT (public.anular_salvedad(%s, ''ensayo TV'')->>''success'')', v_salv), v_cli3, v_ts1);
-  v_mu := pg_temp.bajo_mutante('public.anular_salvedad(bigint,text,text)',
+  v_mu := pg_temp.bajo_mutante('public.anular_salvedad_impl(bigint,text,text)',
                                'PERFORM set_config(''app.transferencia_repone'', r_rec.e->>''pago_id'', true);', 'NULL;', v_sql);
   v_real := pg_temp.correr(v_sql);
   IF v_real <> 'PASA true|1|1000.00' THEN
@@ -865,7 +865,7 @@ BEGIN
   END IF;
   v_sql := format('SELECT pg_temp.r(%L, %L) || ''|'' || pg_temp.pagado(%s)',
                   v_ad, format('SELECT (public.anular_salvedad(%s, ''ensayo TV'')->>''success'')', v_salv), v_s3);
-  v_mu := pg_temp.bajo_mutante('public.anular_salvedad(bigint,text,text)',
+  v_mu := pg_temp.bajo_mutante('public.anular_salvedad_impl(bigint,text,text)',
                                'AND (tv.decision = ''cliente''', 'AND (false', v_sql);
   v_real := pg_temp.correr(v_sql);
   IF v_real <> 'PASA true|0.00/pendiente' THEN
@@ -898,8 +898,8 @@ BEGIN
   END IF;
   v_sql := format('SELECT pg_temp.r(%L, %L) || ''|'' || pg_temp.pagado(%s) || ''|'' || pg_temp.total_pagos(%s)',
                   v_ad, format('SELECT (public.anular_salvedad(%s, ''ensayo TV'')->>''success'')', v_salv), v_y1, v_cli8);
-  v_mu := pg_temp.bajo_mutante('public.anular_salvedad(bigint,text,text)', 'OR (tv.decision_revertida = ''cliente''', 'OR (false', v_sql);
-  v_txt := pg_temp.bajo_mutante('public.anular_salvedad(bigint,text,text)',
+  v_mu := pg_temp.bajo_mutante('public.anular_salvedad_impl(bigint,text,text)', 'OR (tv.decision_revertida = ''cliente''', 'OR (false', v_sql);
+  v_txt := pg_temp.bajo_mutante('public.anular_salvedad_impl(bigint,text,text)',
                                 'PERFORM public._aplicar_credito_pagos(v_tv_cliente, v_sucursal, v_tv_sueltos);', 'NULL;', v_sql);
   v_real := pg_temp.correr(v_sql);
   -- El mismo estado final que con la salvedad anulada antes (S3/S5): las dos pagadas, $ 2.000 cobrados, nada suelto.
@@ -976,7 +976,7 @@ BEGIN
 
   -- Ajuste final: en anular_salvedad, las rutas y los créditos (R16) se toman después de las boletas y antes de
   -- los productos, como la cancelación y la NC (se mira en el cuerpo: el 40P01 sólo se ve con dos sesiones).
-  v_txt := (SELECT prosrc FROM pg_proc WHERE oid = 'public.anular_salvedad(bigint,text,text)'::regprocedure);
+  v_txt := (SELECT prosrc FROM pg_proc WHERE oid = 'public.anular_salvedad_impl(bigint,text,text)'::regprocedure);
   IF NOT (position('PERFORM public._edicion_bloquea_boletas' IN v_txt) > 0
           AND position('PERFORM public._edicion_bloquea_boletas' IN v_txt) < position('public._credito_bloquea_rutas_y_creditos' IN v_txt)
           AND position('public._credito_bloquea_rutas_y_creditos' IN v_txt) < position('PERFORM 1 FROM productos' IN v_txt)) THEN

@@ -325,7 +325,7 @@ BEGIN
   END IF;
   -- MM5 · sin «la boleta es de este cliente», pasa.
   BEGIN
-    PERFORM pg_temp.mutar('public.cobrar_en_reparto_impl(bigint,bigint[],jsonb,date,text,text,uuid)',
+    PERFORM pg_temp.mutar('public._cobro_reparto_aplicar(bigint,bigint,bigint[],jsonb,date,text,text,uuid,uuid,date,boolean,bigint)',
                           'IF v_b.cliente_id IS DISTINCT FROM p_cliente_id THEN', 'IF false THEN');
     v_txt := pg_temp.r(v_t, pg_temp.cr(v_c[1], ARRAY[v_bh, v_bx], pg_temp.ef(900)));
     RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = v_txt;
@@ -359,7 +359,7 @@ BEGIN
   IF v_txt !~ '^22023' THEN v_fallas := v_fallas || ('P5 · un NaN: ' || v_txt); END IF;
   -- MM6 · sin _monto_de_cobro, el NaN llega al CHECK de la tabla (23514), no al 22023.
   BEGIN
-    PERFORM pg_temp.mutar('public.cobrar_en_reparto_impl(bigint,bigint[],jsonb,date,text,text,uuid)',
+    PERFORM pg_temp.mutar('public._cobro_reparto_metodos(jsonb)',
                           'v_monto := public._monto_de_cobro(NULLIF(v_m.m->>''monto'', '''')::numeric);',
                           'v_monto := NULLIF(v_m.m->>''monto'', '''')::numeric;');
     v_txt := pg_temp.r(v_t, pg_temp.cr(v_c[1], ARRAY[v_bh],
@@ -448,7 +448,7 @@ BEGIN
   END IF;
   -- MM13 · con el redondeo de menos apagado, C6 queda debiendo $ 21.
   BEGIN
-    PERFORM pg_temp.mutar('public.cobrar_en_reparto_impl(bigint,bigint[],jsonb,date,text,text,uuid)',
+    PERFORM pg_temp.mutar('public._cobro_reparto_aplicar(bigint,bigint,bigint[],jsonb,date,text,text,uuid,uuid,date,boolean,bigint)',
                           '    IF v_se_puede THEN', '    IF v_se_puede AND false THEN');
     v_txt := pg_temp.r(v_t, pg_temp.cr(v_c[6], ARRAY[v_b[6]], pg_temp.ef(3550)));
     RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = pg_temp.falta(v_b[6])::text;
@@ -464,7 +464,7 @@ BEGIN
   v_b := v_b || pg_temp.boleta(v_c[7], 3571, v_t, 'asignado', 0, v_ad);  -- v_b[7]
   -- MM1 · sin «dentro del margen», A7 redondea los $ 71.
   BEGIN
-    PERFORM pg_temp.mutar('public.cobrar_en_reparto_impl(bigint,bigint[],jsonb,date,text,text,uuid)',
+    PERFORM pg_temp.mutar('public._cobro_reparto_aplicar(bigint,bigint,bigint[],jsonb,date,text,text,uuid,uuid,date,boolean,bigint)',
                           'v_se_puede := v_corto <= v_margen;', 'v_se_puede := true;');
     v_txt := pg_temp.r(v_t, pg_temp.cr(v_c[7], ARRAY[v_b[7]], pg_temp.ef(3500)));
     RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = pg_temp.falta(v_b[7])::text;
@@ -502,7 +502,7 @@ BEGIN
   END IF;
   -- MM22 · sin la marca, lo de más que paga la boleta no elegida es un cobro común.
   BEGIN
-    PERFORM pg_temp.mutar('public._cobro_reparto_pagar_otras(bigint,bigint,bigint[],numeric,text,date,text,text,uuid,uuid,bigint,bigint)',
+    PERFORM pg_temp.mutar('public._cobro_reparto_pagar_otras(bigint,bigint,bigint[],numeric,text,date,text,text,uuid,uuid,bigint,bigint,uuid,date)',
                           'p_sucursal_id, p_cobrador, true, p_origen, p_origen)',
                           'p_sucursal_id, p_cobrador, false, p_origen, p_origen)');
     v_q1 := pg_temp.boleta(v_c[21], 300, v_t2, 'entregado', 2, v_ad);
@@ -529,8 +529,8 @@ BEGIN
   END IF;
   -- MM10 · sin el freno, el cobro pasa y la 566 arma una de $ 2.500 y otra de $ 500.
   BEGIN
-    PERFORM pg_temp.mutar('public.cobrar_en_reparto_impl(bigint,bigint[],jsonb,date,text,text,uuid)',
-                          'WHERE f = ''transferencia'') > 1 THEN', 'WHERE f = ''transferencia'') > 9 THEN');
+    PERFORM pg_temp.mutar('public._cobro_reparto_metodos(jsonb)',
+                          'IF v_transf > 1 THEN', 'IF v_transf > 9 THEN');
     v_txt := pg_temp.r(v_t, pg_temp.cr(v_c[13], ARRAY[v_q1, v_q2, v_q3], v_j));
     RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = v_txt || ' · ' ||
       (SELECT string_agg(monto::text, ',' ORDER BY monto DESC) FROM transferencias_verificacion WHERE cliente_id = v_c[13]);
@@ -560,7 +560,7 @@ BEGIN
   END IF;
   -- MM11 · sin mirar los pagos de lo de más, por_fifo sale vacío.
   BEGIN
-    PERFORM pg_temp.mutar('public.cobrar_en_reparto_impl(bigint,bigint[],jsonb,date,text,text,uuid)',
+    PERFORM pg_temp.mutar('public._cobro_reparto_aplicar(bigint,bigint,bigint[],jsonb,date,text,text,uuid,uuid,date,boolean,bigint)',
                           'FROM unnest(o_b, o_monto) AS u(pb, pm)', 'FROM unnest(o_b, o_monto) AS u(pb, pm) WHERE false');
     v_bv := pg_temp.boleta(v_c[14], 800, v_t2, 'entregado', 4, v_ad);
     v_bp := pg_temp.boleta(v_c[14], 500, v_t, 'asignado', 0, v_ad);
@@ -587,7 +587,7 @@ BEGIN
                            jsonb_build_object('monto', 580, 'forma_pago', 'transferencia'));
   -- MM3 · sin el efectivo al final, la transferencia queda en $ 571.
   BEGIN
-    PERFORM pg_temp.mutar('public.cobrar_en_reparto_impl(bigint,bigint[],jsonb,date,text,text,uuid)',
+    PERFORM pg_temp.mutar('public._cobro_reparto_metodos(jsonb)',
                           'ORDER BY (trim(t.m->>''forma_pago'') = ''efectivo''), t.i', 'ORDER BY t.i');
     v_txt := pg_temp.r(v_t, pg_temp.cr(v_c[11], ARRAY[v_b[11]], v_j));
     RAISE EXCEPTION USING ERRCODE = 'ZZ0MU',
@@ -708,7 +708,7 @@ BEGIN
   END IF;
   -- MM14 · con toda boleta cobrable, T cobra la pendiente.
   BEGIN
-    PERFORM pg_temp.mutar('public._cobro_reparto_cobrable(bigint,text)',
+    PERFORM pg_temp.mutar('public._cobro_reparto_cobrable(bigint,text,uuid,date)',
                           'SELECT p_estado = ''entregado''', 'SELECT true OR p_estado = ''entregado''');
     v_txt := pg_temp.r(v_t, pg_temp.cr(v_c[15], ARRAY[v_q1], pg_temp.ef(800)));
     RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = v_txt;
@@ -751,8 +751,8 @@ BEGIN
   v_q2 := pg_temp.boleta(v_c[17], 3571, v_t, 'asignado', 0, v_ad);
   -- MM16 · sin pagar las otras cobrables con lo de más, los $ 9 se redondean.
   BEGIN
-    PERFORM pg_temp.mutar('public.cobrar_en_reparto_impl(bigint,bigint[],jsonb,date,text,text,uuid)',
-                          'b_id, x_monto[j], x_forma[j],', 'b_id, 0, x_forma[j],');
+    PERFORM pg_temp.mutar('public._cobro_reparto_aplicar(bigint,bigint,bigint[],jsonb,date,text,text,uuid,uuid,date,boolean,bigint)',
+                          'NULL), x_monto[j], x_forma[j],', 'NULL), 0, x_forma[j],');
     v_txt := pg_temp.r(v_t, pg_temp.cr(v_c[17], ARRAY[v_q2], pg_temp.ef(3580)));
     RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = pg_temp.falta(v_q1)::text;
   EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
@@ -917,7 +917,7 @@ BEGIN
   END IF;
   -- MM19 · sin reponer el redondeo, la caja de T queda $ 10 por encima.
   BEGIN
-    PERFORM pg_temp.mutar('public.anular_salvedad(bigint,text,text)',
+    PERFORM pg_temp.mutar('public.anular_salvedad_impl(bigint,text,text)',
                           'THEN GREATEST(COALESCE((r_rec.e->>''redondeo'')::numeric, 0), -v_rep)', 'THEN 0');
     v_txt := pg_temp.r(v_ad, format('SELECT public.anular_salvedad(%s, ''ensayo R1699'', NULL)::text', v_sal));
     RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = (pg_temp.caja(v_t) - v_caja)::text;
@@ -1146,8 +1146,8 @@ BEGIN
   END IF;
   -- MQ4 · si lo de más no mira si la boleta es cobrable, el +9 paga la pendiente.
   BEGIN
-    PERFORM pg_temp.mutar('public._cobro_reparto_pagar_otras(bigint,bigint,bigint[],numeric,text,date,text,text,uuid,uuid,bigint,bigint)',
-                          'AND public._cobro_reparto_cobrable(pd.id, pd.estado)', '');
+    PERFORM pg_temp.mutar('public._cobro_reparto_pagar_otras(bigint,bigint,bigint[],numeric,text,date,text,text,uuid,uuid,bigint,bigint,uuid,date)',
+                          'AND public._cobro_reparto_cobrable(pd.id, pd.estado, p_chofer, p_dia)', '');
     v_txt := pg_temp.r(v_ad, format('SELECT public.quitar_redondeo_cobro(%s, ''pidió el vuelto'')::text', v_pago));
     RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = pg_temp.falta(v_q1)::text;
   EXCEPTION WHEN SQLSTATE 'ZZ0MU' THEN v_txt := SQLERRM;
