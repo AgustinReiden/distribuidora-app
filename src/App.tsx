@@ -54,6 +54,7 @@ const cargarPantallasDiarias = {
   Usuarios: () => import('./components/containers/UsuariosContainer'),
   Configuracion: () => import('./components/containers/ConfiguracionContainer'),
 }
+const ElegirClaveScreen = lazyWithReload(() => import('./components/auth/ElegirClaveScreen'))
 const ClientesContainer = lazyWithReload(cargarPantallasDiarias.Clientes)
 const ComprasContainer = lazyWithReload(cargarPantallasDiarias.Compras)
 const VencimientosContainer = lazyWithReload(cargarPantallasDiarias.Vencimientos)
@@ -569,13 +570,22 @@ function MainAppInner({ user, perfil, logout, authReady }: {
 }
 
 function AppContent(): ReactElement {
-  const { user, perfil, loading } = useAuth()
+  const { user, perfil, loading, logout } = useAuth()
 
   if (loading) {
     return (
       <div className="min-h-screen bg-gray-100 dark:bg-gray-900 flex items-center justify-center transition-colors">
         <Loader2 className="w-8 h-8 animate-spin text-blue-600" aria-label="Cargando" />
       </div>
+    )
+  }
+
+  // Con una clave provisoria el servidor no da ni guarda nada: antes de la app, elegir la propia.
+  if (user && perfil?.clave_provisoria) {
+    return (
+      <Suspense fallback={<LoadingVista />}>
+        <ElegirClaveScreen usuarioId={user.id} email={user.email} onLogout={() => { void logout() }} />
+      </Suspense>
     )
   }
 

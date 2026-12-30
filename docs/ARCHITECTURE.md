@@ -145,6 +145,8 @@ supabase/functions/
 ├── telegram-webhook/   bot (agente Gemini con tools por rol)
 ├── telegram-digest/    resumen programado
 ├── optimizar-ruta/     optimización de recorridos (Google Routes)
+├── clave-provisoria/   un admin le pone una clave provisoria a alguien de su sucursal
+├── alta-usuario/       un admin da de alta a alguien en su sucursal
 ├── _shared/            utils compartidos con el front — ver abajo
 └── tests/
 ```

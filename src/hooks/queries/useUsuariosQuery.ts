@@ -12,6 +12,7 @@ import { supabase } from '../supabase/base'
 import { useSucursal } from '../../contexts/SucursalContext'
 import type { PerfilDB } from '../../types'
 import { PERFIL_COLUMNAS } from '../../lib/perfilColumnas'
+import type { SucursalesDeUsuario } from './useGestionUsuarios'
 
 // Query keys scoped by sucursalId (multi-tenant). Using function factories so
 // every cache entry lives under its own tenant prefix and a sucursal switch
@@ -45,6 +46,8 @@ interface UsuarioUpdateInput {
    * la clave no se tocan.
    */
   rolesExtra?: string[]
+  /** En qué sucursales trabaja, en el mismo guardado. Sin la clave no se tocan. */
+  sucursales?: SucursalesDeUsuario
 }
 
 // Fetch functions
@@ -246,9 +249,13 @@ const MENSAJE_USUARIO_AJENO =
  * que con el REST. Devuelve sólo lo que escribe (no el email).
  */
 async function updateUsuario({ id, data: usuario }: { id: string; data: UsuarioUpdateInput }): Promise<PerfilDB> {
-  const { rolesExtra, ...campos } = usuario
+  const { rolesExtra, sucursales, ...campos } = usuario
   const { data, error } = await supabase.rpc('guardar_usuario', {
-    p_usuario: { id, campos, ...(rolesExtra !== undefined ? { roles_extra: rolesExtra } : {}) },
+    p_usuario: {
+      id, campos,
+      ...(rolesExtra !== undefined ? { roles_extra: rolesExtra } : {}),
+      ...(sucursales ? { sucursales: { ids: sucursales.ids, default: sucursales.porDefecto } } : {}),
+    },
   })
   if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar los cambios del usuario. Podés volver a guardar: deja el usuario como lo cargaste.')
   const r = data as { perfil?: Partial<PerfilDB> | null } | null
@@ -422,6 +429,11 @@ export function useActualizarUsuarioMutation() {
   return useMutation({
     mutationFn: updateUsuario,
     onSuccess: (updatedUsuario, variables) => {
+      // Dejar una sucursal suelta zonas y clientes, y lo saca de las listas: se vuelve a pedir todo.
+      if (variables.data.sucursales) {
+        void queryClient.invalidateQueries()
+        return
+      }
       // Lo que devolvió el server se suma a lo que ya había (la RPC no devuelve el email).
       queryClient.setQueryData<PerfilDB>(usuariosKeys.detail(currentSucursalId, updatedUsuario.id),
         (old) => (old ? { ...old, ...updatedUsuario } : old))

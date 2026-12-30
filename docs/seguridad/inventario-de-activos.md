@@ -11,7 +11,7 @@ Sin valores de secretos ni URLs privadas.
 | Activo | Para qué | Datos que toca | Dueño | Criticidad |
 |---|---|---|---|---|
 | Proyecto Supabase de producción (Postgres, Auth, Storage, Vault) | Base de datos, usuarios, archivos de facturas, secretos del digest | Todos los datos de la app | `a confirmar por el dueño` | **Alta** |
-| Edge functions (`telegram-webhook`, `telegram-digest`, `escanear-factura`, `optimizar-ruta`) | Bot de Telegram, resumen diario, lectura de facturas con IA, optimización de rutas | Datos de negocio y de clientes en tránsito | Desarrollo | Alta (bot y digest: Media) |
+| Edge functions (`telegram-webhook`, `telegram-digest`, `escanear-factura`, `optimizar-ruta`, `clave-provisoria`, `alta-usuario`) | Bot de Telegram, resumen diario, lectura de facturas con IA, optimización de rutas, claves provisorias y alta de usuarios | Datos de negocio y de clientes en tránsito | Desarrollo | Alta (bot y digest: Media) |
 | Coolify + dominio de producción | Hospeda el front (Docker + Nginx); deploy por push a `main`. La config real de Nginx vive en el panel | Ninguno guardado; sirve la app | `a confirmar por el dueño` | **Alta** |
 | Registrador del dominio (Hostinger, según `docs/DEPLOY_GUIDE.md`) | Dominio de producción | Ninguno | `a confirmar por el dueño` | Alta |
 | Repositorio GitHub (público) y GitHub Actions | Código, CI, gates diarios contra prod, backup mensual, purga de retención, digest de respaldo | Secretos de Actions (service role, DB URL, JWT secret, rclone, passphrase de backup, claves del digest); sin datos de clientes | Desarrollo | **Alta** |

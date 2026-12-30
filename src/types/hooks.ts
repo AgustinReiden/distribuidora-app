@@ -235,6 +235,8 @@ export interface PerfilDB {
   rol?: 'admin' | 'preventista' | 'transportista' | 'deposito' | 'encargado';
   zona?: string;
   activo?: boolean;
+  /** Entró, o va a entrar, con una clave que le puso un admin: hasta que elija la suya no ve nada. */
+  clave_provisoria?: boolean;
 }
 
 export interface PedidoSalvedadResumen {

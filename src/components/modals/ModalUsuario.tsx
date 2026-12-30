@@ -1,10 +1,13 @@
 import { useState, useEffect, memo, useRef } from 'react';
 import { z } from 'zod';
-import { Truck } from 'lucide-react';
+import { KeyRound, Truck } from 'lucide-react';
 import ModalBase from './ModalBase';
+import ModalClaveProvisoria from './ModalClaveProvisoria';
+import SucursalesDeUsuario from './SucursalesDeUsuario';
 import { Button } from '../ui/Button';
 import { useZodValidation } from '../../hooks/useZodValidation';
 import { usePerfilRolesQuery } from '../../hooks/queries';
+import type { SucursalesDeUsuario as Sucursales } from '../../hooks/queries/useGestionUsuarios';
 import { useSucursal } from '../../contexts/SucursalContext';
 import type { PerfilDB } from '../../types';
 
@@ -52,6 +55,8 @@ export interface UsuarioFormData {
    * (`guardar_usuario`). Sin los roles guardados cargados no viajan y no se tocan.
    */
   rolesExtra?: string[];
+  /** En qué sucursales trabaja, en el mismo guardado. Viaja sólo si se cambió. */
+  sucursales?: Sucursales;
 }
 
 /** Props del componente ModalUsuario */
@@ -75,7 +80,7 @@ const ModalUsuario = memo(function ModalUsuario({ usuario, onSave, onClose, guar
   const { errors, validate, clearFieldError, hasAttemptedSubmit, getAriaProps, getErrorMessageProps } = useZodValidation(usuarioSchema);
 
   // Capacidades extra en la sucursal activa (mig 155)
-  const { currentSucursalNombre } = useSucursal();
+  const { currentSucursalNombre, hasMultipleSucursales } = useSucursal();
   const { data: rolesExtraGuardados } = usePerfilRolesQuery(usuario?.id);
 
   const [form, setForm] = useState<UsuarioFormData>(usuario ? {
@@ -86,6 +91,11 @@ const ModalUsuario = memo(function ModalUsuario({ usuario, onSave, onClose, guar
     activo: usuario.activo !== false,
     zona: usuario.zona || ''
   } : { nombre: '', rol: 'preventista', activo: true, zona: '' });
+
+  // Las sucursales que se marcaron, si son otras que las guardadas (SucursalesDeUsuario).
+  const [sucursalesElegidas, setSucursalesElegidas] = useState<Sucursales | null>(null);
+  const [errorSucursales, setErrorSucursales] = useState('');
+  const [ponerClave, setPonerClave] = useState(false);
 
   // Estado local para las capacidades extra (tabla perfil_roles, mig 155)
   const [puedeLlevarRuta, setPuedeLlevarRuta] = useState<boolean>(false);
@@ -110,6 +120,10 @@ const ModalUsuario = memo(function ModalUsuario({ usuario, onSave, onClose, guar
   };
 
   const handleSubmit = async (): Promise<void> => {
+    if (sucursalesElegidas?.ids.length === 0) {
+      setErrorSucursales('Dejale al menos una sucursal. Si no trabaja más, desactivalo.');
+      return;
+    }
     // Sin el email (1601-b5): el campo es de sólo lectura y no se guarda, y desde D53 llega
     // por otro pedido (emails_de_usuarios) que puede fallar; no puede trabar el guardado.
     const result = validate({
@@ -134,7 +148,7 @@ const ModalUsuario = memo(function ModalUsuario({ usuario, onSave, onClose, guar
     const rolesExtra = usuario?.id && rolesExtraGuardados !== undefined
       ? (mostrarCapacidadesExtra && puedeLlevarRuta ? ['transportista'] : [])
       : undefined;
-    await onSave({ ...form, id: usuario?.id, ...(rolesExtra !== undefined ? { rolesExtra } : {}) });
+    await onSave({ ...form, id: usuario?.id, ...(rolesExtra !== undefined ? { rolesExtra } : {}), ...(sucursalesElegidas ? { sucursales: sucursalesElegidas } : {}) });
   };
 
   const inputClass = (field: string): string =>
@@ -225,6 +239,30 @@ const ModalUsuario = memo(function ModalUsuario({ usuario, onSave, onClose, guar
             <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
               Solo aplica a esta sucursal. Debe volver a entrar a la app para que tome efecto.
             </p>
+          </div>
+        )}
+
+        {usuario?.id && hasMultipleSucursales && (
+          <SucursalesDeUsuario
+            usuarioId={usuario.id}
+            nombre={usuario.nombre}
+            elegidas={sucursalesElegidas}
+            error={errorSucursales}
+            onCambio={s => { setSucursalesElegidas(s); setErrorSucursales(''); }}
+          />
+        )}
+
+        {/* A otro administrador no (decisión del dueño), y a un desactivado tampoco: el servidor lo rechaza. */}
+        {usuario?.id && usuario.rol !== 'admin' && usuario.activo !== false && (
+          <div>
+            <Button type="button" variant="secondary" size="md" onClick={() => setPonerClave(true)}>
+              <KeyRound className="w-4 h-4" aria-hidden="true" />
+              Poner clave provisoria
+            </Button>
+            <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">Para cuando se la olvidó o perdió el teléfono.</p>
+            {ponerClave && (
+              <ModalClaveProvisoria usuario={usuario} onClose={() => setPonerClave(false)} />
+            )}
           </div>
         )}
 

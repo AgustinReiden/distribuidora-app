@@ -80,6 +80,8 @@ export interface Perfil {
   rol: RolUsuario;
   zona?: string;
   activo: boolean;
+  /** Entró con una clave provisoria: la app le pide elegir la suya antes que nada (App.tsx). */
+  clave_provisoria?: boolean;
   created_at?: string;
   updated_at?: string;
 }
@@ -151,6 +153,12 @@ function guardarPerfilCacheado(perfil: Perfil): void {
   } catch {
     // Sin storage se arranca sin caché: es una mejora, no un requisito.
   }
+}
+
+/** Eligió su clave: sin esto, una recarga sin señal la volvía a pedir con lo guardado en el teléfono. */
+export function perfilGuardadoYaEligioClave(userId: string | undefined): void {
+  const guardado = userId ? leerPerfilCacheado(userId) : null
+  if (guardado) guardarPerfilCacheado({ ...guardado, clave_provisoria: false })
 }
 
 function leerPerfilCacheado(userId: string): Perfil | null {

@@ -20,6 +20,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../hooks/queries', () => ({
   usePerfilRolesQuery: () => ({ data: mocks.rolesGuardados }),
 }))
+vi.mock('./ModalClaveProvisoria', () => ({ default: () => null }))
+// En qué sucursales trabaja se prueba en UsuariosContainer.claveYSucursales.test.tsx.
+vi.mock('./SucursalesDeUsuario', () => ({ default: () => null }))
 vi.mock('../../contexts/SucursalContext', () => ({
   useSucursal: () => ({ currentSucursalNombre: 'Sucursal de prueba' }),
 }))

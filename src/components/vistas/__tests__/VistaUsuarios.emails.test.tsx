@@ -15,14 +15,14 @@ const usuarios = [
 
 describe('VistaUsuarios — los emails', () => {
   it('sin error no avisa nada y muestra los emails que hay', () => {
-    render(<VistaUsuarios usuarios={usuarios} loading={false} onEditarUsuario={vi.fn()} />)
+    render(<VistaUsuarios usuarios={usuarios} loading={false} onEditarUsuario={vi.fn()} onNuevoUsuario={vi.fn()} />)
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.getByText('dos@example.invalid')).toBeInTheDocument()
   })
 
   it('si no se pudieron cargar, la lista sale igual con el aviso y su «Reintentar»', () => {
     const reintentar = vi.fn()
-    render(<VistaUsuarios usuarios={usuarios} loading={false} errorEmails onReintentarEmails={reintentar} onEditarUsuario={vi.fn()} />)
+    render(<VistaUsuarios usuarios={usuarios} loading={false} errorEmails onReintentarEmails={reintentar} onEditarUsuario={vi.fn()} onNuevoUsuario={vi.fn()} />)
     expect(screen.getByRole('alert')).toHaveTextContent('No se pudieron cargar los emails de los usuarios.')
     expect(screen.getByText('Persona Uno')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
