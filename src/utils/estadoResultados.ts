@@ -13,6 +13,9 @@
  * Por el mismo motivo van después el IVA de las compras y el consumo interno (decisión del dueño del
  * 24/12): se restan SÓLO en esta pantalla. El costo de los productos, el gerencial y la posición
  * fiscal siguen sin ellos.
+ *
+ * Y lo que faltó en los conteos de stock, aparte de las mermas. Lo que sobró se muestra al lado y no suma
+ * (decisión del dueño del 29/12): lo que sobra de un producto no tapa lo que falta de otro.
  */
 
 export interface EerrGasto {
@@ -128,6 +131,11 @@ export interface EerrPeriodo {
   iva_compras?: { total: number }
   /** Los vales blancos del mes, a costo, en positivo. Falta con un server anterior. */
   consumo_interno?: { total: number; pedidos: number }
+  /**
+   * Lo que faltó en los conteos del mes, a costo; negativo si apareció más de lo que faltó. `sobrante` es
+   * informativo y no está en el resultado. Falta con un server anterior.
+   */
+  faltantes_conteo?: { total: number; sobrante?: number; sin_costo: number }
   resultado_sucursal: number
   compartidos: { total: number; parte: number; items: EerrCompartidoItem[] }
   ganancia: number
@@ -193,8 +201,8 @@ export type AperturaEerr =
 export interface RenglonEerr {
   id: string
   label: string
-  /** `subtotal` y `total` van resaltados; `linea` suma o resta. */
-  nivel: 'linea' | 'subtotal' | 'total'
+  /** `subtotal` y `total` van resaltados; `linea` suma o resta; `informativo` se muestra y no suma. */
+  nivel: 'linea' | 'subtotal' | 'total' | 'informativo'
   /** Con su signo: lo que resta va negativo. */
   actual: number
   anterior: number
@@ -313,6 +321,12 @@ function notaConsumoInterno(p: EerrPeriodo): string {
   return n > 0 ? `${retirado}: ${n} ${n === 1 ? 'pedido' : 'pedidos'} en el mes.` : `${retirado}.`
 }
 
+function notaFaltantesConteo(p: EerrPeriodo): string {
+  const n = num(p.faltantes_conteo?.sin_costo)
+  const base = 'Lo que faltó al contar el stock, a costo, menos lo que apareció después.'
+  return n > 0 ? `${base} ${n} ${n === 1 ? 'producto sin costo no está' : 'productos sin costo no están'} en la cuenta.` : base
+}
+
 /**
  * Los renglones del estado de resultados, en el orden del issue. Un renglón que da 0 en los dos
  * meses y no es un subtotal (la venta sin costo, los envíos, un grupo sin gastos) no se muestra.
@@ -329,7 +343,7 @@ export function renglonesEstadoResultados(actual: EerrPeriodo, anterior: EerrPer
   ): void => {
     const a = de(actual) + 0 // sin -0
     const b = de(anterior) + 0
-    if (nivel === 'linea' && !extra.siempre && a === 0 && b === 0) return
+    if ((nivel === 'linea' || nivel === 'informativo') && !extra.siempre && a === 0 && b === 0) return
     filas.push({
       id, label, nivel, actual: a, anterior: b,
       pctActual: pctDeIngresos(a, ingA), pctAnterior: pctDeIngresos(b, ingB),
@@ -359,9 +373,14 @@ export function renglonesEstadoResultados(actual: EerrPeriodo, anterior: EerrPer
 
   // Después de la contribución: primero lo que es mercadería
   agregar('iva_compras', 'IVA de las compras (estimado)', 'linea', p => -num(p.iva_compras?.total),
-    { nota: 'El que se pagó por la mercadería que salió en el mes: vendida, regalada, rota o consumida. Un producto sin compras cargadas suma 0. Una factura cargada después de tomar el pedido no alcanza a esa venta.' })
+    { nota: 'El que se pagó por la mercadería que salió en el mes: vendida, regalada, rota, consumida o que faltó al contar. Un producto sin compras cargadas suma 0. Una factura cargada después de tomar el pedido no alcanza a esa venta.' })
   agregar('consumo_interno', 'Consumo interno', 'linea', p => -num(p.consumo_interno?.total),
     { nota: notaConsumoInterno(actual) })
+  agregar('faltantes_conteo', 'Faltante de los conteos', 'linea', p => -num(p.faltantes_conteo?.total),
+    // Con todo lo que faltó sin costo da 0, y hay que saberlo.
+    { nota: notaFaltantesConteo(actual), siempre: num(actual.faltantes_conteo?.sin_costo) > 0 })
+  agregar('sobrante_conteo', 'Sobrante de los conteos (no suma)', 'informativo', p => num(p.faltantes_conteo?.sobrante),
+    { nota: 'Lo que sobró al contar y no había faltado antes, a costo, menos lo que después se corrigió. Se muestra y no cambia el resultado.' })
   agregar('envios', 'Envíos cobrados', 'linea', p => num(p.envios),
     { nota: 'El cargo de envío no es venta: el gerencial lo deja fuera de la contribución.' })
   agregar('ingresos_brutos', 'Ingresos brutos (estimado)', 'linea',
@@ -401,6 +420,7 @@ export function renglonesQueNoCierran(filas: RenglonEerr[], mes: 'actual' | 'ant
   const malos: string[] = []
   let acumulado = 0
   for (const f of filas) {
+    if (f.nivel === 'informativo') continue
     if (f.nivel === 'linea') {
       acumulado += f[mes]
     } else {

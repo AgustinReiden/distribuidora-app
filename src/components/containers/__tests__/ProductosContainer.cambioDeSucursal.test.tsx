@@ -43,6 +43,7 @@ vi.mock('../../../hooks/queries', () => ({
   useGruposPrecioQuery: () => ({ data: [] }),
   usePromocionesListQuery: () => ({ data: [] }),
 }))
+vi.mock('../../../hooks/queries/useReposicionQuery', () => ({ useReposicionQuery: () => ({ data: undefined }) }))
 vi.mock('../../../hooks/queries/useControlStockQuery', () => ({ useAplicarControlStockMutation: mutacion }))
 vi.mock('../../../contexts/SucursalContext', () => ({ useSucursal: () => useContext(Activa) }))
 
