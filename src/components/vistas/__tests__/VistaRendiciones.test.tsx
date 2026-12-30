@@ -170,7 +170,7 @@ vi.mock('../../modals/ModalDeshacerResolucion', () => ({
 }))
 vi.mock('../../modals/ModalCtaCtePendiente', () => ({
   default: (props: { fechaDesde: string; fechaHasta: string; transportistaId: string; onClose: () => void }) => (
-    <div role="dialog" aria-label="Cta cte pendiente">
+    <div role="dialog" aria-label="Entregado sin cobrar">
       <p>ctacte {props.fechaDesde} {props.fechaHasta} [{props.transportistaId}]</p>
     </div>
   ),
@@ -726,9 +726,9 @@ describe('VistaRendiciones — una rendición con la diferencia resuelta (#1547)
 })
 
 describe('VistaRendiciones — encabezado', () => {
-  it('tiene los botones "Cta cte pendiente" y "Refrescar"', async () => {
+  it('tiene los botones "Entregado sin cobrar" y "Refrescar"', async () => {
     await renderVista()
-    expect(screen.getByRole('button', { name: /Cta cte pendiente/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Entregado sin cobrar/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Refrescar/ })).toBeInTheDocument()
   })
 
@@ -744,7 +744,7 @@ describe('VistaRendiciones — encabezado', () => {
     expect(llamadas('obtener_resumen_rendiciones')[1][1]).toEqual(primero)
   })
 
-  it('"Cta cte pendiente" abre el modal con el mismo rango y el transportista elegido', async () => {
+  it('"Entregado sin cobrar" abre el modal con el mismo rango y el transportista elegido', async () => {
     const user = userEvent.setup()
     await renderVista()
     await user.selectOptions(filtroTransportista(), 'tr-1')
@@ -754,9 +754,9 @@ describe('VistaRendiciones — encabezado', () => {
       p_fecha_hasta: string
     }
 
-    await user.click(screen.getByRole('button', { name: /Cta cte pendiente/ }))
+    await user.click(screen.getByRole('button', { name: /Entregado sin cobrar/ }))
 
-    const modal = await screen.findByRole('dialog', { name: 'Cta cte pendiente' })
+    const modal = await screen.findByRole('dialog', { name: 'Entregado sin cobrar' })
     expect(modal).toHaveTextContent(`ctacte ${p_fecha_desde} ${p_fecha_hasta} [tr-1]`)
   })
 })
@@ -1007,14 +1007,14 @@ describe('VistaRendiciones — transportista (#724)', () => {
     expect(args.p_transportista_id).toBeNull()
   })
 
-  it('el título es "Mis cobros" y no tiene filtro de transportista ni "Cta cte pendiente"', async () => {
+  it('el título es "Mis cobros" y no tiene filtro de transportista ni "Entregado sin cobrar"', async () => {
     await renderVista('Mis cobros')
     await screen.findAllByText('Tito Transportista', { selector: 'span' })
 
     expect(screen.queryByRole('heading', { name: 'Rendiciones Diarias' })).toBeNull()
     expect(screen.queryByRole('option', { name: 'Todos' })).toBeNull()
     expect(screen.queryByRole('option', { name: 'Pedro Chofer' })).toBeNull()
-    expect(screen.queryByRole('button', { name: /Cta cte pendiente/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Entregado sin cobrar/ })).toBeNull()
     // Lo que sí tiene: el rango, el filtro de estado y refrescar.
     expect(document.querySelectorAll('input[type="date"]')).toHaveLength(2)
     expect(filtroEstado()).toBeInTheDocument()
@@ -1078,7 +1078,7 @@ describe('VistaRendiciones — el encargado sigue viendo la de oficina (#724)', 
     await screen.findAllByText('Pedro Chofer', { selector: 'span' })
     expect(filtroTransportista()).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Cerrar rendición' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Cta cte pendiente/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Entregado sin cobrar/ })).toBeInTheDocument()
   })
 
   it('el encargado que además tiene rol de transportista sigue en la de oficina', async () => {

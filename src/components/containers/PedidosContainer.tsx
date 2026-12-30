@@ -3399,6 +3399,7 @@ export default function PedidosContainer(): React.ReactElement {
             onEditarFormaPago={isAdmin || isEncargado ? handleEditarFormaPagoPedido : undefined}
             soloAnulacion={esPedidoDeBaja(pedidoPago.estado)}
             isAdmin={isAdmin}
+            diasAtrasCobro={isEncargado ? politicas.diasAtrasCobroEncargado : 0}
             diasAtrasFechaEntrega={politicas.diasAtrasFechaPedido}
             quienesCobran={quienesCobran}
             yoId={user?.id ?? null}
@@ -3573,6 +3574,7 @@ export default function PedidosContainer(): React.ReactElement {
             guardando={guardando}
             isEncargado={isEncargado}
             isAdmin={isAdmin}
+            diasAtrasCobro={politicas.diasAtrasCobroEncargado}
             quienesCobran={quienesCobran}
             yoId={user?.id ?? null}
           />
@@ -3589,6 +3591,8 @@ export default function PedidosContainer(): React.ReactElement {
             guardando={guardando}
             isEncargado={isEncargado}
             isAdmin={isAdmin}
+            diasAtrasCobro={politicas.diasAtrasCobroEncargado}
+            diasAtrasFechaEntrega={politicas.diasAtrasFechaPedido}
             quienesCobran={quienesCobran}
             yoId={user?.id ?? null}
           />

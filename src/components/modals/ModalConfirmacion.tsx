@@ -1,4 +1,5 @@
 import { memo, useEffect, useId, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { Trash2, AlertTriangle, Check } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '../ui/Dialog';
 
@@ -30,6 +31,8 @@ export interface ModalConfirmacionCampoFecha {
   validar?: (fecha: string) => string | null;
   /** Texto de ayuda debajo del input. */
   ayuda?: string;
+  /** Se llama con cada fecha elegida, para lo que depende de ella (`bloqueo`). */
+  onChange?: (fecha: string) => void;
 }
 
 /** Configuración del modal de confirmación */
@@ -48,6 +51,8 @@ export interface ModalConfirmacionConfig {
   onConfirm: (fecha?: string) => void;
   /** Otras salidas, además de confirmar o cancelar. Van debajo del mensaje. */
   opciones?: { etiqueta: string; onClick: () => void }[];
+  /** Por qué no se puede confirmar: va debajo del campo y apaga el botón. */
+  bloqueo?: ReactNode;
   /** Texto del botón de confirmar. Por defecto, "Confirmar". */
   textoConfirmar?: string;
   /** Texto del botón de cancelar. Por defecto, "Cancelar". */
@@ -172,7 +177,7 @@ const ModalConfirmacion = memo(function ModalConfirmacion({ config, onClose }: M
                 value={fecha}
                 min={config.campoFecha.min}
                 max={config.campoFecha.max}
-                onChange={e => setFecha(e.target.value)}
+                onChange={e => { setFecha(e.target.value); config.campoFecha?.onChange?.(e.target.value); }}
                 aria-invalid={fechaPasaDelMax || !!errorDeFecha || undefined}
                 className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-white rounded-lg focus:ring-2 focus:ring-green-500 focus:border-green-500"
               />
@@ -189,6 +194,7 @@ const ModalConfirmacion = memo(function ModalConfirmacion({ config, onClose }: M
               )}
             </div>
           )}
+          {config.bloqueo && <div className="mt-4">{config.bloqueo}</div>}
           {config.opciones && config.opciones.length > 0 && (
             <div className="mt-4 space-y-2">
               {config.opciones.map(opcion => (
@@ -216,7 +222,7 @@ const ModalConfirmacion = memo(function ModalConfirmacion({ config, onClose }: M
           <button
             type="button"
             onClick={() => config.onConfirm(config.campoFecha ? fecha : undefined)}
-            disabled={!!config.campoFecha && (!fecha || fechaPasaDelMax || !!errorDeFecha)}
+            disabled={!!config.bloqueo || (!!config.campoFecha && (!fecha || fechaPasaDelMax || !!errorDeFecha))}
             className={`flex-1 px-4 py-3 border-l dark:border-gray-700 rounded-br-xl transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${btn}`}
           >
             {config.textoConfirmar ?? 'Confirmar'}
