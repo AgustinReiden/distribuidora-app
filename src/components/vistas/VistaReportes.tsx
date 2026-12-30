@@ -24,6 +24,7 @@ import { escribirRango, leerRango, leerSucursal } from '../../utils/paramsReport
 import { TrendingUp, TrendingDown, BarChart3, X, Loader2, Users, DollarSign, MapPin, Boxes, Network, PackageX, Gift } from 'lucide-react';
 import { formatPrecio } from '../../utils/formatters';
 import { Criterio } from '../ui/Criterio';
+import { CriterioCuentasPorCobrar } from './reportes/CriterioCuentasPorCobrar';
 import { Button } from '../ui/Button';
 import { Tabs, type TabItem } from '../ui/Tabs';
 import { useReportesFinancieros } from '../../hooks/supabase';
@@ -365,13 +366,7 @@ export default function VistaReportes({
 
         {activeTab === 'cuentas' && (
           <>
-            <Criterio className="mb-3">
-              Saldo <strong>al día de hoy</strong>, no del período: el aging se calcula contra la fecha de
-              entrega de cada pedido y los días de crédito del cliente, así que el período de arriba no lo
-              afecta. Incluye clientes inactivos con deuda — un informe de deuda que esconde al que debe y ya
-              no opera no sirve para cobrarle. El saldo va <strong>descontado el saldo a favor sin imputar</strong>{' '}
-              del cliente (se aplica a lo más viejo primero).
-            </Criterio>
+            <CriterioCuentasPorCobrar conPeriodo />
             <ReporteCuentasPorCobrar
               reporte={reporteCuentas}
               loading={loadingFinanciero}

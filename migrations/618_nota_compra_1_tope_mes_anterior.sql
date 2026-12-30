@@ -1,7 +1,7 @@
 -- =========================================================================
--- NNN · HASTA QUÉ DÍA DEL MES EL ENCARGADO CARGA UNA NOTA DE CRÉDITO DE COMPRA DEL MES ANTERIOR (sobre la 613)
+-- 618 · HASTA QUÉ DÍA DEL MES EL ENCARGADO CARGA UNA NOTA DE CRÉDITO DE COMPRA DEL MES ANTERIOR (sobre la 617)
 --
--- Se aplica en LF y antes que NNN_nota_compra_2_fecha.sql, que usa la función de acá.
+-- Se aplica en LF y antes que 619_nota_compra_2_fecha.sql, que usa la función de acá.
 -- Ensayo: scripts/test-nota-compra-fecha.sql (sin estas dos migraciones falla).
 --
 -- Decisión del dueño (29/12): la nota de crédito del proveedor lleva la fecha del papel y resta en ese mes.
@@ -17,11 +17,13 @@
 --
 -- La app publicada sigue igual con esta base (la columna nueva la ignora).
 --
--- PREMISA: el md5 de prosrc de politica_comercial_reservada(). Si otra migración le sumó una columna antes
--- (la fecha de los cobros del encargado), se rehace el punto 3 sobre el cuerpo vigente y se cambia el md5.
+-- PREMISA: el md5 de prosrc de politica_comercial_reservada(), que es el cuerpo que deja Caja y cobros (617), con
+-- dias_atras_cobro_encargado y contar_antes_de_ver. Si otra migración le suma una columna antes que ésta, se
+-- rehace el punto 3 sobre el cuerpo vigente y se cambia el md5.
 -- LOCKS: ADD COLUMN con default constante sobre politicas_comerciales (una fila por sucursal), con lock_timeout.
 --
--- Revertir: después de revertir la 2, politica_comercial_reservada() de la 613 y DROP de las dos funciones y la columna.
+-- Revertir: después de revertir la 2, politica_comercial_reservada() de la 617 (no la de la 613: le
+-- faltan las dos columnas de Caja) y DROP de las dos funciones y la columna.
 -- =========================================================================
 
 BEGIN;
@@ -41,8 +43,8 @@ DECLARE
   v text;
 BEGIN
   SELECT md5(prosrc) INTO v FROM pg_proc WHERE oid = to_regprocedure('public.politica_comercial_reservada()');
-  IF v IS DISTINCT FROM 'b0deab54fc3d12a5fdd6078fbe8b9fbd' THEN
-    RAISE EXCEPTION 'mig NNN · politica_comercial_reservada() cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', v;
+  IF v IS DISTINCT FROM '3cbde8685db9fe0bd9e910b62e8f9669' THEN
+    RAISE EXCEPTION 'mig 618 · politica_comercial_reservada() cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', v;
   END IF;
 END
 $premisas$;
@@ -96,7 +98,7 @@ GRANT EXECUTE ON FUNCTION public.actualizar_dias_nota_compra_mes_anterior(intege
 -- ---------------------------------------------------------------------------
 DROP FUNCTION public.politica_comercial_reservada();
 CREATE FUNCTION public.politica_comercial_reservada()
- RETURNS TABLE(comision_pct_preventista numeric, comision_pct_otros numeric, combo_margen_minimo_pct numeric, combo_descuento_maximo_pct numeric, ventana_precio_anterior_horas integer, comision_pct_simulacion numeric, dias_aviso_transferencia integer, venta_empleados_cuenta_metas boolean, alicuota_iibb_pct numeric, cierra_cajas_desde date, ruta_sale_mismo_dia boolean, dias_nota_compra_mes_anterior integer)
+ RETURNS TABLE(comision_pct_preventista numeric, comision_pct_otros numeric, combo_margen_minimo_pct numeric, combo_descuento_maximo_pct numeric, ventana_precio_anterior_horas integer, comision_pct_simulacion numeric, dias_aviso_transferencia integer, venta_empleados_cuenta_metas boolean, alicuota_iibb_pct numeric, cierra_cajas_desde date, ruta_sale_mismo_dia boolean, dias_atras_cobro_encargado integer, contar_antes_de_ver boolean, dias_nota_compra_mes_anterior integer)
  LANGUAGE sql
  STABLE SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
@@ -115,6 +117,10 @@ AS $function$
          pc.cierra_cajas_desde,
          -- Si «Armar ruta» propone hoy (se arma y sale el mismo día) o el día siguiente.
          pc.ruta_sale_mismo_dia,
+         -- Hasta cuántos días atrás carga cobros un encargado.
+         pc.dias_atras_cobro_encargado,
+         -- Si la caja se cuenta antes de ver cuánto tiene que haber.
+         pc.contar_antes_de_ver,
          -- Hasta qué día del mes el encargado carga una nota de crédito de compra con fecha del mes anterior.
          pc.dias_nota_compra_mes_anterior
     FROM public.politicas_comerciales pc

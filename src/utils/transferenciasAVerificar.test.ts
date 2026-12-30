@@ -10,6 +10,8 @@ import {
   textoEstadoTransferencia,
   textoNoEntroCliente,
   textoRedondeoAnulado,
+  estaPendiente,
+  seDevolvioTodo,
 } from './transferenciasAVerificar'
 
 const plata = (n: number) => `$ ${n}`
@@ -150,5 +152,28 @@ describe('errorDeDiasAvisoTransferencia', () => {
     expect(errorDeDiasAvisoTransferencia(61)).toBe('El máximo es 60')
     expect(errorDeDiasAvisoTransferencia(2.5)).toBe('Va en días enteros')
     expect(errorDeDiasAvisoTransferencia(null)).toBe('Escribí cuántos días')
+  })
+})
+
+describe('se devolvió todo antes de verificarla (#1826)', () => {
+  const [t] = leerListaTransferencias({ items: [{ id: 1, estado: 'no_entro', monto: 5000, monto_vivo: 0, monto_devuelto: 5000 }] }).items
+
+  it('si no entró, nadie la debe: no hay nada que decidir ni queda pendiente', () => {
+    expect(seDevolvioTodo(t)).toBe(true)
+    expect(estaPendiente(t)).toBe(false)
+    expect(textoEstadoTransferencia(t)).toBe('No entró · ya se había devuelto todo: nadie la debe')
+    expect(accionesTransferencia(t, true)).toMatchObject({ entro: true, noEntro: false, eligeQuienDebe: false })
+  })
+
+  it('sin verificar sigue pendiente, y el admin la marca sin elegir quién la debe', () => {
+    const sin = { ...t, estado: 'a_verificar' as const }
+    expect(estaPendiente(sin)).toBe(true)
+    expect(accionesTransferencia(sin, true)).toMatchObject({ entro: true, noEntro: true, eligeQuienDebe: false })
+  })
+
+  it('con algo todavía cobrado, se decide como siempre', () => {
+    const parcial = { ...t, montoVivo: 4000, montoDevuelto: 1000 }
+    expect(estaPendiente(parcial)).toBe(true)
+    expect(accionesTransferencia(parcial, true).eligeQuienDebe).toBe(true)
   })
 })

@@ -32,7 +32,7 @@
 --   MB · Arreglo 3 / R11: dos renglones de transferencia de una boleta son dos transferencias.
 --   R8 · Lo que cobró un admin (sin chofer detrás) sólo lo puede deber el cliente.
 --   R9 · E no marca lo que cobró él (ni Entró ni No entró); AD sí.
---   SA · Arreglos 2, 4 y 5: una salvedad de toda S1 deja la transferencia sin plata viva: fuera de la lista,
+--   SA · Arreglos 2, 4 y 5: una salvedad de toda S1 deja la transferencia sin plata viva: sigue en la lista
 --        «la debe el cliente» se rechaza; anularla repone el cobro en ESA transferencia.
 --   SC · Regla 7b (decisión del dueño 02/12): anular una salvedad no repone el cobro de una transferencia
 --        «No entró · la debe el cliente». R16, en los dos órdenes: con la salvedad anulada antes, al aparecer
@@ -822,10 +822,10 @@ BEGIN
     v_fallas := v_fallas || format('SA · tras la salvedad la transferencia no quedó a verificar sin plata (%s)', pg_temp.vivo(v_ts1));
   END IF;
   v_sql := format('SELECT pg_temp.r(%L, %L)', v_e, pg_temp.sql_en_lista(v_ts1));
-  v_mu := pg_temp.bajo_mutante('public.transferencias_a_verificar(boolean)', '(b.estado = ''a_verificar'' AND b.vivo > 0)',
-                               '(b.estado = ''a_verificar'')', v_sql);
+  v_mu := pg_temp.bajo_mutante('public.transferencias_a_verificar(boolean)', '(b.vivo > 0 OR b.devuelto > 0)',
+                               '(b.vivo > 0)', v_sql);
   v_real := pg_temp.correr(v_sql);
-  IF v_real <> 'PASA false' THEN v_fallas := v_fallas || ('SA · una sin plata viva sigue en la lista: ' || v_real); END IF;
+  IF v_real <> 'PASA true' THEN v_fallas := v_fallas || ('SA · una devuelta entera se fue de la lista: ' || v_real); END IF;
   IF v_mu IS NOT DISTINCT FROM v_real OR v_mu LIKE 'NO SE ARMÓ%' THEN v_fallas := v_fallas || ('M8 · SA (lista) no muerde: ' || v_mu); END IF;
   v_sql := format('SELECT pg_temp.r(%L, %L)', v_ad, pg_temp.marcar(v_ts1, 'no_entro', 'cliente'));
   v_mu := pg_temp.bajo_mutante('public.marcar_transferencia(bigint,text,text,text)', 'IF v_vivo <= 0 THEN', 'IF false THEN', v_sql);

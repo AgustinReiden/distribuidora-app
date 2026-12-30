@@ -1,12 +1,12 @@
 -- =========================================================================
--- NNN · LA NOTA DE CRÉDITO DE COMPRA LLEVA LA FECHA DEL PAPEL (después de NNN_nota_compra_1_tope_mes_anterior.sql)
+-- 619 · LA NOTA DE CRÉDITO DE COMPRA LLEVA LA FECHA DEL PAPEL (después de 618_nota_compra_1_tope_mes_anterior.sql)
 --
 -- Se aplica en LF. Ensayo: scripts/test-nota-compra-fecha.sql (sin estas dos migraciones falla).
 --
 -- La nota del proveedor quedaba siempre con la fecha del día en que se cargaba: una de noviembre cargada en
 -- diciembre restaba en diciembre las compras del período, el IVA a favor y los descuentos de proveedores.
 -- Decisión del dueño (29/12): resta en el mes de la nota. No puede ser futura ni anterior a la compra, y para
--- el encargado rige además el tope del mes anterior (la regla está en la migración 1).
+-- el encargado rige además el tope del mes anterior (la regla está en la 618).
 --
 -- 1 · registrar_nota_credito(..., p_fecha date DEFAULT NULL)
 -- 2 · registrar_nota_credito_lote(..., p_fecha date DEFAULT NULL)
@@ -43,15 +43,15 @@ DECLARE
   v text;
 BEGIN
   IF to_regprocedure('public._fecha_nota_compra_fuera_de_rango(date, date, bigint, boolean)') IS NULL THEN
-    RAISE EXCEPTION 'mig NNN · falta NNN_nota_compra_1_tope_mes_anterior.sql';
+    RAISE EXCEPTION 'mig 619 · falta 618_nota_compra_1_tope_mes_anterior.sql';
   END IF;
   SELECT md5(prosrc) INTO v FROM pg_proc WHERE oid = to_regprocedure('public.registrar_nota_credito(bigint, character varying, text, numeric, numeric, numeric, uuid, jsonb, numeric)');
   IF v IS DISTINCT FROM '0f3ea65e9bbfeca0995a9aedafcba820' THEN
-    RAISE EXCEPTION 'mig NNN · registrar_nota_credito cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', v;
+    RAISE EXCEPTION 'mig 619 · registrar_nota_credito cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', v;
   END IF;
   SELECT md5(prosrc) INTO v FROM pg_proc WHERE oid = to_regprocedure('public.registrar_nota_credito_lote(bigint, numeric, text, text)');
   IF v IS DISTINCT FROM '6b2745ad3034222572a819a451621931' THEN
-    RAISE EXCEPTION 'mig NNN · registrar_nota_credito_lote cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', v;
+    RAISE EXCEPTION 'mig 619 · registrar_nota_credito_lote cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', v;
   END IF;
 END
 $premisas$;
@@ -79,9 +79,9 @@ DECLARE
   v_subtotal NUMERIC; v_iva NUMERIC;  -- #1471
   v_aviso TEXT; v_avisos JSONB := '[]'::JSONB;  -- mig 483
   v_resta NUMERIC;  -- #1557 (CMP-2)
-  v_compra RECORD;                   -- mig NNN (1557-b4)
-  v_sub_bruto NUMERIC; v_iva_bruto NUMERIC;  -- mig NNN (1590-b)
-  v_lotes JSONB := '[]'::JSONB;      -- mig NNN (1590-a)
+  v_compra RECORD;                   -- mig 619 (1557-b4)
+  v_sub_bruto NUMERIC; v_iva_bruto NUMERIC;  -- mig 619 (1590-b)
+  v_lotes JSONB := '[]'::JSONB;      -- mig 619 (1590-a)
 BEGIN
   IF v_sucursal IS NULL THEN
     RETURN jsonb_build_object('success', false, 'error', 'No se pudo determinar la sucursal activa');
@@ -97,7 +97,7 @@ BEGIN
     RETURN jsonb_build_object('success', false, 'error', 'La nota de credito se registra a nombre de quien la carga');
   END IF;
 
-  -- mig NNN (1593-b5, #1593): el número entra en varchar(50); más largo salía como error crudo.
+  -- mig 619 (1593-b5, #1593): el número entra en varchar(50); más largo salía como error crudo.
   IF length(btrim(COALESCE(p_numero_nota, ''))) > 50 THEN
     RETURN jsonb_build_object('success', false, 'error',
       format('El número de la nota de crédito tiene %s caracteres y entran hasta 50.', length(btrim(p_numero_nota))));
@@ -125,7 +125,7 @@ BEGIN
   -- contra anular_compra_atomica (que la toma FOR UPDATE): si la anulación va
   -- primero, acá se reevalúa y se ve cancelada; si la nota va primero, la
   -- anulación espera y cuenta esta nota.
-  -- mig NNN (1557-b4): con el tipo de la factura, para el ajuste.
+  -- mig 619 (1557-b4): con el tipo de la factura, para el ajuste.
   SELECT tipo_factura, letra_comprobante, fecha_compra INTO v_compra FROM compras
    WHERE id = p_compra_id AND estado <> 'cancelada' AND sucursal_id = v_sucursal
      FOR SHARE;
@@ -133,7 +133,7 @@ BEGIN
     RETURN jsonb_build_object('success', false, 'error', 'Compra no encontrada o cancelada');
   END IF;
 
-  -- mig NNN: la fecha del papel (sin ella, hoy), con la compra ya tomada.
+  -- mig 619: la fecha del papel (sin ella, hoy), con la compra ya tomada.
   v_mal := public._fecha_nota_compra_fuera_de_rango(p_fecha, v_compra.fecha_compra, v_sucursal, es_admin());
   IF v_mal IS NOT NULL THEN
     RETURN jsonb_build_object('success', false, 'error', v_mal);
@@ -261,7 +261,7 @@ BEGIN
                      JOIN notas_credito nc ON nc.id = nci.nota_credito_id
                                           AND nc.sucursal_id = nci.sucursal_id
                     WHERE nc.compra_id = p_compra_id AND nc.sucursal_id = v_sucursal
-                      AND NOT nc.anulada  -- mig NNN (1590-a)
+                      AND NOT nc.anulada  -- mig 619 (1590-a)
                     GROUP BY 1) ac ON ac.producto_id = pe.producto_id
     ) d
     LEFT JOIN productos pr ON pr.id = d.producto_id AND pr.sucursal_id = v_sucursal
@@ -295,7 +295,7 @@ BEGIN
     IF NULLIF(btrim(COALESCE(p_motivo, '')), '') IS NULL THEN
       RETURN jsonb_build_object('success', false, 'error', 'Una nota de credito sin mercaderia necesita un motivo');
     END IF;
-    /* mig NNN (1557-b4, #1557) · una compra sin credito fiscal (ZZ, B o C) no lleva
+    /* mig 619 (1557-b4, #1557) · una compra sin credito fiscal (ZZ, B o C) no lleva
        IVA ni II: su nota de ajuste tampoco. El cuadre de abajo los aceptaba. */
     IF (v_compra.tipo_factura = 'ZZ' OR upper(COALESCE(v_compra.letra_comprobante, '')) IN ('B', 'C'))
        AND (COALESCE(p_iva, 0) <> 0 OR COALESCE(p_impuestos_internos, 0) <> 0) THEN
@@ -323,7 +323,7 @@ BEGIN
 
     SELECT c.total - COALESCE((SELECT sum(nc.total) FROM notas_credito nc
                                 WHERE nc.compra_id = c.id AND nc.sucursal_id = c.sucursal_id
-                                  AND NOT nc.anulada), 0)  -- mig NNN (1590-a)
+                                  AND NOT nc.anulada), 0)  -- mig 619 (1590-a)
       INTO v_resta
       FROM compras c
      WHERE c.id = p_compra_id AND c.sucursal_id = v_sucursal;
@@ -349,7 +349,7 @@ BEGIN
          IVA     = round(importe · alícuota ponderada por el neto / 100, 2)
        Lo que mandó el front se compara contra esto y se rechaza si no cierra
        (un bundle viejo del PWA, o una pantalla con la compra desactualizada). */
-    /* mig NNN (1590-b, #1590; decision del dueño D16) · NETA DE LOS DESCUENTOS DE
+    /* mig 619 (1590-b, #1590; decision del dueño D16) · NETA DE LOS DESCUENTOS DE
        CABECERA. El costo de cada producto se multiplica por su factor
        (_compra_factor_neto): devolver todo nunca acredita mas que lo pagado (una ZZ
        de 10 x 100 con un descuento de -150 acreditaba 1.000 sobre 850). `subtotal` e
@@ -361,7 +361,7 @@ BEGIN
         SELECT pe.producto_id, pe.cantidad, pe.sub_front, pr.stock, pr.nombre,
                co.neto / co.comprado * fx.f AS costo,
                round(pe.cantidad * co.neto / co.comprado * fx.f, 2) AS subtotal,
-               -- mig NNN (H5): el IVA con su factor; un descuento no gravado no lo bajó.
+               -- mig 619 (H5): el IVA con su factor; un descuento no gravado no lo bajó.
                round(round(pe.cantidad * co.neto / co.comprado * fx.fi, 2)
                      * COALESCE(co.base_iva / NULLIF(co.neto, 0), 0) / 100, 2) AS iva,
                round(pe.cantidad * co.neto / co.comprado, 2) AS subtotal_bruto,
@@ -383,7 +383,7 @@ BEGIN
                  GROUP BY 1) co ON co.producto_id = pe.producto_id
           JOIN productos pr ON pr.id = pe.producto_id AND pr.sucursal_id = v_sucursal
          CROSS JOIN LATERAL (SELECT public._compra_factor_neto(p_compra_id, pe.producto_id, v_sucursal) AS f,
-                                    public._compra_factor_iva(p_compra_id, pe.producto_id, v_sucursal) AS fi) fx  -- mig NNN (1590-b)
+                                    public._compra_factor_iva(p_compra_id, pe.producto_id, v_sucursal) AS fi) fx  -- mig 619 (1590-b)
       ) x;
 
     -- #1471 (STK-F-5): lo devuelto sale del stock. Si no alcanza, se rechaza
@@ -411,7 +411,7 @@ BEGIN
       FROM jsonb_to_recordset(v_lineas) AS l(producto_id BIGINT, nombre TEXT, sub_front NUMERIC, subtotal NUMERIC,
                                               subtotal_bruto NUMERIC)
      WHERE l.sub_front IS NULL
-        OR (abs(l.sub_front - l.subtotal) > 0.05 AND abs(l.sub_front - l.subtotal_bruto) > 0.05);  -- mig NNN (1590-b)
+        OR (abs(l.sub_front - l.subtotal) > 0.05 AND abs(l.sub_front - l.subtotal_bruto) > 0.05);  -- mig 619 (1590-b)
     IF v_mal IS NULL
        AND (abs(COALESCE(p_subtotal, 0) - v_subtotal) > 1 OR abs(COALESCE(p_iva, 0) - v_iva) > 1)
        AND (abs(COALESCE(p_subtotal, 0) - v_sub_bruto) > 1 OR abs(COALESCE(p_iva, 0) - v_iva_bruto) > 1) THEN
@@ -427,7 +427,7 @@ BEGIN
     v_ii    := public.ii_nota_credito_compra(p_compra_id, v_sucursal, v_items);
     v_total := v_subtotal + v_iva + v_ii;
 
-    /* mig NNN (#1565) · LA DEVOLUCION NO PASA LO QUE LE QUEDA A LA COMPRA si la
+    /* mig 619 (#1565) · LA DEVOLUCION NO PASA LO QUE LE QUEDA A LA COMPRA si la
        compra tiene un ajuste (decision del dueño, 13/11). Un ajuste de 800 y
        despues la devolucion de las 10 u. de una compra de 1.000 acreditaban
        1.800. La cuenta y el redondeo son los del ajuste (#1557): el total de la
@@ -438,10 +438,10 @@ BEGIN
        FOR UPDATE de las lineas de la compra serializa las notas. */
     IF EXISTS (SELECT 1 FROM notas_credito nc
                 WHERE nc.compra_id = p_compra_id AND nc.sucursal_id = v_sucursal
-                  AND nc.tipo = 'ajuste' AND NOT nc.anulada) THEN  -- mig NNN (1590-a)
+                  AND nc.tipo = 'ajuste' AND NOT nc.anulada) THEN  -- mig 619 (1590-a)
       SELECT c.total - COALESCE((SELECT sum(nc.total) FROM notas_credito nc
                                   WHERE nc.compra_id = c.id AND nc.sucursal_id = c.sucursal_id
-                                  AND NOT nc.anulada), 0)  -- mig NNN (1590-a)
+                                  AND NOT nc.anulada), 0)  -- mig 619 (1590-a)
         INTO v_resta
         FROM compras c
        WHERE c.id = p_compra_id AND c.sucursal_id = v_sucursal;
@@ -455,11 +455,11 @@ BEGIN
     END IF;
   END IF;
 
-  -- `fecha` decide el periodo de posicion_fiscal y del gerencial: la del papel (mig NNN) o,
+  -- `fecha` decide el periodo de posicion_fiscal y del gerencial: la del papel (mig 619) o,
   -- si no vino, el día argentino de hoy. El stock y el promedio se mueven hoy igual.
   INSERT INTO notas_credito (compra_id, numero_nota, fecha, subtotal, iva, total, motivo, usuario_id, sucursal_id,
                              impuestos_internos, tipo)
-  VALUES (p_compra_id, NULLIF(btrim(COALESCE(p_numero_nota, '')), ''),  -- mig NNN (1593-b5), como la nota por lote
+  VALUES (p_compra_id, NULLIF(btrim(COALESCE(p_numero_nota, '')), ''),  -- mig 619 (1593-b5), como la nota por lote
           COALESCE(p_fecha, public._tablero_hoy()),
           v_subtotal, v_iva, v_total, p_motivo, auth.uid(), v_sucursal,
           v_ii, v_tipo)
@@ -537,7 +537,7 @@ BEGIN
         v_toma := LEAST(v_de_lotes, v_lote.cantidad_restante);
         UPDATE producto_lotes SET cantidad_restante = cantidad_restante - v_toma WHERE id = v_lote.id;
         v_de_lotes := v_de_lotes - v_toma;
-        -- mig NNN (1590-a, #1590): lo anota, para que anular la nota se lo devuelva.
+        -- mig 619 (1590-a, #1590): lo anota, para que anular la nota se lo devuelva.
         v_lotes := v_lotes || jsonb_build_object('producto_id', v_linea.producto_id,
                                                  'lote_id', v_lote.id, 'cantidad', v_toma);
       END LOOP;
@@ -553,7 +553,7 @@ BEGIN
            JOIN notas_credito nc ON nc.id = nci.nota_credito_id AND nc.sucursal_id = nci.sucursal_id
           WHERE nc.compra_id = p_compra_id AND nc.sucursal_id = v_sucursal
             AND nci.producto_id = v_linea.producto_id AND nc.id <> v_nota_id
-            AND NOT nc.anulada),  -- mig NNN (1590-a)
+            AND NOT nc.anulada),  -- mig 619 (1590-a)
         v_linea.cantidad);
       IF v_aviso IS NOT NULL THEN
         v_avisos := v_avisos || jsonb_build_object(
@@ -561,7 +561,7 @@ BEGIN
           'warning', 'costo_promedio_no_corregido: la compra es anterior a que se guardara el promedio previo');
       END IF;
 
-      -- mig NNN (1557-b5, #1557; D10): si con esta nota la compra quedó devuelta entera
+      -- mig 619 (1557-b5, #1557; D10): si con esta nota la compra quedó devuelta entera
       -- para el producto, la reposición vuelve a la compra anterior.
       IF public._compra_producto_devuelto(p_compra_id, v_linea.producto_id, v_sucursal) THEN
         v_aviso := public._reposicion_tras_nota(p_compra_id, v_linea.producto_id, v_sucursal);
@@ -571,7 +571,7 @@ BEGIN
       END IF;
     END LOOP;
 
-    -- mig NNN (1590-a, #1590): los lotes que tomó la devolución.
+    -- mig 619 (1590-a, #1590): los lotes que tomó la devolución.
     UPDATE notas_credito SET lotes_tomados = v_lotes WHERE id = v_nota_id;
   END IF;
 
@@ -611,11 +611,11 @@ DECLARE
   v_ii         numeric;  -- mig 280
   v_producto_id bigint;  -- #1471
   v_aviso      text;     -- mig 483
-  v_resta      numeric;  -- mig NNN (#1565)
-  v_aviso_rep  text;     -- mig NNN (1557-b5)
-  v_costo_iva  numeric;  -- mig NNN (H5): el costo que lleva IVA
-  v_fecha_compra date;   -- mig NNN
-  v_mal        text;     -- mig NNN
+  v_resta      numeric;  -- mig 619 (#1565)
+  v_aviso_rep  text;     -- mig 619 (1557-b5)
+  v_costo_iva  numeric;  -- mig 619 (H5): el costo que lleva IVA
+  v_fecha_compra date;   -- mig 619
+  v_mal        text;     -- mig 619
 BEGIN
   IF v_sucursal IS NULL THEN
     RAISE EXCEPTION 'No se pudo determinar la sucursal activa';
@@ -624,7 +624,7 @@ BEGIN
   -- Mismo gate que dar_de_baja_lote: ver y sacar de circulacion son dos
   -- permisos distintos. Deposito mira lo que se le vence; administracion
   -- decide si se tira o se devuelve.
-  SELECT rol INTO v_rol FROM public.perfiles WHERE id = auth.uid() AND COALESCE(activo, true);  -- mig NNN: sin rol si está desactivado (#1490)
+  SELECT rol INTO v_rol FROM public.perfiles WHERE id = auth.uid() AND COALESCE(activo, true);  -- mig 619: sin rol si está desactivado (#1490)
   IF v_rol IS NULL OR v_rol NOT IN ('admin', 'encargado') THEN
     RAISE EXCEPTION 'Acceso denegado: se requiere rol admin o encargado';
   END IF;
@@ -641,7 +641,7 @@ BEGIN
   END IF;
   v_cant := p_cantidad::integer;
 
-  -- mig NNN (1593-b5, #1593): el número entra en varchar(50); más largo salía como error crudo.
+  -- mig 619 (1593-b5, #1593): el número entra en varchar(50); más largo salía como error crudo.
   IF length(btrim(COALESCE(p_numero_nota, ''))) > 50 THEN
     RAISE EXCEPTION 'El número de la nota de crédito tiene % caracteres y entran hasta 50.', length(btrim(p_numero_nota));
   END IF;
@@ -662,7 +662,7 @@ BEGIN
     IF NOT FOUND THEN
       RAISE EXCEPTION 'La compra % de este lote está cancelada: no se le puede generar una nota de crédito', v_compra_id;
     END IF;
-    -- mig NNN: la fecha del papel (sin ella, hoy), la misma regla que registrar_nota_credito.
+    -- mig 619: la fecha del papel (sin ella, hoy), la misma regla que registrar_nota_credito.
     v_mal := public._fecha_nota_compra_fuera_de_rango(p_fecha, v_fecha_compra, v_sucursal, public.es_admin());
     IF v_mal IS NOT NULL THEN
       RAISE EXCEPTION '%', v_mal;
@@ -680,7 +680,7 @@ BEGIN
      WHERE id = v_producto_id AND sucursal_id = v_sucursal
        FOR UPDATE;
     IF v_compra_id IS NOT NULL THEN
-      -- mig NNN (#1565): TODAS las lineas de la compra, como registrar_nota_credito:
+      -- mig 619 (#1565): TODAS las lineas de la compra, como registrar_nota_credito:
       -- el tope de lo que le queda a la compra cuenta las notas de todos sus
       -- productos, y dos notas por lote de productos distintos no se esperaban.
       PERFORM 1 FROM public.compra_items
@@ -772,8 +772,8 @@ BEGIN
       v_lote.compra_id;
   END IF;
 
-  -- mig NNN (1590-b, #1590; D16): neto de los descuentos de cabecera, como la nota por factura.
-  -- mig NNN (H5): el IVA, sólo con los descuentos gravados (un no gravado no lo bajó).
+  -- mig 619 (1590-b, #1590; D16): neto de los descuentos de cabecera, como la nota por factura.
+  -- mig 619 (H5): el IVA, sólo con los descuentos gravados (un no gravado no lo bajó).
   v_costo_iva := v_costo * public._compra_factor_iva(v_lote.compra_id, v_lote.producto_id, v_sucursal);
   v_costo := v_costo * public._compra_factor_neto(v_lote.compra_id, v_lote.producto_id, v_sucursal);
 
@@ -790,7 +790,7 @@ BEGIN
    WHERE nc.compra_id = v_lote.compra_id
      AND nc.sucursal_id = v_sucursal
      AND nci.producto_id = v_lote.producto_id
-     AND NOT nc.anulada;  -- mig NNN (1590-a)
+     AND NOT nc.anulada;  -- mig 619 (1590-a)
 
   IF v_cant > v_comprado - v_acreditado THEN
     RAISE EXCEPTION 'La compra trajo % unidades de este producto y ya se acreditaron %: no se pueden acreditar %',
@@ -811,21 +811,21 @@ BEGIN
   END IF;
 
   v_subtotal := round(v_cant * v_costo, 2);
-  v_iva      := round(round(v_cant * v_costo_iva, 2) * v_tasa_iva / 100, 2);  -- mig NNN (H5)
+  v_iva      := round(round(v_cant * v_costo_iva, 2) * v_tasa_iva / 100, 2);  -- mig 619 (H5)
   -- mig 280 (#867): el II de lo devuelto, con el mismo reparto que la nota
   -- por factura entera (ii_nota_credito_compra).
   v_ii       := public.ii_nota_credito_compra(v_lote.compra_id, v_sucursal,
                   jsonb_build_array(jsonb_build_object('producto_id', v_lote.producto_id, 'cantidad', v_cant)));
 
-  -- mig NNN (#1565): la devolucion no pasa lo que le queda a la compra si la
+  -- mig 619 (#1565): la devolucion no pasa lo que le queda a la compra si la
   -- compra tiene un ajuste (decision del dueño, 13/11), con la cuenta de
   -- registrar_nota_credito. Sin ajustes no rige: el tope es la cantidad.
   IF EXISTS (SELECT 1 FROM public.notas_credito nc
               WHERE nc.compra_id = v_lote.compra_id AND nc.sucursal_id = v_sucursal
-                AND nc.tipo = 'ajuste' AND NOT nc.anulada) THEN  -- mig NNN (1590-a)
+                AND nc.tipo = 'ajuste' AND NOT nc.anulada) THEN  -- mig 619 (1590-a)
     SELECT c.total - COALESCE((SELECT sum(nc.total) FROM public.notas_credito nc
                                 WHERE nc.compra_id = c.id AND nc.sucursal_id = c.sucursal_id
-                                  AND NOT nc.anulada), 0)  -- mig NNN (1590-a)
+                                  AND NOT nc.anulada), 0)  -- mig 619 (1590-a)
       INTO v_resta
       FROM public.compras c
      WHERE c.id = v_lote.compra_id AND c.sucursal_id = v_sucursal;
@@ -845,7 +845,7 @@ BEGIN
   ) VALUES (
     v_lote.compra_id,
     NULLIF(btrim(COALESCE(p_numero_nota, '')), ''),
-    COALESCE(p_fecha, public._tablero_hoy()),  -- mig NNN: la fecha del papel
+    COALESCE(p_fecha, public._tablero_hoy()),  -- mig 619: la fecha del papel
     v_subtotal, v_iva, v_subtotal + v_iva + v_ii,
     COALESCE(NULLIF(btrim(COALESCE(p_motivo, '')), ''),
              'Devolución al proveedor del lote vencido el '
@@ -855,7 +855,7 @@ BEGIN
   )
   RETURNING id INTO v_nota_id;
 
-  -- mig NNN (1590-a, #1590): el lote que toma, para que anular la nota se lo devuelva.
+  -- mig 619 (1590-a, #1590): el lote que toma, para que anular la nota se lo devuelva.
   UPDATE public.notas_credito
      SET lotes_tomados = jsonb_build_array(jsonb_build_object(
            'producto_id', v_lote.producto_id, 'lote_id', p_lote_id, 'cantidad', v_cant))
@@ -894,7 +894,7 @@ BEGIN
   v_aviso := public._cpp_devolucion_compra(v_lote.compra_id, v_lote.producto_id, v_sucursal,
                                            v_acreditado, v_cant);
 
-  -- 4) mig NNN (1557-b5, #1557; D10): devuelta entera, la reposición vuelve a la anterior.
+  -- 4) mig 619 (1557-b5, #1557; D10): devuelta entera, la reposición vuelve a la anterior.
   IF public._compra_producto_devuelto(v_lote.compra_id, v_lote.producto_id, v_sucursal) THEN
     v_aviso_rep := public._reposicion_tras_nota(v_lote.compra_id, v_lote.producto_id, v_sucursal);
   END IF;
@@ -932,7 +932,7 @@ DO $post$
 BEGIN
   IF (SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace
        AND proname IN ('registrar_nota_credito', 'registrar_nota_credito_lote')) <> 2 THEN
-    RAISE EXCEPTION 'mig NNN · quedó más de una versión de la nota de crédito de compra';
+    RAISE EXCEPTION 'mig 619 · quedó más de una versión de la nota de crédito de compra';
   END IF;
 END
 $post$;

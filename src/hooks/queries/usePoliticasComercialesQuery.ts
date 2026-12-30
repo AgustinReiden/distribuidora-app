@@ -123,6 +123,16 @@ export interface PoliticasComerciales {
    */
   rutaSaleMismoDia: boolean
   /**
+   * Cuántos días hacia atrás puede fechar un cobro el encargado (0 a 30, default 3; `fechaCobro.ts`).
+   * Reservado: lo da `politica_comercial_reservada()`. Sólo lo edita el admin.
+   */
+  diasAtrasCobroEncargado: number
+  /**
+   * Si al cerrar una caja primero se cuenta y después se ve cuánto tenía que haber (default no).
+   * Reservado: lo da `politica_comercial_reservada()`. Sólo lo edita el admin.
+   */
+  contarAntesDeVer: boolean
+  /**
    * Hasta qué día del mes quien no es admin carga una nota de crédito de compra con fecha del mes anterior
    * (de 0 a 30, default 3). Reservado: lo da `politica_comercial_reservada()`. Sólo lo edita el admin.
    */
@@ -159,6 +169,9 @@ export const POLITICAS_POR_DEFECTO: PoliticasComerciales = {
   alicuotaIibbPct: 0,
   cierraCajasDesde: null,
   rutaSaleMismoDia: false,
+  // Mientras no contesta el server, sólo hoy: es lo que deja un server de antes de la migración.
+  diasAtrasCobroEncargado: 0,
+  contarAntesDeVer: false,
   diasNotaCompraMesAnterior: DIAS_NOTA_COMPRA_MES_ANTERIOR_POR_DEFECTO,
 }
 
@@ -177,7 +190,7 @@ export const POLITICA_COLUMNAS_PARA_VENDER =
 
 /** Lo que sólo ven admin y encargado: lo da la RPC `politica_comercial_reservada()`. */
 export const POLITICA_COLUMNAS_RESERVADAS =
-  'comision_pct_preventista, comision_pct_otros, ventana_precio_anterior_horas, combo_margen_minimo_pct, combo_descuento_maximo_pct, comision_pct_simulacion, dias_aviso_transferencia, venta_empleados_cuenta_metas, alicuota_iibb_pct, cierra_cajas_desde, ruta_sale_mismo_dia, dias_nota_compra_mes_anterior'
+  'comision_pct_preventista, comision_pct_otros, ventana_precio_anterior_horas, combo_margen_minimo_pct, combo_descuento_maximo_pct, comision_pct_simulacion, dias_aviso_transferencia, venta_empleados_cuenta_metas, alicuota_iibb_pct, cierra_cajas_desde, ruta_sale_mismo_dia, dias_atras_cobro_encargado, contar_antes_de_ver, dias_nota_compra_mes_anterior'
 
 const SIN_CONEXION_POLITICA = 'Sin conexión: no se pudo cargar la política comercial. Revisá la señal e intentá de nuevo.'
 
@@ -259,6 +272,9 @@ async function fetchPoliticas(sucursalId: number | null): Promise<PoliticasComer
     cierraCajasDesde: typeof data?.cierra_cajas_desde === 'string' ? data.cierra_cajas_desde : null,
     // Un server de antes de la migración (o quien no es de la oficina) no lo trae: al día siguiente.
     rutaSaleMismoDia: data?.ruta_sale_mismo_dia === true,
+    // Un server de antes de la migración (o quien no es de la oficina) no lo trae: sólo hoy, como rechaza él.
+    diasAtrasCobroEncargado: Number(data?.dias_atras_cobro_encargado ?? 0) || 0,
+    contarAntesDeVer: data?.contar_antes_de_ver === true,
     // `??`: 0 es un valor (sólo las del mes en curso).
     diasNotaCompraMesAnterior: Number(data?.dias_nota_compra_mes_anterior ?? DIAS_NOTA_COMPRA_MES_ANTERIOR_POR_DEFECTO),
   }
@@ -791,6 +807,46 @@ export function useActualizarDiasNotaCompraMesAnteriorMutation() {
       const { error } = await supabase.rpc('actualizar_dias_nota_compra_mes_anterior', { p_dias: dias })
       if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar que los días se hayan guardado. Revisá antes de reintentar.')
       return dias
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: politicasComercialesKeys.all(currentSucursalId) })
+    },
+  })
+}
+
+/**
+ * Cuántos días hacia atrás puede fechar un cobro el encargado, en la sucursal activa. Sólo admin (lo hace
+ * cumplir la RPC).
+ */
+export function useActualizarDiasAtrasCobroMutation() {
+  const queryClient = useQueryClient()
+  const { currentSucursalId } = useSucursal()
+
+  return useMutation({
+    mutationFn: async (dias: number) => {
+      const { error } = await supabase.rpc('actualizar_dias_atras_cobro', { p_dias: dias })
+      if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar que los días del cobro se hayan guardado. Revisá antes de reintentar.')
+      return dias
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: politicasComercialesKeys.all(currentSucursalId) })
+    },
+  })
+}
+
+/**
+ * Si al cerrar una caja primero se cuenta y después se ve, en la sucursal activa. Sólo admin (lo hace
+ * cumplir la RPC).
+ */
+export function useActualizarContarAntesDeVerMutation() {
+  const queryClient = useQueryClient()
+  const { currentSucursalId } = useSucursal()
+
+  return useMutation({
+    mutationFn: async (activo: boolean) => {
+      const { error } = await supabase.rpc('actualizar_contar_antes_de_ver', { p_activo: activo })
+      if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar que la configuración de la caja se haya guardado. Revisá antes de reintentar.')
+      return activo
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: politicasComercialesKeys.all(currentSucursalId) })

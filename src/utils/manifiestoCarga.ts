@@ -16,6 +16,8 @@ import { esCantidadEnSubunidades, factorDeLaLinea } from './unidadesRegalo'
  */
 export interface ItemParaCarga extends ItemImpresion {
   producto_id?: string | number | null
+  /** Sólo en la hoja de depósito: de la cantidad, lo que va a estar vencido ese día. */
+  vencidas?: number
   producto?: (NonNullable<ItemImpresion['producto']> & {
     id?: string | number | null
     categoria?: string | null
@@ -42,6 +44,7 @@ export interface PedidoParaCarga {
 interface FilaTotal {
   nombre: string
   cantidad: number
+  vencidas?: number
   grupo: GrupoManifiesto
   unidades_de_venta_por_fardo?: number | null
   etiqueta_bulto?: string | null
@@ -94,6 +97,8 @@ export interface OpcionesManifiesto {
 export interface LineaCarga {
   cantidad: number
   texto: string
+  /** De esa cantidad, las que están vencidas. Sin dato, ninguna. */
+  vencidas?: number
 }
 
 /**
@@ -168,6 +173,10 @@ export function consolidarCarga(pedidos: PedidoParaCarga[], opciones: OpcionesMa
     return mapa[key]
   }
 
+  const sumarVencidas = (fila: FilaTotal, item: ItemParaCarga): void => {
+    if (item.vencidas) fila.vencidas = (fila.vencidas ?? 0) + item.vencidas
+  }
+
   pedidos.forEach((pedido) => {
     ;(pedido.items || []).forEach((item) => {
       const cantidad = Number(item.cantidad) || 0
@@ -192,6 +201,7 @@ export function consolidarCarga(pedidos: PedidoParaCarga[], opciones: OpcionesMa
       // Compras → lista principal, con aclaración (N FARDOS) si aplica.
       if (!item.es_bonificacion) {
         const fila = acumular(totalesCompras, key, nombreProducto, cantidad, grupo)
+        sumarVencidas(fila, item)
         if (fila.unidades_de_venta_por_fardo == null) {
           fila.unidades_de_venta_por_fardo = item.producto?.unidades_de_venta_por_fardo ?? null
         }
@@ -227,6 +237,7 @@ export function consolidarCarga(pedidos: PedidoParaCarga[], opciones: OpcionesMa
 
       // Bonificación de unidad entera: en unidades de venta del producto.
       const fila = acumular(totalesBonifFardos, key, nombreProducto, cantidad, grupo)
+      sumarVencidas(fila, item)
       if (fila.unidades_de_venta_por_fardo == null) {
         fila.unidades_de_venta_por_fardo = item.producto?.unidades_de_venta_por_fardo ?? null
       }
@@ -341,11 +352,15 @@ export function consolidarCarga(pedidos: PedidoParaCarga[], opciones: OpcionesMa
   const delGrupo = (filas: FilaTotal[], g: GrupoManifiesto): FilaTotal[] =>
     filas.filter((f) => claveGrupo(f.grupo) === claveGrupo(g))
 
+  const conVencidas = (f: FilaTotal): LineaCarga => ({
+    cantidad: f.cantidad, texto: lineaConAclaracion(f), ...(f.vencidas ? { vencidas: f.vencidas } : {}),
+  })
+
   return Array.from(grupos.values()).sort(compararGrupos).map((g) => ({
     grupo: g,
-    ventas: delGrupo(filasCompras, g).map((f) => ({ cantidad: f.cantidad, texto: lineaConAclaracion(f) })),
+    ventas: delGrupo(filasCompras, g).map(conVencidas),
     bonificados: [
-      ...delGrupo(filasBonifFardos, g).map((f) => ({ cantidad: f.cantidad, texto: lineaConAclaracion(f) })),
+      ...delGrupo(filasBonifFardos, g).map(conVencidas),
       ...delGrupo(filasBonifSueltas, g).map((f) => ({ cantidad: f.cantidad, texto: nombreSuelta(f.nombre, f.sinUnidad) })),
     ],
     cambios: delGrupo(filasCambios, g).map((f) => ({ cantidad: f.cantidad, texto: f.nombre })),

@@ -230,12 +230,12 @@ function Renglon({ fila, abierto, onAlternar, datos, sucursalId }: {
   datos: EstadoResultados
   sucursalId: number | null
 }): React.ReactElement {
-  const resaltado = fila.nivel !== 'linea'
+  const resaltado = fila.nivel === 'subtotal' || fila.nivel === 'total'
   const clase = fila.nivel === 'total'
     ? 'font-semibold bg-stone-100 dark:bg-gray-900/60 border-t-2 border-stone-300 dark:border-gray-600'
     : fila.nivel === 'subtotal'
       ? 'font-semibold bg-stone-50 dark:bg-gray-900/30 border-t border-stone-200 dark:border-gray-700'
-      : 'border-t border-stone-100 dark:border-gray-700/50'
+      : `border-t border-stone-100 dark:border-gray-700/50 ${fila.nivel === 'informativo' ? 'italic' : ''}`
   return (
     <>
       <tr className={`grid grid-cols-3 sm:table-row ${clase}`}>

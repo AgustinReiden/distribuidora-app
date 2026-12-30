@@ -158,6 +158,11 @@ export const GUARDAS_RUTAS = {
     permite: f => esAdminOrEncargado(f) || f.isTransportista,
     sino: A_PEDIDOS,
   },
+  // Decisión del dueño del 29/12: la deuda la ve también el encargado; los otros reportes siguen siendo del admin.
+  '/cuentas-por-cobrar': {
+    permite: esAdminOrEncargado,
+    sino: A_PEDIDOS,
+  },
   '/salvedades': {
     permite: esAdminOrEncargado,
     sino: A_PEDIDOS,

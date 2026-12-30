@@ -6,6 +6,9 @@
 import React from 'react'
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
+
+vi.mock('../../hooks/useCajaDelCobro', () => ({ useCajaDelCobro: () => ({ estado: 'abierta', cerradaHasta: null, controladaEseDia: false }) }))
+
 import ModalQuienRepartio from './ModalQuienRepartio'
 import { fechaLocalISO } from '../../utils/formatters'
 import type { PedidoDB, PerfilDB } from '../../types'

@@ -249,7 +249,7 @@ function c6() {
   // `guard_pago_fecha_cerrada` (42501, "la caja de la sucursal está cerrada hasta el …"); desde la T5 (D6) el guard mira
   // la caja de quien cobró, y los pagos de esta boleta son del admin (no del chofer que se confirma): el recorte entra.
   // Se deja el 42501 como esperado por si un setup vuelve a cobrar a nombre del chofer.
-  const esperado = (err) => err.code === "42501" && /caja de la sucursal esta cerrada/.test(err.message);
+  const esperado = (err) => err.code === "42501" && /caja de (quien cobró|la sucursal) está cerrada/.test(err.message);
 
   // C6b: forzar el cruce que C6 casi no puede alcanzar. `_rendicion_tomar_foto` toma los pagos del día FOR SHARE
   // en orden de id (P1, P2); el recorte (`desafectar_sobrepago_pedido`) los toma FOR UPDATE de fecha DESC, id DESC
@@ -651,7 +651,7 @@ function c9() {
   // confirmación que se cerró sin ver las entregas que se hicieron en el medio.
   const esperado = (err) => err.code === "42501" && /ya fue controlada/.test(err.message);
   // Con cobro, confirmar primero también cierra la caja de ese día: el pago se rechaza antes.
-  const esperadoCobro = (err) => esperado(err) || (err.code === "42501" && /caja de la sucursal esta cerrada/.test(err.message));
+  const esperadoCobro = (err) => esperado(err) || (err.code === "42501" && /caja de (quien cobró|la sucursal) está cerrada/.test(err.message));
   // La entrega suelta por REST (C9c) puede recibir 40001 en vez de 42501, y es el diseño de la 443: `anular_control_por_cambio_fecha_entrega`
   // (líneas 53-55) hace pg_try_advisory_xact_lock_shared de la rendición del chofer y del día y, si confirmar tiene la clave tomada, corta en
   // el acto con 40001 "volvé a intentar"; si esperara, igual terminaría rechazada con el 42501. El front ya lo trata como transitorio
@@ -840,7 +840,7 @@ function t10() {
                         from public.pedidos pe where pe.cliente_id = {{c.cli}}::bigint`;
   const verFoto = `select (count(*) = count(distinct pago_id)) as ok, 'pagos en la foto=' || count(*) as msg
                      from public.rendicion_pagos_confirmados r join public.pagos pg on pg.id = r.pago_id where pg.cliente_id = {{c.cli}}::bigint`;
-  const deNegocio = (err) => err.code === "22023" || (err.code === "42501" && /caja de la sucursal esta cerrada/.test(err.message));
+  const deNegocio = (err) => err.code === "22023" || (err.code === "42501" && /caja de (quien cobró|la sucursal) está cerrada/.test(err.message));
   // Una variante con referencias: `workers` son los dos que cruzan (sin el que retiene), en el orden en que entran.
   const conRefs = (nombre, rondas, setup, retenedor, workers, s, extra = [], esp = deNegocio) => {
     const base = { modo: "rondas", setup: [setup], sample_ms: 3 };
