@@ -19,6 +19,7 @@ vi.mock('../../contexts/SucursalContext', () => ({
 const apagada = { data: undefined, isLoading: false, error: null, refetch: vi.fn() }
 
 vi.mock('../../lib/supabase', () => ({ supabase: {}, setSucursalHeader: vi.fn(), getSucursalHeader: () => 1 }))
+vi.mock('../../hooks/queries/useReposicionQuery', () => ({ useReposicionQuery: () => ({ data: undefined }) }))
 vi.mock('../../hooks/queries', () => ({
   useMetricasQuery: () => apagada,
   useClientesQuery: () => ({ data: [] }),

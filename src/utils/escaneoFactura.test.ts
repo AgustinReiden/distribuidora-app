@@ -1,10 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import {
+  archivoParaMostrar,
   extensionArchivoFactura,
   formaPagoDesdeCondicion,
   mapearFacturaV2,
-  nuevoUuid,
-  rutaEscaneoFactura,
   type FacturaV2Escaneo,
 } from './escaneoFactura'
 
@@ -136,7 +135,7 @@ describe('formaPagoDesdeCondicion', () => {
   })
 })
 
-describe('archivo y ruta', () => {
+describe('archivo elegido', () => {
   it('extensión por MIME, y por nombre si el navegador no lo informa', () => {
     expect(extensionArchivoFactura({ type: 'image/jpeg', name: 'x.jpeg' })).toBe('jpg')
     expect(extensionArchivoFactura({ type: 'application/pdf', name: 'f.pdf' })).toBe('pdf')
@@ -146,20 +145,10 @@ describe('archivo y ruta', () => {
     expect(extensionArchivoFactura({ type: '', name: 'factura.exe' })).toBeNull()
   })
 
-  it('nuevoUuid da un v4 en minúsculas (también sin crypto.randomUUID)', () => {
-    const v4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
-    expect(nuevoUuid()).toMatch(v4)
-    const original = crypto.randomUUID
-    try {
-      Object.defineProperty(crypto, 'randomUUID', { value: undefined, configurable: true })
-      expect(nuevoUuid()).toMatch(v4)
-    } finally {
-      Object.defineProperty(crypto, 'randomUUID', { value: original, configurable: true })
-    }
-  })
-
-  it('la ruta va bajo la sucursal, con uuid en minúsculas', () => {
-    expect(rutaEscaneoFactura(3, '0B7C1D2E-3F40-4A5B-8C6D-7E8F9A0B1C2D', 'pdf'))
-      .toBe('3/0b7c1d2e-3f40-4a5b-8c6d-7e8f9a0b1c2d.pdf')
+  it('el visor recibe el archivo tal cual, o con su tipo si el navegador no lo informó', () => {
+    const foto = new File(['x'], 'f.jpg', { type: 'image/jpeg' })
+    expect(archivoParaMostrar(foto)).toBe(foto)
+    expect(archivoParaMostrar(new File(['%PDF'], 'f.PDF', { type: '' })).type).toBe('application/pdf')
+    expect(archivoParaMostrar(new File(['%PDF'], 'f.pdf', { type: 'application/octet-stream' })).type).toBe('application/pdf')
   })
 })

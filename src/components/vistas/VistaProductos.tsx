@@ -378,6 +378,9 @@ export default function VistaProductos({
     [productos, verInactivos],
   );
 
+  // El chip cuenta también lo que se vende y está en cero con la alerta apagada.
+  const idsParaReponer = useMemo(() => new Set(productosStockBajo.map(p => p.id)), [productosStockBajo]);
+
   const productosSinPrecio = useMemo(
     (): ProductoDB[] => (puedeVerPrecio ? productosBase.filter(p => !(Number(p.precio) > 0)) : []),
     [productosBase, puedeVerPrecio],
@@ -399,7 +402,7 @@ export default function VistaProductos({
       const matchCategoria = filtroCategoria === 'todas' || p.categoria === filtroCategoria;
       const matchSubrubro = !filtroSubrubro || p.subcategoria_id === filtroSubrubro;
 
-      const matchStockBajo = !mostrarSoloStockBajo || stockBajo(p.stock, p.stock_minimo);
+      const matchStockBajo = !mostrarSoloStockBajo || stockBajo(p.stock, p.stock_minimo) || idsParaReponer.has(p.id);
 
       const matchSinPrecio = !mostrarSoloSinPrecio || !(Number(p.precio) > 0);
 
@@ -407,7 +410,7 @@ export default function VistaProductos({
 
       return matchBusqueda && matchCategoria && matchSubrubro && matchStockBajo && matchSinPrecio && matchCondicion;
     });
-  }, [productosBase, busqueda, filtroCategoria, filtroSubrubro, mostrarSoloStockBajo, mostrarSoloSinPrecio, mostrarSoloConCondicion, resumenCondiciones]);
+  }, [productosBase, busqueda, filtroCategoria, filtroSubrubro, mostrarSoloStockBajo, idsParaReponer, mostrarSoloSinPrecio, mostrarSoloConCondicion, resumenCondiciones]);
 
   // Pagination
   const totalPaginas = Math.ceil(productosFiltrados.length / ITEMS_PER_PAGE);

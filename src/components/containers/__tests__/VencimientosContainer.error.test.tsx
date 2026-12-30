@@ -35,10 +35,12 @@ vi.mock('../../../hooks/queries/useLotesQuery', () => {
 vi.mock('../../../hooks/queries/useNotasCreditoQuery', () => ({
   useRestanteDevolucionCompraQuery: () => ({ data: null }),
   useRazonDevolucionLoteQuery: () => ({ data: null }),
+  useFechaCompraDevolucionQuery: () => ({ data: null }),
 }))
 
 vi.mock('../../../hooks/queries/usePoliticasComercialesQuery', () => ({
   useParametrosVencimientoQuery: () => ({ diasAlertaVencimiento: 30, diasCriticoVencimiento: 15 }),
+  usePoliticasComercialesQuery: () => ({ politicas: { diasNotaCompraMesAnterior: 3 } }),
 }))
 
 vi.mock('../../../hooks/supabase/useAuth', () => ({

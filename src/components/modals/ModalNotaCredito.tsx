@@ -2,7 +2,9 @@ import React, { useState, useMemo } from 'react'
 import { X, FileText, AlertTriangle } from 'lucide-react'
 import { Button } from '../ui/Button'
 import NumberInput from '../ui/NumberInput'
-import { formatPrecio } from '../../utils/formatters'
+import { fechaLocalISO, formatPrecio } from '../../utils/formatters'
+import { motivoFechaNotaCompra } from '../../utils/fechaNotaCompra'
+import CampoFechaNotaCompra from '../compras/CampoFechaNotaCompra'
 import { parsePrecio } from '../../utils/calculations'
 import { motivoPlataTipeada } from '../../utils/normalizarNumero'
 import { CampoNumero } from '../ui/CampoNumero'
@@ -59,6 +61,8 @@ export interface ModalNotaCreditoProps {
     proveedor_nombre?: string
     proveedor?: { nombre: string } | null
     numero_factura?: string
+    /** La nota no puede ser anterior. */
+    fecha_compra?: string | null
     /** ZZ: no hay crédito fiscal; un ajuste es sólo un total. */
     tipo_factura?: string | null
     /** mig 293. FC B o C: tampoco hay crédito fiscal, el ajuste es un total como en ZZ. */
@@ -69,6 +73,8 @@ export interface ModalNotaCreditoProps {
     total?: number | string | null
   }
   notasExistentes: NotaCreditoDB[]
+  /** Hasta qué día del mes entra una nota del mes anterior, para quien no es admin. Sin valor (admin), sin ese tope. */
+  diasMesAnterior?: number | null
   onSave: (data: NotaCreditoFormInput) => Promise<void>
   onClose: () => void
 }
@@ -76,6 +82,7 @@ export interface ModalNotaCreditoProps {
 export default function ModalNotaCredito({
   compra,
   notasExistentes,
+  diasMesAnterior = null,
   onSave,
   onClose,
 }: ModalNotaCreditoProps): React.ReactElement {
@@ -87,6 +94,9 @@ export default function ModalNotaCredito({
   const [modo, setModo] = useState<ModoNota>('devolucion')
   const [motivo, setMotivo] = useState('')
   const [numeroNota, setNumeroNota] = useState('')
+  // La del papel: el mes en el que resta. Arranca en hoy.
+  const [fecha, setFecha] = useState(() => fechaLocalISO())
+  const fechaEntra = motivoFechaNotaCompra(fecha, { fechaCompra: compra.fecha_compra, diasMesAnterior }) === null
   // ZZ, B y C (mig 293): lo pagado es el costo y no hay IVA que acreditar, así
   // que el ajuste es un total. La devolución ya sale sin IVA sola: las líneas de
   // una B/C están guardadas con alícuota 0.
@@ -174,9 +184,9 @@ export default function ModalNotaCredito({
   // Sólo un ajuste VIGENTE pone tope a la devolución, como en la base (mig 523/526).
   const tieneAjuste = notasVigentes(notasExistentes).some(n => n.tipo === 'ajuste')
   const devolucionExcede = tieneAjuste && restanteCompra !== null && Math.round(totalDevolucion * 100) / 100 > restanteCompra
-  const puedeGuardar = modo === 'devolucion'
+  const puedeGuardar = fechaEntra && (modo === 'devolucion'
     ? itemsConCantidad.length > 0
-    : ajuste.total > 0 && !ajusteExcede && motivo.trim() !== '' && (sinCredito || ajIvaCargado)
+    : ajuste.total > 0 && !ajusteExcede && motivo.trim() !== '' && (sinCredito || ajIvaCargado))
 
   const handleCantidadChange = (lineaId: string, value: string) => {
     const num = parseInt(value, 10)
@@ -201,6 +211,7 @@ export default function ModalNotaCredito({
             iva,
             total: totalDevolucion,
             impuestosInternos: iiDevolucion,
+            fecha,
             items: itemsConCantidad,
           }
         : {
@@ -211,6 +222,7 @@ export default function ModalNotaCredito({
             iva: ajuste.iva,
             total: ajuste.total,
             impuestosInternos: ajuste.impuestosInternos,
+            fecha,
             items: [],
           }
       await onSave(data)
@@ -392,6 +404,18 @@ export default function ModalNotaCredito({
               </table>
             </div>
             </>)}
+
+            {/* La fecha del papel */}
+            <div>
+              <CampoFechaNotaCompra
+                value={fecha}
+                onChange={setFecha}
+                fechaCompra={compra.fecha_compra}
+                diasMesAnterior={diasMesAnterior}
+                labelClassName="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                className={inputClase}
+              />
+            </div>
 
             {/* Motivo */}
             <div>

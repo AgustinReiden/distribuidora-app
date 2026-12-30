@@ -277,7 +277,7 @@ export default function VistaCompras({
           <h1 className="text-2xl font-bold text-gray-800 dark:text-white">Compras</h1>
           <p className="text-sm text-gray-500 dark:text-gray-400">Gestion de compras a proveedores</p>
         </div>
-        {isAdmin && (
+        {(isAdmin || isEncargado) && (
           <Button
             variant="success"
             size="md"
@@ -467,7 +467,7 @@ export default function VistaCompras({
         <div className="text-center py-12 text-gray-500 dark:text-gray-400 bg-white dark:bg-gray-800 rounded-lg border dark:border-gray-700">
           <ShoppingCart className="w-12 h-12 mx-auto mb-3 opacity-50" />
           <p>{hayFiltrosActivos ? 'No se encontraron compras con los filtros aplicados' : 'No hay compras registradas'}</p>
-          {isAdmin && !hayFiltrosActivos && (
+          {(isAdmin || isEncargado) && !hayFiltrosActivos && (
             <Button
               variant="success"
               size="md"

@@ -66,7 +66,7 @@ const aplicarEscaneo = (
   type: 'APLICAR_ESCANEO',
   payload: {
     proveedorId: '20', proveedorNombre: '', numeroFactura: 'A-1', fechaCompra: '2026-10-06', formaPago: 'efectivo',
-    revision: { lineas, rutaArchivo: null, advertenciasGenerales: [], bonificacionPie: null },
+    revision: { lineas, advertenciasGenerales: [], bonificacionPie: null },
     productos: Object.fromEntries(lineas.flatMap(l =>
       l.resolucion.tipo === 'producto' ? [[l.resolucion.productoId, producto(l.resolucion.productoId, l.impresa.costoUnitario)]] : [])),
     ...extra,

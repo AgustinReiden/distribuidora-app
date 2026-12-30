@@ -294,8 +294,6 @@ export interface FacturaEscaneada {
   advertencias?: Array<{ nivel: 'error' | 'aviso'; codigo: string; mensaje: string; linea?: number }>;
   /** Entrega C: lo del pie que pre-llena campos de la compra. */
   pie?: PieEscaneado;
-  /** Objeto del bucket `facturas` que se escaneó, para verlo al revisar. */
-  rutaArchivo?: string | null;
 }
 
 /** Lo que el pie de la factura leyó (null = no se leyó). */

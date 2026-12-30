@@ -17,9 +17,9 @@ import type { CostosCompra, TotalesCompra, ResultadoBasesII } from '../../utils/
 import NumberInput from '../ui/NumberInput'
 import MontoLeido from '../ui/MontoLeido'
 import { Button } from '../ui/Button'
-import { supabase, getSucursalHeader } from '../../lib/supabase'
+import { supabase } from '../../lib/supabase'
 import AuthDataContext from '../../contexts/AuthDataContext'
-import { CONTENT_TYPE_POR_EXTENSION, extensionArchivoFactura, mapearFacturaV2, nuevoUuid, rutaEscaneoFactura } from '../../utils/escaneoFactura'
+import { extensionArchivoFactura, mapearFacturaV2 } from '../../utils/escaneoFactura'
 import {
   COMPROBANTES, avisoLetra, comprobanteDe, etiquetaComprobante, letraEfectiva, notaCostoComprobante, tipoParaCosto,
 } from '../../utils/letraComprobante'
@@ -46,6 +46,7 @@ import {
 } from '../../utils/revisionEscaneo'
 import type { LineaRevision } from '../../utils/revisionEscaneo'
 import RevisionEscaneoTabla from './ModalCompra.revision'
+import ProductoQueFalta from '../compras/ProductoQueFalta'
 // Ídem: del módulo, por el mismo motivo (mig 278).
 import { useCargoConceptosQuery, useCargoMedidasQuery, useProductoMedidasQuery } from '../../hooks/queries/useCargosCatalogoQuery'
 import {
@@ -159,6 +160,8 @@ export interface ModalCompraProps {
   onCambiarProveedor?: () => void;
   onClose: () => void;
   onCrearProductoRapido?: (data: ProductoRapidoInput) => Promise<ProductoDB>;
+  /** Trae el catálogo de nuevo: para quien no crea productos y espera el que cargó un admin. */
+  onActualizarProductos?: () => Promise<void> | void;
   onCrearProveedor?: (data: ProveedorFormInputExtended) => Promise<ProveedorDBExtended>;
   /**
    * Sucursal y usuario de la carga: arman la clave del borrador local. Sin los
@@ -294,6 +297,7 @@ interface ProductosSectionProps {
   onVencimientosItem: (index: number, vencimientos: VencimientoLinea[]) => void;
   catalogo: CatalogoAltaRapida;
   onCrearProductoRapido?: (data: ProductoRapidoInput) => Promise<ProductoDB>;
+  onActualizarProductos?: () => Promise<void> | void;
   onImportarExcel?: () => void;
   lineasNoVigentes?: ReadonlySet<number>;
 }
@@ -443,8 +447,8 @@ function useCalculosImpuestos(
 }
 
 /** "Faltan resolver 2 líneas de la factura…": el mismo texto arriba del botón y en el error. */
-function textoPendientesRevision(n: number): string {
-  return `Faltan resolver ${n} ${n === 1 ? 'línea' : 'líneas'} de la factura: vinculá, creá u omití cada una para poder registrar.`
+function textoPendientesRevision(n: number, puedeCrear: boolean): string {
+  return `Faltan resolver ${n} ${n === 1 ? 'línea' : 'líneas'} de la factura: ${puedeCrear ? 'vinculá, creá' : 'vinculá'} u omití cada una para poder registrar.`
 }
 
 /** Neto gravado de las LÍNEAS solas, sin cargos (para la bonificación del pie, #908). */
@@ -452,17 +456,6 @@ function netoGravadoDeLineas(items: CompraItemForm[]): number {
   return items
     .filter(i => (i.condicionIva ?? 'gravado') === 'gravado')
     .reduce((acc, i) => acc + (i.cantidad || 0) * (i.costoUnitario || 0) * (1 - (i.bonificacion || 0) / 100), 0)
-}
-
-/**
- * URL firmada y corta (5 minutos) de la factura escaneada, para verla al lado
- * de la revisión. El bucket es privado (mig 239) y la lectura es de admin y
- * encargado, los mismos que pueden escanear.
- */
-async function urlFirmadaFactura(ruta: string): Promise<string> {
-  const { data, error } = await supabase.storage.from('facturas').createSignedUrl(ruta, 300)
-  if (error || !data?.signedUrl) throw new Error('No se pudo abrir la factura')
-  return data.signedUrl
 }
 
 /** Mismo tope que el bucket `facturas` (mig 239) y que la edge function. */
@@ -612,12 +605,15 @@ export default function ModalCompra(props: ModalCompraProps) {
   return <ModalCompraCarga {...props} />
 }
 
-function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = [], onSave, onClose, onCrearProductoRapido, onCrearProveedor, sucursalId = null, usuarioId = null }: ModalCompraProps) {
+function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = [], onSave, onClose, onCrearProductoRapido, onActualizarProductos, onCrearProveedor, sucursalId = null, usuarioId = null }: ModalCompraProps) {
   // B20: los campos de número en rojo frenan el guardado.
   const ilegibles = useRegistroIlegibles()
   const [state, dispatch] = useReducer(compraReducer, initialState)
   const puedeEscanear = useContext(AuthDataContext)?.isAdminOrEncargado ?? false
   const [modalProveedorOpen, setModalProveedorOpen] = useState(false)
+  // La factura escaneada, para verla al lado de la revisión. Sólo en memoria: la foto no se guarda.
+  const archivoLeido = useRef<File | null>(null)
+  const [archivoRevision, setArchivoRevision] = useState<File | null>(null)
   // Lo tipeado en el buscador de proveedor cuando se eligió "+ Nuevo proveedor".
   const [nombreProveedorNuevo, setNombreProveedorNuevo] = useState('')
 
@@ -651,6 +647,7 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
     const restaurado = borrador.retomar()
     if (!restaurado) return
     dispatch({ type: 'HIDRATAR', payload: restaurado })
+    setArchivoRevision(null)
     setLineasRestauradas(new Set(restaurado.items.flatMap(i => (i.lineaId === undefined ? [] : [i.lineaId]))))
   }
 
@@ -801,38 +798,22 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
     dispatch({ type: 'ELIMINAR_ITEM', payload: index })
   }, [])
 
-  // Escanear factura (foto o PDF). Sube al bucket privado `facturas` bajo la
-  // sucursal activa y la lee la edge function `escanear-factura`, que valida
-  // rol, sucursal y ruta antes de mandarla a Gemini. Reemplaza al webhook de
-  // n8n, que era público y sin auth.
+  // Escanear factura (foto o PDF). Va en el pedido a la edge function `escanear-factura`,
+  // que valida el rol antes de mandarla a Gemini. No se sube a ningún lado: la foto no se
+  // guarda (decisión del dueño).
   const handleEscanearFactura = useCallback(async (file: File) => {
     if (file.size > MAX_ARCHIVO_FACTURA) {
       dispatch({ type: 'SET_ERROR_ESCANEO', payload: 'El archivo es demasiado grande (máx 8MB)' })
       return
     }
-    const ext = extensionArchivoFactura(file)
-    if (!ext) {
+    if (!extensionArchivoFactura(file)) {
       dispatch({ type: 'SET_ERROR_ESCANEO', payload: 'Formato no soportado. Subí una foto (JPG, PNG, WEBP o HEIC) o un PDF.' })
-      return
-    }
-    // La misma sucursal que la función va a leer del header X-Sucursal-ID.
-    const sucursalActiva = getSucursalHeader() ?? sucursalId
-    if (sucursalActiva == null) {
-      dispatch({ type: 'SET_ERROR_ESCANEO', payload: 'No hay una sucursal activa. Elegí una sucursal y volvé a intentar.' })
       return
     }
 
     dispatch({ type: 'SET_ESCANEANDO', payload: true })
     try {
-      const path = rutaEscaneoFactura(sucursalActiva, nuevoUuid(), ext)
-      const { error: uploadError } = await supabase.storage
-        .from('facturas')
-        .upload(path, file, { contentType: CONTENT_TYPE_POR_EXTENSION[ext] })
-      if (uploadError) {
-        throw new Error('No se pudo subir el archivo de la factura. Probá de nuevo.')
-      }
-
-      const { data, error } = await supabase.functions.invoke('escanear-factura', { body: { path } })
+      const { data, error } = await supabase.functions.invoke('escanear-factura', { body: file })
       if (error) throw new Error(await mensajeErrorFuncion(error))
 
       const respuesta = RespuestaEscaneoSchema.safeParse(data)
@@ -841,15 +822,16 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
       }
       if (!respuesta.data.success) throw new Error(respuesta.data.error)
 
+      archivoLeido.current = file
       dispatch({
         type: 'SET_RESULTADO_ESCANEO',
-        payload: { ...mapearFacturaV2(respuesta.data.data, respuesta.data.advertencias), rutaArchivo: path } satisfies FacturaEscaneada,
+        payload: mapearFacturaV2(respuesta.data.data, respuesta.data.advertencias) satisfies FacturaEscaneada,
       })
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Error al escanear factura'
       dispatch({ type: 'SET_ERROR_ESCANEO', payload: msg })
     }
-  }, [sucursalId])
+  }, [])
 
   // Aplicar resultado del escaneo al formulario. Los candidatos (equivalencias
   // aprendidas y lo ya comprado al proveedor, mig 292) los trae ScanPreview.
@@ -881,6 +863,7 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
       'tarjeta': 'tarjeta'
     }
 
+    setArchivoRevision(archivoLeido.current)
     dispatch({
       type: 'APLICAR_ESCANEO',
       payload: {
@@ -891,7 +874,6 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
         formaPago: formaPagoMap[scan.formaPago || ''] || 'efectivo',
         revision: {
           lineas,
-          rutaArchivo: scan.rutaArchivo ?? null,
           advertenciasGenerales: (scan.advertencias ?? []).filter(a => !a.linea).map(a => a.mensaje),
           bonificacionPie: bonificacionDelPie(scan.pie?.descuentosPie),
           equivalencias: candidatos.equivalencias,
@@ -1023,7 +1005,7 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
     // Entrega C: un renglón de la factura sin decidir es mercadería que no
     // entra o un costo que falta. Omitir cuenta como decidido.
     if (pendientesRevision > 0) {
-      dispatch({ type: 'SET_ERROR', payload: textoPendientesRevision(pendientesRevision) })
+      dispatch({ type: 'SET_ERROR', payload: textoPendientesRevision(pendientesRevision, onCrearProductoRapido !== undefined) })
       return
     }
     // Validación manual (evita problemas de compatibilidad con Zod v4)
@@ -1277,7 +1259,8 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
                   proveedorId={proveedorRevision}
                   dispatch={dispatch}
                   renderCrear={onCrearProductoRapido ? renderCrearLinea : null}
-                  obtenerUrlFactura={urlFirmadaFactura}
+                  archivo={archivoRevision}
+                  onActualizarProductos={onActualizarProductos}
                 />
               </div>
             )}
@@ -1317,6 +1300,7 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
                 onVencimientosItem={handleVencimientosItem}
                 catalogo={catalogoAlta}
                 onCrearProductoRapido={onCrearProductoRapido}
+                onActualizarProductos={onActualizarProductos}
                 onImportarExcel={() => setModalImportarOpen(true)}
                 lineasNoVigentes={lineasNoVigentes}
               />
@@ -1407,7 +1391,7 @@ function ModalCompraCarga({ productos, proveedores, categorias = [], marcas = []
           )}
           {pendientesRevision > 0 && (
             <p role="status" className="text-sm text-amber-800 dark:text-amber-200">
-              {textoPendientesRevision(pendientesRevision)}
+              {textoPendientesRevision(pendientesRevision, onCrearProductoRapido !== undefined)}
             </p>
           )}
           {/* N4/T2: dice por qué está frenado el Guardar y lleva al campo en rojo. */}
@@ -2739,7 +2723,7 @@ function CamposClasificacion({ catalogo, valor, onChange }: {
   )
 }
 
-function ProductosSection({ state, dispatch, productosFiltrados, condicionMaster, onAgregarItem, onActualizarItem, onCondicionItem, onEliminarItem, onVencimientosItem, catalogo, onCrearProductoRapido, onImportarExcel, lineasNoVigentes }: ProductosSectionProps) {
+function ProductosSection({ state, dispatch, productosFiltrados, condicionMaster, onAgregarItem, onActualizarItem, onCondicionItem, onEliminarItem, onVencimientosItem, catalogo, onCrearProductoRapido, onActualizarProductos, onImportarExcel, lineasNoVigentes }: ProductosSectionProps) {
   const ver = useContextoVer()
   const [itemRapido, setItemRapido] = useState({ nombre: '', codigo: '', costo: 0 })
   const [clasificacion, setClasificacion] = useState<ClasificacionRapida>(CLASIFICACION_VACIA)
@@ -2921,6 +2905,7 @@ function ProductosSection({ state, dispatch, productosFiltrados, condicionMaster
                     <Plus className="w-3 h-3" /> Crear producto rapido
                   </Button>
                 )}
+                {!onCrearProductoRapido && <ProductoQueFalta onActualizar={onActualizarProductos} />}
               </div>
             )}
           </div>

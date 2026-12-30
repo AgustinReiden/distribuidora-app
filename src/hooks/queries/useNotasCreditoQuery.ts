@@ -2,7 +2,7 @@
  * TanStack Query hooks para Notas de Credito
  * Permite consultar y registrar notas de credito asociadas a compras
  */
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { supabase } from '../supabase/base'
 import { errorDeSupabase } from '../../utils/errorDeSupabase'
 import { useSucursal } from '../../contexts/SucursalContext'
@@ -40,6 +40,13 @@ async function fetchNotasCreditoResumen(): Promise<NCResumen[]> {
 
   // Por compra, sólo las vigentes: una nota anulada no cuenta en el badge ni bloquea editar.
   return resumirNotasCreditoPorCompra(data || [])
+}
+
+/** Los reportes que cambian con una nota de compra: puede ser de otro mes, y restar en el que está abierto. */
+export function invalidarReportesDeNotas(queryClient: QueryClient): void {
+  for (const clave of ['reporte-gerencial', 'posicion-fiscal', 'estado-resultados']) {
+    void queryClient.invalidateQueries({ queryKey: [clave] })
+  }
 }
 
 /**
@@ -127,6 +134,7 @@ async function registrarNotaCredito(data: NotaCreditoFormInput): Promise<void> {
     // mig 280: en una devolución la base recalcula el II y ajusta el total;
     // en un ajuste sin mercadería (items vacíos) se guarda el que se declara.
     p_impuestos_internos: data.impuestosInternos ?? 0,
+    p_fecha: data.fecha ?? null,
   })
 
   if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar la nota de crédito. Revisá la compra antes de reintentar.')
@@ -177,6 +185,24 @@ export function useRestanteDevolucionCompraQuery(compraId: number | null) {
         (notas.data ?? []) as Array<{ total?: unknown; tipo?: string | null; anulada?: boolean | null }>,
       )
       return restante === null ? null : { compraId: compraId!, restante }
+    },
+    enabled: compraId != null,
+  })
+}
+
+/**
+ * La fecha de la compra del lote que se devuelve: la nota no puede ser anterior. La fila de Vencimientos no la
+ * trae. Sólo mientras la devolución está abierta (`compraId` null = cerrada).
+ */
+export function useFechaCompraDevolucionQuery(compraId: number | null) {
+  const { currentSucursalId } = useSucursal()
+  return useQuery({
+    queryKey: [...notasCreditoKeys.byCompra(currentSucursalId, String(compraId ?? '')), 'fecha-compra'] as const,
+    queryFn: async (): Promise<{ compraId: number; fecha: string } | null> => {
+      const { data, error } = await supabase.from('compras').select('fecha_compra').eq('id', compraId!).maybeSingle()
+      if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo leer la compra del lote.')
+      const fecha = (data as { fecha_compra?: string } | null)?.fecha_compra
+      return fecha ? { compraId: compraId!, fecha } : null
     },
     enabled: compraId != null,
   })
@@ -236,8 +262,7 @@ export function useRegistrarNotaCreditoMutation() {
       queryClient.invalidateQueries({ queryKey: lotesKeys.all(currentSucursalId) })
       // gestion-B8: «Compras del período» es neta de las notas de crédito (#1557): la nota nueva
       // la cambia, como al anularla. Sin importar el módulo pesado de reportes.
-      queryClient.invalidateQueries({ queryKey: ['reporte-gerencial'] })
-      queryClient.invalidateQueries({ queryKey: ['posicion-fiscal'] })
+      invalidarReportesDeNotas(queryClient)
     },
   })
 }
@@ -260,8 +285,7 @@ export function useAnularNotaCreditoCompraMutation() {
       queryClient.invalidateQueries({ queryKey: ['productos'] })
       queryClient.invalidateQueries({ queryKey: lotesKeys.all(currentSucursalId) })
       // Las claves de useReporteGerencialQuery (sin importarlo: es un módulo pesado).
-      queryClient.invalidateQueries({ queryKey: ['reporte-gerencial'] })
-      queryClient.invalidateQueries({ queryKey: ['posicion-fiscal'] })
+      invalidarReportesDeNotas(queryClient)
       // El stock de la red y la valuación del inventario (stock × costo).
       queryClient.invalidateQueries({ queryKey: ['stock-red'] })
       queryClient.invalidateQueries({ queryKey: ['valuacion-inventario'] })

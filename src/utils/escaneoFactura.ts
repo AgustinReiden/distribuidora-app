@@ -99,7 +99,7 @@ export interface FacturaEscaneadaMapeada {
   advertencias: AdvertenciaEscaneo[]
 }
 
-/** Tipos que acepta el bucket `facturas` (mig 239) → extensión canónica de la ruta. */
+/** Los tipos que lee `escanear-factura` → su extensión. */
 const EXTENSION_POR_MIME: Record<string, string> = {
   'image/jpeg': 'jpg',
   'image/jpg': 'jpg',
@@ -110,7 +110,7 @@ const EXTENSION_POR_MIME: Record<string, string> = {
   'application/pdf': 'pdf',
 }
 
-export const CONTENT_TYPE_POR_EXTENSION: Record<string, string> = {
+const CONTENT_TYPE_POR_EXTENSION: Record<string, string> = {
   jpg: 'image/jpeg',
   png: 'image/png',
   webp: 'image/webp',
@@ -119,7 +119,7 @@ export const CONTENT_TYPE_POR_EXTENSION: Record<string, string> = {
 }
 
 /**
- * Extensión de la ruta para el archivo elegido, o null si no se puede
+ * Extensión del archivo elegido, o null si no se puede
  * escanear. Por el MIME y, si el navegador no lo informa (pasa con HEIC en
  * algunos Android/Windows), por la extensión del nombre.
  */
@@ -133,24 +133,13 @@ export function extensionArchivoFactura(file: { type: string; name: string }): s
 }
 
 /**
- * Objeto del bucket `facturas`: `<sucursal_id>/<uuid>.<ext>`. La edge function
- * rechaza cualquier otra forma, y un prefijo que no sea la sucursal activa.
+ * El archivo elegido con el tipo que le toca, para mostrarlo desde una URL `blob:` (INF-7, #1563: la CSP
+ * sólo deja `blob:` en el visor). Algunos navegadores no informan el tipo, y un PDF sin tipo se descarga
+ * en vez de verse.
  */
-export function rutaEscaneoFactura(sucursalId: number, uuid: string, ext: string): string {
-  return `${sucursalId}/${uuid.toLowerCase()}.${ext}`
-}
-
-/**
- * UUID v4 para el nombre del objeto. `crypto.randomUUID` falta en Safari < 15.4
- * (y en jsdom); `getRandomValues` está en todos lados.
- */
-export function nuevoUuid(): string {
-  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
-  const b = crypto.getRandomValues(new Uint8Array(16))
-  b[6] = (b[6] & 0x0f) | 0x40
-  b[8] = (b[8] & 0x3f) | 0x80
-  const h = Array.from(b, x => x.toString(16).padStart(2, '0')).join('')
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
+export function archivoParaMostrar(file: File): Blob {
+  const tipo = CONTENT_TYPE_POR_EXTENSION[extensionArchivoFactura(file) ?? '']
+  return !tipo || file.type === tipo ? file : new Blob([file], { type: tipo })
 }
 
 /** "Contado" / "Cta. Cte." / "30 días" → forma de pago de la compra, o null. */

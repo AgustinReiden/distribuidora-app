@@ -74,6 +74,7 @@ export default function FilaTransferencia({
             t.pedidos.length > 0 ? `Boleta${t.pedidos.length > 1 ? 's' : ''} ${t.pedidos.map(p => `#${p}`).join(', ')}` : 'A cuenta',
             t.referencia ? `Ref. ${t.referencia}` : null,
             t.montoVivo !== t.monto ? `Sigue cobrado: ${formatPrecio(t.montoVivo)}` : null,
+            t.montoDevuelto && t.estado === 'a_verificar' ? `Devolvió ${formatPrecio(t.montoDevuelto)}: si entró, queda a su favor` : null,
           ].filter(Boolean).join(' · ')}
         </p>
         <p className="text-xs text-gray-600 dark:text-gray-300">

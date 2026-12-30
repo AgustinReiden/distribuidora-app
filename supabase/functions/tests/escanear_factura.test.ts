@@ -461,6 +461,7 @@ function depsHandler(over: Partial<EscanearDeps> = {}) {
       llamadas.descargar.push(objeto);
       return Promise.resolve(PDF);
     },
+    borrar: () => Promise.resolve(),
     generar: (pedido) => {
       llamadas.generar.push(pedido);
       return Promise.resolve(RESPUESTA_OK);

@@ -123,6 +123,23 @@ describe('hoja de ruta + manifiesto en un solo PDF', () => {
   })
 })
 
+describe('manifiesto: lo que sale vencido', () => {
+  it('el papel dice cuántas de las que se cargan están vencidas, y nada si no hay', () => {
+    const granadina = { id: 9, nombre: 'Granadina 1L', categoria: 'Gaseosas', subcategoria_id: 's1' }
+    generarManifiestoCarga(transportista, [
+      pedido([itemVenta({ cantidad: 10, vencidas: 10, producto: granadina })], { id: 1 }),
+      pedido([itemVenta({ cantidad: 5, vencidas: 0, producto: granadina })], { id: 2 }),
+    ], {})
+    const i = capturado.textos.findIndex((t) => String(t).includes('Granadina'))
+    expect(capturado.textos[i]).toMatch(/10 VENCIDAS$/)
+    expect(capturado.textos).toContain('15x')
+
+    capturado.textos = []
+    generarManifiestoCarga(transportista, pedidos, {})
+    expect(capturado.textos.join(' ')).not.toMatch(/vencid/i)
+  })
+})
+
 describe('hoja de ruta: deuda anterior dentro de la ruta (#936)', () => {
   it('un pedido anterior del mismo cliente que viaja en la ruta no va como deuda del otro', () => {
     const anterior = pedido([itemVenta()], { id: 15, total: 20000 })
