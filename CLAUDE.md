@@ -109,8 +109,9 @@ suelta en `sucursales`.
   `scripts/check-search-path.mjs`, sin lista de permitidas.
 - **El alta de un usuario no le cree al usuario, y el admin gestiona a los de sus sucursales**
   (migs 403b y 404, #1243 y #1244). `handle_new_user()` toma el rol y la sucursal de
-  `raw_app_meta_data`: en la admin API, `app_metadata: {rol, sucursal_id}`; por SQL, la
-  columna. Nunca los toma de `raw_user_meta_data`, que escribe el que se registra; de ahí sólo
+  `raw_app_meta_data`, que por la admin API no llega: GoTrue inserta la fila y lo escribe después. Por eso
+  el alta desde la app (`alta-usuario`) deja antes lo pedido en `altas_en_curso`, ya validado, y el trigger
+  lo toma por el correo. Nunca los toma de `raw_user_meta_data`, que escribe el que se registra; de ahí sólo
   sale el nombre. Sin app_metadata (el alta del panel) nace preventista activo de la primera
   sucursal activa, nunca de una sucursal fija (1596-b5, decisión del dueño). El
   signup queda cerrado en el panel, y `scripts/check-auth.mjs` falla si se abre o si un trigger
@@ -140,6 +141,16 @@ suelta en `sucursales`.
   `authenticated` (el REST y las RPC INVOKER; el server y las definer no pasan por ahí). Al único admin
   lo corrige el server. Y ningún
   `UPDATE` ni `DELETE` de `perfiles` deja la base sin un admin activo (`perfiles_guard_desactivacion`).
+- **Con una clave provisoria sin cambiar, o con la sesión cerrada, tampoco hay rol ni sucursal** (decisión del
+  dueño del 29/12). Los helpers miran, al lado de `activo`, `NOT clave_provisoria AND public._sesion_abierta()`:
+  un pase ya emitido vive cerca de una hora y seguía leyendo después de cambiarle la clave a un teléfono robado.
+  Una función nueva que lea `activo` de `auth.uid()` lleva las dos cosas (la U9 de
+  `test-usuarios-claves-y-sucursales.sql` lo vigila). La marca la ponen y la sacan sólo la clave
+  (`trg_auth_users_clave`) y el alta; `perfiles` se escribe por REST columna por columna para que nadie la apague.
+  Un admin no le pone una provisoria a otro admin (tampoco a quien lo fue en los últimos 7 días: bajándolo de rol
+  un rato se salteaba) ni da de alta a uno (decisión del dueño).
+  Una sesión cerrada no da error, da listas vacías: la app pregunta `mi_sesion_abierta()` al abrir y al revalidar el
+  perfil (`useAuth`), y manda al ingreso con el motivo.
 - **El rol es uno solo en toda sucursal: `perfiles.rol`** (mig 486, #1519). Lo que cambia por
   sucursal son los extra de `perfil_roles`. `usuario_sucursales` ya no tiene columna `rol`
   (#1525): nombrarla en un `select` rompe la consulta entera. `_rol_en_sucursal(uid, suc)` da

@@ -1,11 +1,11 @@
-import React, { useState, useRef, useEffect, useId } from 'react';
+import React, { Suspense, useState, useRef, useEffect, useId } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import type { LucideIcon } from 'lucide-react';
 import {
   Menu, X, LogOut, Moon, Sun, ChevronDown,
   BarChart3, ShoppingCart, Users, Package, TrendingUp,
   UserCog,
-  Settings, Route, ShoppingBag, Building2, Banknote, AlertTriangle, Database, Percent, ArrowRightLeft, Gift, Send, MapPin, Clock, Target, ClipboardCheck, CalendarClock, Sunrise, Receipt, Truck, IdCard, Scale, History, DollarSign
+  Settings, Route, ShoppingBag, Building2, Banknote, AlertTriangle, Database, Percent, ArrowRightLeft, Gift, Send, MapPin, Clock, Target, ClipboardCheck, CalendarClock, Sunrise, Receipt, Truck, IdCard, Scale, History, KeyRound, DollarSign
 } from 'lucide-react';
 import { getRolLabel } from '../../utils/formatters';
 import { muestraRutaActiva, rolesRutaActivaDesdeRolPrimario } from '../../utils/rutaActiva';
@@ -15,6 +15,7 @@ import DbNotificationBell from './DbNotificationBell';
 import MobileBottomNav from './MobileBottomNav';
 import SucursalSelector from './SucursalSelector';
 import VincularTelegramButton from '../perfil/VincularTelegramButton';
+import { lazyWithReload } from '../../utils/lazyWithReload';
 import { BUILD_ACTUAL } from '../../hooks/useActualizacionDisponible';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
@@ -22,6 +23,8 @@ import { Logo } from '../ui/Logo';
 import { toneDeRol } from '../../lib/estadoTones';
 import type { PerfilDB, RolUsuario } from '../../types';
 import { EnCapa } from '../ui/vidrio';
+
+const CambiarMiClave = lazyWithReload(() => import('../perfil/CambiarMiClave'));
 
 // =============================================================================
 // INTERFACES Y TIPOS
@@ -206,6 +209,7 @@ export default function TopNavigation({
   const { rolesEfectivos, user } = useAuthData();
   const [menuAbierto, setMenuAbierto] = useState<boolean>(false);
   const [userMenuAbierto, setUserMenuAbierto] = useState<boolean>(false);
+  const [cambiandoClave, setCambiandoClave] = useState<boolean>(false);
   const [dropdownAbierto, setDropdownAbierto] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const hamburguesaRef = useRef<HTMLButtonElement>(null);
@@ -617,6 +621,14 @@ export default function TopNavigation({
                     <VincularTelegramButton
                       className="w-full flex items-center space-x-3 px-4 py-3 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors focus-visible:ring-inset focus-visible:ring-offset-0"
                     />
+                    <Button
+                      variant="ghost"
+                      onClick={() => { setUserMenuAbierto(false); setCambiandoClave(true); }}
+                      className="w-full h-auto justify-start gap-3 px-4 py-3 text-gray-700 dark:text-gray-200 focus-visible:ring-inset focus-visible:ring-offset-0"
+                    >
+                      <KeyRound className="w-5 h-5" />
+                      <span>Cambiar mi clave</span>
+                    </Button>
                     {/* Tema, solo en el celular (#1047): desde `sm` el boton esta
                         en la barra. Mismo handler e iconos que ese boton. */}
                     <Button
@@ -762,6 +774,12 @@ export default function TopNavigation({
           onClick={() => setMenuAbierto(false)}
           aria-hidden="true"
         />
+      )}
+
+      {cambiandoClave && (
+        <Suspense fallback={null}>
+          <CambiarMiClave onClose={() => setCambiandoClave(false)} />
+        </Suspense>
       )}
     </>
   );

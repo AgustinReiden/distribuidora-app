@@ -39,6 +39,7 @@ export const MENSAJE_SESION_SIN_CONEXION =
 // (rechazoDeNegocio la usa, y lo importan módulos que se testean sin .env).
 import { pareceSesionVencida } from './pareceSesionVencida';
 import { esFalloDeRed } from './falloDeRed';
+import { pedirRevalidacionDelPerfil } from './revalidarPerfil';
 export { pareceSesionVencida };
 
 const ES_ERROR_DE_SUCURSAL = /no se pudo determinar la sucursal activa/i;
@@ -109,6 +110,11 @@ export async function explicarErrorDeSesion(mensaje: string): Promise<string> {
 export async function renovarSesion(): Promise<boolean> {
   try {
     const { data, error } = await supabase.auth.refreshSession();
+    if (error && !esFalloDeRed(error)) {
+      // La rechazaron: `useAuth` confirma si se cerró en otro equipo y manda al ingreso, antes de que la cola gaste
+      // sus reintentos contra una sesión que ya no sirve.
+      pedirRevalidacionDelPerfil();
+    }
     return !error && Boolean(data?.session);
   } catch {
     return false;

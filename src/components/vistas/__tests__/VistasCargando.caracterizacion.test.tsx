@@ -301,7 +301,7 @@ const usuarioEjemplo = {
 
 describe('VistaUsuarios cargando', () => {
   it('control: con loading=false dibuja la tabla con sus encabezados y el usuario', () => {
-    montar(<VistaUsuarios usuarios={[usuarioEjemplo]} loading={false} onEditarUsuario={vi.fn()} />);
+    montar(<VistaUsuarios usuarios={[usuarioEjemplo]} loading={false} onEditarUsuario={vi.fn()} onNuevoUsuario={vi.fn()} />);
     expect(screen.getByRole('table')).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'Email' })).toBeInTheDocument();
     expect(screen.getByText('Usuario Fixture')).toBeInTheDocument();
@@ -309,7 +309,7 @@ describe('VistaUsuarios cargando', () => {
   });
 
   it('con loading=true avisa "Cargando..." y no dibuja la tabla', () => {
-    montar(<VistaUsuarios usuarios={[usuarioEjemplo]} loading onEditarUsuario={vi.fn()} />);
+    montar(<VistaUsuarios usuarios={[usuarioEjemplo]} loading onEditarUsuario={vi.fn()} onNuevoUsuario={vi.fn()} />);
     const aviso = avisoDeCarga();
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
     expect(screen.queryByRole('columnheader', { name: 'Email' })).not.toBeInTheDocument();

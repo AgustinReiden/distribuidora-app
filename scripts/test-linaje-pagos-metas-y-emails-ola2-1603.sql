@@ -311,9 +311,16 @@ BEGIN
   INSERT INTO usuario_sucursales (usuario_id, sucursal_id, es_default) VALUES (v_adm2, 2, false);
   FOR v_t IN
     SELECT format('%s · %s: %s (esperado %s)', caso, que, s.visto, esperado) FROM (VALUES
-        ('P1', 'el admin se cambia el nombre, el email y la zona', v_adm,
-         format('UPDATE perfiles SET nombre = ''C6 yo'', email = ''c6-yo@ensayo.invalid'', zona = ''Z'' WHERE id = %L RETURNING id::text', v_adm),
+        ('P1', 'el admin se cambia el nombre y la zona', v_adm,
+         format('UPDATE perfiles SET nombre = ''C6 yo'', zona = ''Z'' WHERE id = %L RETURNING id::text', v_adm),
          '42501 No podés editar tu propio usuario'),
+        -- El email no lo escribe nadie por REST, ni el propio ni el de otro: no está en el GRANT.
+        ('P1', 'el admin se cambia el email', v_adm,
+         format('UPDATE perfiles SET email = ''c6-yo@ensayo.invalid'' WHERE id = %L RETURNING id::text', v_adm),
+         '42501 permission denied for table perfiles'),
+        ('P1', 'el admin le cambia el email a otro', v_adm,
+         format('UPDATE perfiles SET email = ''c6-otro@ensayo.invalid'' WHERE id = %L RETURNING id::text', v_pre),
+         '42501 permission denied for table perfiles'),
         ('P2', 'el admin se baja a preventista', v_adm,
          format('UPDATE perfiles SET rol = ''preventista'' WHERE id = %L RETURNING id::text', v_adm),
          '42501 No podés editar tu propio usuario'),
