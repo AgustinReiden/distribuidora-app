@@ -1,5 +1,5 @@
 -- =========================================================================
--- NNN · QUÉ REPONER, Y LO VENCIDO A LA VISTA (auditoría 2026-12, tercera tanda: «Reponer y conteos»)
+-- 615 · QUÉ REPONER, Y LO VENCIDO A LA VISTA (auditoría 2026-12, tercera tanda: «Reponer y conteos»)
 --
 -- Ensayos: scripts/test-para-reponer.sql y scripts/test-vencidos-a-la-vista.sql (fallan sin esta
 -- migración). Se aplica en LF. El orden con la app da igual: la app nueva sin esto se ve como antes, y la
@@ -34,7 +34,7 @@ BEGIN
   END IF;
   SELECT md5(prosrc) INTO v FROM pg_proc WHERE oid = to_regprocedure('public.hojas_de_ruta_deposito(date)');
   IF v IS DISTINCT FROM '16cf8fd128ece4d7fa8f66881c45812f' THEN
-    RAISE EXCEPTION 'mig NNN · hojas_de_ruta_deposito cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', v;
+    RAISE EXCEPTION 'mig 615 · hojas_de_ruta_deposito cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', v;
   END IF;
 END
 $premisas$;
@@ -214,7 +214,7 @@ GRANT EXECUTE ON FUNCTION public.vencidos_para_vender() TO authenticated, servic
 GRANT EXECUTE ON FUNCTION public.vencidos_de_pedidos(bigint[], date) TO authenticated, service_role;
 
 -- -------------------------------------------------------------------------
--- 4 · Las hojas de ruta de depósito: el cuerpo de la 306 con lo marcado «mig NNN»
+-- 4 · Las hojas de ruta de depósito: el cuerpo de la 306 con lo marcado «mig 615»
 -- -------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.hojas_de_ruta_deposito(p_fecha date DEFAULT NULL::date)
  RETURNS jsonb
@@ -305,7 +305,7 @@ BEGIN
                         'id', pi.id,
                         'producto_id', pi.producto_id,
                         'cantidad', pi.cantidad,
-                        -- mig NNN · De esas, las que van a estar vencidas el día del camión: en una hoja de
+                        -- mig 615 · De esas, las que van a estar vencidas el día del camión: en una hoja de
                         -- otro día, lo ya entregado se mira al día en que salió, y lo que sigue acá, a hoy.
                         -- Lo que no tiene ruta, al día en que se programó.
                         'vencidas', COALESCE((
@@ -404,7 +404,7 @@ BEGIN
        OR has_function_privilege('anon', r.f, 'EXECUTE')
        OR NOT has_function_privilege('authenticated', r.f, 'EXECUTE')
        OR NOT has_function_privilege('service_role', r.f, 'EXECUTE') THEN
-      RAISE EXCEPTION 'mig NNN · % no quedó con sus permisos', r.f;
+      RAISE EXCEPTION 'mig 615 · % no quedó con sus permisos', r.f;
     END IF;
   END LOOP;
 END

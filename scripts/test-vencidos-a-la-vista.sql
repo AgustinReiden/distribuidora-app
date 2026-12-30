@@ -1,4 +1,4 @@
--- Ensayo de la migración NNN_reponer_y_vencidos: las unidades vencidas para quien vende (vencidos_para_vender),
+-- Ensayo de la migración 615_reponer_y_vencidos: las unidades vencidas para quien vende (vencidos_para_vender),
 -- para depósito (hojas_de_ruta_deposito) y para quien arma la ruta (vencidos_de_pedidos).
 --
 -- Corre sobre la base local SIN dejar rastro: un único DO que termina SIEMPRE en RAISE EXCEPTION.

@@ -1,4 +1,4 @@
--- Ensayo de la migración NNN_conteo_en_plata: conteos que cruzan de mes, un mes cerrado que no cambia, el
+-- Ensayo de la migración 614_conteo_en_plata: conteos que cruzan de mes, un mes cerrado que no cambia, el
 -- costo congelado, los conteos de antes de la migración, las dos sucursales y el día argentino.
 --
 -- Corre sobre la base local SIN dejar rastro: un único DO que termina SIEMPRE en RAISE EXCEPTION.
