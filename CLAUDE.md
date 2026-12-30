@@ -202,6 +202,12 @@ suelta en `sucursales`.
   nuevo con ese nombre viejo (o con el de un rubro de texto a medias de eliminar) se rechaza, y la
   fila de un rubro con un renombre a medias no se borra por REST. Sin `p_lote` (un bundle viejo),
   todo va en la misma llamada, también terminar lo que quedó a medias.
+- **Lo que cambia quién ve, cobra o vende deja rastro, y se ve en Historial** (decisión del dueño del 29/12).
+  Una tabla de configuración, permisos o precios que se guarda en bloque usa `audit_cambios_en_bloque` (una fila
+  por guardado, no una por renglón); una columna nueva que se quiera leer ahí va a `_historial_datos` (la de
+  `politicas_comerciales`, siempre: el H13 de `test-historial-y-rastro.sql` falla si falta). Qué filas se
+  muestran lo decide `_historial_familia`, que es el predicado del índice `audit_logs_historial`: la migración que
+  la cambie hace `REINDEX` de ese índice. Quién lee cada fila es una sola regla, `_audit_fila_visible`.
 - **Toda tabla nueva** de `public` nace sin escritura REST y sin nada para `anon` (los
   defaults de la migración del barrido, #1135). Si el front la escribe por REST, o la escribe
   un trigger INVOKER como `authenticated`, la migración concede **el privilegio exacto** (por

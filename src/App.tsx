@@ -104,6 +104,7 @@ const RecorridosContainer = lazyWithReload(() => import('./components/containers
 const RecorridoPreventistaContainer = lazyWithReload(() => import('./components/containers/RecorridoPreventistaContainer'))
 const MovimientosContainer = lazyWithReload(() => import('./components/containers/MovimientosContainer'))
 const PromocionesContainer = lazyWithReload(() => import('./components/containers/PromocionesContainer'))
+const HistorialContainer = lazyWithReload(() => import('./components/containers/HistorialContainer'))
 const VistaBotTelegramContainer = lazyWithReload(() => import('./components/containers/VistaBotTelegramContainer'))
 
 function LoadingVista(): ReactElement {
@@ -421,6 +422,11 @@ function MainAppInner({ user, perfil, logout, authReady }: {
                 <Route
                   path="/configuracion"
                   element={guardar('/configuracion', <ConfiguracionContainer />)}
+                />
+
+                <Route
+                  path="/historial"
+                  element={guardar('/historial', <HistorialContainer />)}
                 />
 
                 <Route

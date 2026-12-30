@@ -5,7 +5,7 @@ import {
   Menu, X, LogOut, Moon, Sun, ChevronDown,
   BarChart3, ShoppingCart, Users, Package, TrendingUp,
   UserCog,
-  Settings, Route, ShoppingBag, Building2, Banknote, AlertTriangle, Database, Percent, ArrowRightLeft, Gift, Send, MapPin, Clock, Target, ClipboardCheck, CalendarClock, Sunrise, Receipt, Truck, IdCard, Scale, DollarSign
+  Settings, Route, ShoppingBag, Building2, Banknote, AlertTriangle, Database, Percent, ArrowRightLeft, Gift, Send, MapPin, Clock, Target, ClipboardCheck, CalendarClock, Sunrise, Receipt, Truck, IdCard, Scale, History, DollarSign
 } from 'lucide-react';
 import { getRolLabel } from '../../utils/formatters';
 import { muestraRutaActiva, rolesRutaActivaDesdeRolPrimario } from '../../utils/rutaActiva';
@@ -162,6 +162,7 @@ const menuGroups: MenuGroup[] = [
 const itemsAdministracion: MenuItem[] = [
   { id: 'usuarios', icon: UserCog, label: 'Usuarios', roles: ['admin'] },
   { id: 'configuracion', icon: Settings, label: 'Configuración', roles: ['admin', 'encargado'] },
+  { id: 'historial', icon: History, label: 'Historial', roles: ['admin'] },
   { id: 'bot-telegram', icon: Send, label: 'Bot Telegram', roles: ['admin'] },
 ];
 
