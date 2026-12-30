@@ -30,7 +30,10 @@ export type SeccionDigest =
   // dos, del preventista (`digest_secciones_del_rol` decide quién recibe cuál).
   | "riesgo_preventistas"
   | "mis_ventas"
-  | "mis_atrasados";
+  | "mis_atrasados"
+  // Del admin: lo que quedó sin resolver de días anteriores.
+  | "rutas_abiertas"
+  | "transferencias";
 
 /**
  * Qué claves del JSON de `bot_metricas_admin_dia` habilita cada sección.
@@ -57,6 +60,8 @@ export const SECCIONES: Record<SeccionDigest, readonly string[]> = {
   riesgo_preventistas: [],
   mis_ventas: [],
   mis_atrasados: [],
+  rutas_abiertas: ["rutas_abiertas"],
+  transferencias: ["transferencias_sin_verificar"],
 };
 
 /**

@@ -5,6 +5,8 @@
  *   1. Admin/encargado carga el EFECTIVO CONTADO (ola 3, #1730). La diferencia contra el efectivo a
  *      entregar sale sola, y el estado también: sin diferencia queda confirmada; con diferencia, en
  *      disconformidad (la resuelve un admin). No se elige.
+ *      Con «primero se cuenta y después se ve» (`contarAntesDeVer`), hasta tocar «Ya conté» no se muestra
+ *      ninguna cifra ni se puede cerrar; lo contado queda guardado (`contar_caja`) y cambiarlo pide el motivo.
  *   2. Agrega observaciones (obligatorias si queda en disconformidad).
  *   3. Revisa los gastos pagados con la plata del día: suma, edita o quita. Cada uno se carga
  *      con el mismo «Registrar gasto» de la vista Gastos, con la plata fija en esta rendición.
@@ -47,7 +49,7 @@ import type {
 } from '../../types/gastos'
 
 import RedondeosDeRendicion from '../rendiciones/RedondeosDeRendicion'
-import type { RedondeosRendicion } from '../../types'
+import type { ConteoDeCaja, ConteoGuardado, RedondeosRendicion } from '../../types'
 
 const ModalGasto = lazyWithReload(() => import('./ModalGasto'))
 
@@ -103,6 +105,12 @@ export interface ModalCerrarRendicionProps {
   efectivoContadoPrevio?: number | null
   /** #1699 (P1): el detalle de los redondeos del día, para ver al cerrar. */
   redondeos?: RedondeosRendicion | null
+  /** La sucursal pide contar antes de ver: sin contar no se muestra cuánto tenía que haber ni se cierra. */
+  contarAntesDeVer?: boolean
+  /** Lo que ya se contó de esta caja, si se contó y no se cerró. */
+  conteoPrevio?: ConteoDeCaja | null
+  /** Guarda lo contado; el motivo va cuando cambia lo que ya se había contado. */
+  onContar?: (contado: number, motivo?: string) => Promise<ConteoGuardado>
 }
 
 /** Días entre el de la rendición y hoy (local): el contado se corrige hasta 7 días después. */
@@ -138,11 +146,24 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
   guardando,
   corregirDisconformidad = false,
   efectivoContadoPrevio = null,
-  redondeos = null
+  redondeos = null,
+  contarAntesDeVer = false,
+  conteoPrevio = null,
+  onContar
 }: ModalCerrarRendicionProps) {
   // Ola 3 (#1730): lo que contó quien recibe la plata. Vacío hasta que lo cargue: sin él no se cierra.
   const contadoPrevio = corregirDisconformidad ? efectivoContadoPrevio : null
-  const [contado, setContado] = useState<number | null>(() => contadoPrevio)
+  // Contar antes de ver: lo último que guardó el server. Sin eso no se muestra nada.
+  const [conteo, setConteo] = useState<ConteoDeCaja | null>(() => (contarAntesDeVer ? conteoPrevio : null))
+  const oculto = contarAntesDeVer && conteo === null
+  const [recontando, setRecontando] = useState(false)
+  const [contando, setContando] = useState(false)
+  const [motivoRecuento, setMotivoRecuento] = useState('')
+  // Alguien la contó mientras la ventana estaba abierta: el server pide el motivo para cambiarlo.
+  const [pideMotivo, setPideMotivo] = useState(false)
+  const [errorConteo, setErrorConteo] = useState('')
+  const [cambioMientrasContaba, setCambioMientrasContaba] = useState(false)
+  const [contado, setContado] = useState<number | null>(() => conteo?.contado ?? contadoPrevio)
   const [motivoContado, setMotivoContado] = useState('')
   const cambiaContado = contadoPrevio !== null && contado !== null && contado !== contadoPrevio
   // El día argentino, como `_tablero_hoy()` del server.
@@ -182,6 +203,36 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
   const diferencia = totalCobrado - totalEntregado
   const { cantidad: cantidadGastos, total: totalGastos } = totalDelCierre(items)
   const aEntregar = efectivoAEntregar(totalEfectivo, totalGastos, totalPagosPersonal, totalFaltantesEmpleados)
+  const faltaMotivo = (recontando || pideMotivo) && !motivoRecuento.trim()
+  const yaConte = async (): Promise<void> => {
+    if (contado === null || ilegibles.hay || contando || faltaMotivo || !onContar) return
+    setContando(true)
+    setErrorConteo('')
+    try {
+      const motivo = motivoRecuento.trim()
+      const guardado = await (motivo ? onContar(contado, motivo) : onContar(contado))
+      setConteo(guardado)
+      setRecontando(false)
+      setPideMotivo(false)
+      setMotivoRecuento('')
+      // Contra lo que traía la ventana al abrirse, sin los gastos en borrador.
+      const alAbrir = efectivoAEntregar(totalEfectivo, totalDelCierre(itemsDelCierre(gastos)).total, totalPagosPersonal, totalFaltantesEmpleados)
+      setCambioMientrasContaba(Math.abs(guardado.a_entregar - alAbrir) >= 0.005)
+    } catch (e) {
+      const mensaje = (e as Error).message
+      setErrorConteo(mensaje)
+      if (/Ya se habían contado/.test(mensaje)) setPideMotivo(true)
+    } finally {
+      setContando(false)
+    }
+  }
+  const dejarComoEstaba = (): void => {
+    setContado(conteo?.contado ?? null)
+    setRecontando(false)
+    setMotivoRecuento('')
+    setErrorConteo('')
+  }
+
   // El estado sale del número (la misma regla del server): no lo elige quien cierra.
   const diferenciaCaja = contado === null ? null : diferenciaContado(aEntregar, contado)
   const estado: 'confirmada' | 'disconformidad' =
@@ -228,7 +279,7 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
   }
 
   const handleSubmit = async (): Promise<void> => {
-    if (contado === null || ilegibles.hay || aEntregar < 0 || contadoVencido) return
+    if (contado === null || ilegibles.hay || aEntregar < 0 || contadoVencido || oculto || recontando) return
     if (cambiaContado && !motivoContado.trim()) return
     const cambios = cambiosDelCierre(items, vistos, pagosPersonalVisto, faltantesVisto, cobrosVisto, huellas, contado)
     await onConfirmar(
@@ -248,6 +299,11 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
             Rendición de <span className="font-semibold text-gray-800 dark:text-white">{transportistaNombre}</span>{' '}
             del <span className="font-semibold text-gray-800 dark:text-white">{formatFechaCorta(fecha)}</span>
           </p>
+          {oculto ? (
+            <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">
+              Cuánto tiene que haber se ve después de contar.
+            </p>
+          ) : (<>
           <div className="grid grid-cols-3 gap-3 mt-3 text-sm">
             <div>
               <p className="text-xs text-gray-500">Cobrado</p>
@@ -274,10 +330,11 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
               <p className="font-bold text-blue-700 dark:text-blue-400">{formatPrecio(totalCtasCte)}</p>
             </div>
           </div>
+          </>)}
         </div>
 
         {/* Efectivo */}
-        <div className="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-3 text-sm space-y-1">
+        {!oculto && <div className="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-3 text-sm space-y-1">
           <p className="text-xs font-medium text-gray-500">Efectivo</p>
           <div className="flex items-center justify-between">
             <span className="text-gray-600 dark:text-gray-400">Cobrado en efectivo</span>
@@ -319,7 +376,7 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
                 : ' Lo que el chofer pagó de su bolsillo se carga como gasto de «Un empleado»: antes hay que darlo de alta en Personal.'}
             </p>
           )}
-        </div>
+        </div>}
 
         {/* Ola 3 (#1730): el efectivo contado. La diferencia y el estado salen de este número. */}
         <div>
@@ -337,9 +394,64 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
             onChange={setContado}
             commitOnChange
             motivoVacio="Poné cuánto efectivo contaste"
-            className="w-full sm:w-56 px-3 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600 dark:text-white text-sm"
+            disabled={contando || (conteo !== null && !recontando)}
+            className="w-full sm:w-56 px-3 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600 dark:text-white text-sm disabled:opacity-60"
             aria-describedby="cierre-contado-ayuda"
           />
+          {contarAntesDeVer && conteo !== null && conteo.contado_primero !== conteo.contado && (
+            <p className="mt-1 text-xs text-gray-600 dark:text-gray-300">
+              {`Primero se contaron ${formatPrecio(conteo.contado_primero)}.`}
+            </p>
+          )}
+          {contarAntesDeVer && (recontando || pideMotivo) && (
+            <div className="mt-2">
+              <label className="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1" htmlFor="cierre-motivo-recuento">
+                Por qué cambia lo contado <span className="text-red-500">*</span>
+              </label>
+              <input
+                id="cierre-motivo-recuento"
+                type="text"
+                value={motivoRecuento}
+                onChange={e => setMotivoRecuento(e.target.value)}
+                placeholder="Ej: había dos billetes pegados"
+                className="w-full px-3 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600 dark:text-white text-sm"
+              />
+            </div>
+          )}
+          {contarAntesDeVer && errorConteo && (
+            <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">{errorConteo}</p>
+          )}
+          {contarAntesDeVer && (
+            <div className="mt-2 flex flex-wrap gap-2">
+              {oculto || recontando ? (
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="md"
+                  onClick={() => { void yaConte() }}
+                  disabled={contado === null || ilegibles.hay || contando || faltaMotivo}
+                  loading={contando}
+                >
+                  Ya conté
+                </Button>
+              ) : (
+                <Button type="button" variant="secondary" size="md" onClick={() => setRecontando(true)} disabled={guardando}>
+                  Volver a contar
+                </Button>
+              )}
+              {recontando && (
+                <Button type="button" variant="ghost" size="md" onClick={dejarComoEstaba} disabled={contando}>
+                  Dejarlo como estaba
+                </Button>
+              )}
+            </div>
+          )}
+          {cambioMientrasContaba && !recontando && (
+            <p role="alert" className="mt-2 text-sm text-amber-700 dark:text-amber-300">
+              Los cobros o los gastos de esta caja cambiaron mientras contabas. Cerrá esta ventana y volvé a abrirla para
+              ver los números de ahora: lo que contaste queda guardado.
+            </p>
+          )}
           {contadoPrevio !== null && (
             <p className="mt-1 text-xs text-gray-600 dark:text-gray-300">
               {`Al cerrar se contaron ${formatPrecio(contadoPrevio)}.`}
@@ -366,9 +478,12 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
             </div>
           )}
           <p id="cierre-contado-ayuda" className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-            Contá la plata que te entregan y escribí cuánto hay. Ejemplo: a entregar $ 100.000 y contás $ 95.000: faltan $ 5.000 y queda en disconformidad.
+            {oculto
+              ? 'Contá la plata que te entregan, escribí cuánto hay y tocá «Ya conté». Queda guardado: cambiarlo después pide el motivo.'
+              : conteo !== null ? 'Lo que contaste queda guardado. Si hay que contar de nuevo, se escribe por qué cambia.'
+              : 'Contá la plata que te entregan y escribí cuánto hay. Ejemplo: a entregar $ 100.000 y contás $ 95.000: faltan $ 5.000 y queda en disconformidad.'}
           </p>
-          {diferenciaCaja !== null && !ilegibles.hay && (
+          {diferenciaCaja !== null && !ilegibles.hay && !oculto && !recontando && (
             <div
               role="status"
               className={`mt-2 flex items-start gap-2 rounded-lg p-2 text-sm ${
@@ -402,13 +517,13 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
         <div>
           <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1 flex items-center gap-1">
             <FileText className="w-4 h-4" />
-            Observaciones {estado === 'disconformidad' && <span className="text-red-500">*</span>}
+            Observaciones {!oculto && estado === 'disconformidad' && <span className="text-red-500">*</span>}
           </label>
           <textarea
             value={observaciones}
             onChange={e => setObservaciones(e.target.value)}
             rows={3}
-            placeholder={estado === 'disconformidad'
+            placeholder={!oculto && estado === 'disconformidad'
               ? 'Describí qué hay que revisar (ej: faltan $500 en efectivo, cheque rechazado…)'
               : 'Opcional: notas sobre el día…'}
             className="w-full px-3 py-2 border rounded-lg resize-none dark:bg-gray-700 dark:border-gray-600 dark:text-white text-sm"
@@ -530,16 +645,16 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
         <Button variant="ghost" size="md" onClick={onClose} disabled={guardando}>
           Cancelar
         </Button>
-        <Button
+        {!oculto && <Button
           variant={estado === 'confirmada' ? 'success' : 'danger'}
           size="md"
           onClick={handleSubmit}
-          disabled={guardando || contado === null || ilegibles.hay || aEntregar < 0 || contadoVencido
+          disabled={guardando || recontando || contado === null || ilegibles.hay || aEntregar < 0 || contadoVencido
             || (cambiaContado && !motivoContado.trim()) || (estado === 'disconformidad' && !observaciones.trim())}
           loading={guardando}
         >
           {corregirDisconformidad ? 'Guardar la corrección' : estado === 'confirmada' ? 'Confirmar rendición' : 'Marcar disconformidad'}
-        </Button>
+        </Button>}
       </div>
     </ModalBase>
   )

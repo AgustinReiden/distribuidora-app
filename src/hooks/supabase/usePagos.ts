@@ -276,7 +276,7 @@ export function usePagos(): UsePagosReturnExtended {
         idempotentReplay: raw.idempotent_replay === true,
       }
     } catch (error) {
-      notifyError('Error al registrar pago: ' + (error as Error).message)
+      notifyError('Error al registrar pago: ' + errorDeCajaCerrada((error as Error).message, input.cobradoPor ?? null, []))
       throw error
     }
   }
@@ -333,7 +333,7 @@ export function usePagos(): UsePagosReturnExtended {
         idempotentReplay: raw.idempotent_replay === true,
       }
     } catch (error) {
-      notifyError('Error al registrar pago: ' + (error as Error).message)
+      notifyError('Error al registrar pago: ' + errorDeCajaCerrada((error as Error).message, input.cobradoPor ?? null, []))
       throw error
     }
   }
@@ -407,7 +407,8 @@ export function usePagos(): UsePagosReturnExtended {
         prev.map(p => (p.id === pagoId ? { ...p, forma_pago: nuevaFormaPago } : p)),
       )
     } catch (error) {
-      notifyError('Error al actualizar forma de pago: ' + (error as Error).message)
+      // La caja es la de quien cobró ese pago, que acá no se sabe.
+      notifyError('Error al actualizar forma de pago: ' + errorDeCajaCerrada((error as Error).message, undefined, []))
       throw error
     }
   }

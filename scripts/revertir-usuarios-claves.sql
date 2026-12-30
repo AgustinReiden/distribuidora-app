@@ -37,7 +37,7 @@ BEGIN
   FOR r IN SELECT p.oid, md5(p.prosrc) AS md5 FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang
             WHERE p.pronamespace = 'public'::regnamespace AND l.lanname IN ('sql', 'plpgsql') AND p.proname <> '_sesion_abierta'
               AND p.prosrc LIKE '%clave_provisoria AND public._sesion_abierta()%' LOOP
-    EXECUTE regexp_replace(pg_get_functiondef(r.oid), ' AND NOT (p[ef]\.)?clave_provisoria AND public\._sesion_abierta\(\)', '', 'g');
+    EXECUTE regexp_replace(pg_get_functiondef(r.oid), ' AND NOT (p[ef]?\.)?clave_provisoria AND public\._sesion_abierta\(\)', '', 'g');
     v_sega := replace(v_sega, r.md5, (SELECT md5(p.prosrc) FROM pg_proc p WHERE p.oid = r.oid));
   END LOOP;
   EXECUTE v_sega;

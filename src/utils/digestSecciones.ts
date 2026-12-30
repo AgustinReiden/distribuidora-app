@@ -94,6 +94,18 @@ export const SECCIONES_DIGEST = [
     detalle: 'Los de su cartera que dejaron de comprar, con un botón para ver qué ofrecerles',
     roles: ['preventista'],
   },
+  {
+    key: 'rutas_abiertas',
+    label: 'Rutas que quedaron abiertas',
+    detalle: 'De días anteriores, con boletas sin marcar',
+    roles: ['admin'],
+  },
+  {
+    key: 'transferencias',
+    label: 'Transferencias sin verificar',
+    detalle: 'Cuántas son, cuánta plata y la más vieja',
+    roles: ['admin'],
+  },
 ] as const
 
 export type SeccionDigestKey = (typeof SECCIONES_DIGEST)[number]['key']

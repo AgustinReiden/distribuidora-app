@@ -133,6 +133,7 @@ BEGIN
       ('ultima_fecha_caja_cerrada(bigint,uuid)',      'WHERE pe.id = auth.uid() AND COALESCE(pe.activo, true)', 'pe.'),
       ('rendicion_dia_cerrada(date,bigint,uuid)',     'WHERE pe.id = auth.uid() AND COALESCE(pe.activo, true)', 'pe.'),
       ('_dias_atras_fecha_pedido(bigint)',            'WHERE pf.id = auth.uid() AND COALESCE(pf.activo, true)', 'pf.'),
+      ('informar_cola_telefono(uuid,jsonb)',          'WHERE p.id = v_uid AND COALESCE(p.activo, true)', 'p.'),
       ('bot_admin_listar_config_digest()',                                       'FROM perfiles WHERE id = auth.uid()', ''),
       ('bot_admin_guardar_config_digest(uuid,boolean,integer,integer[],text[])', 'FROM perfiles WHERE id = auth.uid()', ''),
       ('bot_admin_guardar_aviso_atrasados(uuid,boolean,integer,integer[])',      'FROM perfiles WHERE id = auth.uid()', '')

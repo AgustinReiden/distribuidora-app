@@ -9,7 +9,7 @@
 --   P3  · #1249: 'Efectivo' y 'cuenta_corriente' en el cobro de una boleta ->
 --         22023. 'adelanto_sueldo' (#1721: el admin lo carga contra una boleta) a
 --         un cliente que no es la ficha de un empleado -> P0001
---   P4  · #1246: fecha futura (admin) -> 22023; ayer (transportista) -> 42501
+--   P4  · #1246: fecha futura (admin) -> 22023; ayer (transportista) y 4 días atrás (encargado) -> 42501
 --   P5  · #1246: el transportista cobra un pedido que no tiene asignado -> 42501
 --   P7  · #1246: cobrar un pedido cancelado -> 22023
 --   F1  · #1249: el FIFO con 'mp', el masivo con 'otros' y el cambio de forma a
@@ -24,7 +24,7 @@
 --   P1  · el preventista cobra su pedido; el pago queda con el cliente del pedido
 --         y a nombre del preventista
 --   P2  · cobrar exacto lo que falta salda la boleta
---   P4  · el admin cobra con fecha de ayer
+--   P4  · el admin y el encargado cobran con fecha de ayer
 --   P5  · el transportista cobra el pedido que tiene asignado
 --   P6  · el mismo client_request_id dos veces cobra una sola vez
 --   F1  · formas_pago() es la lista; el cambio de forma a 'transferencia' anda
@@ -351,8 +351,12 @@ BEGIN
   j := pg_temp.t_rpc(tr, pg_temp.t_sql_cobro(v_ped2, pg_temp.t_metodo(10), pg_temp.t_hoy() - 1));
   f := pg_temp.t_rech_j(f, 'transportista con fecha de ayer', j, '42501', '%Solo un admin%');
   IF en IS NOT NULL THEN
-    j := pg_temp.t_rpc(en, pg_temp.t_sql_cobro(v_ped, pg_temp.t_metodo(10), pg_temp.t_hoy() - 1));
-    f := pg_temp.t_rech_j(f, 'encargado con fecha de ayer', j, '42501', '%Solo un admin%');
+    -- Hasta politicas_comerciales.dias_atras_cobro_encargado días atrás; antes, sólo hoy.
+    UPDATE public.politicas_comerciales SET dias_atras_cobro_encargado = 3 WHERE sucursal_id = s;
+    j := pg_temp.t_rpc(en, pg_temp.t_sql_cobro(v_ped2, pg_temp.t_metodo(10), pg_temp.t_hoy() - 1));
+    f := pg_temp.t_ok_j(f, 'encargado con fecha de ayer', j);
+    j := pg_temp.t_rpc(en, pg_temp.t_sql_cobro(v_ped2, pg_temp.t_metodo(10), pg_temp.t_hoy() - 4));
+    f := pg_temp.t_rech_j(f, 'encargado con fecha de 4 días atrás', j, '42501', '%admin%');
   END IF;
   j := pg_temp.t_rpc(a, pg_temp.t_sql_cobro(v_ped, pg_temp.t_metodo(10), pg_temp.t_hoy() - 1));
   f := pg_temp.t_ok_j(f, 'admin con fecha de ayer', j);

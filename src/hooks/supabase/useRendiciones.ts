@@ -12,6 +12,7 @@ import type {
   UseRendicionesReturn,
   EstadoRendicion,
   CambiosGastosRendicion,
+  ConteoGuardado,
   FaltanteDeRendicion,
   GastoDeRendicion,
   ResolucionRendicion
@@ -251,6 +252,25 @@ export function useRendiciones(): UseRendicionesReturn {
     }
   }, [ultimoRango, fetchResumen, recargarConFallo, claveCierre])
 
+  // Guarda lo contado y recién ahí dice cuánto tenía que haber. El fallo lo muestra la ventana de cierre.
+  const contarCaja = useCallback(async (
+    fecha: string,
+    transportistaId: string,
+    contado: number,
+    motivo?: string
+  ): Promise<ConteoGuardado> => {
+    const { data, error } = await supabase.rpc('contar_caja', {
+      p_fecha: fecha,
+      p_transportista_id: transportistaId,
+      p_contado: contado,
+      p_motivo: motivo ?? null
+    })
+    // Repetir el mismo número no suma otro conteo: si la respuesta se perdió, se reintenta igual.
+    if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo guardar lo que contaste. Revisá la señal y tocá «Ya conté» de nuevo.')
+    const raw = (data ?? {}) as Record<string, unknown>
+    return { contado: Number(raw.contado), contado_primero: Number(raw.contado_primero), a_entregar: Number(raw.a_entregar) }
+  }, [])
+
   const resolverRendicion = useCallback(async (
     fecha: string,
     transportistaId: string,
@@ -352,6 +372,7 @@ export function useRendiciones(): UseRendicionesReturn {
     fetchResumen,
     desmarcarControlada,
     confirmarRendicion,
+    contarCaja,
     resolverRendicion,
     deshacerResolucion,
     consultarControl,

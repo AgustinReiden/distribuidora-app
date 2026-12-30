@@ -18,6 +18,8 @@ import { NotificationProvider, useNotification } from './contexts/NotificationCo
 import { AuthDataProvider, type AuthDataContextValue } from './contexts/AuthDataContext'
 import { SucursalProvider, useSucursal } from './contexts/SucursalContext'
 import type { PerfilDB } from './types'
+import { identificarSesion } from './lib/sentry'
+import { useInformarColaDelTelefono } from './hooks/useInformarColaDelTelefono'
 import { useOfflineSync, type UseOfflineSyncReturn } from './hooks/useOfflineSync'
 import { useRealtimeInvalidation } from './hooks/useRealtimeInvalidation'
 import { useSyncManager, type SyncDependencies } from './hooks/useSyncManager'
@@ -95,6 +97,7 @@ const PedidosDepositoContainer = lazyWithReload(() => import('./components/conta
 const VistaSalvedades = lazyWithReload(() => import('./components/vistas/VistaSalvedades'))
 const VistaGeolocalizacion = lazyWithReload(() => import('./components/vistas/VistaGeolocalizacion'))
 const AnalyticsContainer = lazyWithReload(() => import('./components/containers/AnalyticsContainer'))
+const CuentasPorCobrarContainer = lazyWithReload(() => import('./components/containers/CuentasPorCobrarContainer'))
 const ReportesContainer = lazyWithReload(() => import('./components/containers/ReportesContainer'))
 const ComisionesContainer = lazyWithReload(() => import('./components/containers/ComisionesContainer'))
 const MetasContainer = lazyWithReload(() => import('./components/containers/MetasContainer'))
@@ -227,6 +230,8 @@ function MainAppInner({ user, perfil, logout, authReady }: {
     sincronizarPedidos
   } = offlineSync
 
+  useInformarColaDelTelefono({ userId: user?.id ?? null, isOnline })
+
   const hasPendingSync = pedidosPendientes.length > 0
 
   useEffect(() => {
@@ -294,6 +299,13 @@ function MainAppInner({ user, perfil, logout, authReady }: {
 
   // Use sucursal-resolved role for permissions
   const effectiveRol = currentSucursalRol ?? perfil?.rol
+  const userId = user?.id ?? null
+  useEffect(() => {
+    identificarSesion(userId ? { id: userId, rol: effectiveRol ?? null, sucursalId: currentSucursalId } : null)
+  }, [userId, effectiveRol, currentSucursalId])
+  // Al salir se desmonta la app: sin esto los errores del login quedarían a nombre del anterior.
+  useEffect(() => () => identificarSesion(null), [])
+
   const isAdmin = effectiveRol === 'admin'
   const isPreventista = effectiveRol === 'preventista'
   // Los roles extra (mig 155) SUMAN capacidades al rol primario, no lo
@@ -501,6 +513,11 @@ function MainAppInner({ user, perfil, logout, authReady }: {
                 <Route
                   path="/rendiciones"
                   element={guardar('/rendiciones', <VistaRendiciones />)}
+                />
+
+                <Route
+                  path="/cuentas-por-cobrar"
+                  element={guardar('/cuentas-por-cobrar', <CuentasPorCobrarContainer />)}
                 />
 
                 <Route

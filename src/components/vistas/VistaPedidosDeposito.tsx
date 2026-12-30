@@ -21,7 +21,8 @@ import { ErrorState } from '../ui/EmptyState'
 import { toneDeEstadoPedido } from '../../lib/estadoTones'
 import { formatFecha, getEstadoLabel } from '../../utils/formatters'
 import { lineaItemImpresion } from '../../lib/pdf/utils/lineaItem'
-import { consolidarCarga, type OpcionesManifiesto } from '../../utils/manifiestoCarga'
+import { consolidarCarga, type LineaCarga, type OpcionesManifiesto } from '../../utils/manifiestoCarga'
+import { textoVencidas } from '../../utils/vencidas'
 import {
   catalogoDeCambios,
   pedidosACargar,
@@ -45,6 +46,11 @@ export interface VistaPedidosDepositoProps {
 
 function nombreCliente(p: PedidoDeposito): string {
   return p.cliente?.nombre_fantasia || p.cliente?.razon_social || `Pedido #${p.id}`
+}
+
+/** Cuántas de ese renglón salen vencidas: es para mirarlas antes de cargarlas. */
+function Vencidas({ n }: { n: number | undefined }): ReactElement | null {
+  return n ? <Badge tone="warning" className="shrink-0 self-start">{textoVencidas(n)}</Badge> : null
 }
 
 const ParadaDeposito = memo(function ParadaDeposito({ pedido, orden }: { pedido: PedidoDeposito; orden?: number | null }): ReactElement {
@@ -85,7 +91,7 @@ const ParadaDeposito = memo(function ParadaDeposito({ pedido, orden }: { pedido:
       {pedido.items.length > 0 && (
         <ul className="mt-2 space-y-0.5 text-sm text-gray-800 dark:text-gray-200" aria-label={`Productos de ${nombreCliente(pedido)}`}>
           {pedido.items.map((it) => (
-            <li key={it.id}>{lineaItemImpresion(it)}</li>
+            <li key={it.id}>{lineaItemImpresion(it)} <Vencidas n={it.vencidas} /></li>
           ))}
         </ul>
       )}
@@ -108,10 +114,11 @@ function CargaRuta({ ruta, opciones }: { ruta: RutaDeposito; opciones: OpcionesM
   if (grupos.length === 0) {
     return <p className="text-sm text-gray-500 dark:text-gray-400">No hay productos para cargar.</p>
   }
-  const linea = (l: { cantidad: number; texto: string }, i: number) => (
+  const linea = (l: LineaCarga, i: number) => (
     <li key={i} className="flex gap-2 text-sm">
       <span className="w-12 shrink-0 text-right font-semibold tabular-nums text-gray-900 dark:text-white">{l.cantidad}x</span>
       <span className="text-gray-800 dark:text-gray-200">{l.texto}</span>
+      <Vencidas n={l.vencidas} />
     </li>
   )
   return (

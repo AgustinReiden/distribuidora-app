@@ -182,7 +182,7 @@ BEGIN
   -- -------------------------------------------------------------------- F1 --
   SELECT string_agg(k, ',' ORDER BY k COLLATE "C") INTO v_claves
     FROM jsonb_object_keys(public.bot_metricas_admin_dia(v_ayer, 1)::jsonb) k;
-  IF v_claves IS DISTINCT FROM 'cuentas_por_cobrar,cxc_vencido,delta_pct,entregado_dia,fecha,pendientes_entrega,pendientes_pago,promedio_7d,recorridos_hoy,rendiciones_pendientes,stock_critico,sucursal_id,top_clientes,top_productos,ventas_dia' THEN
+  IF v_claves IS DISTINCT FROM 'cuentas_por_cobrar,cxc_vencido,delta_pct,entregado_dia,fecha,pendientes_entrega,pendientes_pago,promedio_7d,recorridos_hoy,rendiciones_pendientes,rutas_abiertas,stock_critico,sucursal_id,top_clientes,top_productos,transferencias_sin_verificar,ventas_dia' THEN
     v_fallas := v_fallas || format('F1 · (regresión) cambiaron las claves del JSON: %s', v_claves);
   END IF;
   SELECT string_agg(k || ':' || jsonb_typeof(j->k), ',' ORDER BY k COLLATE "C") INTO v_claves

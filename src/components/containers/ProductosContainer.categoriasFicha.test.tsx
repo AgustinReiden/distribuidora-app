@@ -47,6 +47,7 @@ vi.mock('../../hooks/queries', () => {
     usePromocionesListQuery: () => ({ data: [] }),
   }
 })
+vi.mock('../../hooks/queries/useReposicionQuery', () => ({ useReposicionQuery: () => ({ data: undefined }) }))
 vi.mock('../../hooks/queries/useControlStockQuery', () => ({ useAplicarControlStockMutation: () => ({ mutateAsync: vi.fn() }) }))
 vi.mock('../../contexts/AuthDataContext', () => ({ useAuthData: () => ({ isAdmin: true, perfil: { rol: 'admin' } }) }))
 vi.mock('../../contexts/NotificationContext', () => ({ useNotification: () => ({ error: vi.fn(), success: vi.fn() }) }))

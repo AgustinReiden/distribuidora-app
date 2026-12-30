@@ -47,6 +47,8 @@ Deno.test("SECCIONES cubre exactamente la lista blanca de bot_digest_config_secc
     "riesgo_preventistas",
     "mis_ventas",
     "mis_atrasados",
+    "rutas_abiertas",
+    "transferencias",
   ];
   assertEquals(Object.keys(SECCIONES).sort(), [...enLaBase].sort());
 });

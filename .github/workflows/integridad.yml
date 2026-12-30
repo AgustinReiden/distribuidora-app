@@ -307,6 +307,15 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: node scripts/check-bot.mjs
 
+      # El plan de Supabase da 500 MB para las dos bases. Rojo desde los 400 sumados, o si no
+      # se pudo medir. Ver scripts/check-tamano-base.mjs. No necesita node_modules.
+      - name: Tamaño de la base contra el tope del plan
+        if: always()
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: node scripts/check-tamano-base.mjs
+
       # El recorrido de la cadena de sustituciones de regalo está escrito dos
       # veces: `pasosDeCadena` (TS, la pantalla de edición) y
       # `regalo_cadena_pasos` (SQL, lo que se guarda). Los dos corren los casos

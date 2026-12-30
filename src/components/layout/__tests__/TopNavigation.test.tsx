@@ -89,6 +89,7 @@ import TopNavigation from '../TopNavigation'
  *   L367-370  /transferencias        isAdminOrEncargado
  *   L372-375  /rendiciones           isAdminOrEncargado || isTransportista (#724)
  *   L377-380  /salvedades            isAdminOrEncargado
+ *   (caja)    /cuentas-por-cobrar    isAdminOrEncargado
  *   L382-385  /analytics             isAdmin
  *   L387-390  /comisiones            isAdmin
  *   L392-395  /metas                 isAdmin
@@ -101,13 +102,13 @@ const RUTAS_PERMITIDAS_POR_ROL: Record<RolUsuario, readonly string[]> = {
     '/dashboard', '/mis-entregas', '/pedidos', '/clientes', '/productos',
     '/reportes', '/usuarios', '/historial', '/configuracion', '/recorridos', '/recorrido-preventista',
     '/compras', '/proveedores', '/vencimientos', '/horarios-clientes', '/promociones',
-    '/transferencias', '/rendiciones', '/salvedades', '/analytics', '/comisiones',
+    '/transferencias', '/rendiciones', '/salvedades', '/cuentas-por-cobrar', '/analytics', '/comisiones',
     '/metas', '/reportes-gerenciales', '/estado-resultados', '/bot-telegram', '/geolocalizacion', '/gastos', '/vehiculos', '/personal',
   ],
   encargado: [
     '/mis-entregas', '/pedidos', '/clientes', '/productos', '/configuracion',
     '/recorridos', '/recorrido-preventista', '/compras', '/vencimientos',
-    '/horarios-clientes', '/transferencias', '/rendiciones', '/salvedades', '/gastos',
+    '/horarios-clientes', '/transferencias', '/rendiciones', '/salvedades', '/gastos', '/cuentas-por-cobrar',
   ],
   preventista: ['/hoy', '/dashboard', '/mis-entregas', '/pedidos', '/clientes', '/productos'],
   transportista: ['/pedidos', '/mis-entregas', '/rendiciones', '/clientes', '/productos'],
@@ -157,14 +158,14 @@ const ITEMS_OCULTOS = ['Recorrido Preventista', 'Centro de Analisis'] as const
 const LABELS_POR_ROL = {
   admin: [
     'Dashboard', 'Pedidos',
-    'Clientes', 'Reportes', 'Reportes Gerenciales', 'Estado de resultados', 'Exportar a Power BI', 'Comisiones', 'Objetivos',
+    'Clientes', 'Cuentas por Cobrar', 'Reportes', 'Reportes Gerenciales', 'Estado de resultados', 'Exportar a Power BI', 'Comisiones', 'Objetivos',
     'Productos', 'Compras', 'Vencimientos', 'Proveedores', 'Promociones', 'Mov. Sucursales',
     'Recorridos', 'Rendiciones', 'Salvedades', 'Geolocalización', 'Horarios a revisar', 'Mis entregas',
     'Gastos', 'Vehículos', 'Personal',
   ],
   encargado: [
     'Pedidos',
-    'Clientes',
+    'Clientes', 'Cuentas por Cobrar',
     'Productos', 'Compras', 'Vencimientos', 'Mov. Sucursales',
     'Recorridos', 'Rendiciones', 'Salvedades', 'Horarios a revisar', 'Mis entregas',
     'Gastos',
@@ -197,6 +198,7 @@ const RUTA_DE_LA_ETIQUETA: Record<string, string> = {
   'Pedidos': '/pedidos',
   'Mis entregas': '/mis-entregas',
   'Clientes': '/clientes',
+  'Cuentas por Cobrar': '/cuentas-por-cobrar',
   'Reportes': '/reportes',
   'Reportes Gerenciales': '/reportes-gerenciales',
   'Estado de resultados': '/estado-resultados',
