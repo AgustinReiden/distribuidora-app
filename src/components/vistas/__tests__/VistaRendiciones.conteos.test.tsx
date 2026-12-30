@@ -40,6 +40,8 @@ vi.mock('../../../hooks/usePropsModalGasto', () => ({
 }))
 
 import VistaRendiciones from '../VistaRendiciones'
+// La vista la carga recién al abrirla: ya cargada, la espera del test no depende de cuánto tarde.
+import '../../modals/ModalCerrarRendicion'
 
 // Efectivo $ 10.000 + transferencia $ 2.000; de entregas $ 9.500 y de cuenta corriente $ 2.500; un gasto de $ 1.000.
 const fila = (extra: Record<string, unknown>) => ({
