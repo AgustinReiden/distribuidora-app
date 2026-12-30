@@ -17,6 +17,7 @@ const DE_LA_LISTA = { id: 77, items: [{ id: 1 }] }
 vi.mock('../../hooks/queries', () => ({
   useComprasQuery: () => ({ data: [DE_LA_LISTA], isLoading: false }),
   useComprasTransferenciasQuery: () => ({ data: null }),
+  usePoliticasComercialesQuery: () => ({ politicas: { diasNotaCompraMesAnterior: 3 } }),
   useCompraQuery: () => ({ data: undefined }),
   useTraerCompraFresca: () => () => Promise.resolve(DE_LA_LISTA),
   useProveedoresQuery: () => ({ data: [] }),

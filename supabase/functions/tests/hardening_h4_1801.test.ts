@@ -707,6 +707,7 @@ function depsEscaneo(over: Partial<EscanearDeps> = {}) {
       llamadas.descargar++;
       return Promise.resolve(PDF);
     },
+    borrar: () => Promise.resolve(),
     generar: () => {
       llamadas.generar++;
       return Promise.resolve({

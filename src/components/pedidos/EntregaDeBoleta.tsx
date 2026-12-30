@@ -17,6 +17,7 @@ import { usePagos } from '../../hooks/supabase/usePagos'
 import { useAuthData } from '../../contexts/AuthDataContext'
 import { useNotification } from '../../contexts/NotificationContext'
 import { useTrabajoEnCurso } from '../../hooks/useTrabajoEnCurso'
+import { useCajaDelCobro } from '../../hooks/useCajaDelCobro'
 import { campoFechaDeEntrega } from '../../utils/fechaEntrega'
 import { fechaLocalISO } from '../../utils/formatters'
 import { datosDeEntrega, necesitaElegirChofer, type EleccionChofer } from '../../utils/choferDeEntrega'
@@ -26,6 +27,7 @@ import { avisoEntregaConPagoFallido, COBRO_YA_HABIA_ENTRADO } from '../../utils/
 import { esPedidoDeBaja } from '../../utils/pedidoDeBaja'
 import { lazyWithReload } from '../../utils/lazyWithReload'
 import type { PedidoDB, PagoDBWithUsuario } from '../../types'
+import AvisoRendicionCerrada from '../rendiciones/AvisoRendicionCerrada'
 import type { PagoPedidoPayload, EntregaSinPagoPayload } from '../modals/ModalPagoPedido'
 
 const ModalConfirmacion = lazyWithReload(() => import('../modals/ModalConfirmacion'))
@@ -99,8 +101,21 @@ export default function EntregaDeBoleta({ pedido, fechaInicial, onCerrar }: Entr
   const [hoy] = useState(fechaLocalISO)
   const campoFecha = () => {
     const campo = campoFechaDeEntrega({ esAdmin: isAdmin, diasAtras: politicas.diasAtrasFechaPedido, hoy })
-    return fechaInicial ? { ...campo, valorInicial: fechaInicial } : campo
+    return { ...campo, valorInicial: fechaInicial ?? campo.valorInicial, onChange: setFechaEntrega }
   }
+  // #1853: sin cobro de por medio, con la rendición del chofer de ese día controlada el server rechaza la
+  // entrega: se dice antes. Con cobro lo mira la ventana de pago, y sin chofer, la que lo pregunta.
+  const [fechaEntrega, setFechaEntrega] = useState(fechaInicial ?? hoy)
+  const chofer = pedido.transportista_id ?? null
+  const sinCobro = paso === 'confirmar' || paso === 'cambio'
+  const { controladaEseDia: frenada } = useCajaDelCobro(chofer ?? undefined, user?.id, fechaEntrega, sinCobro)
+  const bloqueo = frenada && (
+    <AvisoRendicionCerrada
+      de={chofer === user?.id ? null : transportistas.find(t => t.id === chofer)?.nombre || 'quien repartió'}
+      esAdmin={isAdmin}
+      entregas={{ cuantas: 1, fecha: fechaEntrega, controlada: true, otraFecha: true }}
+    />
+  )
 
   // Parada de cambio/devolución (canal='cambio'): al completarla se ajusta el stock y se marca el
   // pedido entregado en UNA llamada (completar_cambio_de_parada, idempotente; #1677). No hay cobro
@@ -231,6 +246,7 @@ export default function EntregaDeBoleta({ pedido, fechaInicial, onCerrar }: Entr
               visible: true, tipo: 'success', titulo: 'Confirmar cambio/devolución',
               mensaje: `¿Confirmar el cambio/devolución del pedido #${pedido.id}? Se ajustará el stock.`,
               campoFecha: campoFecha(),
+              bloqueo,
               onConfirm: fecha => { void confirmarCambio(fecha) },
             }
             : {
@@ -240,6 +256,7 @@ export default function EntregaDeBoleta({ pedido, fechaInicial, onCerrar }: Entr
               // ayer: con la fecha fija en hoy, la rendición del día del reparto
               // quedaba vacía y la del día que se cargó, inflada.
               campoFecha: campoFecha(),
+              bloqueo,
               onConfirm: fecha => { void confirmarEntrega(fecha) },
             }}
           onClose={onCerrar}
@@ -256,6 +273,7 @@ export default function EntregaDeBoleta({ pedido, fechaInicial, onCerrar }: Entr
           esAdmin={isAdmin}
           diasAtrasFechaEntrega={politicas.diasAtrasFechaPedido}
           fechaInicial={fechaInicial}
+          yoId={user?.id ?? null}
         />
       )}
       {/* Con saldo: un solo botón, y «Cuenta corriente (sin cobrar)». Sin chofer, lo pide ahí (#1204). */}
@@ -269,6 +287,7 @@ export default function EntregaDeBoleta({ pedido, fechaInicial, onCerrar }: Entr
           onConfirmar={entregarConPago}
           soloAnulacion={esPedidoDeBaja(pedido.estado)}
           isAdmin={isAdmin}
+          diasAtrasCobro={isEncargado ? politicas.diasAtrasCobroEncargado : 0}
           diasAtrasFechaEntrega={politicas.diasAtrasFechaPedido}
           fechaEntregaInicial={fechaInicial}
           modoEntregaTransportista

@@ -26,6 +26,7 @@ import type { PedidoDB, PerfilDB, ClienteDB, ProductoDB } from '../../types';
 import { CampoNumero } from '../ui/CampoNumero'
 import { numeroEditable } from '../../utils/calculations';
 import { leerDecimalSinMiles, leerEntero } from '../../utils/normalizarNumero';
+import { vencidasPorPedido, type VencidasDePedido } from '../../utils/vencidas';
 import EtiquetaRefechado from '../pedidos/EtiquetaRefechado';
 import { esperarPintado } from '../../utils/esperarPintado';
 import { ubicacionesSospechosas, type UbicacionSospechosa } from '../../utils/ubicacionSospechosa';
@@ -134,6 +135,10 @@ export interface ModalGestionRutasProps {
   /** Para el modal de cambio/devolución embebido (agregar parada). */
   clientes?: ClienteDB[];
   productos?: ProductoDB[];
+  /** Lo que cada pedido lleva y va a estar vencido el día de la ruta. Se avisa y no frena. */
+  vencidosPorPedido?: VencidasDePedido[];
+  /** Qué pedidos se están eligiendo y para qué día: con eso se buscan sus vencidas. */
+  onPedidosALaVista?: (ids: string[], fecha: string) => void;
   /** La sucursal arma la ruta y la reparte el mismo día: propone la fecha de hoy. Sin dato, mañana. */
   rutaSaleMismoDia?: boolean;
   /**
@@ -338,6 +343,8 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
   pedidos,
   clientes = [],
   productos = [],
+  vencidosPorPedido,
+  onPedidosALaVista,
   rutaSaleMismoDia,
   onCrearCambio,
   onArmarRuta,
@@ -588,6 +595,11 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
     [modoDividir, transportistaSeleccionado, paradasExistentes, disponiblesFiltrados],
   );
 
+  const vencidas = useMemo(() => vencidasPorPedido(vencidosPorPedido), [vencidosPorPedido]);
+  const idsALaVista = pedidosVisibles.map(p => p.id).join(',');
+  useEffect(() => {
+    onPedidosALaVista?.(idsALaVista ? idsALaVista.split(',') : [], fechaEntrega);
+  }, [idsALaVista, fechaEntrega, onPedidosALaVista]);
 
   // Selección de paradas. En modo dividir se siembra con TODO el pool (el caso
   // común es rutear todo y dividir). En modo 1 chofer se siembra una vez por
@@ -1744,6 +1756,9 @@ const ModalGestionRutas = memo(function ModalGestionRutas({
                                 <p className="text-sm text-gray-500 truncate">{pedido.cliente?.direccion}</p>
                                 {/* #1697: no se entregó en su día y la entrega pasó sola al día siguiente. */}
                                 <EtiquetaRefechado pedido={pedido} className="mt-0.5" />
+                                {vencidas.has(String(pedido.id)) && (
+                                  <p className="text-xs font-medium text-amber-700">Lleva {vencidas.get(String(pedido.id))}</p>
+                                )}
                                 <p className="text-xs text-gray-400">
                                   <span
                                     className={columnaFiltrada === 'entrega' ? resaltar : undefined}

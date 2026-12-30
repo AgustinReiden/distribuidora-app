@@ -17,9 +17,12 @@ import {
   useActualizarDiasAtrasFechaPedidoMutation,
   useActualizarMultiploRedondeoPrecioMutation,
   useActualizarComisionPctSimulacionMutation,
+  useActualizarDiasNotaCompraMesAnteriorMutation,
   useActualizarDiasAvisoTransferenciaMutation,
   useActualizarCierraCajasDesdeMutation,
   useActualizarRutaSaleMismoDiaMutation,
+  useActualizarDiasAtrasCobroMutation,
+  useActualizarContarAntesDeVerMutation,
   useActualizarAlicuotaIibbMutation,
   useActualizarMargenRedondeoCobroMutation,
   useActualizarVentaEmpleadosCuentaMetasMutation,
@@ -56,9 +59,12 @@ export default function ConfiguracionContainer() {
   const actualizarVentana = useActualizarVentanaPrecioAnteriorMutation()
   const actualizarAlertasCombos = useActualizarAlertasCombosMutation()
   const actualizarDiasAtrasFechaPedido = useActualizarDiasAtrasFechaPedidoMutation()
+  const actualizarDiasNotaCompra = useActualizarDiasNotaCompraMesAnteriorMutation()
   const actualizarDiasAvisoTransferencia = useActualizarDiasAvisoTransferenciaMutation()
   const actualizarCierraCajasDesde = useActualizarCierraCajasDesdeMutation()
   const actualizarRutaSaleMismoDia = useActualizarRutaSaleMismoDiaMutation()
+  const actualizarDiasAtrasCobro = useActualizarDiasAtrasCobroMutation()
+  const actualizarContarAntesDeVer = useActualizarContarAntesDeVerMutation()
   const actualizarAlicuotaIibb = useActualizarAlicuotaIibbMutation()
   const actualizarMargenRedondeoCobro = useActualizarMargenRedondeoCobroMutation()
   const actualizarVentaEmpleadosMetas = useActualizarVentaEmpleadosCuentaMetasMutation()
@@ -175,6 +181,19 @@ export default function ConfiguracionContainer() {
     }
   }, [actualizarDiasAtrasFechaPedido, notify])
 
+  const handleGuardarDiasNotaCompra = useCallback(async (dias: number) => {
+    try {
+      await actualizarDiasNotaCompra.mutateAsync(dias)
+      notify.success(
+        dias === 0
+          ? 'Quien no es admin carga notas del proveedor sólo de este mes'
+          : `Las notas del proveedor de un mes se cargan hasta el día ${dias} del mes siguiente`
+      )
+    } catch (err) {
+      notify.error(err instanceof Error ? err.message : 'No se pudo guardar la configuración')
+    }
+  }, [actualizarDiasNotaCompra, notify])
+
   const handleGuardarDiasAvisoTransferencia = useCallback(async (dias: number) => {
     try {
       await actualizarDiasAvisoTransferencia.mutateAsync(dias)
@@ -203,6 +222,26 @@ export default function ConfiguracionContainer() {
       notify.error(err instanceof Error ? err.message : 'No se pudo guardar la configuración')
     }
   }, [actualizarRutaSaleMismoDia, notify])
+
+  const handleGuardarDiasAtrasCobro = useCallback(async (dias: number) => {
+    try {
+      await actualizarDiasAtrasCobro.mutateAsync(dias)
+      notify.success(dias === 0
+        ? 'El encargado cobra sólo con la fecha de hoy'
+        : `El encargado puede cargar cobros de hasta ${dias} ${dias === 1 ? 'día' : 'días'} atrás`)
+    } catch (err) {
+      notify.error(err instanceof Error ? err.message : 'No se pudo guardar la configuración')
+    }
+  }, [actualizarDiasAtrasCobro, notify])
+
+  const handleGuardarContarAntesDeVer = useCallback(async (activo: boolean) => {
+    try {
+      await actualizarContarAntesDeVer.mutateAsync(activo)
+      notify.success(activo ? 'Al cerrar una caja, primero se cuenta y después se ve' : 'Al cerrar una caja se ve antes de contar')
+    } catch (err) {
+      notify.error(err instanceof Error ? err.message : 'No se pudo guardar la configuración')
+    }
+  }, [actualizarContarAntesDeVer, notify])
 
   const handleGuardarAlicuotaIibb = useCallback(async (pct: number) => {
     try {
@@ -294,6 +333,10 @@ export default function ConfiguracionContainer() {
         puedeEditarDiasAtrasFechaPedido={isAdmin}
         guardandoDiasAtrasFechaPedido={actualizarDiasAtrasFechaPedido.isPending}
         onGuardarDiasAtrasFechaPedido={handleGuardarDiasAtrasFechaPedido}
+        diasNotaCompraMesAnterior={politicas.diasNotaCompraMesAnterior}
+        puedeEditarDiasNotaCompraMesAnterior={isAdmin}
+        guardandoDiasNotaCompraMesAnterior={actualizarDiasNotaCompra.isPending}
+        onGuardarDiasNotaCompraMesAnterior={handleGuardarDiasNotaCompra}
         diasAvisoTransferencia={politicas.diasAvisoTransferencia}
         puedeEditarDiasAvisoTransferencia={isAdmin}
         guardandoDiasAvisoTransferencia={actualizarDiasAvisoTransferencia.isPending}
@@ -306,6 +349,14 @@ export default function ConfiguracionContainer() {
         puedeEditarRutaSaleMismoDia={isAdmin}
         guardandoRutaSaleMismoDia={actualizarRutaSaleMismoDia.isPending}
         onGuardarRutaSaleMismoDia={handleGuardarRutaSaleMismoDia}
+        diasAtrasCobroEncargado={politicas.diasAtrasCobroEncargado}
+        puedeEditarDiasAtrasCobro={isAdmin}
+        guardandoDiasAtrasCobro={actualizarDiasAtrasCobro.isPending}
+        onGuardarDiasAtrasCobro={handleGuardarDiasAtrasCobro}
+        contarAntesDeVer={politicas.contarAntesDeVer}
+        puedeEditarContarAntesDeVer={isAdmin}
+        guardandoContarAntesDeVer={actualizarContarAntesDeVer.isPending}
+        onGuardarContarAntesDeVer={handleGuardarContarAntesDeVer}
         alicuotaIibbPct={politicas.alicuotaIibbPct}
         puedeEditarAlicuotaIibb={isAdmin}
         guardandoAlicuotaIibb={actualizarAlicuotaIibb.isPending}

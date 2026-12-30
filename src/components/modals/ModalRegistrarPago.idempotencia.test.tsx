@@ -7,8 +7,9 @@
  * tope, el cobro de una parada del chofer.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor, act } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { sumarDiasAFechaISO } from '../../utils/formatters'
 
 // «Quién cobró» trae el barrel de queries, y con él el cliente real (sin .env: "supabaseUrl is required").
 vi.mock('../../lib/supabase', () => ({ supabase: {}, setSucursalHeader: vi.fn(), getSucursalHeader: () => 1 }))
@@ -16,6 +17,8 @@ vi.mock('../../hooks/queries/useUltimaFechaCajaCerradaQuery', () => ({
   useFechaMinimaPago: () => undefined,
   useFechasMinimasPorCobrador: () => new Map(),
 }))
+// El aviso del adelanto con la caja cerrada (#1853) pregunta por la caja de quien lo carga.
+vi.mock('../../hooks/useCajaDelCobro', () => ({ useCajaDelCobro: () => ({ estado: 'abierta', cerradaHasta: null, controladaEseDia: false }) }))
 
 import ModalRegistrarPago, { type ModalRegistrarPagoProps } from './ModalRegistrarPago'
 import type { ClienteDB, RegistrarPagoFifoResult } from '../../types'
@@ -65,6 +68,24 @@ describe('ModalRegistrarPago — la clave sobrevive al modal (#1410)', () => {
     expect(onConfirmarFIFO).toHaveBeenCalledTimes(2)
     expect(onConfirmarFIFO.mock.calls[1][0].clientRequestId)
       .toBe(onConfirmarFIFO.mock.calls[0][0].clientRequestId)
+  })
+
+  // El encargado ahora elige la fecha: cambiarla al reintentar un cobro cortado no puede cobrarlo dos veces.
+  it('FIFO sin respuesta y el reintento con otra fecha: la misma clave', async () => {
+    const onConfirmarFIFO = vi.fn<Fifo>().mockRejectedValue(new Error('Sin conexión'))
+    const user = userEvent.setup()
+    render(<ModalRegistrarPago cliente={CLIENTE} saldoPendiente={SALDO} pedidos={[]} onClose={vi.fn()} onConfirmar={vi.fn()}
+      onConfirmarFIFO={onConfirmarFIFO} isAdmin />)
+    await user.click(screen.getByRole('button', { name: 'Total' }))
+    await user.click(screen.getByRole('button', { name: 'Registrar' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Registrar' })).toBeEnabled())
+    const fecha = document.querySelector('input[type="date"]') as HTMLInputElement
+    fireEvent.change(fecha, { target: { value: sumarDiasAFechaISO(fecha.value, -1) } })
+    await user.click(screen.getByRole('button', { name: 'Registrar' }))
+    await waitFor(() => expect(onConfirmarFIFO).toHaveBeenCalledTimes(2))
+    const [[uno], [dos]] = onConfirmarFIFO.mock.calls
+    expect(dos.fecha).not.toBe(uno.fecha)
+    expect(dos.clientRequestId).toBe(uno.clientRequestId)
   })
 
   it('FIFO que salió bien: el mismo pago otra vez es otro pago, con otra clave', async () => {

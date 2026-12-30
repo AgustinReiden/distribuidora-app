@@ -24,6 +24,7 @@ const estado = vi.hoisted(() => ({
 vi.mock('../../hooks/queries', () => ({
   useComprasQuery: () => ({ data: [{ id: 77, items: [] }], isLoading: false }),
   useComprasTransferenciasQuery: () => ({ data: null }),
+  usePoliticasComercialesQuery: () => ({ politicas: { diasNotaCompraMesAnterior: 3 } }),
   useCompraQuery: () => ({ data: undefined }),
   useTraerCompraFresca: () => vi.fn(),
   useProveedoresQuery: () => ({ data: [] }),

@@ -44,6 +44,7 @@ import {
   useActualizarDiasAtrasFechaPedidoMutation,
   useActualizarComisionPctSimulacionMutation,
   useActualizarRutaSaleMismoDiaMutation,
+  useActualizarDiasNotaCompraMesAnteriorMutation,
   POLITICAS_POR_DEFECTO,
   POLITICA_COLUMNAS_PARA_VENDER,
   POLITICA_COLUMNAS_RESERVADAS,
@@ -114,6 +115,17 @@ describe('usePoliticasComercialesQuery — lo reservado va por RPC (1564-b6, pla
     const sin = renderHook(() => usePoliticasComercialesQuery(), { wrapper })
     await waitFor(() => expect(sin.result.current.isSuccess).toBe(true))
     expect(sin.result.current.politicas.rutaSaleMismoDia).toBe(false)
+  })
+
+  it('hasta qué día entra una nota de compra del mes anterior sale de la RPC (0 vale) y se cambia por la suya', async () => {
+    expect(POLITICA_COLUMNAS_RESERVADAS.split(', ')).toContain('dias_nota_compra_mes_anterior')
+    m.reservada = { data: [{ dias_nota_compra_mes_anterior: 0 }], error: null }
+    const con = renderHook(() => usePoliticasComercialesQuery(), { wrapper })
+    await waitFor(() => expect(con.result.current.politicas.diasNotaCompraMesAnterior).toBe(0))
+    m.rpc.mockResolvedValue({ data: 5, error: null })
+    const { result } = renderHook(() => useActualizarDiasNotaCompraMesAnteriorMutation(), { wrapper })
+    await act(async () => { await result.current.mutateAsync(5) })
+    expect(m.rpc).toHaveBeenCalledWith('actualizar_dias_nota_compra_mes_anterior', { p_dias: 5 })
   })
 
   it('cambiar si la ruta sale el mismo día va por su RPC, y el rechazo llega con su motivo', async () => {

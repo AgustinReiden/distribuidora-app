@@ -31,7 +31,7 @@ import { parsePrecio } from '../../utils/calculations'
 import AvisoRendicionCerrada from '../rendiciones/AvisoRendicionCerrada'
 import QuienCobroEnSuCaja from '../rendiciones/QuienCobroEnSuCaja'
 import { useCajaDelCobro } from '../../hooks/useCajaDelCobro'
-import { errorDeFechaDePago } from '../../utils/fechaPago'
+import { eligeFechaCobro, errorDeFechaCobro, rangoFechaCobro } from '../../utils/fechaCobro'
 import { errorDeCajaCerrada, cobradorDeLaEntrega, motivoCajaCerrada, quienCobroDe, type PersonaQueCobra, type QuienCobro } from '../../utils/quienCobro'
 import { esSaldoAFavorAplicado, notaCreditoAplicada, saldoAFavorAplicado, textoNotaCreditoAplicada, textoSaldoAFavorAplicado } from '../../utils/saldoAFavor'
 import { FORMAS_PAGO_SELECCIONABLES, esFormaPagoNoDineraria } from '../../constants/formasPago'
@@ -131,6 +131,8 @@ export interface ModalPagoPedidoProps {
    * Sin este prop se asume que no es admin.
    */
   isAdmin?: boolean
+  /** Hasta cuántos días atrás cobra el encargado (`fechaCobro.ts`). Sin él, sólo hoy. */
+  diasAtrasCobro?: number
   /**
    * `politicas_comerciales.dias_atras_fecha_pedido` de la sucursal: hasta cuántos días
    * atrás quien no es admin puede fechar una entrega sin cobro (`fechaEntrega.ts`, L6 #1603).
@@ -198,6 +200,7 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
   onEditarFormaPago,
   soloAnulacion,
   isAdmin = false,
+  diasAtrasCobro = 0,
   diasAtrasFechaEntrega,
   fechaEntregaInicial,
   modoEntregaTransportista,
@@ -247,7 +250,10 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
   const [fechaElegida, setFechaPago] = useState<string>(sinConfirmar?.fechaPago ?? fechaPropuesta ?? hoy)
   // La fecha de la ENTREGA es otra que la del cobro (L6 #1603, 1598): tiene su propio rango
   // (`fechaEntrega.ts`: quien no es admin, hasta N días atrás) y la elige quien entrega. La del
-  // cobro sigue la regla de siempre: hoy para quien no es admin.
+  // cobro tiene la suya (`fechaCobro.ts`): el encargado, unos días; el chofer, sólo hoy.
+  const reglaCobro = { esAdmin: isAdmin, esEncargado: true, diasAtras: diasAtrasCobro }
+  const eligeFecha = eligeFechaCobro(reglaCobro)
+  const pisoCobro = rangoFechaCobro({ ...reglaCobro, hoy }).min
   const reglaEntrega = { esAdmin: isAdmin, diasAtras: diasAtrasFechaEntrega, hoy }
   const rangoEntrega = rangoFechaEntrega(reglaEntrega)
   const diasEntrega = diasDeLaEntrega(reglaEntrega)
@@ -257,7 +263,7 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
   // del cobro y la entrega la sigue, cambio la de la entrega y la del cobro la sigue. Pero pueden
   // ser distintas: un campo que el usuario editó a mano no se vuelve a pisar. Cada una se acota a
   // su propio rango (el de la entrega por rol, el del cobro por la caja cerrada), y lo que se manda
-  // es lo que se ve. Quien no es admin no puede cambiar el cobro (siempre hoy): no hay nada que seguir.
+  // es lo que se ve. Quien no elige la fecha del cobro (siempre hoy) no tiene nada que seguir.
   const [cobroTocado, setCobroTocado] = useState<boolean>(!!sinConfirmar)
   const [entregaTocada, setEntregaTocada] = useState<boolean>(false)
   // D6 (T5): para anular un cobro o cambiarle la forma, la caja de quien lo cobró (como el server:
@@ -310,7 +316,7 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
     elegido: cobradoPorElegido,
   })
   // Un adelanto de sueldo no es de ninguna caja: va a nombre de quien lo carga, y la caja cerrada del chofer
-  // no lo frena. La de quien lo carga sí, pero en el server (`guard_pago_fecha_cerrada`): acá no se avisa.
+  // no lo frena. La de quien lo carga sí (`guard_pago_fecha_cerrada`), y se avisa como la de cualquier cobro (#1853).
   // Uno sin confirmar se repite como viajó.
   const esAdelanto = (l: { formaPago: string }): boolean => l.formaPago === FORMA_ADELANTO_SUELDO.value
   const soloAdelanto = lineas.every(esAdelanto)
@@ -325,20 +331,24 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
   // D6 (T5): la fecha mínima del cobro nuevo es la de la caja de quien cobra (la elegida o la propia): el
   // día siguiente a su último cierre. Los cobros ya hechos miran la de quien los cobró (`cajaCerradaDe`).
   const fechaMinimaCobro = useFechaMinimaPago(true, cobradoPorVisible ?? yoId)
-  // FRV-2: el server sólo deja a un admin cobrar con otra fecha que hoy. Para el
-  // resto la fecha del cobro es la de hoy. Al entregar, la que nadie tocó respeta la caja cerrada de quien
-  // cobró, sin pasar de hoy: con la de hoy ya cerrada, queda en hoy y el aviso dice que se va a rechazar.
-  const cobroPropuesto = fechaMinimaCobro && fechaElegida < fechaMinimaCobro ? fechaMinimaCobro : fechaElegida
-  const fechaPago = !isAdmin
+  // Quien no elige la fecha cobra con hoy. Al entregar, la que nadie tocó respeta los días que tiene quien
+  // carga y la caja cerrada de quien cobró, sin pasar de hoy: con la de hoy ya cerrada, queda en hoy y el
+  // aviso dice que se va a rechazar.
+  const minimaPropuesta = [pisoCobro, fechaMinimaCobro].reduce<string>((m, f) => (f && f > m ? f : m), '')
+  const cobroPropuesto = fechaElegida && fechaElegida < minimaPropuesta ? minimaPropuesta : fechaElegida
+  const fechaPago = !eligeFecha
     ? hoy
     : modoEntregaTransportista && !cobroTocado
       ? (cobroPropuesto > hoy ? hoy : cobroPropuesto)
       : fechaElegida
   // Contra el hoy de ahora, no el de cuando se abrió: pasada la medianoche el día nuevo no es futuro.
-  const errorFechaPago = errorDeFechaDePago(fechaPago)
-  // Al admin se le propone otro día para el cobro porque el de la entrega cae en una caja ya cerrada y él
-  // no tocó la fecha: se dice por qué. Si no queda día abierto, ya lo dice el aviso de la caja.
-  const cobroCorridoPorCaja = !!modoEntregaTransportista && isAdmin && !cobroTocado && !faltaChofer
+  const errorFechaPago = errorDeFechaCobro({ ...reglaCobro, fecha: fechaPago })
+  // Se propone otro día para el cobro porque el de la entrega cae en una caja ya cerrada (o es de antes de lo
+  // que puede cargar el encargado) y nadie tocó la fecha: se dice por qué. Si no queda día abierto, ya lo dice
+  // el aviso de la caja.
+  const cobroCorridoPorDias = !!modoEntregaTransportista && eligeFecha && !cobroTocado && !errorFechaPago
+    && !!pisoCobro && !!fechaEntregaElegida && fechaEntregaElegida < pisoCobro
+  const cobroCorridoPorCaja = !!modoEntregaTransportista && eligeFecha && !cobroTocado && !faltaChofer
     && !!fechaMinimaCobro && !!fechaEntregaElegida
     && fechaEntregaElegida < fechaMinimaCobro && fechaPago >= fechaMinimaCobro && !errorFechaPago
   // pagoId en curso de edicion de forma_pago (para mostrar spinner inline).
@@ -407,7 +417,7 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
     : (eleccionChofer?.tipo === 'retiro' ? yoId : choferDeLaBoleta) ?? null
   const cajaEntrega = useCajaDelCobro(duenioDeLaEntrega ?? undefined, yoId, fechaEntregaElegida, deLaOficina)
   const cajaCobro = useCajaDelCobro(cobradoPorVisible, yoId, fechaPago,
-    deLaOficina && !faltaChofer && !soloAdelanto && !errorFechaPago && saldoPendiente > 0)
+    deLaOficina && !faltaChofer && !errorFechaPago && saldoPendiente > 0)
   const entregaFrenada = cajaEntrega.controladaEseDia
   const cobroCerrado = cajaCobro.estado === 'cerrada'
   // Un cobro sin confirmar, repetido igual, no se frena aunque la caja se haya cerrado después: el server
@@ -485,11 +495,11 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
       setError('Ingresa la fecha de pago.')
       return
     }
-    if (!isAdmin && fechaLocalISO() !== hoy) {
+    if (!eligeFecha && fechaLocalISO() !== hoy) {
       setError('Cambió el día desde que abriste esta pantalla: cerrala y volvé a abrirla para cobrar con la fecha de hoy.')
       return
     }
-    // Quien no es admin cobra con hoy (`fechaPago`, lo que se ve y se manda). Compararlo con
+    // Quien no elige la fecha cobra con hoy (`fechaPago`, lo que se ve y se manda). Compararlo con
     // `fechaElegida` trababa a quien tenía un cobro sin confirmar de otro día: el campo está
     // deshabilitado y muestra hoy, y no había cómo corregirlo (lente B10, H2).
     if (modoEntregaTransportista) {
@@ -832,8 +842,9 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
             de={nombreDelCobro}
             puedeSerMio={!!cobradoPorVisible && cobradoPorVisible !== yoId}
             esAdmin={isAdmin}
+            eligeFecha={eligeFecha}
             hasta={cajaCobro.cerradaHasta}
-            sePuedeElegir
+            sePuedeElegir={!soloAdelanto}
           />
         )}
 
@@ -860,7 +871,7 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
                 setError('')
                 setFechaEntrega(nueva)
                 setEntregaTocada(true)
-                if (isAdmin && !cobroTocado && nueva) setFechaPago(nueva)
+                if (eligeFecha && !cobroTocado && nueva) setFechaPago(nueva)
               }}
               className="w-full px-3 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600 dark:text-white"
             />
@@ -907,12 +918,11 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
                 id="fecha-pago-pedido"
                 type="date"
                 value={fechaPago}
-                // #1246: el server no acepta un pago con fecha futura, y otra
-                // fecha que hoy sólo la carga un admin (FRV-2): para el resto
-                // el campo queda fijo en hoy.
-                min={isAdmin ? fechaMinimaCobro : hoy}
+                // El server no acepta un pago con fecha futura ni de antes de lo que puede cargar cada uno
+                // (`fechaCobro.ts`): el chofer y el preventista quedan fijos en hoy.
+                min={eligeFecha ? minimaPropuesta || undefined : hoy}
                 max={hoy}
-                disabled={!isAdmin}
+                disabled={!eligeFecha}
                 aria-invalid={errorFechaPago ? true : undefined}
                 onChange={e => {
                   const nueva = e.target.value
@@ -928,14 +938,20 @@ const ModalPagoPedido = memo(function ModalPagoPedido({
               {errorFechaPago && (
                 <p role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">{errorFechaPago}</p>
               )}
-              {!isAdmin && !modoEntregaTransportista && (
+              {!eligeFecha && !modoEntregaTransportista && (
                 <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
                   Solo podés registrar el cobro con la fecha de hoy. Si necesitás otra fecha, pedísela a un admin.
                 </p>
               )}
-              {!isAdmin && modoEntregaTransportista && (
+              {!eligeFecha && modoEntregaTransportista && (
                 <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
                   El cobro va con la fecha de hoy, aunque la entrega sea de otro día.
+                </p>
+              )}
+              {eligeFecha && !isAdmin && !errorFechaPago && !cobroCorridoPorCaja && (
+                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  {cobroCorridoPorDias && 'El cobro va con otra fecha que la entrega: '}
+                  {cobroCorridoPorDias ? 'podés' : 'Podés'} cargarlo hasta {diasAtrasCobro} {diasAtrasCobro === 1 ? 'día' : 'días'} atrás.
                 </p>
               )}
               {cobroCorridoPorCaja && (

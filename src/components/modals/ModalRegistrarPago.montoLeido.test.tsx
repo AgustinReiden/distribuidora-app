@@ -13,6 +13,8 @@ vi.mock('../../hooks/queries/useUltimaFechaCajaCerradaQuery', () => ({
   useFechaMinimaPago: () => undefined,
   useFechasMinimasPorCobrador: () => new Map(),
 }))
+// El aviso del adelanto con la caja cerrada (#1853) pregunta por la caja de quien lo carga.
+vi.mock('../../hooks/useCajaDelCobro', () => ({ useCajaDelCobro: () => ({ estado: 'abierta', cerradaHasta: null, controladaEseDia: false }) }))
 
 import ModalRegistrarPago, { type ModalRegistrarPagoProps } from './ModalRegistrarPago'
 import type { ClienteDB } from '../../types'

@@ -25,6 +25,8 @@ export interface TransferenciaAVerificar {
   monto: number
   /** Lo que sigue cobrado hoy de esa transferencia (sus pagos vivos). */
   montoVivo: number
+  /** Lo que el cliente devolvió sin que se verificara: queda a su favor si la transferencia entra. Sin nada, no viene. */
+  montoDevuelto?: number
   /**
    * #1750: lo redondeado en el cobro del reparto de esta transferencia, con su signo (−21: se perdonaron $ 21;
    * +9: el cliente dio $ 9 de más). Si no entró y la debe el cliente, se anula también. 0: sin redondeo.
@@ -94,6 +96,7 @@ export function leerListaTransferencias(data: unknown): ListaTransferencias {
       vencida: i.vencida === true,
       monto: numero(i.monto),
       montoVivo: numero(i.monto_vivo),
+      montoDevuelto: numero(i.monto_devuelto) || undefined,
       redondeoCobro: numero(i.redondeo_cobro),
       redondeoAnulado: numero(i.redondeo_anulado),
       pedidos: Array.isArray(i.pedidos) ? (i.pedidos as unknown[]).map(p => numero(p)).filter(p => p > 0) : [],
@@ -138,14 +141,26 @@ export function textoAvisoTransferencias(vencidas: number, diasAviso: number): s
   return `${cuantas} con ${dias} o más sin verificar. Fijate en el banco si entraron.`
 }
 
+/** Rechazó todo antes de que se verificara: si no entró, nadie debe nada; si entró, queda todo a favor. */
+export function seDevolvioTodo(t: Partial<Pick<TransferenciaAVerificar, 'montoVivo' | 'montoDevuelto'>>): boolean {
+  return t.montoVivo === 0 && (t.montoDevuelto ?? 0) > 0
+}
+
+/** Falta mirarla o decidirla (lo mismo que cuenta la base). */
+export function estaPendiente(t: Pick<TransferenciaAVerificar, 'estado' | 'decision' | 'montoVivo' | 'montoDevuelto'>): boolean {
+  return t.estado === 'a_verificar' || (t.estado === 'no_entro' && t.decision === null && !seDevolvioTodo(t))
+}
+
 /** Cómo está, en palabras. */
 export function textoEstadoTransferencia(
-  t: Pick<TransferenciaAVerificar, 'estado' | 'decision'> & Partial<Pick<TransferenciaAVerificar, 'decisionRevertida'>>,
+  t: Pick<TransferenciaAVerificar, 'estado' | 'decision'>
+    & Partial<Pick<TransferenciaAVerificar, 'decisionRevertida' | 'montoVivo' | 'montoDevuelto'>>,
 ): string {
   if (t.estado === 'entro') return t.decisionRevertida ? 'Entró (apareció la plata después del «No entró»)' : 'Entró'
   if (t.estado === 'a_verificar') return 'A verificar'
   if (t.decision === 'cliente') return 'No entró · la debe el cliente'
   if (t.decision === 'chofer') return 'No entró · la debe quien cobró'
+  if (seDevolvioTodo(t)) return 'No entró · ya se había devuelto todo: nadie la debe'
   return 'No entró · falta que decida un admin'
 }
 
@@ -163,7 +178,7 @@ export interface AccionesTransferencia {
 }
 
 type ParaAcciones = Pick<TransferenciaAVerificar, 'estado' | 'decision'>
-  & Partial<Pick<TransferenciaAVerificar, 'cobradoPorAdmin' | 'cobradoPorMi'>>
+  & Partial<Pick<TransferenciaAVerificar, 'cobradoPorAdmin' | 'cobradoPorMi' | 'montoVivo' | 'montoDevuelto'>>
 
 /** Qué botones van para esta transferencia y quien mira (decisiones 3 y 5 del 30/11; R7, R8 y R9 del 01/12). */
 export function accionesTransferencia(t: ParaAcciones, esAdmin: boolean): AccionesTransferencia {
@@ -172,8 +187,8 @@ export function accionesTransferencia(t: ParaAcciones, esAdmin: boolean): Accion
   const marca = esAdmin || !t.cobradoPorMi
   return {
     entro: marca && (t.estado === 'a_verificar' || (pendienteDeDecidir && esAdmin)),
-    noEntro: marca && (t.estado === 'a_verificar' || (pendienteDeDecidir && esAdmin)),
-    eligeQuienDebe: esAdmin && (t.estado === 'a_verificar' || pendienteDeDecidir),
+    noEntro: marca && (t.estado === 'a_verificar' || (pendienteDeDecidir && esAdmin && !seDevolvioTodo(t))),
+    eligeQuienDebe: esAdmin && !seDevolvioTodo(t) && (t.estado === 'a_verificar' || pendienteDeDecidir),
     puedeDeberQuienCobro: !t.cobradoPorAdmin,
     deshacer: esAdmin && t.estado === 'no_entro' && t.decision !== null,
   }

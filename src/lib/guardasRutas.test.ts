@@ -83,6 +83,7 @@ const ENTRAN: Record<RutaGuardada, readonly Rol[]> = {
   '/transferencias': ['admin', 'encargado'],
   // #724: el transportista entra a ver sólo su propia fila, sin acciones.
   '/rendiciones': ['admin', 'encargado', 'transportista'],
+  '/cuentas-por-cobrar': ['admin', 'encargado'],
   '/salvedades': ['admin', 'encargado'],
   '/vencimientos': ['admin', 'encargado', 'deposito'],
   // #999: depósito no ve montos, y la lista de clientes es saldo por saldo.

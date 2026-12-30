@@ -313,7 +313,9 @@ suelta en `sucursales`.
     Todo monto que mande el cliente pasa por `_monto_de_cobro`, y `CHECK pagos_monto_no_nan`
     lo cierra en la tabla;
   - el cliente es el de la boleta, no un parámetro;
-  - la fecha nunca es futura, y otra que hoy la carga sólo el admin.
+  - la fecha nunca es futura; el encargado la pone hasta `politicas_comerciales.dias_atras_cobro_encargado` días
+    atrás (3, de 0 a 30; reservada, la cambia sólo el admin), el admin cualquiera y el resto sólo hoy. La regla es una,
+    `_fecha_cobro_fuera_de_rango`, con espejo en `src/utils/fechaCobro.ts`: un cobro nuevo que tome la fecha la llama.
   **El cobro en el reparto** (`cobrar_en_reparto`, #1699; decisiones del dueño del 02/12) es el otro
   camino de quien reparte: el que lleva hoy una boleta del cliente en su recorrido del día argentino (o
   se la entregó hoy), y la oficina, cobran de una vez boletas del cliente aunque sean de otro reparto,
@@ -708,6 +710,9 @@ suelta en `sucursales`.
   dos se ven en el resumen del mes de Rendiciones (`diferencias_caja_mes`, admin y encargado). Una
   disconformidad sin número (de antes) se
   resuelve como siempre.
+  **Contar antes de ver** (`politicas_comerciales.contar_antes_de_ver`, apagado por defecto, lo cambia sólo el admin):
+  se cuenta con `contar_caja` y recién ahí se muestra cuánto tenía que haber; volver a contar pide motivo y guarda lo
+  primero (`caja_conteos`). Una pantalla nueva que muestre la plata de una caja sin cerrar la tapa hasta que se cuente.
 - **Lo que cobra la oficina se propone a la caja del chofer** (decisión del dueño del 24/12, que cambia el
   valor propuesto del #1710; quién puede poner a quién sigue igual y lo valida el server). Lo decide una
   función, `quienCobroDe` (`src/utils/quienCobro.ts`): si todo es de una sola persona, se la propone; si
@@ -754,6 +759,11 @@ suelta en `sucursales`.
   juntas se marcan con `marcar_transferencias_entro`, que llama a `marcar_transferencia` por cada una, por id: las
   que no se pueden quedan como estaban y vuelven con su motivo. En la pantalla nada cambia de lugar al marcar
   (`enSuLugar`): si los renglones suben, el toque siguiente cae en la de al lado.
+  **Lo que se devuelve de una transferencia queda a favor si la plata entró**, se devuelva antes o después de
+  marcarla (decisión del dueño, #1826). En «Entró» se suelta al bajar el total; antes, el cobro se recorta y queda en
+  `transferencia_devoluciones`, que «Entró» acredita. Un camino nuevo que recorte, borre o reponga un cobro por
+  transferencia sin verificar mantiene esa tabla (`pago_vivo_id`, `acreditado_pago_id`), y uno que marque «Entró» toma
+  antes las boletas con `_transferencias_tomar`.
 - **En el personal, el empleado se toma antes que la rendición y que el gasto** (GTO-E, ola 2 de
   #1603): los empleados por id, después la rendición, después la fila. Así lo hacen
   `registrar_movimiento_empleado`, `liquidar_empleado`, `resolver_rendicion`, `_guardar_gasto` y
@@ -843,6 +853,11 @@ suelta en `sucursales`.
   sobre el neto, `100·n/(1−n)`: van de 0 a 9900, no de 0 a 100. El nominal lo frenan
   `cambiar_alicuota_ii` y `ii_alicuotas_tasa_rango`, con espejo en `II_NOMINAL_MAXIMO`
   (`src/utils/impuestosInternos.ts`).
+- **Lo que falta en un conteo resta del resultado del mes; lo que sobra se muestra y no suma** (decisiones
+  del dueño del 29/12). Cada producto va por su lado: el sobrante de uno no tapa el faltante de otro.
+  → `migrations/CLAUDE.md`.
+- **Lo vencido avisa y no frena**: quien vende lo ve por `vencidos_para_vender`, y quien arma o carga el
+  reparto por la huella de lotes del pedido, medido al día en que sale el camión. Lo que vence hoy no está vencido.
 - **El conteo de stock se mide contra lo que TIENE QUE HABER en el depósito, no contra el stock** (`planilla_control_stock`,
   `_vendido_en_deposito`; en el front, `src/utils/controlStockDeposito.ts`) → `migrations/CLAUDE.md`.
 - **El criterio de merma y la cascada de costo viven en una función** (`mermas_valorizadas`, `costo_valuacion`) → `migrations/CLAUDE.md`.
@@ -878,6 +893,14 @@ suelta en `sucursales`.
   front (`esNotaVigente`, B18 de #1603): la anulada no resta en ningún período. Y sólo una nota
   vigente deja la compra sin editar, anular ni cambiar de proveedor; la anulada ya devolvió lo suyo.
   El detalle de la compra (historial) la sigue mostrando, marcada, con quién, cuándo y por qué.
+- **La nota de crédito de compra resta en el mes de su fecha, la del papel** (decisión del dueño del 29/12).
+  Nunca futura ni anterior a la compra; quien no es admin carga las del mes en curso y, hasta el día
+  `politicas_comerciales.dias_nota_compra_mes_anterior` (reservada, 3), las del anterior. La regla es
+  `_fecha_nota_compra_fuera_de_rango`, con espejo en `src/utils/fechaNotaCompra.ts`: un camino nuevo que
+  cree notas de compra la llama.
+- **La foto de una factura escaneada no se guarda** (decisión del dueño del 29/12): va en el pedido a
+  `escanear-factura` y se descarta. Nada nuevo sube al bucket `facturas`; la función borra lo que suba una
+  app sin actualizar.
 - **Un envío a un producto desactivado lo reactiva sólo con la confirmación** (#1558 D7): el renglón
   trae `"reactivar": true`; sin la marca, `aceptar_movimiento_sucursal` rechaza.
 - **El total de una ZZ lo pone el server** (#1603): el subtotal, los otros impuestos y los cargos
