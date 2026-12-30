@@ -74,9 +74,11 @@ psql_c >/dev/null <<SQL
 DO \$m\$
 DECLARE d text := pg_get_functiondef('$FN'::regprocedure);
         a text := 'SELECT DISTINCT u.id FROM unnest(p_ids) AS u(id) WHERE u.id IS NOT NULL ORDER BY u.id LOOP';
+        -- El orden lo pone también la toma previa de todas juntas.
+        b text := 'PERFORM public._transferencias_tomar(p_ids, v_sucursal_id);';
 BEGIN
-  IF position(a IN d) = 0 THEN RAISE EXCEPTION 'el control negativo no encuentra su ancla'; END IF;
-  EXECUTE replace(d, a, 'SELECT u.id FROM unnest(p_ids) WITH ORDINALITY AS u(id, o) ORDER BY u.o LOOP');
+  IF position(a IN d) = 0 OR position(b IN d) = 0 THEN RAISE EXCEPTION 'el control negativo no encuentra su ancla'; END IF;
+  EXECUTE replace(replace(d, b, ''), a, 'SELECT u.id FROM unnest(p_ids) WITH ORDINALITY AS u(id, o) ORDER BY u.o LOOP');
 END \$m\$;
 SQL
 cruzados

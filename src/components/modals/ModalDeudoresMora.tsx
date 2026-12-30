@@ -40,7 +40,7 @@ const ModalDeudoresMora = memo(function ModalDeudoresMora({ onClose, onVerFicha 
 
   return (
     <ModalBase
-      title="Deudores con mora"
+      title="Deuda vencida"
       description="Clientes con pedidos entregados e impagos vencidos. La antigüedad se cuenta desde la fecha de entrega."
       onClose={onClose}
       maxWidth="max-w-2xl"

@@ -218,15 +218,16 @@ export function motivoCajaCerrada(
 }
 
 /**
- * El rechazo del server por caja cerrada dice «la caja de la sucursal», y la cerrada es la de quien cobró
- * (`guard_pago_fecha_cerrada`): se la nombra. Cualquier otro mensaje vuelve igual.
+ * El rechazo del server por caja cerrada no sabe el nombre de quien cobró (`guard_pago_fecha_cerrada`): se la
+ * nombra. Lee el mensaje de hoy y el anterior, que decía «la caja de la sucursal» (#1853). Cualquier otro
+ * vuelve igual.
  */
 export function errorDeCajaCerrada(
   mensaje: string, cobradoPor: QuienCobro, personas: ReadonlyArray<PersonaQueCobra>, yoId?: string | null,
 ): string {
-  const rechazo = /La caja de la sucursal esta cerrada hasta el (\S+) para quien cobr[oó].*?con fecha (\d{2}\/\d{2}\/\d{4})/.exec(mensaje)
+  const rechazo = /La caja de (?:quien cobró está cerrada hasta el ([\d/]+)|la sucursal esta cerrada hasta el ([\d/]+) para quien cobr[oó]).*?con fecha (\d{2}\/\d{2}\/\d{4})/.exec(mensaje)
   if (!rechazo) return mensaje
   const nombre = personas.find(p => p.id === cobradoPor)?.nombre || 'quien cobró'
   const caja = cobradoPor === null || cobradoPor === yoId ? 'Tu caja' : `La caja de ${nombre}`
-  return `${caja} está cerrada hasta el ${rechazo[1]}: no se puede cargar un cobro con fecha ${rechazo[2]}. Hay que reabrir esa rendición.`
+  return `${caja} está cerrada hasta el ${rechazo[1] ?? rechazo[2]}: no se puede cargar un cobro con fecha ${rechazo[3]}. Hay que reabrir esa rendición.`
 }

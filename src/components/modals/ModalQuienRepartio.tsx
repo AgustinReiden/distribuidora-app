@@ -2,6 +2,8 @@ import { useState, memo } from 'react'
 import ModalBase from './ModalBase'
 import { Button } from '../ui/Button'
 import CampoQuienRepartio from './CampoQuienRepartio'
+import AvisoRendicionCerrada from '../rendiciones/AvisoRendicionCerrada'
+import { useCajaDelCobro } from '../../hooks/useCajaDelCobro'
 import { fechaLocalISO } from '../../utils/formatters'
 import { errorDeFechaEntrega, rangoFechaEntrega } from '../../utils/fechaEntrega'
 import type { PedidoDB, PerfilDB } from '../../types'
@@ -22,6 +24,8 @@ export interface ModalQuienRepartioProps {
   diasAtrasFechaEntrega?: number | null
   /** La fecha que se propone en vez de hoy (la de la ruta que quedó abierta). */
   fechaInicial?: string
+  /** Quien lo carga: la rendición de un retiro en depósito es la suya. */
+  yoId?: string | null
 }
 
 /**
@@ -38,6 +42,7 @@ const ModalQuienRepartio = memo(function ModalQuienRepartio({
   esAdmin = false,
   diasAtrasFechaEntrega,
   fechaInicial,
+  yoId,
 }: ModalQuienRepartioProps) {
   const [eleccion, setEleccion] = useState<EleccionChofer | null>(null)
   const [hoy] = useState<string>(fechaLocalISO)
@@ -47,6 +52,9 @@ const ModalQuienRepartio = memo(function ModalQuienRepartio({
   const rango = rangoFechaEntrega(regla)
   const errorFecha = errorDeFechaEntrega(fecha, regla)
   const esCambio = pedido.canal === 'cambio'
+  // #1853: con la rendición de quien repartió controlada ese día el server rechaza la entrega: se dice antes.
+  const duenio = eleccion?.tipo === 'chofer' ? eleccion.transportistaId : eleccion ? yoId : null
+  const frenada = useCajaDelCobro(duenio ?? undefined, yoId, fecha, !errorFecha).controladaEseDia
 
   return (
     <ModalBase
@@ -89,6 +97,13 @@ const ModalQuienRepartio = memo(function ModalQuienRepartio({
             </p>
           )}
         </div>
+        {frenada && (
+          <AvisoRendicionCerrada
+            de={duenio === yoId ? null : transportistas.find(t => t.id === duenio)?.nombre || 'quien repartió'}
+            esAdmin={esAdmin}
+            entregas={{ cuantas: 1, fecha, controlada: true, otraFecha: rango.min < rango.max }}
+          />
+        )}
       </div>
 
       <div className="flex justify-end space-x-3 p-4 border-t bg-gray-50 dark:bg-gray-800">
@@ -96,8 +111,8 @@ const ModalQuienRepartio = memo(function ModalQuienRepartio({
           Cancelar
         </Button>
         <Button
-          onClick={() => { if (eleccion && fecha && !errorFecha) onConfirm(eleccion, fecha) }}
-          disabled={!eleccion || !fecha || !!errorFecha}
+          onClick={() => { if (eleccion && fecha && !errorFecha && !frenada) onConfirm(eleccion, fecha) }}
+          disabled={!eleccion || !fecha || !!errorFecha || frenada}
           variant="primary"
           size="md"
         >

@@ -18,7 +18,7 @@ import { toneDeEstadoPago } from '../../lib/estadoTones'
 import { FORMAS_PAGO_SELECCIONABLES } from '../../constants/formasPago'
 import CampoQuienCobro from '../rendiciones/CampoQuienCobro'
 import AvisoRendicionCerrada from '../rendiciones/AvisoRendicionCerrada'
-import { errorDeFechaDePago } from '../../utils/fechaPago'
+import { eligeFechaCobro, errorDeFechaCobro, rangoFechaCobro } from '../../utils/fechaCobro'
 import { motivoCajaCerrada, quienCobroDe, textoDeLaCaja, type PersonaQueCobra, type QuienCobro } from '../../utils/quienCobro'
 
 export interface ModalPagosMasivosProps {
@@ -31,9 +31,11 @@ export interface ModalPagosMasivosProps {
   onConfirm: (formaPago: string, pedidoIds: string[], fechaPago: string, cobradoPor?: string | null) => Promise<void>
   onClose: () => void
   guardando: boolean
-  /** Si el caller es encargado (no admin): fecha bloqueada a hoy y check de rendicion. */
+  /** Si el caller es encargado (no admin): fecha acotada y check de rendicion. */
   isEncargado?: boolean
   isAdmin?: boolean
+  /** Hasta cuántos días atrás cobra el encargado (`fechaCobro.ts`). Sin él, sólo hoy. */
+  diasAtrasCobro?: number
   /**
    * Las personas de la sucursal, para «Quién cobró»: se propone al chofer de las boletas y, si son de
    * más de uno, hay que elegir (`quienCobroDe`). Sin esto no se ofrece y es de quien lo carga.
@@ -48,13 +50,16 @@ const ModalPagosMasivos = memo(function ModalPagosMasivos({
   guardando,
   isEncargado = false,
   isAdmin = false,
+  diasAtrasCobro = 0,
   quienesCobran,
   yoId,
 }: ModalPagosMasivosProps) {
   // Lo que se eligió a mano en «Quién cobró» (`undefined`: no se tocó el campo).
   const [cobradoPorElegido, setCobradoPorElegido] = useState<QuienCobro>(undefined)
   const hoy = fechaLocalISO()
-  const fechaBloqueada = isEncargado && !isAdmin
+  const esEncargado = isEncargado && !isAdmin
+  const reglaFecha = { esAdmin: !esEncargado, esEncargado, diasAtras: diasAtrasCobro, hoy }
+  const eligeFecha = eligeFechaCobro(reglaFecha)
   const [selectedFormaPago, setSelectedFormaPago] = useState('')
   // Lo que el usuario tildó, visible o no. Lo que vale (se cuenta, se confirma y se manda) es
   // `selectedIds`, que más abajo se acota a lo que el filtro deja ver (1598-b8).
@@ -119,7 +124,7 @@ const ModalPagosMasivos = memo(function ModalPagosMasivos({
     elegido: cobradoPorElegido,
   }), [pedidos, selectedIds, quienesCobran, yoId, isAdmin, cobradoPorElegido])
   const { cobradoPor, faltaElegir } = quien
-  const errorFecha = errorDeFechaDePago(fechaPago, hoy)
+  const errorFecha = errorDeFechaCobro({ ...reglaFecha, fecha: fechaPago })
   // D6 (T5): la rendición de quien cobra (la elegida o la propia), no la de cualquiera de la sucursal.
   const caja = useCajaDelCobro(cobradoPor, yoId, fechaPago, !errorFecha)
   const textoCaja = cobradoPor === undefined || !fechaPago || errorFecha
@@ -128,7 +133,7 @@ const ModalPagosMasivos = memo(function ModalPagosMasivos({
 
   const allSelected = pedidosFiltrados.length > 0 && selectedIds.size === pedidosFiltrados.length
   // Al admin lo frena el server igual que al encargado: se lo dice antes, cuando hay algo que cobrar.
-  const bloqueadoPorRendicion = caja.estado === 'cerrada' && (fechaBloqueada || selectedIds.size > 0)
+  const bloqueadoPorRendicion = caja.estado === 'cerrada' && (esEncargado || selectedIds.size > 0)
   const canConfirm =
     !!selectedFormaPago &&
     selectedIds.size > 0 &&
@@ -242,8 +247,8 @@ const ModalPagosMasivos = memo(function ModalPagosMasivos({
               type="date"
               value={fechaPago}
               onChange={e => setFechaPago(e.target.value)}
-              disabled={fechaBloqueada}
-              min={fechaBloqueada ? hoy : undefined}
+              disabled={!eligeFecha}
+              min={rangoFechaCobro(reglaFecha).min}
               max={hoy}
               aria-invalid={errorFecha ? true : undefined}
               className="w-full px-3 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600 dark:text-white disabled:bg-gray-100 dark:disabled:bg-gray-800 disabled:cursor-not-allowed"
@@ -252,9 +257,10 @@ const ModalPagosMasivos = memo(function ModalPagosMasivos({
               <p role="alert" className="text-xs text-red-600 dark:text-red-400 mt-1">{errorFecha}</p>
             ) : (
               <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                {fechaBloqueada
+                {!eligeFecha
                   ? 'Como encargado solo podés registrar pagos con fecha de hoy. Si necesitás otra fecha, pedíselo a un admin.'
-                  : 'Se imputa a la rendición de esa fecha. Por defecto hoy.'}
+                  : `Se imputa a la rendición de esa fecha. Por defecto hoy${
+                    esEncargado ? `; podés ir hasta ${diasAtrasCobro} ${diasAtrasCobro === 1 ? 'día' : 'días'} atrás` : ''}.`}
               </p>
             )}
           </div>
@@ -264,7 +270,8 @@ const ModalPagosMasivos = memo(function ModalPagosMasivos({
           <AvisoRendicionCerrada
             de={nombreDeLaCaja}
             puedeSerMio={!!cobradoPor}
-            esAdmin={!fechaBloqueada}
+            esAdmin={!esEncargado}
+            eligeFecha={eligeFecha}
             hasta={caja.cerradaHasta}
             sePuedeElegir={!!quienesCobran}
           />

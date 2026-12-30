@@ -1,10 +1,12 @@
 import React, { useState, useRef, FormEvent, ChangeEvent } from 'react'
-import { errorDeFechaDePago } from '../../utils/fechaPago'
+import { eligeFechaCobro, errorDeFechaCobro, rangoFechaCobro } from '../../utils/fechaCobro'
+import { motivoCajaCerrada } from '../../utils/quienCobro'
+import { useCajaDelCobro } from '../../hooks/useCajaDelCobro'
 import QuienCobroEnSuCaja from '../rendiciones/QuienCobroEnSuCaja'
 import { quienCobroDe, type PersonaQueCobra, type QuienCobro } from '../../utils/quienCobro'
 import { z } from 'zod'
 import { X, DollarSign, FileText, AlertCircle, Check, Plus, Trash2, Calendar } from 'lucide-react'
-import { formatPrecio as formatCurrency, fechaLocalISO } from '../../utils/formatters'
+import { formatPrecio as formatCurrency, fechaLocalISO, formatDate } from '../../utils/formatters'
 import { parsePrecio } from '../../utils/calculations'
 import { faltantePedido, TOLERANCIA_CENTAVOS } from '../../utils/imputacionCredito'
 import { pagoACuentaPideConfirmacion, avisoPagoACuentaGrande } from '../../utils/pagoACuenta'
@@ -180,6 +182,8 @@ export interface ModalRegistrarPagoProps {
    * la del chofer. Sin esto el campo se ofrece a todos. Es el gemelo de `ModalPagoPedido`.
    */
   isAdmin?: boolean;
+  /** Hasta cuántos días atrás cobra el encargado (`fechaCobro.ts`). Sin él, sólo hoy. */
+  diasAtrasCobro?: number;
   /**
    * ¿El cliente es la ficha de un empleado? Sólo se mira con `permitirAdelantoSueldo`
    * y el adelanto elegido: `false` lo bloquea (no hay a quién descontárselo),
@@ -301,6 +305,7 @@ export default function ModalRegistrarPago({
   pedidoIdFijo,
   permitirAdelantoSueldo = false,
   isAdmin = false,
+  diasAtrasCobro = 0,
   clienteEsEmpleado,
   quienesCobran,
   yoId
@@ -379,12 +384,19 @@ export default function ModalRegistrarPago({
   const [resultadoFIFO, setResultadoFIFO] = useState<RegistrarPagoFifoResult | null>(null)
   const [error, setError] = useState<string>('')
   const [fechaElegida, setFecha] = useState<string>(fechaLocalISO())
-  // Quien no es admin cobra con la fecha de hoy (cobros-B3): es lo que se ve y lo que se manda.
-  const fecha = isAdmin ? fechaElegida : fechaLocalISO()
-  const errorFecha = errorDeFechaDePago(fecha)
+  // Quien no elige la fecha cobra con la de hoy (cobros-B3): es lo que se ve y lo que se manda.
+  const reglaFecha = { esAdmin: isAdmin, esEncargado: true, diasAtras: diasAtrasCobro }
+  const eligeFecha = eligeFechaCobro(reglaFecha)
+  const fecha = eligeFecha ? fechaElegida : fechaLocalISO()
+  const errorFecha = errorDeFechaCobro({ ...reglaFecha, fecha })
   // Fecha minima: dia siguiente al ultimo cierre de la caja de quien cobra (mig 134; D6 de la T5: la
   // de quien eligió el admin en «Quién cobró», o la suya).
   const fechaMinima = useFechaMinimaPago(true, cobradoPor ?? yoId)
+  const pisoFecha = rangoFechaCobro(reglaFecha).min
+  // #1853: el adelanto no entra en ninguna caja, pero el server lo rechaza con la de quien lo carga cerrada ese
+  // día: se dice antes.
+  const cajaAdelanto = useCajaDelCobro(null, yoId, fecha, adelantoElegido && !errorFecha)
+  const adelantoFrenado = cajaAdelanto.estado === 'cerrada'
 
   // Idempotencia (mig 167). Dos guardas complementarias:
   //  - `enVueloRef` corta el doble toque instantaneo, que puede disparar dos
@@ -486,6 +498,10 @@ export default function ModalRegistrarPago({
       setError(adelantoSinEmpleado ? AVISO_NO_ES_EMPLEADO : AVISO_COMPROBANDO_EMPLEADO)
       return
     }
+    if (adelantoFrenado) {
+      setError(motivoCajaCerrada(null, cajaAdelanto, 'cobro'))
+      return
+    }
     if (faltaElegirQuienCobro) {
       setError(faltaElegirQuienCobro)
       return
@@ -507,8 +523,9 @@ export default function ModalRegistrarPago({
     // Huella del pago: todo lo que lo hace "este pago y no otro". Mientras no
     // cambie, los reintentos comparten UUID y el server los deduplica.
     // Quién cobró no entra: un cobro cortado que se repite cambiándole la caja lleva la misma clave, y si
-    // el primero había entrado el server lo rechaza en vez de cobrar dos veces.
-    const huellaBase = [cliente!.id, pedidoSeleccionado || 'general', fecha, notas].join('|')
+    // el primero había entrado el server lo rechaza en vez de cobrar dos veces. La fecha tampoco: el reintento
+    // con otro día es el mismo cobro (el server tampoco la compara).
+    const huellaBase = [cliente!.id, pedidoSeleccionado || 'general', notas].join('|')
 
     if (usarFIFO) {
       const montoNumero = parsePrecio(monto)
@@ -858,9 +875,9 @@ export default function ModalRegistrarPago({
           <input
             type="date"
             value={fecha}
-            min={isAdmin ? fechaMinima : fechaLocalISO()}
+            min={eligeFecha ? [pisoFecha, fechaMinima].filter(Boolean).sort().pop() : fechaLocalISO()}
             max={fechaLocalISO()}
-            disabled={!isAdmin}
+            disabled={!eligeFecha}
             aria-invalid={errorFecha ? true : undefined}
             onChange={(e: ChangeEvent<HTMLInputElement>) => setFecha(e.target.value)}
             className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white"
@@ -869,8 +886,11 @@ export default function ModalRegistrarPago({
             <p role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">{errorFecha}</p>
           )}
           <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-            Se imputa a la rendición de esa fecha. Por defecto hoy; otra fecha la carga solo un admin.
-            {isAdmin && fechaMinima && ' No se permiten fechas con la caja ya cerrada.'}
+            Se imputa a la rendición de esa fecha. Por defecto hoy
+            {isAdmin ? '.' : eligeFecha
+              ? `; podés cargarlo hasta ${diasAtrasCobro} ${diasAtrasCobro === 1 ? 'día' : 'días'} atrás.`
+              : '; otra fecha la carga solo un admin.'}
+            {eligeFecha && fechaMinima && ' No se permiten fechas con la caja ya cerrada.'}
           </p>
         </div>
 
@@ -1121,6 +1141,16 @@ export default function ModalRegistrarPago({
             <p className="text-sm">{AVISO_NO_ES_EMPLEADO}</p>
           </div>
         )}
+        {adelantoFrenado && (
+          <div role="alert" className="p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg flex items-start gap-2 text-amber-800 dark:text-amber-200">
+            <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" />
+            <p className="text-sm">
+              Tu caja está cerrada{cajaAdelanto.cerradaHasta && ` hasta el ${formatDate(cajaAdelanto.cerradaHasta)}`}: el
+              adelanto con esa fecha se rechazaría. {eligeFecha && 'Elegí una fecha posterior o '}{eligeFecha ? 'reabrí' : 'Reabrí'} esa
+              caja; si no podés, pedíselo a un admin.
+            </p>
+          </div>
+        )}
         {adelantoComprobando && (
           <p role="status" className="text-sm text-gray-500 dark:text-gray-400">{AVISO_COMPROBANDO_EMPLEADO}</p>
         )}
@@ -1196,7 +1226,7 @@ export default function ModalRegistrarPago({
               type="submit"
               variant="success"
               size="touch"
-              disabled={loading || adelantoBloqueado || pasaDeLaBoleta || faltaConfirmarMonto || (pagoDividido ? totalDividido <= 0 : !monto) || !!errorFecha || ilegibles.hay}
+              disabled={loading || adelantoBloqueado || adelantoFrenado || pasaDeLaBoleta || faltaConfirmarMonto || (pagoDividido ? totalDividido <= 0 : !monto) || !!errorFecha || ilegibles.hay}
               className="flex-1"
             >
               {loading ? (
