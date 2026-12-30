@@ -363,6 +363,9 @@ export default function ModalLiquidar({
                       onChange={ev => setMotivoSueldo(ev.target.value)}
                       className={CLASE_INPUT}
                     />
+                    <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                      ¿Es por un aguinaldo o un premio? Va aparte: cargalo en su cuenta, con «Movimiento».
+                    </p>
                   </div>
                 )}
               </Fila>

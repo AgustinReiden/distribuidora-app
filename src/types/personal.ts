@@ -18,7 +18,7 @@ export type FrecuenciaSueldo = 'semanal' | 'mensual'
 export type TipoMovimientoEmpleado =
   | 'mercaderia' | 'reintegro' | 'adelanto' | 'ajuste'
   | 'sueldo' | 'comision' | 'ajuste_comision' | 'pago'
-  | 'faltante' | 'rotura'
+  | 'faltante' | 'rotura' | 'aguinaldo' | 'premio'
 
 export type FiltroPersonal = 'todos' | 'para_liquidar' | 'con_saldo' | 'inactivos'
 
@@ -298,11 +298,12 @@ export interface GuardarEmpleadoPayload {
 }
 
 /**
- * El adelanto y el pago van positivos (el server los guarda negativos); el ajuste, con su signo.
+ * El adelanto y el pago van positivos (el server los guarda negativos); el ajuste, con su signo. El
+ * aguinaldo y el premio son siempre a favor, y restan en el estado de resultados en el mes de su fecha.
  * Sólo el pago puede salir de una rendición.
  */
 export interface MovimientoManualPayload extends Partial<PlataDelPago> {
-  tipo: 'adelanto' | 'ajuste' | 'pago'
+  tipo: 'adelanto' | 'ajuste' | 'pago' | 'aguinaldo' | 'premio'
   monto: number
   fecha: string
   observacion: string | null

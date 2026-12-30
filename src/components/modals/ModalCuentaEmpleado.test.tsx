@@ -932,3 +932,33 @@ describe('ModalCuentaEmpleado: liquidaciones', () => {
     expect(screen.getByText(/ El sueldo y las comisiones entran al liquidar\.$/)).toBeInTheDocument()
   })
 })
+
+// Decisión del dueño (29/12): el aguinaldo y los premios van en renglón propio, no sumados al sueldo.
+describe('ModalCuentaEmpleado · aguinaldo y premio', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    estado.isLoading = false
+    estado.error = null
+    estado.vista = null
+    estado.detalle = undefined
+    cargar({}, [
+      mov({ id: 60, tipo: 'aguinaldo' as never, monto: 500, fecha: '2026-10-27' }),
+      mov({ id: 61, tipo: 'premio' as never, monto: 100, fecha: '2026-10-26', observacion: 'Cumplió la meta' }),
+    ])
+  })
+
+  it('se ven con su nombre y se pueden revertir', () => {
+    renderCuenta()
+    expect(screen.getByRole('button', { name: 'Revertir Aguinaldo del 27/10' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Revertir Premio del 26/10' })).toBeInTheDocument()
+    expect(screen.getByText('Cumplió la meta')).toBeInTheDocument()
+  })
+
+  it('al anular la liquidación dice que quedan en la cuenta', async () => {
+    estado.cuenta.liquidaciones = [liquidacion()]
+    const { user } = renderCuenta()
+    await user.click(screen.getByRole('tab', { name: 'Liquidaciones' }))
+    await user.click(screen.getByRole('button', { name: /^Anular/ }))
+    expect(screen.getByText(/El aguinaldo y los premios quedan en la cuenta/)).toBeInTheDocument()
+  })
+})

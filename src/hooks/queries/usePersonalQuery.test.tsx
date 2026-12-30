@@ -463,6 +463,23 @@ describe('useRevertirMovimientoEmpleadoMutation', () => {
   })
 })
 
+// El estado de resultados se guarda 5 minutos: sin esto, el que carga un aguinaldo y va a mirarlo no lo ve.
+describe('el aguinaldo y el premio refrescan el estado de resultados', () => {
+  it('al cargarlo y al revertirlo', async () => {
+    const qc = nuevoCliente()
+    const invalidar = vi.spyOn(qc, 'invalidateQueries')
+    const pedidas = () => invalidar.mock.calls.map(c => (c[0] as { queryKey: unknown[] }).queryKey)
+    const cargar = renderHook(() => useRegistrarMovimientoEmpleadoMutation(), { wrapper: makeWrapper(qc) })
+    await cargar.result.current.mutateAsync({ empleadoId: 7, movimiento: { tipo: 'aguinaldo', monto: 500, fecha: '2026-10-29', observacion: null } })
+    await waitFor(() => expect(pedidas()).toContainEqual(['estado-resultados']))
+
+    invalidar.mockClear()
+    const revertir = renderHook(() => useRevertirMovimientoEmpleadoMutation(), { wrapper: makeWrapper(qc) })
+    await revertir.result.current.mutateAsync({ movimientoId: 55, motivo: 'Cargado dos veces' })
+    await waitFor(() => expect(pedidas()).toContainEqual(['estado-resultados']))
+  })
+})
+
 const LIQUIDACION: LiquidarPayload = {
   desde: '2026-10-26',
   hasta: '2026-11-01',

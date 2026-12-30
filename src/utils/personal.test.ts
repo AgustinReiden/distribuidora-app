@@ -930,3 +930,16 @@ describe('motivoSinReversion', () => {
       .toBe('Salió de una rendición de otra sucursal: lo revierte un admin de esa sucursal')
   })
 })
+
+// Decisión del dueño (29/12): el aguinaldo y los premios van en renglón propio, no sumados al sueldo.
+describe('conceptoDeMovimiento · aguinaldo y premio', () => {
+  const de = (o: object) => conceptoDeMovimiento(mov({ pedido_id: null, monto: 500, ...o } as Partial<MovimientoEmpleado>))
+
+  it('cada uno con su nombre, y su reversa también', () => {
+    expect(de({ tipo: 'aguinaldo' })).toEqual({ titulo: 'Aguinaldo', detalle: null })
+    expect(de({ tipo: 'premio', observacion: 'Cumplió la meta' })).toEqual({ titulo: 'Premio', detalle: 'Cumplió la meta' })
+    expect(de({ tipo: 'aguinaldo', monto: -500, revierte_id: 9, observacion: 'Dos veces' }))
+      .toEqual({ titulo: 'Revierte un aguinaldo', detalle: 'Dos veces' })
+    expect(de({ tipo: 'premio', monto: -100, revierte_id: 9 })).toEqual({ titulo: 'Revierte un premio', detalle: null })
+  })
+})

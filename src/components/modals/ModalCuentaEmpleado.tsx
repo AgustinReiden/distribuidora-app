@@ -100,8 +100,8 @@ const colorImporte = (n: number): string =>
   n > 0 ? 'text-emerald-700 dark:text-emerald-300' : n < 0 ? 'text-rose-700 dark:text-rose-300' : 'text-stone-500'
 
 /**
- * El adelanto, el ajuste, el pago suelto y la rotura de una baja de stock se revierten. La
- * mercadería y el reintegro tienen su propio origen, y lo de una liquidación viva (sueldo, comisión,
+ * El adelanto, el ajuste, el aguinaldo, el premio, el pago suelto y la rotura de una baja de stock se
+ * revierten. La mercadería y el reintegro tienen su propio origen, y lo de una liquidación viva (sueldo, comisión,
  * su pago) se deshace anulándola; la rotura de una salvedad, anulando la salvedad. El pago que
  * sobrevivió a la anulación de su liquidación (porque la plata ya se había entregado, o porque su
  * rendición ya estaba cerrada) se revierte como uno suelto (#1521). Uno que salió de una rendición ya
@@ -109,10 +109,12 @@ const colorImporte = (n: number): string =>
  * en lugar del botón.
  */
 const esReversible = (m: MovimientoEmpleado): boolean =>
-  (m.tipo === 'adelanto' || m.tipo === 'ajuste' || (m.tipo === 'pago' && (m.liquidacion === null || m.liquidacion.anulada))
+  (['adelanto', 'ajuste', 'aguinaldo', 'premio'].includes(m.tipo) || (m.tipo === 'pago' && (m.liquidacion === null || m.liquidacion.anulada))
     || (m.tipo === 'rotura' && m.merma_id !== null))
   && !m.revertido && m.revierte_id === null
 const sePuedeRevertir = (m: MovimientoEmpleado): boolean => esReversible(m) && motivoSinReversion(m) === null
+const esAguinaldoOPremioVivo = (m: MovimientoEmpleado): boolean =>
+  (m.tipo === 'aguinaldo' || m.tipo === 'premio') && !m.revertido && m.revierte_id === null
 
 /** 'Pagado $X el dd/mm/aaaa', más «de $Y» si se pagó menos y de qué rendición salió. */
 function textoPagado(l: LiquidacionResumen): string {
@@ -623,6 +625,7 @@ export default function ModalCuentaEmpleado({
                           <div className="mt-3 rounded-lg bg-gray-50 dark:bg-gray-900 p-3 space-y-2">
                             <p className="text-xs text-gray-600 dark:text-gray-300">
                               Se revierten el sueldo, la comisión y los ajustes, y sus pedidos vuelven a quedar sin liquidar.
+                              {cuenta.movimientos.some(esAguinaldoOPremioVivo) && ' El aguinaldo y los premios quedan en la cuenta: si uno está mal cargado, revertilo aparte.'}
                             </p>
                             {elPago === 'queda' && (
                               <p className="text-xs text-gray-600 dark:text-gray-300">
@@ -673,7 +676,7 @@ export default function ModalCuentaEmpleado({
                             {errorAnulacion && (
                               <p role="alert" className="text-sm text-red-600 dark:text-red-400">{errorAnulacion}</p>
                             )}
-                            <div className="flex gap-2">
+                            <div className="flex flex-wrap gap-2">
                               <Button type="button" variant="danger" size="sm" loading={anulando} disabled={anulando} onClick={() => { void confirmarAnulacion() }}>
                                 Anular liquidación
                               </Button>
