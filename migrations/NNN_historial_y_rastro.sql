@@ -490,6 +490,10 @@ AS $function$
     ('politicas_comerciales', 19, 'alicuota_iibb_pct', 'Alícuota de Ingresos Brutos', 'pct'),
     ('politicas_comerciales', 20, 'cierra_cajas_desde', 'Cierra las cajas desde', 'fecha'),
     ('politicas_comerciales', 21, 'ruta_sale_mismo_dia', 'La ruta sale el mismo día', 'si_no'),
+    -- Las tres que siguen las agregan otras migraciones: mientras la columna no existe, el renglón no aparece.
+    ('politicas_comerciales', 22, 'dias_atras_cobro_encargado', 'Días hacia atrás para un cobro del encargado', 'numero'),
+    ('politicas_comerciales', 23, 'contar_antes_de_ver', 'Contar la caja antes de ver cuánto tiene que haber', 'si_no'),
+    ('politicas_comerciales', 24, 'dias_nota_compra_mes_anterior', 'Hasta qué día se carga una nota de compra del mes anterior', 'numero'),
     ('zonas', 1, 'nombre', 'Nombre', 'texto'),
     ('zonas', 2, 'activo', 'Activa', 'si_no'),
     ('proveedores', 1, 'nombre', 'Nombre', 'texto'),
@@ -531,7 +535,8 @@ AS $function$
     ('empleado_liquidaciones', 2, 'hasta', 'Hasta', 'fecha'),
     ('empleado_liquidaciones', 3, 'a_pagar', 'A pagar', 'plata'),
     ('empleado_liquidaciones', 4, 'pagado', 'Pagado', 'plata'),
-    ('empleado_liquidaciones', 5, 'motivo_anulacion', 'Anulada por', 'texto')
+    ('empleado_liquidaciones', 5, 'motivo_anulacion', 'Anulada por', 'texto'),
+    ('empleado_liquidaciones', 6, 'pago_conservado', 'La plata ya se había entregado', 'si_no')
   ) AS d(tabla, orden, campo, etiqueta, formato)
   WHERE d.tabla = p_tabla;
 $function$;
@@ -631,7 +636,9 @@ BEGIN
      WHERE p_o->d.campo IS DISTINCT FROM p_n->d.campo
        -- El título de un cobro borrado ya dice cuánto era y en qué.
        AND NOT (p_tabla = 'pagos' AND p_n IS NULL
-                AND (d.campo IN ('monto', 'forma_pago') OR d.campo = 'redondeo' AND (p_o->>'redondeo')::numeric = 0));
+                AND (d.campo IN ('monto', 'forma_pago') OR d.campo = 'redondeo' AND (p_o->>'redondeo')::numeric = 0))
+       -- Se dice al anularla: en una liquidación nueva no hay nada que contar.
+       AND NOT (d.campo = 'pago_conservado' AND p_o IS NULL);
   END IF;
 END
 $function$;

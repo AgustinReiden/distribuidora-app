@@ -19,6 +19,8 @@
 --   H11 · una fila de antes de la 055 (con la fila entera) no se muestra como un cambio de precio que no fue, y
 --         un cobro corregido que después se borró sigue diciendo de quién era.
 --   H12 · un UPDATE de varias filas dice cuáles fueron.
+--   H13 · toda columna de politicas_comerciales tiene su nombre en _historial_datos, y su cambio se ve. Una columna
+--         nueva sin nombre pone esto en rojo: se guardaba el cambio y la pantalla no decía cuál.
 --   H8 · pedir la sucursal de otro, un tipo que no existe o sin sesión, se rechaza.
 
 DO $ensayo$
@@ -229,6 +231,24 @@ BEGIN
   v_txt := pg_temp.historial(a2, t, format('p_usuario => %L', x1));
   IF v_txt NOT LIKE '10 proveedores [%masivo 1000» · Activo", "antes": "Sí", "despues": "No"%masivo 1009» · Activo"%' THEN f := f || ('H12 · desactivar 10 proveedores se ve: ' || left(v_txt, 500)); END IF;
 
+  -- ------------------------------------------------------------------- H13 --
+  SELECT string_agg(a.attname, ', ' ORDER BY a.attnum) INTO v_txt FROM pg_attribute a
+   WHERE a.attrelid = 'public.politicas_comerciales'::regclass AND a.attnum > 0 AND NOT a.attisdropped
+     AND a.attname <> 'sucursal_id' AND a.attname NOT LIKE 'actualizado\_%'
+     AND NOT EXISTS (SELECT 1 FROM public._historial_datos('politicas_comerciales') d WHERE d.campo = a.attname);
+  IF v_txt IS NOT NULL THEN f := f || ('H13 · columnas de politicas_comerciales sin nombre en _historial_datos: ' || v_txt); END IF;
+  -- El tipo del nombre es el de la columna: un sí/no no se muestra como «true».
+  SELECT string_agg(d.campo || ' ' || d.formato, ', ') INTO v_txt
+    FROM public._historial_datos('politicas_comerciales') d
+    JOIN pg_attribute a ON a.attrelid = 'public.politicas_comerciales'::regclass AND a.attname = d.campo AND NOT a.attisdropped
+   WHERE (a.atttypid = 'boolean'::regtype) <> (d.formato = 'si_no') OR (a.atttypid = 'date'::regtype) <> (d.formato = 'fecha');
+  IF v_txt IS NOT NULL THEN f := f || ('H13 · el formato no es el de la columna: ' || v_txt); END IF;
+  SELECT string_agg(d.etiqueta, ', ') INTO v_txt
+    FROM public._historial_datos('politicas_comerciales') d
+   WHERE d.formato = 'si_no' AND NOT EXISTS (SELECT 1 FROM public._historial_detalle('politicas_comerciales', '1', jsonb_build_object(d.campo, false), jsonb_build_object(d.campo, true), '1') x
+                                              WHERE x.dato = d.etiqueta AND x.antes = 'No' AND x.despues = 'Sí');
+  IF v_txt IS NOT NULL THEN f := f || ('H13 · el cambio no se ve: ' || v_txt); END IF;
+
   -- -------------------------------------------------------------------- H8 --
   v_txt := concat_ws(' / ', left(pg_temp.historial(a1, s, 'p_sucursal => ' || t), 11), left(pg_temp.historial(a1, t), 11), left(pg_temp.historial(a1, s, 'p_tipo => ''x'''), 11));
   IF v_txt <> 'ERROR 42501 / ERROR 42501 / ERROR 22023' THEN f := f || ('H8 · la sucursal de otro, pararse en ella y un tipo inventado: ' || v_txt); END IF;
@@ -237,6 +257,6 @@ BEGIN
   IF cardinality(f) > 0 THEN
     RAISE EXCEPTION E'ENSAYO FALLÓ · %', array_to_string(f, E'\n');
   END IF;
-  RAISE EXCEPTION 'ENSAYO OK · historial y rastro (H1 a H12)';
+  RAISE EXCEPTION 'ENSAYO OK · historial y rastro (H1 a H13)';
 END
 $ensayo$;

@@ -15,8 +15,9 @@ E2E: `npm run test:e2e` (Playwright, chromium).
 `SUPABASE_SERVICE_ROLE_KEY`, que no están en `.env`. Es un gate de CI
 (`.github/workflows/integridad.yml`), no un comando de desarrollo.
 
-Los gates de SQL y los ensayos `scripts/test-*.sql` corren **en cada PR que toca `migrations/` o
-`scripts/`** (`.github/workflows/sql-local.yml`, #1601): sobre una base local de Docker armada con
+Los gates de SQL y los ensayos `scripts/test-*.sql` corren **en cada PR que toca SQL**
+(`.github/workflows/sql-local.yml`, #1601; qué es SQL lo dice `scripts/ci/toca-sql.sh`, y si no hay
+nada el job termina bien enseguida, porque es un control exigido): sobre una base local de Docker armada con
 la foto del esquema de prod (`esquema-base.yml`, sin datos; sin foto, o con más de 48 horas, el job
 falla: se dispara a mano) más las migraciones que la foto no tiene (las numeradas que se aplicaron
 después de tomarla y las `NNN_*.sql` del PR). El PR tiene que estar al día con main.
@@ -212,7 +213,8 @@ suelta en `sucursales`.
   todo va en la misma llamada, también terminar lo que quedó a medias.
 - **Lo que cambia quién ve, cobra o vende deja rastro, y se ve en Historial** (decisión del dueño del 29/12).
   Una tabla de configuración, permisos o precios que se guarda en bloque usa `audit_cambios_en_bloque` (una fila
-  por guardado, no una por renglón); una columna nueva que se quiera leer ahí va a `_historial_datos`. Qué filas se
+  por guardado, no una por renglón); una columna nueva que se quiera leer ahí va a `_historial_datos` (la de
+  `politicas_comerciales`, siempre: el H13 de `test-historial-y-rastro.sql` falla si falta). Qué filas se
   muestran lo decide `_historial_familia`, que es el predicado del índice `audit_logs_historial`: la migración que
   la cambie hace `REINDEX` de ese índice. Quién lee cada fila es una sola regla, `_audit_fila_visible`.
 - **Toda tabla nueva** de `public` nace sin escritura REST y sin nada para `anon` (los
