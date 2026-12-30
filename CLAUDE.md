@@ -15,8 +15,9 @@ E2E: `npm run test:e2e` (Playwright, chromium).
 `SUPABASE_SERVICE_ROLE_KEY`, que no están en `.env`. Es un gate de CI
 (`.github/workflows/integridad.yml`), no un comando de desarrollo.
 
-Los gates de SQL y los ensayos `scripts/test-*.sql` corren **en cada PR que toca `migrations/` o
-`scripts/`** (`.github/workflows/sql-local.yml`, #1601): sobre una base local de Docker armada con
+Los gates de SQL y los ensayos `scripts/test-*.sql` corren **en cada PR que toca SQL**
+(`.github/workflows/sql-local.yml`, #1601; qué es SQL lo dice `scripts/ci/toca-sql.sh`, y si no hay
+nada el job termina bien enseguida, porque es un control exigido): sobre una base local de Docker armada con
 la foto del esquema de prod (`esquema-base.yml`, sin datos; sin foto, o con más de 48 horas, el job
 falla: se dispara a mano) más las migraciones que la foto no tiene (las numeradas que se aplicaron
 después de tomarla y las `NNN_*.sql` del PR). El PR tiene que estar al día con main.
@@ -846,6 +847,11 @@ suelta en `sucursales`.
   sobre el neto, `100·n/(1−n)`: van de 0 a 9900, no de 0 a 100. El nominal lo frenan
   `cambiar_alicuota_ii` y `ii_alicuotas_tasa_rango`, con espejo en `II_NOMINAL_MAXIMO`
   (`src/utils/impuestosInternos.ts`).
+- **Lo que falta en un conteo resta del resultado del mes; lo que sobra se muestra y no suma** (decisiones
+  del dueño del 29/12). Cada producto va por su lado: el sobrante de uno no tapa el faltante de otro.
+  → `migrations/CLAUDE.md`.
+- **Lo vencido avisa y no frena**: quien vende lo ve por `vencidos_para_vender`, y quien arma o carga el
+  reparto por la huella de lotes del pedido, medido al día en que sale el camión. Lo que vence hoy no está vencido.
 - **El conteo de stock se mide contra lo que TIENE QUE HABER en el depósito, no contra el stock** (`planilla_control_stock`,
   `_vendido_en_deposito`; en el front, `src/utils/controlStockDeposito.ts`) → `migrations/CLAUDE.md`.
 - **El criterio de merma y la cascada de costo viven en una función** (`mermas_valorizadas`, `costo_valuacion`) → `migrations/CLAUDE.md`.

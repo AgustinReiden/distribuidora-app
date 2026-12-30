@@ -105,6 +105,7 @@ vi.mock('../../../hooks/queries', () => ({
   usePromocionesListQuery: () => ({ data: [] }),
 }));
 
+vi.mock('../../../hooks/queries/useReposicionQuery', () => ({ useReposicionQuery: () => ({ data: undefined }) }))
 vi.mock('../../../hooks/queries/useControlStockQuery', () => ({
   useAplicarControlStockMutation: mutacion,
 }));

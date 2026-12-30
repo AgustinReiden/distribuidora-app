@@ -6,6 +6,7 @@
  * Reemplaza el flujo legacy de App.tsx → VistaPedidos con prop drilling.
  */
 import React, { Suspense, useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { useVencidasDePedidosQuery, useVencidasParaVenderQuery } from '../../hooks/queries/useVencidasQuery'
 import { filtrarProductosOperativos } from '../../utils/productosOperativos'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { calcularNetoVenta } from '../../utils/calculations'
@@ -654,6 +655,11 @@ export default function PedidosContainer(): React.ReactElement {
   // en_preparacion de la sucursal, sin paginar (la lista paginada de 15 dejaba
   // pedidos afuera). El armado de ruta los asigna + marca "en camino".
   const { data: pedidosParaRuta = [], isLoading: loadingPedidosRuta } = usePedidosAsignadosQuery(modalOptimizarRutaOpen)
+  // Lo vencido se avisa al vender y al armar la ruta; no frena nada.
+  const { data: vencidos } = useVencidasParaVenderQuery(modalPedidoOpen || modalEditarOpen)
+  const [pedidosDeLaRuta, setPedidosDeLaRuta] = useState<{ ids: string[]; fecha: string | null }>({ ids: [], fecha: null })
+  const verVencidasDe = useCallback((ids: string[], fecha: string) => setPedidosDeLaRuta({ ids, fecha: fecha || null }), [])
+  const { data: vencidosPorPedido } = useVencidasDePedidosQuery(modalOptimizarRutaOpen ? pedidosDeLaRuta.ids : [], pedidosDeLaRuta.fecha)
   const [loadingPagosPrevios, setLoadingPagosPrevios] = useState(false)
   // La última carga de pagos previos falló: el modal no deja cobrar (#1410).
   const [pagosPreviosFallaron, setPagosPreviosFallaron] = useState(false)
@@ -3197,6 +3203,7 @@ export default function PedidosContainer(): React.ReactElement {
         <Suspense fallback={null}>
           <ModalPedido
             productos={productos}
+            vencidos={vencidos}
             clientes={clientesOperativos}
             categorias={[...new Set(filtrarProductosOperativos(productos).map(p => p.categoria).filter(Boolean))] as string[]}
             nuevoPedido={nuevoPedido}
@@ -3349,6 +3356,7 @@ export default function PedidosContainer(): React.ReactElement {
           <ModalEditarPedido
             pedido={pedidoEditando}
             productos={productos}
+            vencidos={vencidos}
             // #1323: la comanda de un canje no se edita (el server la rechaza).
             canEditItems={pedidoEditando.canal !== 'cambio' && (
               isAdmin || isEncargado ||
@@ -3467,6 +3475,8 @@ export default function PedidosContainer(): React.ReactElement {
             productos={productos}
             zonas={zonasRuta}
             rutaSaleMismoDia={politicas.rutaSaleMismoDia}
+            vencidosPorPedido={vencidosPorPedido}
+            onPedidosALaVista={verVencidasDe}
             onCrearCambio={handleCrearCambioEnRuta}
             onArmarRuta={handleArmarRutaDelDia as Parameters<typeof ModalGestionRutas>[0]['onArmarRuta']}
             onGuardarSinOptimizar={handleGuardarSinOptimizar as Parameters<typeof ModalGestionRutas>[0]['onGuardarSinOptimizar']}
