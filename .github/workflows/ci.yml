@@ -127,10 +127,24 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: [deno-changes]
-    # The job itself always runs (returns success) so the downstream `build`
-    # job (which has `needs: [..., deno]`) is not skipped when supabase/functions
-    # is unchanged. The actual Deno checks only execute when there are changes.
+    # Corre siempre, también si falló la detección: sin este `if`, GitHub lo saltearía, y un job
+    # salteado cuenta como aprobado aunque sea exigido. Si no hay cambios en supabase/functions se
+    # saltean los pasos, no el job, y `build` (que lo tiene en `needs`) sigue.
+    if: ${{ always() }}
     steps:
+      - name: Resultado de la detección
+        if: always()
+        env:
+          DETECCION: ${{ needs.deno-changes.result }}
+          CAMBIOS: ${{ needs.deno-changes.outputs.deno }}
+        run: |
+          if [ "$DETECCION" = "success" ] && { [ "$CAMBIOS" = "true" ] || [ "$CAMBIOS" = "false" ]; }; then
+            echo "Cambios en supabase/functions: $CAMBIOS"
+            exit 0
+          fi
+          echo "::error::No se pudo saber si cambió supabase/functions (detección: $DETECCION): los controles de Deno no corrieron."
+          exit 1
+
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
