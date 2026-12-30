@@ -96,6 +96,7 @@ const PedidosDepositoContainer = lazyWithReload(() => import('./components/conta
 const VistaSalvedades = lazyWithReload(() => import('./components/vistas/VistaSalvedades'))
 const VistaGeolocalizacion = lazyWithReload(() => import('./components/vistas/VistaGeolocalizacion'))
 const AnalyticsContainer = lazyWithReload(() => import('./components/containers/AnalyticsContainer'))
+const CuentasPorCobrarContainer = lazyWithReload(() => import('./components/containers/CuentasPorCobrarContainer'))
 const ReportesContainer = lazyWithReload(() => import('./components/containers/ReportesContainer'))
 const ComisionesContainer = lazyWithReload(() => import('./components/containers/ComisionesContainer'))
 const MetasContainer = lazyWithReload(() => import('./components/containers/MetasContainer'))
@@ -505,6 +506,11 @@ function MainAppInner({ user, perfil, logout, authReady }: {
                 <Route
                   path="/rendiciones"
                   element={guardar('/rendiciones', <VistaRendiciones />)}
+                />
+
+                <Route
+                  path="/cuentas-por-cobrar"
+                  element={guardar('/cuentas-por-cobrar', <CuentasPorCobrarContainer />)}
                 />
 
                 <Route

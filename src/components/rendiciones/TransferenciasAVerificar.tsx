@@ -29,6 +29,8 @@ import {
 } from '../../hooks/queries/useTransferenciasAVerificarQuery'
 import {
   accionesTransferencia,
+  estaPendiente,
+  seDevolvioTodo,
   textoAvisoTransferencias,
   textoNoEntroCliente,
   type QuienDebe,
@@ -114,7 +116,7 @@ function ListaDeTransferencias({ esAdmin }: TransferenciasAVerificarProps) {
   const ocupada = marcar.isPending || marcarVarias.isPending || deshacer.isPending || deshacerEntro.isPending
 
   const aviso = data ? textoAvisoTransferencias(data.vencidas, data.diasAviso) : null
-  const pendientes = data ? data.items.filter(i => i.estado === 'a_verificar' || (i.estado === 'no_entro' && i.decision === null)).length : 0
+  const pendientes = data ? data.items.filter(estaPendiente).length : 0
 
   const elegir = (ids: number[], si: boolean): void => setElegidasIds(antes => {
     const nuevas = new Set(antes)
@@ -191,7 +193,7 @@ function ListaDeTransferencias({ esAdmin }: TransferenciasAVerificarProps) {
           ? textoNoEntroCliente(Number(data?.redondeo_anulado ?? 0) || 0, formatPrecio)
           : quienDebe === 'chofer'
             ? `Se le cargó a ${t.cobradoPorNombre} en su cuenta de Personal`
-            : 'Marcada «No entró»: falta que decida un admin')
+            : seDevolvioTodo(t) ? 'Marcada «No entró»: ya se había devuelto todo, nadie la debe' : 'Marcada «No entró»: falta que decida un admin')
       },
       onError: (e: unknown) => notify.error(mensaje(e, 'No se pudo marcar la transferencia')),
     })

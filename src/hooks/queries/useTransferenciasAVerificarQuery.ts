@@ -100,7 +100,12 @@ export function useMarcarTransferenciasEntroMutation() {
   const { currentSucursalId } = useSucursal()
   return useMutation({
     mutationFn: async (ids: number[]) => {
-      const { data, error } = await supabase.rpc('marcar_transferencias_entro', { p_ids: ids })
+      let { data, error } = await supabase.rpc('marcar_transferencias_entro', { p_ids: ids })
+      // Toma las boletas de todos esos clientes: si se cruza con otra operación, Postgres corta una de las dos y no
+      // marcó ninguna. Se repite sola.
+      for (let i = 0; i < 2 && error?.code === '40P01'; i++) {
+        ({ data, error } = await supabase.rpc('marcar_transferencias_entro', { p_ids: ids }))
+      }
       // Reintentar no marca dos veces: las que ya entraron vuelven como «ya estaban».
       if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar si quedaron marcadas. Volvé a tocar el botón cuando tengas señal.')
       return leerResultadoEnBloque(data)

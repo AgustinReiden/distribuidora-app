@@ -357,13 +357,13 @@ BEGIN
   PERFORM pg_temp.t_cerrar_caja(v_f, a, s, a);
   -- (a) un UUID nuevo con fecha cerrada
   v_j := pg_temp.t_rest_j(a, 'authenticated', pg_temp.t_sql_cobro(v_ped, gen_random_uuid()));
-  f := pg_temp.t_rech_j(f, 'UUID nuevo con caja cerrada', v_j, '42501', '%caja de la sucursal esta cerrada%');
+  f := pg_temp.t_rech_j(f, 'UUID nuevo con caja cerrada', v_j, '42501', '%caja de quien cobró está cerrada%');
   -- (b) sin client_request_id
   v_j := pg_temp.t_rest_j(a, 'authenticated', pg_temp.t_sql_cobro(v_ped, NULL));
-  f := pg_temp.t_rech_j(f, 'cobro sin UUID con caja cerrada', v_j, '42501', '%caja de la sucursal esta cerrada%');
+  f := pg_temp.t_rech_j(f, 'cobro sin UUID con caja cerrada', v_j, '42501', '%caja de quien cobró está cerrada%');
   -- (c) UPDATE del monto de un pago: el corte es solo para INSERT del reintento
   r := pg_temp.t_pg(format('UPDATE public.pagos SET monto = 101 WHERE id = %s', v_pago));
-  f := pg_temp.t_rech(f, 'UPDATE monto de un pago y caja cerrada', r, '42501', '%caja de la sucursal esta cerrada%');
+  f := pg_temp.t_rech(f, 'UPDATE monto de un pago y caja cerrada', r, '42501', '%caja de quien cobró está cerrada%');
   f := pg_temp.t_si(f, (SELECT count(*) FROM public.pagos WHERE pedido_id = v_ped) = 1
                        AND (SELECT monto FROM public.pagos WHERE id = v_pago) = 100,
                     'con la caja cerrada entro o cambio un pago');

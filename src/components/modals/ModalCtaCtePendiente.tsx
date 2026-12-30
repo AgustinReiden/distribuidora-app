@@ -157,8 +157,8 @@ function ModalCtaCtePendiente({
 
   return (
     <ModalBase
-      title="Cuenta corriente pendiente"
-      description="Pedidos entregados que todavía no se cobraron"
+      title="Entregado sin cobrar"
+      description="Lo que se entregó en esas fechas y todavía se debe (cuenta corriente)"
       onClose={onClose}
       maxWidth="max-w-5xl"
     >

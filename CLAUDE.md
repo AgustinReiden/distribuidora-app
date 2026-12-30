@@ -312,7 +312,9 @@ suelta en `sucursales`.
     Todo monto que mande el cliente pasa por `_monto_de_cobro`, y `CHECK pagos_monto_no_nan`
     lo cierra en la tabla;
   - el cliente es el de la boleta, no un parámetro;
-  - la fecha nunca es futura, y otra que hoy la carga sólo el admin.
+  - la fecha nunca es futura; el encargado la pone hasta `politicas_comerciales.dias_atras_cobro_encargado` días
+    atrás (3, de 0 a 30; reservada, la cambia sólo el admin), el admin cualquiera y el resto sólo hoy. La regla es una,
+    `_fecha_cobro_fuera_de_rango`, con espejo en `src/utils/fechaCobro.ts`: un cobro nuevo que tome la fecha la llama.
   **El cobro en el reparto** (`cobrar_en_reparto`, #1699; decisiones del dueño del 02/12) es el otro
   camino de quien reparte: el que lleva hoy una boleta del cliente en su recorrido del día argentino (o
   se la entregó hoy), y la oficina, cobran de una vez boletas del cliente aunque sean de otro reparto,
@@ -707,6 +709,9 @@ suelta en `sucursales`.
   dos se ven en el resumen del mes de Rendiciones (`diferencias_caja_mes`, admin y encargado). Una
   disconformidad sin número (de antes) se
   resuelve como siempre.
+  **Contar antes de ver** (`politicas_comerciales.contar_antes_de_ver`, apagado por defecto, lo cambia sólo el admin):
+  se cuenta con `contar_caja` y recién ahí se muestra cuánto tenía que haber; volver a contar pide motivo y guarda lo
+  primero (`caja_conteos`). Una pantalla nueva que muestre la plata de una caja sin cerrar la tapa hasta que se cuente.
 - **Lo que cobra la oficina se propone a la caja del chofer** (decisión del dueño del 24/12, que cambia el
   valor propuesto del #1710; quién puede poner a quién sigue igual y lo valida el server). Lo decide una
   función, `quienCobroDe` (`src/utils/quienCobro.ts`): si todo es de una sola persona, se la propone; si
@@ -753,6 +758,11 @@ suelta en `sucursales`.
   juntas se marcan con `marcar_transferencias_entro`, que llama a `marcar_transferencia` por cada una, por id: las
   que no se pueden quedan como estaban y vuelven con su motivo. En la pantalla nada cambia de lugar al marcar
   (`enSuLugar`): si los renglones suben, el toque siguiente cae en la de al lado.
+  **Lo que se devuelve de una transferencia queda a favor si la plata entró**, se devuelva antes o después de
+  marcarla (decisión del dueño, #1826). En «Entró» se suelta al bajar el total; antes, el cobro se recorta y queda en
+  `transferencia_devoluciones`, que «Entró» acredita. Un camino nuevo que recorte, borre o reponga un cobro por
+  transferencia sin verificar mantiene esa tabla (`pago_vivo_id`, `acreditado_pago_id`), y uno que marque «Entró» toma
+  antes las boletas con `_transferencias_tomar`.
 - **En el personal, el empleado se toma antes que la rendición y que el gasto** (GTO-E, ola 2 de
   #1603): los empleados por id, después la rendición, después la fila. Así lo hacen
   `registrar_movimiento_empleado`, `liquidar_empleado`, `resolver_rendicion`, `_guardar_gasto` y
