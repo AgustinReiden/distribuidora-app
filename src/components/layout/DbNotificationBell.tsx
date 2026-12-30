@@ -27,6 +27,9 @@ function rutaDeNotificacion(n: NotificacionDB): string | null {
   if (n.entidad_tipo === 'cliente') return '/clientes'
   // El de un producto y el que agrupa varios llevan al mismo lugar: los que siguen sin precio.
   if (n.tipo === 'producto_sin_precio') return '/productos?filtro=sin-precio'
+  // Las dos pantallas muestran arriba lo que hay que resolver.
+  if (n.tipo === 'ruta_abierta') return '/recorridos'
+  if (n.tipo === 'telefono_sin_enviar') return '/pedidos'
   if (n.entidad_tipo === 'pedido' && n.entidad_id != null) return `/pedidos?pedido=${n.entidad_id}`
   return null
 }

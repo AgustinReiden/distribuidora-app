@@ -84,7 +84,7 @@ export async function runDigestForAdmin(
   // configuración existiera. Mismo default que la tabla y que las RPCs, para
   // que "sin fila de config" signifique lo mismo en los tres lados.
   const secciones = args.secciones ??
-    ["ventas", "top_clientes", "stock_critico", "deuda", "vencimientos"];
+    ["ventas", "top_clientes", "stock_critico", "deuda", "vencimientos", "rutas_abiertas", "transferencias"];
 
   if (sucursal_id == null) {
     // bot_digest_pendientes no los manda; esto es por si alguien llama directo.

@@ -179,7 +179,12 @@ suelta en `sucursales`.
   `net._http_response`), y `check-bot.mjs` lo mira con `auditoria_digest_cron()`. La gracia del resumen
   faltante es de 70 minutos mientras el disparo anda (un 2xx en 26 horas) y de 2 horas si no. Los otros
   crons (`purgar-retencion`, `cerrar-recorridos`, `refrescar-ii`) siguen en GitHub: pasarlos a `pg_cron`
-  es otra decisión.
+  es otra decisión. En `pg_cron` corren además `avisar-rutas-abiertas` y `revisar-telefonos-callados`; un job
+  nuevo se suma a `JOBS_DE_PROD` de `scripts/concurrencia/docker-local.mjs`, porque la foto del CI no los trae.
+- **Los pedidos que quedaron en un teléfono son datos de clientes** (decisión del dueño del 29/12). El teléfono
+  informa sólo el cliente, el importe, el motivo y los productos con su cantidad (`colaDelTelefono.ts`): ni notas,
+  ni precios, ni domicilios. `telefonos_sin_enviar` se lee sólo por `pedidos_en_telefonos()`, para la oficina de la
+  sucursal activa; los productos van en la lista de Pedidos y nunca en la campanita, que se guarda 90 días.
 - **Los avisos se guardan 90 días y `audit_logs` 24 meses** (1561-b10 y 1596-b10, decisión del
   dueño). Los borra `purgar_retencion()`, sólo de `service_role`, que corre
   `.github/workflows/purgar-retencion.yml`: nada más borra `audit_logs`, que es evidencia. La baja

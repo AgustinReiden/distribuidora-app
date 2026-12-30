@@ -20,7 +20,7 @@ Re-deploy manual: panel de Coolify → la app → **Redeploy**.
 
 | Entorno | Plataforma | Trigger | URL | Vars de build |
 |---------|-----------|---------|-----|---------------|
-| Producción | Coolify (Docker + Nginx) | Push a `main` (integración de Coolify con GitHub) | Dominio productivo (Hostinger) | `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_SENTRY_DSN`, `VITE_GOOGLE_API_KEY`, `VITE_APP_VERSION`, `N8N_UPSTREAM` (runtime) |
+| Producción | Coolify (Docker + Nginx) | Push a `main` (integración de Coolify con GitHub) | Dominio productivo (Hostinger) | `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_SENTRY_DSN`, `VITE_GOOGLE_API_KEY`, `N8N_UPSTREAM` (runtime) |
 | Local | Vite dev server | `npm run dev` | `http://localhost:5173` | `.env` local (ver `.env.example`) |
 
 ## Flujo de Deploy a Producción
@@ -91,7 +91,7 @@ Fuente: `.env.example` para las `VITE_*` (build-time). `N8N_UPSTREAM` es runtime
 | `VITE_GOOGLE_API_KEY` | Sí | Key del SDK de Google Maps (autocompletado de direcciones, geocoding inverso). Viaja en el bundle porque el SDK se carga con `<script src="...?key=">`: es pública por diseño y se protege con restricciones de referrer HTTP en Google Cloud Console. **No** la usa la optimización de rutas — eso va por la Edge Function `optimizar-ruta`, que tiene su propia key como secret del servidor. |
 | `VITE_CARTO_API_KEY` | Recomendado | Key de mosaicos CARTO del mapa Leaflet (`MapaRuta`). Pública por diseño, restringida por referer al dominio de prod en el panel de CARTO; localhost usa una key aparte. Sin setear, el mapa cae a OpenStreetMap (sin la key, CARTO devuelve los mosaicos con la marca "API KEY REQUIRED"). |
 | `VITE_SENTRY_DSN` | Recomendado | DSN de Sentry para reportar errores de producción. Vacío desactiva Sentry. |
-| `VITE_APP_VERSION` | Recomendado | Versión de la app para releases de Sentry. En producción (Coolify) se configura como env var en el dashboard de Coolify y se pasa como `ARG` al build del Dockerfile; el `ARG VITE_APP_VERSION` del Dockerfile no define default, así que si no se setea queda vacío. |
+| `SOURCE_COMMIT` | Recomendado (solo Coolify) | El commit publicado. No se carga a mano: lo pasa Coolify con *Advanced → Build → Source commit availability* en *Available during build*. Es la versión de `/version.json` y la de cada error en Sentry. |
 | `N8N_UPSTREAM` | Sí (solo Coolify) | URL base del n8n upstream (ej. `https://n8n.shycia.com.ar`). Runtime-only, usada por `envsubst` en el CMD del Dockerfile. |
 
 ### Dónde se configuran
@@ -103,7 +103,7 @@ Fuente: `.env.example` para las `VITE_*` (build-time). `N8N_UPSTREAM` es runtime
 
 ### Automático
 
-- **Sentry:** dashboard del proyecto muestra errores nuevos y release health por `VITE_APP_VERSION`. Buscar picos de error rate en los primeros 15 minutos del deploy.
+- **Sentry:** dashboard del proyecto muestra errores nuevos y release health por commit publicado. Buscar picos de error rate en los primeros 15 minutos del deploy.
 - **Coolify healthcheck:** `wget http://localhost/` cada 30s dentro del contenedor. Si falla 3 veces, el contenedor queda `unhealthy`.
 
 ### Checklist manual (smoke test, ~2 minutos)

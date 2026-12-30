@@ -144,16 +144,23 @@ function dump() {
   console.log(`(${((Date.now() - t0) / 1000).toFixed(0)} s)`);
 }
 
-// Los jobs de pg_cron son datos de prod (viven en cron.job, no en `public`), así que la foto no los trae: la 573
-// los programa con su `cron.schedule`. Si la foto ya trae el disparo del resumen (`telegram_digest_disparar`, o sea
-// que la 573 ya estaba aplicada cuando se tomó) el job se programa igual que ella, con el mismo nombre y comando;
-// si la foto es anterior, la 573 de la cadena de migraciones lo programa y acá no se toca.
+// Los jobs de pg_cron son datos de prod (viven en cron.job, no en `public`), así que la foto no los trae: los
+// programa la migración de cada uno. Si la foto ya trae la función (la migración ya estaba aplicada cuando se
+// tomó), el job se programa acá igual que ella, con el mismo nombre, hora y comando; si la foto es anterior,
+// lo programa la cadena de migraciones y acá no se toca.
+const JOBS_DE_PROD = [
+  ["telegram-digest", "0 * * * *", "telegram_digest_disparar"],
+  ["avisar-rutas-abiertas", "30 9 * * *", "avisar_rutas_abiertas"],
+  ["revisar-telefonos-callados", "30 9 * * *", "revisar_telefonos_callados"],
+];
 function programarJobsDeProd() {
-  const r = psql(`SELECT CASE WHEN to_regprocedure('public.telegram_digest_disparar()') IS NOT NULL
-                               AND NOT EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'telegram-digest')
-                         THEN cron.schedule('telegram-digest', '0 * * * *', 'SELECT public.telegram_digest_disparar()')::text
-                         ELSE 'sin programar' END`).trim();
-  console.log(`job telegram-digest: ${r}`);
+  for (const [job, hora, funcion] of JOBS_DE_PROD) {
+    const r = psql(`SELECT CASE WHEN to_regprocedure('public.${funcion}()') IS NOT NULL
+                                 AND NOT EXISTS (SELECT 1 FROM cron.job WHERE jobname = '${job}')
+                           THEN cron.schedule('${job}', '${hora}', 'SELECT public.${funcion}()')::text
+                           ELSE 'sin programar' END`).trim();
+    console.log(`job ${job}: ${r}`);
+  }
 }
 
 // Lo que el dump no trae porque es de `auth.*` y la imagen lo trae distinto de Supabase real.

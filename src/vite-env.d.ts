@@ -3,7 +3,6 @@
 
 interface ImportMetaEnv {
   readonly VITE_SENTRY_DSN: string | undefined
-  readonly VITE_APP_VERSION: string | undefined
   readonly VITE_GOOGLE_API_KEY: string | undefined
   /** Vector Map ID (Google Cloud) para la cámara heading-up de navegación. */
   readonly VITE_GOOGLE_MAP_ID: string | undefined

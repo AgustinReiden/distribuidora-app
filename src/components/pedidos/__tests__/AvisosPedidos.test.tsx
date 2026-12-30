@@ -20,6 +20,7 @@ vi.mock('../../../hooks/queries/useRutasAbiertasQuery', () => ({
   useRutasAbiertasQuery: (...args: unknown[]) => useRutasAbiertasQuery(...args),
   useReleerRutasAbiertas: () => releer,
 }))
+vi.mock('../../../hooks/queries/usePedidosEnTelefonosQuery', () => ({ usePedidosEnTelefonosQuery: () => ({ data: [] }) }))
 vi.mock('../../../contexts/NotificationContext', () => ({ useNotification: () => ({ warning: vi.fn(), error: vi.fn() }) }))
 
 vi.mock('../../../hooks/queries/usePedidosTrabadosQuery', () => ({

@@ -31,6 +31,9 @@ const nombre = (x: unknown, siFalta = "(sin nombre)"): string => String(x ?? "")
 /** "2027-01-04" → "04/01/2027". Es un día, no un instante: sin Date no hay zona horaria que lo corra. */
 const diaMesAnio = (x: unknown): string => String(x ?? "").split("-").reverse().join("/");
 
+/** "2026-12-28" → "28/12". */
+const diaMes = (x: unknown): string => String(x ?? "").split("-").slice(1).reverse().join("/");
+
 /** Cuántos renglones de cada top. El JSON trae hasta 5. */
 const TOP = 3;
 
@@ -64,6 +67,8 @@ export function formatMetricasAdmin(metricas: unknown, opciones: { atrasado?: bo
     bloquePendientesPago(m),
     bloqueRecorridos(m),
     bloqueRendiciones(m),
+    bloqueRutasAbiertas(m),
+    bloqueTransferencias(m),
   ].filter((b): b is string => b !== null);
   return bloques.join("\n\n");
 }
@@ -205,4 +210,30 @@ function bloqueRendiciones(m: Fila): string | null {
     ).join("\n");
   }
   return `📋 Rendiciones sin controlar: ${n}. La más vieja es de hace ${plural(num(r?.dias_mas_vieja), "día", "días")}.`;
+}
+
+// Las dos de abajo cuentan lo que hay HOY, no ayer: con el resumen atrasado siguen diciendo la verdad.
+function bloqueRutasAbiertas(m: Fila): string | null {
+  const rutas = lista(m.rutas_abiertas);
+  if (rutas.length === 0) return null;
+  return rutas.map((r) => {
+    const dias = num(r.dias);
+    const estado = dias < 3 ? "quedó abierta" : `sigue abierta hace ${dias} días`;
+    return `🚩 ${nombre(r.sucursal)}: la ruta de ${nombre(r.chofer)} del ${diaMes(r.fecha)} ${estado}, con ${
+      plural(num(r.sin_marcar), "boleta", "boletas")
+    } sin marcar.`;
+  }).join("\n");
+}
+
+function bloqueTransferencias(m: Fila): string | null {
+  const sucursales = lista(m.transferencias_sin_verificar);
+  if (sucursales.length === 0) return null;
+  return sucursales.map((s) => {
+    const cantidad = num(s.cantidad);
+    const dias = num(s.dias);
+    const hace = dias <= 0 ? "hoy" : dias === 1 ? "ayer" : `hace ${dias} días`;
+    return `🏦 ${nombre(s.sucursal)}: ${plural(cantidad, "transferencia", "transferencias")} sin verificar por ${
+      formatCurrency(s.monto as number)
+    }. ${cantidad === 1 ? "Es" : "La más vieja es"} del ${diaMes(s.mas_vieja)} (${hace}).`;
+  }).join("\n");
 }
