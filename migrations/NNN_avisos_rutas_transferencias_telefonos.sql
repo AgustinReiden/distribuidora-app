@@ -23,10 +23,11 @@
 -- 3 · bot_metricas_admin_dia suma `rutas_abiertas` y `transferencias_sin_verificar`, y el resumen del admin,
 --     dos secciones con sus nombres, prendidas por defecto y para los que ya tienen su configuración.
 -- 4 · telefonos_sin_enviar (sólo de server), informar_cola_telefono(), pedidos_en_telefonos() y
---     revisar_telefonos_callados(), que corre pg_cron a la misma hora.
+--     revisar_telefonos_callados(), que corre pg_cron a la misma hora y, de respaldo, el mismo script.
 -- 5 · tamano_de_la_base(): lo que cuenta el plan de Supabase, todas las bases del proyecto.
 --
--- Se aplica en LF. Orden: esta migración, la función telegram-digest y la app. La app y la función de hoy
+-- Se aplica en LF, después de la migración de Caja (usa _transferencia_devuelto_pendiente). Orden: esta migración,
+-- la función telegram-digest y la app. La app y la función de hoy
 -- siguen igual con esta base (ignoran las claves y las secciones nuevas).
 --
 -- PREMISAS: el md5 de prosrc de las tres funciones que reemplaza (la lista de auditoria_definer_sin_rol, por ancla).
@@ -261,23 +262,36 @@ COMMENT ON FUNCTION public.avisar_rutas_abiertas() IS
 -- ---------------------------------------------------------------------------
 -- 2 · Las transferencias sin verificar
 -- ---------------------------------------------------------------------------
+-- Va después de la migración de Caja, que cambió qué está pendiente cuando hubo una devolución.
+DO $premisa$
+DECLARE
+  v_md5 text := (SELECT md5(prosrc) FROM pg_proc WHERE oid = to_regprocedure('public.transferencias_a_verificar(boolean)'));
+BEGIN
+  IF v_md5 IS DISTINCT FROM '592b501413067216d0262da2a70a6d53' THEN
+    RAISE EXCEPTION 'mig avisos · transferencias_a_verificar no es la que deja la migración de Caja (md5 %): aplicarla antes, o rehacer _transferencias_sin_verificar con la regla vigente', v_md5;
+  END IF;
+END
+$premisa$;
+
 CREATE FUNCTION public._transferencias_sin_verificar(p_sucursales bigint[])
  RETURNS TABLE(sucursal_id bigint, sucursal text, cantidad integer, monto numeric, mas_vieja date)
  LANGUAGE sql
  STABLE
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-  -- Lo que lista transferencias_a_verificar(false): la que espera con plata viva, y la «No entró» sin
-  -- decidir quién la debe. Si cambia una, cambia la otra (T5 y T6 del ensayo las comparan).
-  SELECT s.id, s.nombre::text, count(*)::int, COALESCE(sum(x.vivo), 0), min(x.fecha)
+  -- Lo que lista transferencias_a_verificar(false): la que espera con algo vivo o devuelto, y la «No entró» sin
+  -- decidir quién la debe, salvo que se hubiera devuelto todo. El monto es lo que tiene que mostrar el banco.
+  -- Si cambia una, cambia la otra (T5, T6 y X14 a X17 del ensayo las comparan).
+  SELECT s.id, s.nombre::text, count(*)::int, COALESCE(sum(x.vivo + x.devuelto), 0), min(x.fecha)
     FROM sucursales s
     JOIN LATERAL (
       SELECT t.fecha, t.estado,
-             COALESCE((SELECT sum(v.monto) FROM _transferencia_pagos_vivos(t.id) v), 0) AS vivo
+             COALESCE((SELECT sum(v.monto) FROM _transferencia_pagos_vivos(t.id) v), 0) AS vivo,
+             COALESCE((SELECT sum(d.monto) FROM _transferencia_devuelto_pendiente(t.id) d), 0) AS devuelto
         FROM transferencias_verificacion t
        WHERE t.sucursal_id = s.id
          AND (t.estado = 'a_verificar' OR (t.estado = 'no_entro' AND t.decision IS NULL))
-    ) x ON x.vivo > 0 OR x.estado = 'no_entro'
+    ) x ON x.vivo > 0 OR (x.estado = 'a_verificar' AND x.devuelto > 0) OR (x.estado = 'no_entro' AND x.devuelto = 0)
    WHERE s.id = ANY (p_sucursales)
    GROUP BY s.id, s.nombre;
 $function$;
@@ -707,7 +721,7 @@ BEGIN
 END
 $function$;
 COMMENT ON FUNCTION public.revisar_telefonos_callados() IS
-  'Último aviso a los 3 días sin noticias de un teléfono con pedidos sin cargar, y baja a los 7. La corre pg_cron (revisar-telefonos-callados).';
+  'Último aviso a los 3 días sin noticias de un teléfono con pedidos sin cargar, y baja a los 7. La corre pg_cron (revisar-telefonos-callados) y, de respaldo, scripts/cerrar-recorridos.mjs.';
 
 -- La cola la informa cualquiera que tenga una en su teléfono, así que no pide rol: escribe sólo lo suyo y en
 -- sus sucursales. SEG-A exime a ese cuerpo por su md5.

@@ -12,6 +12,9 @@
  * pg_cron cada mañana (job `avisar-rutas-abiertas`) y acá va de respaldo: llamarla dos veces no
  * avisa dos veces. Por eso una ruta abierta ya no deja rojo este workflow; rojo es que algo no corrió.
  *
+ * También de respaldo, `revisar_telefonos_callados()`: avisa del teléfono que no vuelve y a los 7 días
+ * borra lo que había informado, que son datos de clientes. Corre aunque el aviso de rutas haya fallado.
+ *
  * Requiere env: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY (la función es
  * server-only: sólo la ejecuta service_role).
  * Uso local:  SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... node scripts/cerrar-recorridos.mjs
@@ -31,7 +34,7 @@ const headers = {
   'Content-Type': 'application/json',
 };
 
-/** Llama un RPC por PostgREST. Si la llamada en sí falla, el script termina con exit 2:
+/** Llama un RPC por PostgREST. Si la llamada en sí falla, el script sale con 2:
  *  un cierre que no pudo correr tiene que verse rojo, no verde. */
 async function rpc(nombre, body = {}) {
   const res = await fetch(`${base}/rest/v1/rpc/${nombre}`, {
@@ -45,6 +48,13 @@ async function rpc(nombre, body = {}) {
   return res.json();
 }
 
+/** Rojo, pero sin cortar lo que sigue. Y no process.exit(): con la conexión todavía cerrándose, Node
+ *  se cae en Windows con otro código. */
+function fallo(err) {
+  console.error(err.message);
+  process.exitCode = 2;
+}
+
 try {
   // RETURNS TABLE(cerrados, con_pendientes): PostgREST la devuelve como array.
   const filas = await rpc('cerrar_recorridos_vencidos', { p_sucursal_id: null });
@@ -56,10 +66,17 @@ try {
   if (fila.con_pendientes > 0) {
     console.log(`Quedan ${fila.con_pendientes} recorrido(s) de días pasados con boletas sin marcar: los resuelve la oficina.`);
   }
-  const avisos = await rpc('avisar_rutas_abiertas');
-  console.log(`avisar_rutas_abiertas(): ${avisos} aviso(s).`);
 } catch (err) {
-  console.error(err.message);
-  // Y no process.exit(): con la conexión todavía cerrándose, Node se cae en Windows con otro código.
-  process.exitCode = 2;
+  fallo(err);
+}
+
+for (const [nombre, que] of [
+  ['avisar_rutas_abiertas', 'aviso(s)'],
+  ['revisar_telefonos_callados', 'teléfono(s) avisado(s) o dado(s) de baja'],
+]) {
+  try {
+    console.log(`${nombre}(): ${await rpc(nombre)} ${que}.`);
+  } catch (err) {
+    fallo(err);
+  }
 }

@@ -186,6 +186,39 @@ BEGIN
   PERFORM pg_temp.v('T9', '(cuidar) el preventista no recibe ninguna de las dos', (SELECT count(*)::text FROM unnest(public.digest_secciones_del_rol('preventista')) s WHERE s IN ('rutas_abiertas', 'transferencias')), '0');
 END $e$;
 
+-- Lo devuelto antes de verificar (Caja, 04-4): la transferencia espera por lo que el banco tiene que mostrar, lo vivo más lo
+-- devuelto. Se arma por el camino real: cobro, salvedad y marca de la oficina.
+CREATE FUNCTION pg_temp.cobro_devuelto(p_nom text, p_suc text, p_devuelve int) RETURNS void LANGUAGE plpgsql AS $f$
+DECLARE pid bigint; it bigint; pr bigint; s bigint := pg_temp.g(p_suc); c bigint := (SELECT id FROM clientes WHERE sucursal_id = pg_temp.g(p_suc)::bigint); x text;
+BEGIN
+  INSERT INTO productos (nombre, precio, stock, costo_promedio, sucursal_id) VALUES ('Devuelto ' || p_nom, 1000, 100, 1, s) RETURNING id INTO pr;
+  INSERT INTO pedidos (cliente_id, fecha, estado, total, monto_pagado, estado_pago, canal, usuario_id, creado_por, sucursal_id, transportista_id, tipo_factura)
+  VALUES (c, public._tablero_hoy(), 'asignado', 5000, 0, 'pendiente', 'app', pg_temp.g('Juan')::uuid, pg_temp.g('Juan')::uuid, s, pg_temp.g('Raúl')::uuid, 'ZZ') RETURNING id INTO pid;
+  INSERT INTO pedido_items (pedido_id, producto_id, cantidad, precio_unitario, subtotal, sucursal_id) VALUES (pid, pr, 5, 1000, 5000, s) RETURNING id INTO it;
+  INSERT INTO pagos (cliente_id, pedido_id, monto, forma_pago, fecha, usuario_id, cobrado_por, sucursal_id, referencia)
+  VALUES (c, pid, 5000, 'transferencia', public._tablero_hoy(), pg_temp.g('Raúl')::uuid, pg_temp.g('Raúl')::uuid, s, p_nom);
+  INSERT INTO k SELECT p_nom, max(id) FROM transferencias_verificacion WHERE referencia = p_nom;
+  x := pg_temp.como(pg_temp.g('Ana')::uuid, s, format('SELECT public.registrar_salvedad(%s, %s, %s, ''cliente_rechaza'')->>''success''', pid, it, p_devuelve));
+  IF x IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'la devolución de % no se armó: %', p_nom, x; END IF;
+END $f$;
+-- Lo que muestra Rendiciones y lo que dice Telegram, con el importe que tiene que mostrar el banco.
+CREATE FUNCTION pg_temp.los_dos(p_suc text) RETURNS text LANGUAGE sql AS $f$
+  SELECT pg_temp.como(pg_temp.g('Ana')::uuid, pg_temp.g(p_suc)::bigint, $q$SELECT jsonb_array_length(j->'items') || ' por ' ||
+    COALESCE((SELECT sum((i->>'monto_vivo')::numeric + (i->>'monto_devuelto')::numeric)::int FROM jsonb_array_elements(j->'items') i), 0)
+    FROM (SELECT public.transferencias_a_verificar() AS j) x$q$) || ' / ' || split_part(pg_temp.telegram(p_suc), ' desde', 1) $f$;
+DO $e$
+DECLARE a bigint := pg_temp.g('central'); n bigint := pg_temp.g('norte'); x text;
+BEGIN
+  PERFORM pg_temp.cobro_devuelto('t5', 'norte', 5);
+  PERFORM pg_temp.v('X14', 'devolvió toda la boleta antes de verificarla: los $ 5.000 siguen esperando en los dos lados', pg_temp.los_dos('norte'), '2 por 10000 / 2 por 10000');
+  x := pg_temp.como(pg_temp.g('Eva')::uuid, n, format('SELECT public.marcar_transferencia(%s, ''no_entro'')::text', pg_temp.g('t5')));
+  PERFORM pg_temp.v('X15', 'y si no entró, nadie debe nada: sale de los dos lados', CASE WHEN x LIKE 'ERROR%' THEN x ELSE pg_temp.los_dos('norte') END, '1 por 5000 / 1 por 5000');
+  PERFORM pg_temp.cobro_devuelto('t6', 'central', 2);
+  PERFORM pg_temp.v('X16', 'devolvió $ 2.000 de $ 5.000: el banco tiene que mostrar $ 5.000, y es lo que dicen los dos', pg_temp.los_dos('central'), '3 por 30000 / 3 por 30000');
+  x := pg_temp.como(pg_temp.g('Ana')::uuid, a, format('SELECT public.marcar_transferencia(%s, ''no_entro'')::text', pg_temp.g('t6')));
+  PERFORM pg_temp.v('X17', 'si ésa no entró, falta decidir quién debe lo que se quedó: sigue en los dos lados', CASE WHEN x LIKE 'ERROR%' THEN x ELSE pg_temp.los_dos('central') END, '3 por 30000 / 3 por 30000');
+END $e$;
+
 -- Pedidos trabados en un teléfono, con el detalle (decisión del dueño del 29/12). Contrato:
 -- public.informar_cola_telefono(p_dispositivo uuid, p_colas jsonb) con TODO lo que esa persona tiene en ese teléfono:
 -- [{sucursal_id, pedidos: [{cliente, total, creado, rechazado, motivo, productos: [{nombre, cantidad, regalo}]}]}]; [] = nada. Los conteos los saca el servidor.

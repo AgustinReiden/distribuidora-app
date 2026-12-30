@@ -37,12 +37,20 @@ async function correrScript(script: string, respuestas: Record<string, [number, 
 // ---- el control diario de recorridos
 const cierre = (n: number): [number, unknown] => [200, [{ cerrados: 2, con_pendientes: n }]]
 test('G1 · una ruta abierta ya no deja en rojo el control de recorridos: avisa la app, y él queda de respaldo', async () => {
-  const r = await correrScript('scripts/cerrar-recorridos.mjs', { cerrar_recorridos_vencidos: cierre(1), avisar_rutas_abiertas: [200, 1] })
-  assert.deepEqual([r.codigo, r.llamadas], [0, ['cerrar_recorridos_vencidos', 'avisar_rutas_abiertas']])
+  const r = await correrScript('scripts/cerrar-recorridos.mjs', { cerrar_recorridos_vencidos: cierre(1), avisar_rutas_abiertas: [200, 1], revisar_telefonos_callados: [200, 0] })
+  assert.deepEqual([r.codigo, r.llamadas], [0, ['cerrar_recorridos_vencidos', 'avisar_rutas_abiertas', 'revisar_telefonos_callados']])
 })
 test('G2 · si el aviso no se pudo mandar, queda en rojo', async () => {
-  const r = await correrScript('scripts/cerrar-recorridos.mjs', { cerrar_recorridos_vencidos: cierre(0), avisar_rutas_abiertas: [500, {}] })
+  const r = await correrScript('scripts/cerrar-recorridos.mjs', { cerrar_recorridos_vencidos: cierre(0), avisar_rutas_abiertas: [500, {}], revisar_telefonos_callados: [200, 0] })
   assert.equal(r.codigo, 2)
+})
+test('G4 · si no se pudieron revisar los teléfonos callados, queda en rojo', async () => {
+  const r = await correrScript('scripts/cerrar-recorridos.mjs', { cerrar_recorridos_vencidos: cierre(0), avisar_rutas_abiertas: [200, 0], revisar_telefonos_callados: [500, {}] })
+  assert.equal(r.codigo, 2)
+})
+test('G5 · que falle uno no deja a los otros sin correr', async () => {
+  const r = await correrScript('scripts/cerrar-recorridos.mjs', { cerrar_recorridos_vencidos: [500, {}], avisar_rutas_abiertas: [500, {}], revisar_telefonos_callados: [200, 1] })
+  assert.deepEqual([r.codigo, r.llamadas], [2, ['cerrar_recorridos_vencidos', 'avisar_rutas_abiertas', 'revisar_telefonos_callados']])
 })
 test('G3 · (cuidar) si el cierre no pudo correr, queda en rojo', async () => {
   const r = await correrScript('scripts/cerrar-recorridos.mjs', { cerrar_recorridos_vencidos: [500, {}] })

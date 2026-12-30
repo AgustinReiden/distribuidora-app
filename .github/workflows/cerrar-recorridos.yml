@@ -10,7 +10,7 @@ name: Cierre de recorridos vencidos
 # y octubre de 2026. Un recorrido "en curso" viejo traba la fecha de ese chofer
 # (uq_recorrido_vigente) y obliga al front a esquivarlo (src/utils/fechaRuta.ts).
 # Este workflow llama `cerrar_recorridos_vencidos()` una vez por día y, de respaldo de
-# pg_cron, `avisar_rutas_abiertas()`.
+# pg_cron, `avisar_rutas_abiertas()` y `revisar_telefonos_callados()`.
 #
 # El corte es el día ARGENTINO (mig 334): correrlo a mano a cualquier hora no
 # cierra la ruta que se está haciendo hoy. Los recorridos con una parada todavía
