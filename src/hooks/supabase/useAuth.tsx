@@ -12,7 +12,7 @@ import { limpiarDatosSensiblesLocales } from '../../lib/limpiezaLocal'
 import { olvidarRastroDeOtrosUsuarios } from '../../lib/offlineDb'
 import { EVENTO_SESION_RENOVADA, leerSesionGuardada, olvidarSesionPorRenovar } from '../../lib/sesionGuardada'
 import { queryClient } from '../../lib/queryClient'
-import { guardarAvisoDeCierre } from '../../utils/avisoDeCierreDeSesion'
+import { guardarAvisoDeCierre, leerAvisoDeCierre } from '../../utils/avisoDeCierreDeSesion'
 import { EVENTO_REVALIDAR_PERFIL } from '../../utils/revalidarPerfil'
 import type { RolUsuario } from '../../types'
 import { PERFIL_COLUMNAS } from '../../lib/perfilColumnas'
@@ -159,6 +159,22 @@ function guardarPerfilCacheado(perfil: Perfil): void {
 export function perfilGuardadoYaEligioClave(userId: string | undefined): void {
   const guardado = userId ? leerPerfilCacheado(userId) : null
   if (guardado) guardarPerfilCacheado({ ...guardado, clave_provisoria: false })
+}
+
+/**
+ * Quien elige salir borra el perfil guardado antes de cerrar la sesión. Si la sesión ya no está y el perfil sigue, no
+ * salió: el servidor la rechazó (se cambió la clave en otro equipo y el pase ya había vencido) o la cerró otra
+ * pestaña por lo mismo. Deja dicho por qué, salvo que ya haya un motivo.
+ */
+function avisarSiNoEligioSalir(): boolean {
+  let habiaPerfil = false
+  try {
+    habiaPerfil = localStorage.getItem(CLAVE_PERFIL_CACHEADO) !== null
+  } catch {
+    // Sin storage no se sabe: se trata como una salida elegida, igual que antes.
+  }
+  if (habiaPerfil && leerAvisoDeCierre() === null) guardarAvisoDeCierre('sesion-cerrada')
+  return habiaPerfil
 }
 
 function leerPerfilCacheado(userId: string): Perfil | null {
@@ -392,6 +408,40 @@ export function AuthProvider({ children }: AuthProviderProps) {
     await signOutLocal(`${source}:perfil-desactivado`)
   }, [signOutLocal])
 
+  /**
+   * La sesión se cerró en otro equipo (cambiar la clave cierra las demás): el pase que tiene éste sigue vivo cerca
+   * de una hora, pero el server ya no le muestra nada, y las listas quedaban vacías sin ningún error. Si el servicio
+   * de sesiones también la rechaza, va al ingreso con el motivo.
+   *
+   * Sólo un `false` dice que se cerró. Sin señal, con un error o sin la función (antes de la migración, o después de
+   * volver atrás) no se sabe, y no se saca a nadie.
+   */
+  const salirSiLaSesionSeCerro = useCallback(async (source: string, userId: string): Promise<void> => {
+    const sigueElMismo = (): boolean => mountedRef.current && userIdRef.current === userId
+    try {
+      const { data } = await withTimeout(supabase.rpc('mi_sesion_abierta'), AUTH_REQUEST_TIMEOUT_MS, 'mi_sesion_abierta')
+      if (data !== false || !sigueElMismo()) return
+
+      const tokenAntes = leerSesionGuardada()?.refresh_token
+      const { data: renovada, error } = await withTimeout(
+        supabase.auth.refreshSession(),
+        AUTH_REQUEST_TIMEOUT_MS,
+        'refreshSession'
+      )
+      if (!sigueElMismo()) return
+      if (renovada.session) {
+        // Otra pestaña ya había vuelto a entrar. Lo que se leyó con la sesión cerrada vino vacío: se pide de nuevo.
+        void queryClient.resetQueries()
+        return
+      }
+      if (renovacionSinRechazo(error, userId, tokenAntes)) return
+      guardarAvisoDeCierre('sesion-cerrada')
+      await signOutLocal(`${source}:sesion-cerrada`)
+    } catch (err) {
+      logger.warn('[useAuth] No se pudo saber si la sesión sigue abierta:', err)
+    }
+  }, [signOutLocal])
+
   const hydrateAuthenticatedUser = useCallback(async (nextUser: User, source: string): Promise<ResultadoPerfil> => {
     setUser(nextUser)
     const resultado = await fetchPerfil(nextUser.id)
@@ -529,8 +579,11 @@ export function AuthProvider({ children }: AuthProviderProps) {
     if (event === 'SIGNED_OUT') {
       resetAuthTrace()
       const transportistaId = userIdRef.current
+      // El que sale desde esta pestaña ya quedó en null. Si todavía hay alguien, la sesión se la cerraron: es el mismo
+      // que vuelve a entrar enseguida, y sus claves de reintento se conservan como en `signOutLocal`.
+      const conservarClavesDeReintento = transportistaId !== null && avisarSiNoEligioSalir()
       clearLocalAuthState()
-      limpiarDatosSensiblesLocales(transportistaId)
+      limpiarDatosSensiblesLocales(transportistaId, { conservarClavesDeReintento })
       if (mountedRef.current) {
         setAuthTransitionLoading(false)
         setBootstrapLoading(false)
@@ -566,7 +619,9 @@ export function AuthProvider({ children }: AuthProviderProps) {
     }
 
     beginAuthTrace(event)
-    if (mountedRef.current) {
+    // Con el usuario ya en pantalla se relee sin tapar la app: el spinner la desmonta, y cambiar la clave propia (un
+    // USER_UPDATED, que llega a todas las pestañas) se llevaba el pedido a medio cargar.
+    if (mountedRef.current && !alreadyHydrated) {
       setAuthTransitionLoading(true)
     }
 
@@ -646,6 +701,11 @@ export function AuthProvider({ children }: AuthProviderProps) {
         // «Sin sesión» con una guardada es que no se pudo renovar: la librería lo devuelve sin lanzar.
         if (!data?.session && seguirConLoGuardado('initAuth:sin-renovar')) {
           return
+        }
+
+        // Sin sesión guardada y con el perfil todavía acá: la rechazaron al querer renovarla. Se dice una vez.
+        if (!data?.session && !leerSesionGuardada() && avisarSiNoEligioSalir()) {
+          localStorage.removeItem(CLAVE_PERFIL_CACHEADO)
         }
 
         await handleSessionResolved('initAuth', data?.session?.user ?? null, { allowRefresh: true })
@@ -781,7 +841,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
   // desactivado»). Las de foco, intervalo y visibilidad esperan al menos `REVALIDACION_MIN_MS`
   // entre una y otra: el que está sin señal no paga consultas de más.
   //
-  // Cuándo se cierra: SÓLO si el server devuelve la fila con `activo === false` (ver `fetchPerfil`).
+  // Cuándo se cierra: SÓLO si el server devuelve la fila con `activo === false` (ver `fetchPerfil`), o si dice que
+  // esta sesión se cerró en otro equipo y tampoco la renueva (ver `salirSiLaSesionSeCerro`, que además corre al abrir).
   // Una red caída, un timeout, una respuesta vacía, un 42501 o un `activo` nulo no cierran nada. Una
   // sola vez: `signOutLocal` deja `user` en null y este efecto se desmonta.
   useEffect(() => {
@@ -800,8 +861,12 @@ export function AuthProvider({ children }: AuthProviderProps) {
         if (resultado.desactivado && mountedRef.current && userIdRef.current === user.id) {
           return cerrarPorDesactivado(origen)
         }
+        if (resultado.huboServidor) return salirSiLaSesionSeCerro(origen, user.id)
       })
     }
+
+    // Al abrir, el perfil ya se está leyendo; falta saber si la sesión guardada sigue abierta.
+    void salirSiLaSesionSeCerro('inicio', user.id)
 
     const alVolverLaRed = (): void => revalidar('online', { forzar: true })
     const alVolverElFoco = (): void => revalidar('foco')
@@ -822,7 +887,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
       document.removeEventListener('visibilitychange', alCambiarVisibilidad)
       window.removeEventListener(EVENTO_REVALIDAR_PERFIL, aPedido)
     }
-  }, [user, fetchPerfil, cerrarPorDesactivado])
+  }, [user, fetchPerfil, cerrarPorDesactivado, salirSiLaSesionSeCerro])
 
   useEffect(() => {
     if (!user) return

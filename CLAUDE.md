@@ -149,6 +149,8 @@ suelta en `sucursales`.
   (`trg_auth_users_clave`) y el alta; `perfiles` se escribe por REST columna por columna para que nadie la apague.
   Un admin no le pone una provisoria a otro admin (tampoco a quien lo fue en los últimos 7 días: bajándolo de rol
   un rato se salteaba) ni da de alta a uno (decisión del dueño).
+  Una sesión cerrada no da error, da listas vacías: la app pregunta `mi_sesion_abierta()` al abrir y al revalidar el
+  perfil (`useAuth`), y manda al ingreso con el motivo.
 - **El rol es uno solo en toda sucursal: `perfiles.rol`** (mig 486, #1519). Lo que cambia por
   sucursal son los extra de `perfil_roles`. `usuario_sucursales` ya no tiene columna `rol`
   (#1525): nombrarla en un `select` rompe la consulta entera. `_rol_en_sucursal(uid, suc)` da

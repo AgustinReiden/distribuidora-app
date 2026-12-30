@@ -1,16 +1,27 @@
 -- Vuelta atrás de la clave provisoria, el alta desde la app y el cambio de sucursales (la migración
 -- NNN_usuarios_claves_y_sucursales).
 --
--- ANTES de correrlo:
---   1. Publicar la app anterior. La nueva pide perfiles.clave_provisoria al entrar: sin la columna no entra nadie.
+-- Va en DOS pasos. El primero es todo lo de acá abajo hasta el COMMIT. El segundo, que saca la columna
+-- perfiles.clave_provisoria, está comentado al final y se corre días después: un teléfono que quedó abierto con la app
+-- nueva la sigue pidiendo al entrar, y sin la columna quien cierra sesión no vuelve a entrar.
+--
+-- ANTES de correr el primero:
+--   1. Publicar la app anterior. La que quedó abierta sigue andando: con la columna en false nadie ve «Elegí tu clave».
+--      Los admins recargan la página: con la nueva abierta, cambiarle las sucursales a alguien dice «Usuario actualizado»
+--      y no se guarda.
 --   2. Mirar quién quedó con una provisoria sin cambiar:
 --        SELECT nombre FROM perfiles WHERE clave_provisoria;
 --      Con esto pasan a trabajar con esa clave, que otro conoce: pedirles que la cambien, o no volver atrás.
 --   3. Las funciones clave-provisoria y alta-usuario quedan publicadas y contestan con error: se borran del panel.
 --
+-- Para volver a aplicar la migración hay que haber corrido el segundo paso: crea la columna.
+--
 -- Qué NO deshace, a propósito: las siete policies que preguntan el rol una vez por consulta (dan lo mismo que antes
--- y la lista de Pedidos anda más rápido) con lo que SEG-B espera de una de ellas, y las filas del registro. Se aplica en LF y todo en una transacción.
--- Probado en una base local: con esto las funciones, policies, columnas, permisos y triggers quedan como antes.
+-- y la lista de Pedidos anda más rápido) con lo que SEG-B espera de una de ellas, y las filas del registro. Se aplica
+-- en LF, cada paso en una transacción.
+-- Probado en una base local: con los dos pasos las funciones, policies, columnas, permisos y triggers quedan como
+-- antes, y con el primero sólo queda la columna, en false y con su lectura, y el UPDATE
+-- de perfiles por columna (el control de permisos de esa app lo espera de tabla entera: da rojo hasta el segundo).
 
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -21,7 +32,7 @@ DECLARE
   r record;
   -- La lista de SEG-A va por el md5 del cuerpo: vuelve con cada función.
   v_sega text := regexp_replace(pg_get_functiondef('public.auditoria_definer_sin_rol()'::regprocedure),
-                                E'    \\(''perfil_con_historia_en_sucursal\\(uuid\\)'',[^\\n]*\\n', '');
+                                E'    \\(''(perfil_con_historia_en_sucursal\\(uuid|mi_sesion_abierta\\()\\)'',[^\\n]*\\n', '', 'g');
 BEGIN
   FOR r IN SELECT p.oid, md5(p.prosrc) AS md5 FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang
             WHERE p.pronamespace = 'public'::regnamespace AND l.lanname IN ('sql', 'plpgsql') AND p.proname <> '_sesion_abierta'
@@ -185,11 +196,21 @@ DROP FUNCTION public.auth_users_clave_cambiada();
 DROP FUNCTION public._clave_anotar(uuid, uuid, boolean);
 DROP FUNCTION public._actuar_como(uuid, bigint);
 DROP FUNCTION public._volver_a_ser(text[]);
+DROP FUNCTION public.mi_sesion_abierta();
 DROP FUNCTION public._sesion_abierta();
 DROP TABLE public.claves_en_curso, public.altas_en_curso;
-ALTER TABLE public.perfiles DROP COLUMN clave_provisoria;
--- El UPDATE de perfiles vuelve a ser de tabla entera (y a "perfiles": { "UPDATE": "tabla" } en scripts/grants-rest.json).
-REVOKE UPDATE (nombre, rol, activo, zona) ON public.perfiles FROM authenticated;
-GRANT UPDATE ON public.perfiles TO authenticated;
+-- La columna se queda, con su permiso de lectura: la pide la app nueva que siga abierta (el segundo paso la saca).
+UPDATE public.perfiles SET clave_provisoria = false WHERE clave_provisoria;
+-- El UPDATE de perfiles sigue por columna hasta el segundo paso (alcanza para la app anterior): de tabla entera, un admin
+-- podría prender la marca a mano, y con la app nueva abierta esa persona quedaba en «Elegí tu clave» sin salida.
 
 COMMIT;
+
+-- SEGUNDO PASO, días después, cuando ya no quede ningún teléfono con la app nueva abierta (si alguien queda afuera al
+-- entrar, alcanza con que recargue la página):
+-- BEGIN;
+-- SET LOCAL lock_timeout = '5s';
+-- ALTER TABLE public.perfiles DROP COLUMN clave_provisoria;
+-- REVOKE UPDATE (nombre, rol, activo, zona) ON public.perfiles FROM authenticated;
+-- GRANT UPDATE ON public.perfiles TO authenticated;
+-- COMMIT;

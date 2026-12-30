@@ -93,6 +93,19 @@ END
 $function$;
 REVOKE ALL ON FUNCTION public._sesion_abierta() FROM PUBLIC, anon, authenticated;
 
+-- Lo mismo para la app: con la sesión cerrada en otro equipo, las listas vuelven vacías sin ningún error. La app la
+-- pregunta al volver a la pantalla, y si da false manda al ingreso. Sólo habla de la sesión de quien llama.
+CREATE FUNCTION public.mi_sesion_abierta()
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path = public, pg_temp
+AS $function$
+  SELECT public._sesion_abierta();
+$function$;
+REVOKE ALL ON FUNCTION public.mi_sesion_abierta() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.mi_sesion_abierta() TO authenticated;
+
 -- Quien llama puede operar: está activo, no tiene una provisoria sin cambiar y su sesión sigue abierta. Va en cada
 -- función que lee el perfil de quien llama. Se cambia el texto vivo y no se reescribe cada una: son de varias
 -- áreas, y copiarlas acá pisaría lo que otra migración les haya cambiado. Si el pedazo no está exactamente una
@@ -159,10 +172,13 @@ BEGIN
   END LOOP;
   -- SEG-B compara mt_pedidos_select con un texto fijo: el nuevo es el mismo criterio con los (SELECT f()).
   v_nueva := pg_get_functiondef('public.auditoria_predicado_pedidos(text,integer)'::regprocedure);
-  IF position(c_antes in v_nueva) = 0 THEN
-    RAISE EXCEPTION 'auditoria_predicado_pedidos ya no espera el texto de la 332';
+  -- Ya lo espera si esto se aplicó, se volvió atrás y se aplica de nuevo: la vuelta atrás deja estas policies.
+  IF position(c_ahora in v_nueva) = 0 THEN
+    IF position(c_antes in v_nueva) = 0 THEN
+      RAISE EXCEPTION 'auditoria_predicado_pedidos ya no espera el texto de la 332';
+    END IF;
+    EXECUTE replace(v_nueva, c_antes, c_ahora);
   END IF;
-  EXECUTE replace(v_nueva, c_antes, c_ahora);
 END
 $una_vez$;
 
@@ -662,7 +678,7 @@ GRANT EXECUTE ON FUNCTION public.perfil_con_historia_en_sucursal(uuid) TO authen
 CREATE POLICY perfiles_select_sucursal_historia ON public.perfiles FOR SELECT TO authenticated
   USING (public.perfil_con_historia_en_sucursal(id));
 -- A la lista de SEG-A, por lo mismo que perfil_de_sucursal_activa: es el booleano de una policy, y da true sólo para
--- perfiles que esa policy ya muestra.
+-- perfiles que esa policy ya muestra. Y mi_sesion_abierta(), que sólo dice si la sesión de quien llama sigue abierta.
 DO $sega$
 DECLARE
   v_def text := pg_get_functiondef('public.auditoria_definer_sin_rol()'::regprocedure);
@@ -672,7 +688,9 @@ BEGIN
     RAISE EXCEPTION 'auditoria_definer_sin_rol cambió: falta el renglón de get_deposito_sucursal()';
   END IF;
   EXECUTE replace(v_def, c_ancla, format($q$    ('perfil_con_historia_en_sucursal(uuid)',    '%s'),
-$q$, (SELECT md5(p.prosrc) FROM pg_proc p WHERE p.oid = 'public.perfil_con_historia_en_sucursal(uuid)'::regprocedure)) || c_ancla);
+    ('mi_sesion_abierta()',                      '%s'),
+$q$, (SELECT md5(p.prosrc) FROM pg_proc p WHERE p.oid = 'public.perfil_con_historia_en_sucursal(uuid)'::regprocedure),
+     (SELECT md5(p.prosrc) FROM pg_proc p WHERE p.oid = 'public.mi_sesion_abierta()'::regprocedure)) || c_ancla);
 END
 $sega$;
 

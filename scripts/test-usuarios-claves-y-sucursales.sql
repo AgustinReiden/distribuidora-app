@@ -207,10 +207,10 @@ BEGIN
     RAISE NOTICE 'U8 no se prueba: esta base no tiene auth.sessions';
   ELSE
     EXECUTE 'INSERT INTO auth.sessions (id, user_id, created_at, updated_at) VALUES ($1, $2, now(), now())' USING ses, en;
-    v_txt := pg_temp.como(en, s, 'SELECT concat_ws(''|'', es_encargado_o_admin(), current_sucursal_id())', ses);
+    v_txt := pg_temp.como(en, s, 'SELECT concat_ws(''|'', es_encargado_o_admin(), current_sucursal_id(), mi_sesion_abierta())', ses);
     EXECUTE 'DELETE FROM auth.sessions WHERE id = $1' USING ses;
-    v_txt := v_txt || ' / ' || pg_temp.como(en, s, 'SELECT concat_ws(''|'', es_encargado_o_admin(), COALESCE(current_sucursal_id()::text, ''-''), (SELECT count(*) FROM clientes))', ses);
-    IF v_txt <> 't|' || s || ' / f|-|0' THEN f := f || ('U8 · con la sesión abierta y después cerrada: ' || v_txt); END IF;
+    v_txt := v_txt || ' / ' || pg_temp.como(en, s, 'SELECT concat_ws(''|'', es_encargado_o_admin(), COALESCE(current_sucursal_id()::text, ''-''), (SELECT count(*) FROM clientes), mi_sesion_abierta())', ses);
+    IF v_txt <> 't|' || s || '|t / f|-|0|f' THEN f := f || ('U8 · con la sesión abierta y después cerrada: ' || v_txt); END IF;
   END IF;
 
   -- -------------------------------------------------------------------- U9 --
@@ -221,7 +221,7 @@ BEGIN
      AND _sql_sin_comentarios(p.prosrc) !~ 'clave_provisoria AND public\._sesion_abierta\(\)|current_sucursal_id\(\)';
   IF v_mal IS NOT NULL THEN f := f || ('U9 · miran activo y no la provisoria ni la sesión: ' || v_mal); END IF;
   -- Y toda DEFINER que llama la app pasa, directa o por otra, por una que lo mira. Las dos de los avisos sólo
-  -- marcan como leídos los propios.
+  -- marcan como leídos los propios, y mi_sesion_abierta, que es la que le dice a la app que la sesión se cerró.
   WITH RECURSIVE fn AS (
     SELECT p.oid, p.proname, _sql_sin_comentarios(p.prosrc) AS src, p.prosecdef FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang
      WHERE p.pronamespace = 'public'::regnamespace AND l.lanname IN ('sql', 'plpgsql')
@@ -232,7 +232,7 @@ BEGIN
   )
   SELECT string_agg(fn.oid::regprocedure::text, ', ') INTO v_mal FROM fn
    WHERE fn.prosecdef AND has_function_privilege('authenticated', fn.oid, 'EXECUTE') AND fn.proname NOT IN (SELECT mira.proname FROM mira)
-     AND fn.proname NOT IN ('marcar_notificacion_leida', 'marcar_todas_notificaciones_leidas');
+     AND fn.proname NOT IN ('marcar_notificacion_leida', 'marcar_todas_notificaciones_leidas', 'mi_sesion_abierta');
   IF v_mal IS NOT NULL THEN f := f || ('U9 · se llaman desde la app sin mirar si se puede operar: ' || v_mal); END IF;
 
   IF cardinality(f) > 0 THEN
