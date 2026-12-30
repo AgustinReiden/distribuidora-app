@@ -5,6 +5,7 @@ import ModalBase from './ModalBase';
 import ModalConfirmacion, { type ModalConfirmacionConfig } from './ModalConfirmacion';
 import NumberInput from '../ui/NumberInput';
 import { Button } from '../ui/Button';
+import { avisoVencidas, textoStock, vencidasPorProducto, type VencidasDeProducto } from '../../utils/vencidas';
 import { formatPrecio, parseDateSafe, fechaHaceDias, diaArgentino, fechaLocalISO } from '../../utils/formatters';
 import { fechaReferenciaPromo as fechaReferenciaPromoDe } from '../../utils/fechaReferenciaPromo';
 import { fechaPedidoFueraDeRango, mensajeFechaAnteriorAlPiso, pisoFechaPedido } from '../../utils/fechaPedido';
@@ -109,6 +110,8 @@ export interface ModalEditarPedidoProps {
   pedido: PedidoDB | null;
   /** Lista de productos disponibles */
   productos?: ProductoDB[];
+  /** Lo vencido que hay de cada producto: se avisa y no frena. Sin el dato, no se dice nada. */
+  vencidos?: VencidasDeProducto[];
   /** Permite agregar/eliminar items y modificar cantidades. Default: isAdmin. */
   canEditItems?: boolean;
   /** Permite editar precios unitarios. Default: isAdmin. */
@@ -168,6 +171,7 @@ export interface ModalEditarPedidoProps {
 const ModalEditarPedido = memo(function ModalEditarPedido({
   pedido,
   productos = [],
+  vencidos,
   canEditItems,
   canEditPrices,
   canEditFechaEntrega,
@@ -212,6 +216,7 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
   // si no, fallback al isAdmin legacy.
   const puedeEditarItems = canEditItems ?? isAdmin;
   const puedeEditarPrecios = canEditPrices ?? isAdmin;
+  const vencidas = useMemo(() => vencidasPorProducto(vencidos), [vencidos]);
   const puedeEditarFechas = canEditFechaEntrega ?? isAdmin;
   const puedeEditarFechaPedido = canEditFechaPedido ?? isAdmin;
   const puedeEditarPreventista = canEditPreventista;
@@ -1770,7 +1775,7 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
                               {producto.nombre}
                               {pasos.get(String(producto.id)) && <span className="ml-1.5 px-1.5 py-0.5 bg-sky-100 text-sky-700 rounded text-xs font-medium">De a {pasos.get(String(producto.id))}</span>}
                             </p>
-                            <p className="text-xs text-gray-500">{producto.codigo} - Stock: {producto.stock}</p>
+                            <p className={vencidas.has(String(producto.id)) ? 'text-xs font-medium text-amber-700 dark:text-amber-300' : 'text-xs text-gray-500'}>{producto.codigo} - {textoStock(producto.stock, vencidas.get(String(producto.id)))}</p>
                           </div>
                           {sinPrecio ? (
                             <span className="text-xs font-semibold text-rose-600 dark:text-rose-400">Sin precio</span>
@@ -1799,6 +1804,7 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
                   const precioResuelto = preciosResueltosMap.get(item.productoId) ?? item.precioUnitario;
                   const cambioPrecio = cambiosPrecio.get(String(item.productoId));
                   const hoyVale = valenOtroPrecioHoy.get(String(item.productoId));
+                  const vencidaDelItem = vencidas.get(String(item.productoId));
 
                   return (
                     <div
@@ -1904,6 +1910,9 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
                         ) : hoyVale !== undefined && puedeEditarItems && !pedidoEntregado ? (
                           <p className="text-xs text-gray-500 dark:text-gray-400">{`Precio de la venta · hoy vale ${formatPrecio(hoyVale)}`}</p>
                         ) : null}
+                        {vencidaDelItem && puedeEditarItems && !pedidoEntregado && (
+                          <p className="text-xs text-amber-700 dark:text-amber-300">{avisoVencidas(vencidaDelItem)}</p>
+                        )}
                         {/* #1191: la parte de este producto que va en un combo. */}
                         {(lineasComboPorProducto.get(String(item.productoId)) ?? []).map(l => (
                           <p key={l.comboId} className="text-xs text-emerald-700 dark:text-emerald-400">

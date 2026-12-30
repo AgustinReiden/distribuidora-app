@@ -38,6 +38,7 @@ vi.mock('../../hooks/queries', () => {
     fetchDatosListaPrecios: espias.fetchDatosListaPrecios,
   }
 })
+vi.mock('../../hooks/queries/useReposicionQuery', () => ({ useReposicionQuery: () => ({ data: undefined }) }))
 vi.mock('../../hooks/queries/useControlStockQuery', () => ({ useAplicarControlStockMutation: () => ({ mutateAsync: vi.fn() }) }))
 vi.mock('../../contexts/AuthDataContext', () => ({ useAuthData: () => ({ isAdmin: false, perfil: { rol: 'preventista' } }) }))
 vi.mock('../../contexts/NotificationContext', () => ({ useNotification: () => ({ error: espias.notificarError, success: vi.fn() }) }))

@@ -9,7 +9,8 @@ import { useMemo, useState, memo } from 'react';
 import { Loader2, History, ChevronDown, ChevronRight, TrendingUp, TrendingDown } from 'lucide-react';
 import ModalBase from './ModalBase';
 import { formatFecha } from './utils';
-import { useControlStockSesionesQuery, useControlStockDetalleQuery, SESIONES_POR_PAGINA } from '../../hooks/queries/useControlStockQuery';
+import { useControlStockSesionesQuery, useControlStockDetalleQuery, useControlStockValoresQuery, SESIONES_POR_PAGINA } from '../../hooks/queries/useControlStockQuery';
+import { plataDelConteo } from '../../utils/plataDelConteo';
 import type { ProductoDB } from '../../types';
 
 export interface ModalAjustesStockHistorialProps {
@@ -57,6 +58,8 @@ const ModalAjustesStockHistorial = memo(function ModalAjustesStockHistorial({ pr
   const { data: sesiones = [], isLoading, isFetching } = useControlStockSesionesQuery(true, limite);
   // Si llegaron tantas como se pidieron, puede haber más viejas (#1599, b3).
   const hayMasAntiguas = sesiones.length >= limite;
+  const { data: valores } = useControlStockValoresQuery(useMemo(() => sesiones.map(s => s.id), [sesiones]));
+  const valorDe = useMemo(() => new Map((valores ?? []).map(v => [v.sesion_id, v])), [valores]);
   const [expandida, setExpandida] = useState<number | null>(null);
 
   const productosMap = useMemo(
@@ -80,6 +83,7 @@ const ModalAjustesStockHistorial = memo(function ModalAjustesStockHistorial({ pr
           <div className="space-y-2 max-h-[60vh] overflow-y-auto">
             {sesiones.map(s => {
               const abierta = expandida === s.id;
+              const valor = valorDe.get(s.id);
               return (
                 <div key={s.id} className="border rounded-lg dark:border-gray-700 overflow-hidden">
                   <button
@@ -92,6 +96,11 @@ const ModalAjustesStockHistorial = memo(function ModalAjustesStockHistorial({ pr
                       <p className="text-xs text-gray-500">
                         {s.usuario?.nombre || 'Sistema'} · {s.total_items} ítem{s.total_items === 1 ? '' : 's'}
                       </p>
+                      {valores && (
+                        <p className="text-xs text-gray-600 dark:text-gray-300">
+                          {valor ? plataDelConteo(valor) : 'Sin valorizar: es de antes de que se guardara la plata'}
+                        </p>
+                      )}
                     </div>
                     <div className="flex items-center gap-3 shrink-0">
                       <span className="inline-flex items-center gap-1 text-xs text-emerald-600 font-medium">

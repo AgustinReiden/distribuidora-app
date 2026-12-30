@@ -48,7 +48,8 @@ import { formatPrecio, fechaLocalISO } from '../../utils/formatters'
 import { getErrorMessage } from '../../utils/errorHandling'
 import type { ProductoDB, ProductoFormInput, MermaFormInputExtended, GrupoPrecioFormInput } from '../../types'
 import { lazyWithReload, importConRecarga } from '../../utils/lazyWithReload'
-import { stockBajo } from '../../utils/stockMinimo'
+import { productosParaReponer } from '../../utils/paraReponer'
+import { useReposicionQuery } from '../../hooks/queries/useReposicionQuery'
 
 // Lazy load de componentes
 const VistaProductos = lazyWithReload(() => import('../vistas/VistaProductos'))
@@ -431,10 +432,13 @@ export default function ProductosContainer(): React.ReactElement {
 
   // Productos con stock bajo: una sola fuente de verdad. El toolbar usa
   // el count y el modal usa la lista. La fórmula respeta exactamente la
-  // que estaba en VistaProductos: stockBajo(stock, stock_minimo).
-  const productosStockBajo = useMemo(() => {
-    return filtrarProductosOperativos(productos).filter(p => stockBajo(p.stock, p.stock_minimo))
-  }, [productos])
+  // que estaba en VistaProductos: stockBajo(stock, stock_minimo), más lo que
+  // se vende y está en cero (`productosParaReponer`).
+  const { data: reposicion } = useReposicionQuery(puedeControlarStock)
+  const productosStockBajo = useMemo(
+    () => productosParaReponer(filtrarProductosOperativos(productos), reposicion),
+    [productos, reposicion],
+  )
 
   // Mismo query key que usa el panel de condiciones (staleTime 10 min), así
   // el chip de la lista no agrega ni una consulta extra.
@@ -721,6 +725,7 @@ export default function ProductosContainer(): React.ReactElement {
         <Suspense fallback={null}>
           <ModalStockBajo
             productos={productosStockBajo}
+            reposicion={reposicion}
             onEditarProducto={isAdmin ? handleEditarDesdeStockBajo : undefined}
             onClose={() => setModalStockBajoOpen(false)}
           />

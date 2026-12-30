@@ -15,6 +15,7 @@ const mockDescargarJSON = vi.fn()
 const mockNotifyError = vi.fn()
 
 vi.mock('../../lib/supabase', () => ({ supabase: {}, setSucursalHeader: vi.fn(), getSucursalHeader: () => 1 }))
+vi.mock('../../hooks/queries/useReposicionQuery', () => ({ useReposicionQuery: () => ({ data: undefined }) }))
 vi.mock('../../hooks/queries', () => ({
   useMetricasQuery: () => ({ data: undefined, isLoading: false, refetch: vi.fn() }),
   useClientesQuery: () => ({ data: [] }),
