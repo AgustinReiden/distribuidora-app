@@ -39,6 +39,7 @@ let altaQueMandaElModal: Record<string, unknown> = ALTA_BASICA
 vi.mock('../../hooks/queries', () => ({
   useComprasQuery: () => ({ data: [], isLoading: false }),
   useComprasTransferenciasQuery: () => ({ data: null }),
+  usePoliticasComercialesQuery: () => ({ politicas: { diasNotaCompraMesAnterior: 3 } }),
   useCompraQuery: () => ({ data: undefined }),
   useTraerCompraFresca: () => vi.fn(),
   useProveedoresQuery: () => ({ data: [] }),

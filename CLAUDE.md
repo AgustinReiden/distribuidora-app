@@ -887,6 +887,14 @@ suelta en `sucursales`.
   front (`esNotaVigente`, B18 de #1603): la anulada no resta en ningún período. Y sólo una nota
   vigente deja la compra sin editar, anular ni cambiar de proveedor; la anulada ya devolvió lo suyo.
   El detalle de la compra (historial) la sigue mostrando, marcada, con quién, cuándo y por qué.
+- **La nota de crédito de compra resta en el mes de su fecha, la del papel** (decisión del dueño del 29/12).
+  Nunca futura ni anterior a la compra; quien no es admin carga las del mes en curso y, hasta el día
+  `politicas_comerciales.dias_nota_compra_mes_anterior` (reservada, 3), las del anterior. La regla es
+  `_fecha_nota_compra_fuera_de_rango`, con espejo en `src/utils/fechaNotaCompra.ts`: un camino nuevo que
+  cree notas de compra la llama.
+- **La foto de una factura escaneada no se guarda** (decisión del dueño del 29/12): va en el pedido a
+  `escanear-factura` y se descarta. Nada nuevo sube al bucket `facturas`; la función borra lo que suba una
+  app sin actualizar.
 - **Un envío a un producto desactivado lo reactiva sólo con la confirmación** (#1558 D7): el renglón
   trae `"reactivar": true`; sin la marca, `aceptar_movimiento_sucursal` rechaza.
 - **El total de una ZZ lo pone el server** (#1603): el subtotal, los otros impuestos y los cargos

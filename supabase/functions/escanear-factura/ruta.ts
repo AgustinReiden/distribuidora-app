@@ -1,6 +1,7 @@
 // Guarda de la ruta del archivo y del tipo de contenido. Puro (testeable).
 //
-// El front sube a `facturas/<sucursal_id>/<uuid>.<ext>` (bucket `facturas`,
+// Sólo para una app sin actualizar: la de hoy manda el archivo en el pedido.
+// Esa app sube a `facturas/<sucursal_id>/<uuid>.<ext>` (bucket `facturas`,
 // objeto `<sucursal_id>/<uuid>.<ext>`). La función descarga con service role,
 // o sea SIN la RLS del bucket: si aceptara cualquier ruta, un encargado de una
 // sucursal podría hacer leer al modelo —y recibir transcripta— la factura que
