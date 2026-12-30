@@ -15,7 +15,8 @@ import { useNotification } from '../../contexts/NotificationContext'
 import { useBackup } from '../../hooks/supabase'
 import { lazyWithReload } from '../../utils/lazyWithReload'
 import QueryErrorState from '../layout/QueryErrorState'
-import { stockBajo } from '../../utils/stockMinimo'
+import { productosParaReponer } from '../../utils/paraReponer'
+import { useReposicionQuery } from '../../hooks/queries/useReposicionQuery'
 import AvisoCajasSinCerrar from '../rendiciones/AvisoCajasSinCerrar'
 import { dejarFiltros } from '../../hooks/useFiltrosRecordados'
 import { filtrosDeCajasSinCerrar } from '../../utils/cajasSinCerrar'
@@ -73,12 +74,13 @@ export default function DashboardContainer(): React.ReactElement {
   const { data: clientes = [] } = useClientesOperativosQuery()
 
   // Productos con stock bajo, para la alerta. Mismo criterio que
-  // ProductosContainer (stockBajo(stock, stock_minimo)): dos umbrales distintos
+  // ProductosContainer (`productosParaReponer`): dos umbrales distintos
   // para la misma alerta hubieran confundido más de lo que hubieran ayudado.
   const { data: productos = [] } = useProductosQuery()
+  const { data: reposicion } = useReposicionQuery(authReady && (isAdmin || isEncargado))
   const productosStockBajo = useMemo(
-    () => filtrarProductosOperativos(productos).filter(p => stockBajo(p.stock, p.stock_minimo)),
-    [productos],
+    () => productosParaReponer(filtrarProductosOperativos(productos), reposicion),
+    [productos, reposicion],
   )
 
   // Objetivos del mes (migs 159-161). Siempre del mes corriente: las metas son

@@ -24,17 +24,19 @@ function periodo(over: Partial<{
   bruta: number; nc: number; sinCosto: number; cmv: number; bonif: number; desc: number
   mermas: number; comision: number; envios: number; iibb: number; personal: number
   gastos: Array<{ grupo: string; total: number }>; parte: number; iva: number; consumo: number
+  faltante: number; sobrante: number; sinCostoConteo: number
 }> = {}): EerrPeriodo {
   const o = {
     bruta: 10000, nc: 0, sinCosto: 0, cmv: 6000, bonif: 0, desc: 0, mermas: 0, comision: 0,
     envios: 0, iibb: 0, personal: 0, gastos: [] as Array<{ grupo: string; total: number }>, parte: 0,
-    iva: undefined as number | undefined, consumo: undefined as number | undefined, ...over,
+    iva: undefined as number | undefined, consumo: undefined as number | undefined,
+    faltante: undefined as number | undefined, sobrante: 0, sinCostoConteo: 0, ...over,
   }
   const venta = o.bruta - o.nc
   const margen = venta - o.sinCosto - o.cmv - o.bonif + o.desc
   const contrib = margen - o.mermas - o.comision
   const gastos = o.gastos.reduce((s, g) => s + g.total, 0)
-  const resultado = contrib + o.envios - o.iibb - gastos - o.personal - (o.iva ?? 0) - (o.consumo ?? 0)
+  const resultado = contrib + o.envios - o.iibb - gastos - o.personal - (o.iva ?? 0) - (o.consumo ?? 0) - (o.faltante ?? 0)
   return {
     mes: '2026-11-01', desde: '2026-11-01', hasta: '2026-11-30',
     ingresos: { venta_bruta: o.bruta, notas_credito: o.nc, notas_credito_n: o.nc ? 1 : 0, venta, pedidos: 3 },
@@ -50,6 +52,7 @@ function periodo(over: Partial<{
     // Sin el dato, como un server anterior: el campo no viene.
     ...(o.iva === undefined ? {} : { iva_compras: { total: o.iva } }),
     ...(o.consumo === undefined ? {} : { consumo_interno: { total: o.consumo, pedidos: 2 } }),
+    ...(o.faltante === undefined ? {} : { faltantes_conteo: { total: o.faltante, sobrante: o.sobrante, sin_costo: o.sinCostoConteo } }),
     resultado_sucursal: resultado,
     compartidos: { total: o.parte * 2, parte: o.parte, items: [] },
     ganancia: resultado - o.parte,
@@ -137,6 +140,46 @@ describe('IVA de las compras y consumo interno', () => {
     const filas = renglonesEstadoResultados(periodo({ personal: 100 }), periodo())
     expect(filas.some(f => f.id === 'iva_compras' || f.id === 'consumo_interno')).toBe(false)
     expect(renglonesQueNoCierran(filas, 'actual')).toEqual([])
+  })
+})
+
+describe('lo que faltó y lo que sobró en los conteos', () => {
+  const de = (id: string, actual: EerrPeriodo, anterior = periodo()) => {
+    const filas = renglonesEstadoResultados(actual, anterior)
+    expect(renglonesQueNoCierran(filas, 'actual')).toEqual([])
+    expect(renglonesQueNoCierran(filas, 'anterior')).toEqual([])
+    return filas.find(f => f.id === id)
+  }
+
+  it('el faltante resta después de la contribución, aparte de las mermas', () => {
+    const actual = periodo({ mermas: 1000, faltante: 10000 })
+    expect(de('faltantes_conteo', actual)?.actual).toBe(-10000)
+    expect(de('mermas', actual)?.actual).toBe(-1000)
+    const ids = renglonesEstadoResultados(actual, periodo()).map(f => f.id)
+    expect(ids.indexOf('faltantes_conteo')).toBeGreaterThan(ids.indexOf('contribucion'))
+  })
+
+  // Decisión del dueño del 29/12: lo que sobra de un producto no tapa lo que falta de otro, y se ven los dos.
+  it('faltan $ 10.000 de uno y sobran $ 10.000 de otro: se leen los dos y el mes baja $ 10.000', () => {
+    const actual = periodo({ faltante: 10000, sobrante: 10000 })
+    expect(de('faltantes_conteo', actual)?.actual).toBe(-10000)
+    expect(de('sobrante_conteo', actual)).toMatchObject({ actual: 10000, nivel: 'informativo' })
+    expect(actual.resultado_sucursal).toBe(periodo().resultado_sucursal - 10000)
+  })
+
+  it('si aparece lo que había faltado el mes anterior, suma', () => {
+    expect(de('faltantes_conteo', periodo({ faltante: -10000 }), periodo({ faltante: 10000 }))?.actual).toBe(10000)
+  })
+
+  it('un producto sin costo se avisa aunque el faltante dé 0', () => {
+    expect(de('faltantes_conteo', periodo({ faltante: 0, sinCostoConteo: 1 }))?.nota).toContain('1 producto sin costo')
+  })
+
+  it('sin conteos, o con un server anterior, no aparece ninguno de los dos', () => {
+    for (const p of [periodo(), periodo({ faltante: 0 })]) {
+      expect(de('faltantes_conteo', p, p)).toBeUndefined()
+      expect(de('sobrante_conteo', p, p)).toBeUndefined()
+    }
   })
 })
 

@@ -16,7 +16,8 @@ import { FORMAS_PAGO_LABELS, FORMAS_PAGO_SHORT } from './constants'
 import { ventaDePedido } from '../../utils/montoMinimo'
 import { bloqueDeudaComanda, deudaSinBoletasDelLote } from '../../utils/deudaCliente'
 import { lineaItemImpresion } from './utils/lineaItem'
-import { consolidarCarga, type OpcionesManifiesto } from '../../utils/manifiestoCarga'
+import { consolidarCarga, type LineaCarga, type OpcionesManifiesto } from '../../utils/manifiestoCarga'
+import { textoVencidas } from '../../utils/vencidas'
 import { barridasEfectivas, ETIQUETA_BARRIDA, type Barrida } from '../../utils/barridas'
 import { partirTarjeta } from '../../utils/partirTarjeta'
 import { horarioParaRutear } from '../../hooks/useOptimizarRuta'
@@ -501,6 +502,9 @@ function buildCierreOps(pedidos: PedidoDB[]): CierreOp[] {
   return ops
 }
 
+/** Lo que se carga, y cuántas de ésas están vencidas: quien carga las mira antes de subirlas. */
+const textoDeCarga = (l: LineaCarga): string => (l.vencidas ? `${l.texto} - ${textoVencidas(l.vencidas).toUpperCase()}` : l.texto)
+
 /**
  * Produce las operaciones de layout del manifiesto de carga del camion. La
  * cuenta (qué y cuánto se carga) vive en `consolidarCarga`, que también usa la
@@ -541,7 +545,7 @@ export function buildManifiestoOps(doc: jsPDF, pedidos: PedidoDB[], opciones: Op
     }
     if (g.subrubro) ops.push({ kind: 'manifiesto-subrubro', text: g.subrubro, advance: 5 })
 
-    ventas.forEach((l) => pushLinea(`${l.cantidad}x`, l.texto))
+    ventas.forEach((l) => pushLinea(`${l.cantidad}x`, textoDeCarga(l)))
 
     if (bonificados.length > 0) {
       ops.push({
@@ -549,7 +553,7 @@ export function buildManifiestoOps(doc: jsPDF, pedidos: PedidoDB[], opciones: Op
         text: 'PRODUCTOS BONIFICADOS (cargar aparte)',
         advance: 4.5
       })
-      bonificados.forEach((l) => pushLinea(`${l.cantidad}x`, l.texto))
+      bonificados.forEach((l) => pushLinea(`${l.cantidad}x`, textoDeCarga(l)))
     }
     // Cambios/devoluciones: productos a entregar en las paradas de cambio, en su
     // propia seccion para que no se confundan con la venta del dia.
@@ -559,7 +563,7 @@ export function buildManifiestoOps(doc: jsPDF, pedidos: PedidoDB[], opciones: Op
         text: 'CAMBIOS / DEVOLUCIONES (cargar aparte)',
         advance: 4.5
       })
-      cambios.forEach((l) => pushLinea(`${l.cantidad}x`, l.texto))
+      cambios.forEach((l) => pushLinea(`${l.cantidad}x`, textoDeCarga(l)))
     }
   })
   ops.push({ kind: 'spacer', advance: 2 })

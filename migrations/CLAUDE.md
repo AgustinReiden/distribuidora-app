@@ -148,6 +148,12 @@ Si vas a escribir o aplicar SQL de estos temas sin abrir esta carpeta, leé este
     (STK-A, #1256): `created_at` es la hora de inicio de la transacción, y dos cajas en el mismo
     milisegundo quedan desordenadas. La excepción es lo importado de Taco Pozo (`tp_import_id`):
     tiene la fecha del sistema viejo y los ids al revés, y siempre precede a lo vivo.
+- **La plata de un conteo se congela al aplicarlo, en `control_stock_valorizacion`** (sólo de server: es costo y el
+  depósito lee las sesiones). Lo que aparece de un producto que había faltado devuelve ese faltante, al mismo costo y con
+  el mismo IVA, en el mes en que aparece; el resto es sobrante y no suma. Y al revés: lo que falta de lo que había
+  sobrado no resta (un conteo mal cargado y corregido, o hecho antes de cargar la compra). El estado de resultados la lee por
+  `_eerr_conteos`. Un camino nuevo que ajuste stock por conteo llama a `_control_stock_valorizar` con el producto
+  tomado `FOR UPDATE`; una merma, una compra o una edición a mano no pasan por ahí.
 - **El conteo de stock se mide contra lo que TIENE QUE HABER, no contra el stock** (decisión del
   dueño: «cuentan todo lo que ven»). El stock baja al cargar el pedido y los fardos salen con el
   camión: tiene que haber = stock + vendido que sigue en el depósito, y qué sigue ahí lo dice una sola
