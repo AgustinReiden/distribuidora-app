@@ -26,7 +26,8 @@ const mockAnular = vi.fn()
 const mockLiquidacionQuery = vi.fn()
 const mockReintentarDetalle = vi.fn()
 const propsLiquidar = vi.hoisted(() => ({ current: null as unknown }))
-const mockNotify = { success: vi.fn(), error: vi.fn() }
+const mockReleer = vi.fn()
+const mockNotify = { success: vi.fn(), error: vi.fn(), warning: vi.fn() }
 const estado = vi.hoisted(() => ({
   cuenta: null as unknown as CuentaEmpleado,
   isLoading: false,
@@ -38,7 +39,7 @@ const estado = vi.hoisted(() => ({
 
 vi.mock('../../hooks/queries/usePersonalQuery', () => ({
   useCuentaEmpleadoQuery: () => ({
-    data: estado.cuenta, isLoading: estado.isLoading, error: estado.error, refetch: vi.fn(),
+    data: estado.cuenta, isLoading: estado.isLoading, error: estado.error, refetch: mockReleer,
   }),
   useGuardarArregloMutation: () => ({ mutateAsync: mockGuardarArreglo }),
   useRegistrarMovimientoEmpleadoMutation: () => ({ mutateAsync: mockRegistrar }),
@@ -543,6 +544,7 @@ describe('ModalCuentaEmpleado: liquidaciones', () => {
     estado.detalle = undefined
     estado.detalleConError = false
     mockAnular.mockResolvedValue(undefined)
+    mockReleer.mockImplementation(() => Promise.resolve({ data: estado.cuenta, isSuccess: true }))
     cargar()
   })
 
@@ -775,6 +777,62 @@ describe('ModalCuentaEmpleado: liquidaciones', () => {
       await user.click(screen.getByRole('button', { name: 'Anular liquidación' }))
       expect(mockAnular).toHaveBeenCalledTimes(2)
       expect(mockAnular).toHaveBeenLastCalledWith({ liquidacionId: 31, motivo: 'Faltó una boleta', conservarPago: false })
+    })
+
+    // La rendición se puede cerrar con esta ventana abierta: el server deja el pago aunque se haya dicho que
+    // volvió (es la regla), y la pantalla no puede decir «Liquidación anulada» como si se hubiera revertido.
+    describe('se dijo que la plata volvió: se relee la cuenta', () => {
+      const ABIERTA = { transportista_nombre: 'Pablo Ríos', fecha: '2026-10-24', cerrada: false }
+
+      /** Lo que da la cuenta al releerla: la liquidación anulada y su pago como haya quedado. */
+      const trasAnular = (pago: Partial<MovimientoEmpleado>) => ({
+        ...estado.cuenta,
+        movimientos: estado.cuenta.movimientos.map(m => ({ ...m, liquidacion: m.liquidacion && { ...m.liquidacion, anulada: true }, ...pago })),
+      })
+
+      async function anularDiciendoQueVolvio() {
+        const user = await abrirAnulacion(ABIERTA)
+        await user.click(screen.getByRole('radio', { name: /^No/ }))
+        return user
+      }
+
+      it('si la rendición se cerró mientras tanto, dice que el pago quedó y por qué', async () => {
+        const user = await anularDiciendoQueVolvio()
+        mockReleer.mockResolvedValue({ data: trasAnular({ rendicion: { ...ABIERTA, cerrada: true } }), isSuccess: true })
+        await confirmar(user)
+        expect(mockNotify.warning).toHaveBeenCalledWith(
+          'Liquidación anulada, pero el pago quedó: su rendición se cerró mientras tenías la cuenta abierta. La próxima liquidación lo descuenta.',
+          { persist: true },
+        )
+        expect(mockNotify.success).not.toHaveBeenCalled()
+        expect(screen.queryByLabelText(/^Por qué se anula/)).not.toBeInTheDocument()
+      })
+
+      it('si el pago se revirtió, sólo dice que se anuló', async () => {
+        const user = await anularDiciendoQueVolvio()
+        mockReleer.mockResolvedValue({ data: trasAnular({ revertido: true }), isSuccess: true })
+        await confirmar(user)
+        expect(mockNotify.success).toHaveBeenCalledWith('Liquidación anulada')
+        expect(mockNotify.warning).not.toHaveBeenCalled()
+      })
+
+      it('si no se pudo releer, no afirma qué pasó con el pago: pide mirarlo', async () => {
+        const user = await anularDiciendoQueVolvio()
+        mockReleer.mockResolvedValue({ data: estado.cuenta, isSuccess: false })
+        await confirmar(user)
+        expect(mockNotify.warning).toHaveBeenCalledWith(
+          'Liquidación anulada. No se pudo volver a leer la cuenta: fijate en «Movimientos» si el pago se revirtió.',
+          { persist: true },
+        )
+        expect(mockNotify.success).not.toHaveBeenCalled()
+      })
+
+      it('con el «sí» no hay nada que comprobar', async () => {
+        const user = await abrirAnulacion(ABIERTA)
+        await confirmar(user)
+        expect(mockNotify.success).toHaveBeenCalledWith('Liquidación anulada')
+        expect(mockReleer).not.toHaveBeenCalled()
+      })
     })
 
     it('cancelar y volver a abrir arranca otra vez con el «sí»', async () => {

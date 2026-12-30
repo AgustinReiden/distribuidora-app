@@ -295,6 +295,11 @@ export function conceptoDeMovimiento(m: MovimientoParaConcepto): { titulo: strin
       }
       return { titulo: 'Pago', detalle: observacion ?? `Pago suelto · ${rendicion ?? 'lo pagó la oficina'}` }
     }
+    default:
+      // Una base más nueva que esta app puede mandar un tipo que acá no existe: sin título se caía toda la
+      // pantalla. El `never` hace que un tipo que sí se suma acá no compile hasta tener su caso.
+      void (m.tipo satisfies never)
+      return { titulo: 'Otro movimiento', detalle: observacion }
   }
 }
 
