@@ -28,6 +28,7 @@ DECLARE
   v_foto   text;
   v_antes  jsonb;
   v_i      int;
+  v_cargas bigint[] := '{}';
 BEGIN
  BEGIN
   INSERT INTO auth.users (id, instance_id, aud, role, email, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
@@ -318,13 +319,66 @@ BEGIN
      v_txt !~ '(^|; )[0-9A-Z]{5} ' AND pg_temp.plata(v_c) = 0 AND pg_temp.plata(v_raiz) = 5000 AND (SELECT monto_pagado FROM pedidos WHERE id = v_b2) = 1000,
      format('viejo %s, nuevo %s, la otra %s · %s', pg_temp.plata(v_c), pg_temp.plata(v_raiz), (SELECT monto_pagado FROM pedidos WHERE id = v_b2), v_txt));
 
+  -- ------------------------------- lo que se devolvió antes de esta migración (la carga inicial de la 617, 4g) -
+  -- 1: la debe quien cobró · 2: se devolvió con el cargo ya hecho · 3: la debe el cliente · 4: sin decidir. Se borra lo anotado, como
+  -- estaba la base antes, y se corre la carga. BD18.3: «Apareció la plata» ya repone lo recortado de la salvedad, y no puede volver dos veces.
+  INSERT INTO empleados (sucursal_id, nombre, puesto, creado_por, usuario_id) VALUES (1, v_tag || ' T', 'transportista', v_ad, v_t);
+  FOR v_i IN 1 .. 4 LOOP
+    v_c := pg_temp.cliente('BD18 ' || v_i); v_b := pg_temp.venta(v_c, 5, v_prod, v_ad, v_t);
+    PERFORM pg_temp.cobrar(v_t, v_b, '[{"monto":5000,"forma_pago":"transferencia"}]'); v_tv := pg_temp.tv(v_b);
+    v_txt := CASE WHEN v_i <> 2 THEN pg_temp.devolver(v_t, v_b, 1) ELSE 'PASA' END
+             || ' ; ' || pg_temp.marcar(v_ad, v_tv, 'no_entro', CASE v_i WHEN 3 THEN 'cliente' WHEN 4 THEN NULL ELSE 'chofer' END)
+             || ' ; ' || CASE WHEN v_i = 2 THEN pg_temp.devolver(v_t, v_b, 1) ELSE 'PASA' END;
+    IF v_txt ~ '(^|; )[0-9A-Z]{5} ' THEN RAISE EXCEPTION 'BD18.% no se armó: %', v_i, v_txt; END IF;
+    v_cargas := v_cargas || v_b;
+  END LOOP;
+  DELETE FROM transferencia_devoluciones;
+  -- Copia textual del INSERT de 4g de migrations/617_caja_y_cobros.sql.
+  INSERT INTO public.transferencia_devoluciones (sucursal_id, transferencia_id, salvedad_id, pedido_id, pago_id, pago_vivo_id, pago_borrado,
+                                                 pago_origen_id, cliente_id, del_cliente, monto, fecha, referencia, usuario_id, cobrado_por)
+  SELECT t.sucursal_id, t.id, s.id, s.pedido_id, (x->>'pago_id')::bigint, vivo.id, COALESCE((x->>'borrado')::boolean, false),
+         COALESCE((SELECT pg.pago_origen_id FROM public.pagos pg WHERE pg.id = (x->>'pago_id')::bigint), (x->'marcas'->>'pago_origen_id')::bigint),
+         (x->>'cliente_id')::bigint,
+         COALESCE((SELECT pg.a_cuenta OR pg.de_saldo_a_favor FROM public.pagos pg WHERE pg.id = vivo.id), (x->'marcas'->>'a_cuenta')::boolean, false),
+         (x->>'monto')::numeric, (x->>'fecha')::date, x->>'referencia',
+         (x->>'usuario_id')::uuid, (x->>'cobrado_por')::uuid
+    FROM public.salvedades_items s
+    CROSS JOIN LATERAL jsonb_array_elements(COALESCE(s.cobro_recortado, '[]'::jsonb)) x
+    JOIN LATERAL (SELECT tv.id, tv.sucursal_id
+                    FROM public.transferencia_pagos tp
+                    JOIN public.transferencias_verificacion tv ON tv.id = tp.transferencia_id
+                   WHERE tp.pago_id IN ((x->>'pago_id')::bigint, (x->'marcas'->>'pago_origen_id')::bigint)
+                     AND tv.sucursal_id = s.sucursal_id AND tv.estado <> 'entro' AND tv.decision IS DISTINCT FROM 'cliente'
+                   ORDER BY (tp.pago_id = (x->>'pago_id')::bigint) DESC LIMIT 1) t ON true
+    JOIN LATERAL (SELECT CASE
+                    WHEN EXISTS (SELECT 1 FROM public.pagos pg WHERE pg.id = (x->>'pago_id')::bigint)
+                      OR EXISTS (SELECT 1 FROM public.salvedades_items s2
+                                   CROSS JOIN LATERAL jsonb_array_elements(COALESCE(s2.cobro_recortado, '[]'::jsonb)) y
+                                  WHERE s2.pedido_id = s.pedido_id AND s2.estado_resolucion <> 'anulada'
+                                    AND y->>'pago_id' = x->>'pago_id' AND (y->>'borrado')::boolean)
+                      THEN (x->>'pago_id')::bigint
+                    ELSE (SELECT min(v.pago_id) FROM public._transferencia_pagos_vivos(t.id) v WHERE v.pedido_id = s.pedido_id)
+                  END AS id) vivo ON vivo.id IS NOT NULL
+   WHERE x->>'forma_pago' = 'transferencia' AND s.estado_resolucion <> 'anulada' AND (x->>'monto')::numeric > 0;
+  FOR v_i IN 1 .. 4 LOOP
+    v_b := v_cargas[v_i]; v_tv := pg_temp.tv(v_b);
+    IF v_i = 3 THEN  -- sus pagos se borraron: la transferencia sale de la foto
+      SELECT t.id INTO v_tv FROM transferencias_verificacion t JOIN pedidos p ON p.cliente_id = t.cliente_id WHERE p.id = v_b;
+    END IF;
+    v_txt := CASE WHEN v_i = 4 THEN pg_temp.marcar(v_ad, v_tv, 'entro')
+                  ELSE pg_temp.r(v_ad, format('SELECT public.deshacer_no_entro_transferencia(%s, ''apareció'')::text', v_tv)) END;
+    v_fallas := v_fallas || pg_temp.caso('BD18.' || v_i || ' · devolvió $ 1.000 antes de la migración ' || (ARRAY['y la debía quien cobró', 'con la deuda ya puesta a quien cobró', 'y la debía el cliente', 'y no estaba decidido quién la debía'])[v_i]
+         || ': cuando aparece la plata le quedan a favor, una sola vez',
+       v_txt LIKE 'PASA %' AND pg_temp.queda(v_b) = 'total 4000, pagado 4000, a favor 1000, saldo -1000, cobrado 5000', pg_temp.queda(v_b) || ' · ' || v_txt);
+  END LOOP;
+
   SELECT string_agg(k.key || ' ' || k.value, ', ') INTO v_txt FROM jsonb_each_text(pg_temp.integridad()) k WHERE k.value::int > COALESCE((v_antes->>k.key)::int, 0);
   v_fallas := v_fallas || pg_temp.caso('IN1 · después de todo esto la auditoría de integridad no encuentra nada nuevo (saldos, pagos, boletas)', v_txt IS NULL, v_txt);
 
   IF cardinality(v_fallas) > 0 THEN
     RAISE EXCEPTION USING ERRCODE = 'ZZ0FA', MESSAGE = format('ENSAYO FALLÓ · %s casos: ', cardinality(v_fallas)) || array_to_string(v_fallas, ' | ');
   END IF;
-  RAISE EXCEPTION USING ERRCODE = 'ZZ0OK', MESSAGE = 'ENSAYO OK · BD1-BD17 IN1';
+  RAISE EXCEPTION USING ERRCODE = 'ZZ0OK', MESSAGE = 'ENSAYO OK · BD1-BD18 IN1';
  EXCEPTION
    WHEN SQLSTATE 'ZZ0OK' OR SQLSTATE 'ZZ0FA' THEN RAISE;
    WHEN OTHERS THEN

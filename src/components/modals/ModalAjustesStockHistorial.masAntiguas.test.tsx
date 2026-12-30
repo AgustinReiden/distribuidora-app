@@ -13,6 +13,7 @@ vi.mock('../../hooks/queries/useControlStockQuery', () => ({
   SESIONES_POR_PAGINA: 100,
   useControlStockSesionesQuery: (enabled: boolean, limite: number) => mocks.useSesiones(enabled, limite),
   useControlStockDetalleQuery: () => ({ data: [], isLoading: false }),
+  useControlStockValoresQuery: () => ({ data: [] }),
 }))
 
 import ModalAjustesStockHistorial from './ModalAjustesStockHistorial'
