@@ -17,6 +17,7 @@ const SIN_METAS = {
 }
 
 vi.mock('../../lib/supabase', () => ({ supabase: {}, setSucursalHeader: vi.fn(), getSucursalHeader: () => 1 }))
+vi.mock('../../hooks/queries/useReposicionQuery', () => ({ useReposicionQuery: () => ({ data: undefined }) }))
 vi.mock('../../hooks/queries', () => ({
   useAvanceMetasQuery: () => avance,
   useClientesOperativosQuery: () => ({ data: [] }),

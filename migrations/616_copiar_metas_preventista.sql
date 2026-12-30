@@ -1,4 +1,9 @@
--- Copiar las metas del mes anterior (auditoría 10-6). El número de la migración lo da quien coordina.
+-- =========================================================================
+-- 616 · COPIAR LAS METAS DEL MES ANTERIOR (auditoría 10-6, sobre la 615)
+--
+-- Ensayos: scripts/test-metas-copiar.sql y scripts/test-metas-copiar-bordes.sql (fallan sin esta
+-- migración); el cruce de dos copias, scripts/concurrencia/metas-copiar-a-la-vez.sh. Se aplica en LF.
+-- Va antes que la app: la app nueva sin esta función no puede copiar. La de antes la ignora.
 --
 -- Por qué una función y no la de alta llamada N veces: `guardar_meta_preventista` pisa el número de una
 -- meta que ya existe (su ON CONFLICT), y N llamadas pueden dejar medio mes copiado. Acá entra todo o
@@ -13,6 +18,21 @@
 --             «Editar objetivo» cambia tipo y alcance sobre el mismo id: sin la versión se guardaría el
 --             número de la lista en una meta que ya es otra.
 -- Devuelve:  {"creadas": n, "ya_estaban": n}
+--
+-- Revertir: DROP FUNCTION public.copiar_metas_preventista(bigint, date, jsonb). Lo ya copiado queda.
+-- =========================================================================
+
+BEGIN;
+
+SET LOCAL lock_timeout = '5s';
+
+DO $lf$
+BEGIN
+  IF position(E'\r' in current_query()) > 0 THEN
+    RAISE EXCEPTION 'el texto de la migración trae CRLF: aplicarla desde la versión LF';
+  END IF;
+END
+$lf$;
 
 CREATE OR REPLACE FUNCTION public.copiar_metas_preventista(
   p_sucursal_id bigint,
@@ -166,3 +186,20 @@ $function$;
 
 REVOKE ALL ON FUNCTION public.copiar_metas_preventista(bigint, date, jsonb) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.copiar_metas_preventista(bigint, date, jsonb) TO authenticated, service_role;
+
+DO $post$
+DECLARE
+  v_f constant regprocedure := 'public.copiar_metas_preventista(bigint,date,jsonb)'::regprocedure;
+BEGIN
+  IF NOT (SELECT prosecdef AND proconfig::text = '{"search_path=public, pg_temp"}' FROM pg_proc WHERE oid = v_f)
+     OR has_function_privilege('anon', v_f, 'EXECUTE')
+     OR NOT has_function_privilege('authenticated', v_f, 'EXECUTE')
+     OR NOT has_function_privilege('service_role', v_f, 'EXECUTE') THEN
+    RAISE EXCEPTION 'mig 616 · % no quedó con sus permisos', v_f;
+  END IF;
+END
+$post$;
+
+NOTIFY pgrst, 'reload schema';
+
+COMMIT;
