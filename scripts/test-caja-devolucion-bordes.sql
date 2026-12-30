@@ -319,7 +319,7 @@ BEGIN
      v_txt !~ '(^|; )[0-9A-Z]{5} ' AND pg_temp.plata(v_c) = 0 AND pg_temp.plata(v_raiz) = 5000 AND (SELECT monto_pagado FROM pedidos WHERE id = v_b2) = 1000,
      format('viejo %s, nuevo %s, la otra %s · %s', pg_temp.plata(v_c), pg_temp.plata(v_raiz), (SELECT monto_pagado FROM pedidos WHERE id = v_b2), v_txt));
 
-  -- ------------------------------- lo que se devolvió antes de esta migración (su carga inicial, 4g) -
+  -- ------------------------------- lo que se devolvió antes de esta migración (la carga inicial de la 617, 4g) -
   -- 1: la debe quien cobró · 2: se devolvió con el cargo ya hecho · 3: la debe el cliente · 4: sin decidir. Se borra lo anotado, como
   -- estaba la base antes, y se corre la carga. BD18.3: «Apareció la plata» ya repone lo recortado de la salvedad, y no puede volver dos veces.
   INSERT INTO empleados (sucursal_id, nombre, puesto, creado_por, usuario_id) VALUES (1, v_tag || ' T', 'transportista', v_ad, v_t);
@@ -333,7 +333,7 @@ BEGIN
     v_cargas := v_cargas || v_b;
   END LOOP;
   DELETE FROM transferencia_devoluciones;
-  -- Copia textual de 4g.
+  -- Copia textual del INSERT de 4g de migrations/617_caja_y_cobros.sql.
   INSERT INTO public.transferencia_devoluciones (sucursal_id, transferencia_id, salvedad_id, pedido_id, pago_id, pago_vivo_id, pago_borrado,
                                                  pago_origen_id, cliente_id, del_cliente, monto, fecha, referencia, usuario_id, cobrado_por)
   SELECT t.sucursal_id, t.id, s.id, s.pedido_id, (x->>'pago_id')::bigint, vivo.id, COALESCE((x->>'borrado')::boolean, false),

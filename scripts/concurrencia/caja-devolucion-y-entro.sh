@@ -12,7 +12,7 @@
 #   W9  se marca «Entró» y a la vez se corrige a transferencia una parte de ese saldo (#1826): espera y se rechaza.
 #
 # Uso: CONTENEDOR=<contenedor local> bash scripts/concurrencia/caja-devolucion-y-entro.sh
-# Base descartable con la migración aplicada y la semilla (ver caja-devolucion-y-entro.sql). NUNCA contra prod.
+# Base descartable con la 617 aplicada y la semilla (ver caja-devolucion-y-entro.sql). NUNCA contra prod.
 set -u
 C="${CONTENEDOR:?CONTENEDOR=<contenedor local>}"
 AQUI="$(cd "$(dirname "$0")" && pwd)"

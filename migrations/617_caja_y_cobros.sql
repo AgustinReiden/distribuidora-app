@@ -1,5 +1,5 @@
 -- =========================================================================
--- NNN · CAJA Y COBROS (sobre la 613): los días atrás del encargado, contar antes de ver, lo devuelto de una
+-- 617 · CAJA Y COBROS (sobre la 615): los días atrás del encargado, contar antes de ver, lo devuelto de una
 -- transferencia que entró, y los pendientes de #1826 y #1853
 --
 -- Se aplica en LF. Ensayos (sin esta migración fallan): scripts/test-caja-fecha-cobro-encargado.sql,
@@ -92,11 +92,11 @@ BEGIN
     ('public.transferencias_a_verificar(boolean)', '12d012b7026627fc1bb715a4fe54a2c1')
   ) AS t(f, h) LOOP
     IF to_regprocedure(r.f) IS NULL THEN
-      RAISE EXCEPTION 'mig NNN · % no existe: rehacer sobre lo vigente', r.f;
+      RAISE EXCEPTION 'mig 617 · % no existe: rehacer sobre lo vigente', r.f;
     END IF;
     SELECT md5(prosrc) INTO v FROM pg_proc WHERE oid = r.f::regprocedure;
     IF v IS DISTINCT FROM r.h THEN
-      RAISE EXCEPTION 'mig NNN · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
+      RAISE EXCEPTION 'mig 617 · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
     END IF;
   END LOOP;
 END
@@ -110,7 +110,7 @@ DECLARE
 BEGIN
   FOR i IN 1 .. cardinality(p_cambios) BY 2 LOOP
     IF (length(v) - length(replace(v, p_cambios[i], ''))) <> length(p_cambios[i]) THEN
-      RAISE EXCEPTION 'mig NNN · % · el ancla % no está exactamente una vez: %', p_funcion, (i + 1) / 2, left(p_cambios[i], 120);
+      RAISE EXCEPTION 'mig 617 · % · el ancla % no está exactamente una vez: %', p_funcion, (i + 1) / 2, left(p_cambios[i], 120);
     END IF;
     v := replace(v, p_cambios[i], p_cambios[i + 1]);
   END LOOP;
@@ -1127,10 +1127,10 @@ BEGIN
                        '_transferencia_acreditar_devuelto', '_transferencia_recortado')
      AND (has_function_privilege('anon', p.oid, 'EXECUTE') OR has_function_privilege('authenticated', p.oid, 'EXECUTE'));
   IF v IS NOT NULL THEN
-    RAISE EXCEPTION 'mig NNN · una función de server quedó al alcance de la app: %', v;
+    RAISE EXCEPTION 'mig 617 · una función de server quedó al alcance de la app: %', v;
   END IF;
   IF EXISTS (SELECT 1 FROM public.politicas_comerciales WHERE dias_atras_cobro_encargado <> 3 OR contar_antes_de_ver) THEN
-    RAISE EXCEPTION 'mig NNN · una sucursal no quedó con los valores de arranque';
+    RAISE EXCEPTION 'mig 617 · una sucursal no quedó con los valores de arranque';
   END IF;
 END
 $post$;

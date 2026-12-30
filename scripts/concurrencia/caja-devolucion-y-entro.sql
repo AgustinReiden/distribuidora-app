@@ -1,6 +1,6 @@
 -- Fixtures de scripts/concurrencia/caja-devolucion-y-entro.sh: ocho boletas de $ 5.000 pagadas por transferencia al chofer, cada una
 -- de un cliente (las 3, 4 y 5 ya en «Entró»), y un saldo a favor en efectivo del que una compra se llevó una parte. Se carga y se
--- CONFIRMA en una base descartable (la migración aplicada y la semilla de los ensayos), en la tabla cde_fx. NUNCA contra prod.
+-- CONFIRMA en una base descartable (la 617 aplicada y la semilla de los ensayos), en la tabla cde_fx. NUNCA contra prod.
 \set ON_ERROR_STOP 1
 \set QUIET on
 SET client_min_messages = warning;
