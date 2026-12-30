@@ -1243,6 +1243,8 @@ export interface NotaCreditoFormInput {
    * recalcula). Ajuste sin mercadería: lo que declara quien la carga.
    */
   impuestosInternos?: number;
+  /** La del papel del proveedor (AAAA-MM-DD): el mes en el que resta. Sin ella, hoy. */
+  fecha?: string;
   usuarioId?: string | null;
   /** Vacío = ajuste sin mercadería (descuento, precio, II). */
   items: Array<{
@@ -1687,6 +1689,17 @@ export interface ReaperturaRendicion {
   disconformidad_at: string | null;
 }
 
+/** Lo último que se contó de una caja sin cerrar, y lo primero (`conteos_de_caja`). */
+export interface ConteoDeCaja {
+  contado: number;
+  contado_primero: number;
+}
+
+/** Lo que contesta `contar_caja`: recién ahí se sabe cuánto tenía que haber. */
+export interface ConteoGuardado extends ConteoDeCaja {
+  a_entregar: number;
+}
+
 export interface ResumenRendicionDiaria {
   fecha: string;
   transportista_id: string;
@@ -1785,6 +1798,8 @@ export interface UseRendicionesReturn {
     observaciones: string | null,
     gastos: CambiosGastosRendicion
   ) => Promise<void>;
+  /** «Primero se cuenta y después se ve»: guarda lo contado y devuelve cuánto tenía que haber. */
+  contarCaja: (fecha: string, transportistaId: string, contado: number, motivo?: string) => Promise<ConteoGuardado>;
   /**
    * Resuelve una rendición en disconformidad (sólo admin). Preserva el historial de observaciones
    * y, con `resolucion.lineas`, imputa la diferencia: deuda de un empleado o gasto de la rendición.

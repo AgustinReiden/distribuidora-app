@@ -130,7 +130,7 @@ schema vivo y se verifica con la huella.
 
 **Lo que confirma una rendición no se repite sobre la misma base.** Cada ronda usa un día propio y
 una rendición confirmada cierra la caja de su sucursal hasta ese día y todos los anteriores, sin
-reabrirse: una segunda tanda cae en `42501 La caja de la sucursal esta cerrada` desde el setup. Las
+reabrirse: una segunda tanda cae en `42501 La caja de quien cobró está cerrada` desde el setup. Las
 variantes usan tramos de días crecientes, **en el orden en que corren**: en `CONC-B`, C6, C6b, C6c y
 C6d (ventana de 900 días); en `CONC-C`, C6g y C6h (ventana de 1500); en `CONC-A`, la C6e de #1418 confirma rendiciones en su
 propio tramo de días, y C7 queda fuera de él (ver el comentario de `c7()`). La C9 de #1412 ya no gasta días: cada ronda arma su

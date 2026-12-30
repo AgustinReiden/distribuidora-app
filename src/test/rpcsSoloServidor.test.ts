@@ -131,6 +131,8 @@ const RPCS_SIN_EXECUTE_PARA_AUTHENTICATED: Record<string, string> = {
   _movimiento_origen_json: '437_gastos_5',
   _pago_de_rendicion: '437_gastos_5',
   personal_por_mes: '437_gastos_5',
+  // El aguinaldo y los premios del mes: la llama _eerr_periodo.
+  _aguinaldo_premios_por_mes: '621_personal_aguinaldo_y_premios',
   empleado_arreglos_periodo_cerrado: '437_gastos_5',
   empleados_periodo_cerrado: '437_gastos_5',
   // gastos_6: lo que vio el modal, que sólo llaman confirmar_rendicion y

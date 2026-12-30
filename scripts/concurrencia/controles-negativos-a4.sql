@@ -20,6 +20,9 @@ INSERT INTO conc.mut_orig SELECT p.oid::regprocedure::text, pg_get_functiondef(p
   FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace
    AND p.proname IN ('registrar_nota_credito', 'registrar_nota_credito_lote')
 ON CONFLICT DO NOTHING;
+-- Las de hoy llevan p_fecha: sin sacarlas, las de abajo serían otra sobrecarga y no las reemplazarían.
+DROP FUNCTION IF EXISTS public.registrar_nota_credito(bigint, character varying, text, numeric, numeric, numeric, uuid, jsonb, numeric, date);
+DROP FUNCTION IF EXISTS public.registrar_nota_credito_lote(bigint, numeric, text, text, date);
 
 -- Cuerpo de prod de registrar_nota_credito (antes de la migración).
 CREATE OR REPLACE FUNCTION public.registrar_nota_credito(p_compra_id bigint, p_numero_nota character varying DEFAULT NULL::character varying, p_motivo text DEFAULT NULL::text, p_subtotal numeric DEFAULT 0, p_iva numeric DEFAULT 0, p_total numeric DEFAULT 0, p_usuario_id uuid DEFAULT NULL::uuid, p_items jsonb DEFAULT '[]'::jsonb, p_impuestos_internos numeric DEFAULT NULL::numeric)
@@ -448,4 +451,6 @@ $function$
 ;
 
 -- ===== RESTAURAR (correr aparte, después de las variantes) =====
+-- DROP FUNCTION public.registrar_nota_credito(bigint, character varying, text, numeric, numeric, numeric, uuid, jsonb, numeric);
+-- DROP FUNCTION public.registrar_nota_credito_lote(bigint, numeric, text, text);
 -- DO $r$ DECLARE d text; BEGIN FOR d IN SELECT def FROM conc.mut_orig LOOP EXECUTE d; END LOOP; END $r$; TRUNCATE conc.mut_orig;

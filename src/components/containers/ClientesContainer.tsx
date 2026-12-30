@@ -28,6 +28,7 @@ import { usePagos } from '../../hooks/supabase'
 import { useResetOnSucursalChange } from '../../hooks/useResetOnSucursalChange'
 import { useFiltrosRecordados } from '../../hooks/useFiltrosRecordados'
 import { useQueryClient } from '@tanstack/react-query'
+import { usePoliticasComercialesQuery } from '../../hooks/queries/usePoliticasComercialesQuery'
 import { invalidarMora } from '../../hooks/queries/invalidacionesDeuda'
 import { puedeRegistrarPagoCliente, puedeDesactivarCliente, puedeEliminarCliente } from '../../lib/permisos'
 import { preventistaIdsDelAlta } from '../../utils/asignacionClienteAlAlta'
@@ -79,6 +80,7 @@ export default function ClientesContainer(): React.ReactElement {
     () => (isAdmin || isEncargado ? personasDeLaSucursal(usuariosTodos ?? []) : undefined),
     [isAdmin, isEncargado, usuariosTodos],
   )
+  const { politicas } = usePoliticasComercialesQuery()
   const rol = perfil?.rol
   const puedePago = puedeRegistrarPagoCliente(rol)
   // Preventista editando un cliente existente: solo puede tocar datos de
@@ -730,6 +732,7 @@ export default function ClientesContainer(): React.ReactElement {
             onConfirmarCombinadoFIFO={handleConfirmarPagoCombinadoFIFO}
             permitirAdelantoSueldo
             isAdmin={isAdmin}
+            diasAtrasCobro={isEncargado ? politicas.diasAtrasCobroEncargado : 0}
             clienteEsEmpleado={clienteEsEmpleado ?? null}
             quienesCobran={quienesCobran}
             yoId={user?.id ?? null}

@@ -1,4 +1,4 @@
-/** 16-6: desde «Cta cte pendiente» se llega a la ficha y al pedido; ir al pedido cierra la ventana. */
+/** 16-6: desde «Entregado sin cobrar» se llega a la ficha y al pedido; ir al pedido cierra la ventana. */
 import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, cleanup } from '@testing-library/react'
@@ -26,7 +26,7 @@ function Rendiciones() {
   return (
     <div>
       <h1>Rendiciones</h1>
-      <button onClick={() => setAbierto(true)}>Cta cte pendiente</button>
+      <button onClick={() => setAbierto(true)}>Entregado sin cobrar</button>
       {abierto && <ModalCtaCtePendiente fechaDesde="2026-10-01" fechaHasta="2026-10-07" onClose={() => setAbierto(false)} />}
     </div>
   )
@@ -56,7 +56,7 @@ describe('ModalCtaCtePendiente — enlaces (16-6)', () => {
         </Routes>
       </BrowserRouter>,
     )
-    await user.click(screen.getByRole('button', { name: 'Cta cte pendiente' }))
+    await user.click(screen.getByRole('button', { name: 'Entregado sin cobrar' }))
     await asentar()
     expect(await screen.findByRole('button', { name: 'Kiosco Inventado' })).toBeInTheDocument()
 

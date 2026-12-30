@@ -57,6 +57,9 @@ vi.mock('../../contexts/AuthDataContext', () => ({
 vi.mock('../../contexts/NotificationContext', () => ({
   useNotification: () => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }),
 }))
+vi.mock('../../hooks/queries/usePoliticasComercialesQuery', () => ({
+  usePoliticasComercialesQuery: () => ({ politicas: { diasAtrasCobroEncargado: 3 } }),
+}))
 vi.mock('../../hooks/useResetOnSucursalChange', () => ({ useResetOnSucursalChange: () => undefined }))
 
 vi.mock('../vistas/VistaClientes', () => ({

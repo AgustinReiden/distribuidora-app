@@ -1,6 +1,7 @@
 /**
  * La caja de quien cobró ya está cerrada: el server rechaza el cobro. Lo dicen antes de cobrar los dos
- * masivos y el cobro o la entrega de una boleta. Al encargado, que cobra siempre con hoy, la de hoy; al admin, hasta qué día está cerrada.
+ * masivos y el cobro o la entrega de una boleta. A quien elige la fecha (`eligeFecha`), hasta qué día está
+ * cerrada; a quien cobra siempre con hoy, la de hoy.
  *
  * Con `entregas`, la cerrada es la del chofer (o la propia, si se retiró en el depósito) y frena entregar:
  * ahí cambiar «Quién cobró» no destraba.
@@ -11,12 +12,14 @@ import React from 'react'
 import { AlertTriangle } from 'lucide-react'
 import { fechaLocalISO, formatDate } from '../../utils/formatters'
 
-export default function AvisoRendicionCerrada({ de, puedeSerMio = false, esAdmin = false, hasta = null, sePuedeElegir = false, entregas }: {
+export default function AvisoRendicionCerrada({ de, puedeSerMio = false, esAdmin = false, eligeFecha = esAdmin, hasta = null, sePuedeElegir = false, entregas }: {
   /** De quién es la rendición; `null` = de quien carga. */
   de: string | null
   /** El cobro se puede pasar a «Yo». */
   puedeSerMio?: boolean
   esAdmin?: boolean
+  /** Puede cobrar con la fecha de otro día (el admin, y el encargado con días atrás). */
+  eligeFecha?: boolean
   /** Hasta qué día está cerrada (YYYY-MM-DD), si se sabe. */
   hasta?: string | null
   /** El cobro se puede poner a nombre de otra persona («Quién cobró»). */
@@ -32,9 +35,9 @@ export default function AvisoRendicionCerrada({ de, puedeSerMio = false, esAdmin
     otraFecha?: boolean
   }
 }): React.ReactElement {
-  const posteriorSirve = esAdmin && !!hasta && hasta < fechaLocalISO()
+  const posteriorSirve = eligeFecha && !!hasta && hasta < fechaLocalISO()
   const caja = de ? `La caja de ${de}` : 'Tu caja'
-  let titulo = esAdmin ? 'Caja cerrada' : 'Rendición cerrada'
+  let titulo = eligeFecha ? 'Caja cerrada' : 'Rendición cerrada'
   let texto: React.ReactNode
 
   if (entregas) {
@@ -48,7 +51,7 @@ export default function AvisoRendicionCerrada({ de, puedeSerMio = false, esAdmin
     let conOtraFecha = ''
     if (entregas.otraFecha !== undefined) conOtraFecha = entregas.otraFecha ? ', o corregir la fecha si se entregó un día que siga abierto' : ''
     else if (hasta) conOtraFecha = posteriorSirve ? `, o elegir una fecha posterior al ${formatDate(hasta)}` : ''
-    else conOtraFecha = esAdmin ? ', o elegir otra fecha' : ''
+    else conOtraFecha = eligeFecha ? ', o elegir otra fecha' : ''
     const salida = `${entregas.controlada ? 'resolver o reabrir ese control' : 'reabrir esa caja'}${conOtraFecha}`
     texto = (
       <p>
@@ -56,7 +59,7 @@ export default function AvisoRendicionCerrada({ de, puedeSerMio = false, esAdmin
         {!esAdmin && ' Si no podés, pedíselo a un admin.'}
       </p>
     )
-  } else if (esAdmin) {
+  } else if (eligeFecha) {
     const salidas = [
       ...(sePuedeElegir ? ['cambiá «Quién cobró» si la plata la recibió otra persona'] : []),
       ...(posteriorSirve ? ['elegí una fecha posterior'] : []),
@@ -67,6 +70,7 @@ export default function AvisoRendicionCerrada({ de, puedeSerMio = false, esAdmin
       <p>
         {caja} {hasta ? `está cerrada hasta el ${formatDate(hasta)}` : 'de esa fecha ya está cerrada'}: su cobro se
         rechazaría. {consejo.charAt(0).toUpperCase() + consejo.slice(1)}.
+        {!esAdmin && ' Si no podés reabrirla, pedíselo a un admin.'}
       </p>
     )
   } else {

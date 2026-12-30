@@ -98,6 +98,8 @@ export {
   // metas_gerenciales (mig 108). Son cosas distintas.
   useGuardarMetaPreventistaMutation,
   useDesactivarMetaPreventistaMutation,
+  useCopiaMetasQuery,
+  useCopiarMetasPreventistaMutation,
 } from './useMetasPreventistaQuery'
 export type {
   TipoMeta,

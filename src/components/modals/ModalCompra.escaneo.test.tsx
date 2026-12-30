@@ -165,20 +165,20 @@ describe('escaneo en el modal', () => {
     expect(screen.queryByRole('button', { name: 'Escanear Factura' })).toBeNull()
   })
 
-  it('sube a <sucursal>/<uuid>.pdf, llama a la edge function y muestra las advertencias', async () => {
+  it('manda el archivo a la edge function, sin subirlo a Storage, y muestra las advertencias', async () => {
     invoke.mockResolvedValueOnce({ data: respuestaOk(), error: null })
     const user = renderModal()
     expect(screen.getByRole('button', { name: 'Escanear Factura' })).toBeInTheDocument()
     expect(inputArchivo().accept).toBe('image/*,application/pdf')
 
-    await user.upload(inputArchivo(), new File(['%PDF-1.7'], 'factura.pdf', { type: 'application/pdf' }))
+    const pdf = new File(['%PDF-1.7'], 'factura.pdf', { type: 'application/pdf' })
+    await user.upload(inputArchivo(), pdf)
 
     expect(await screen.findByText('Factura escaneada')).toBeInTheDocument()
-    expect(upload).toHaveBeenCalledTimes(1)
-    const [path, , opts] = upload.mock.calls[0]
-    expect(path).toMatch(/^3\/[0-9a-f-]{36}\.pdf$/)
-    expect(opts).toEqual({ contentType: 'application/pdf' })
-    expect(invoke).toHaveBeenCalledWith('escanear-factura', { body: { path } })
+    expect(upload).not.toHaveBeenCalled()
+    expect(invoke).toHaveBeenCalledTimes(1)
+    expect(invoke.mock.calls[0][0]).toBe('escanear-factura')
+    expect(invoke.mock.calls[0][1].body).toBe(pdf)
 
     const lista = screen.getByRole('list', { name: 'Advertencias del escaneo' })
     const items = within(lista).getAllByRole('listitem').map(li => li.textContent)
@@ -469,25 +469,17 @@ describe('revisión rápida de la factura escaneada', () => {
     expect(payload.equivalenciasEscaneo[0]).toMatchObject({ producto_id: 'p1', unidades_factura: 1, unidades_stock: 12, etiqueta: null })
   })
 
-  it('"Ver factura" la abre al lado con una URL firmada corta', async () => {
-    // INF-7 (#1563): la CSP no deja cargar Storage en un <img>: se baja con la URL
-    // firmada y se muestra como blob:. La firmada queda para abrirla en otra pestaña.
-    const bajar = vi.fn(async () => new Response('jpg', { headers: { 'content-type': 'image/jpeg' } }))
-    vi.stubGlobal('fetch', bajar)
+  it('"Ver factura" la abre al lado desde el archivo elegido, sin pedírsela a Storage', async () => {
+    // INF-7 (#1563): la CSP sólo deja `blob:` en el visor.
     Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:factura-escaneada'), revokeObjectURL: vi.fn() })
-    try {
-      const user = await escanearYAplicar()
-      await user.click(screen.getByRole('button', { name: 'Ver factura' }))
-      const img = await screen.findByRole('img', { name: 'Factura escaneada' })
-      const [ruta, segundos] = createSignedUrl.mock.calls[0]
-      expect(ruta).toMatch(/^3\/[0-9a-f-]{36}\.jpg$/)
-      expect(segundos).toBeLessThanOrEqual(600)
-      expect(bajar).toHaveBeenCalledWith(expect.stringContaining('https://firmada.test/3/'))
-      expect(img).toHaveAttribute('src', 'blob:factura-escaneada')
-      expect(screen.getByRole('link', { name: 'Abrir la factura en otra pestaña' }))
-        .toHaveAttribute('href', expect.stringContaining('https://firmada.test/3/'))
-    } finally {
-      vi.unstubAllGlobals()
-    }
+    const user = await escanearYAplicar()
+    await user.click(screen.getByRole('button', { name: 'Ver factura' }))
+    const img = await screen.findByRole('img', { name: 'Factura escaneada' })
+    expect(img).toHaveAttribute('src', 'blob:factura-escaneada')
+    expect(screen.getByRole('link', { name: 'Abrir la factura en otra pestaña' })).toHaveAttribute('href', 'blob:factura-escaneada')
+    expect(createSignedUrl).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Cerrar la factura' }))
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:factura-escaneada')
   })
 })

@@ -7,7 +7,7 @@ import { useState } from 'react'
 import ModalBase from './ModalBase'
 import { Button } from '../ui/Button'
 import { formatPrecio } from '../../utils/formatters'
-import { explicacionQuienDebe, type QuienDebe, type TransferenciaAVerificar } from '../../utils/transferenciasAVerificar'
+import { explicacionQuienDebe, seDevolvioTodo, type QuienDebe, type TransferenciaAVerificar } from '../../utils/transferenciasAVerificar'
 
 export interface ModalTransferenciaNoEntroProps {
   transferencia: TransferenciaAVerificar
@@ -32,7 +32,7 @@ export default function ModalTransferenciaNoEntro({ transferencia: t, eligeQuien
     <ModalBase title="La transferencia no entró" onClose={onClose} maxWidth="max-w-md">
       <div className="p-4 space-y-3 text-sm">
         <p className="text-gray-700 dark:text-gray-300">
-          {`${formatPrecio(t.montoVivo)} de ${t.clienteNombre}, cobrada el ${t.fecha.split('-').reverse().join('/')} por ${t.cobradoPorNombre}.`}
+          {`${formatPrecio(seDevolvioTodo(t) ? t.monto : t.montoVivo)} de ${t.clienteNombre}, cobrada el ${t.fecha.split('-').reverse().join('/')} por ${t.cobradoPorNombre}.`}
         </p>
         {eligeQuienDebe ? (
           <fieldset className="space-y-2">
@@ -63,7 +63,9 @@ export default function ModalTransferenciaNoEntro({ transferencia: t, eligeQuien
           </fieldset>
         ) : (
           <p className="text-gray-600 dark:text-gray-400">
-            Queda marcada «No entró». Quién la debe (el cliente o quien cobró) lo decide un admin.
+            {seDevolvioTodo(t)
+              ? 'Ya se había devuelto todo: queda marcada «No entró» y nadie la debe.'
+              : 'Queda marcada «No entró». Quién la debe (el cliente o quien cobró) lo decide un admin.'}
           </p>
         )}
         <div>

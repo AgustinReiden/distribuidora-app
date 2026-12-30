@@ -53,6 +53,12 @@ export interface EerrEmpleado {
   monto: number
 }
 
+/** Lo cargado a un empleado en el mes; `monto` es la suma de los dos. */
+export interface EerrAguinaldoPremio extends EerrEmpleado {
+  aguinaldo: number
+  premio: number
+}
+
 export interface EerrIibbSucursal {
   sucursal_id: number
   sucursal: string
@@ -71,8 +77,8 @@ export interface EerrRepartoParte {
 }
 
 export interface EerrCompartidoItem {
-  tipo: 'gasto' | 'sueldo'
-  /** null: el sueldo de un empleado de las dos, para quien no ve su ficha (no está en todas las sucursales). */
+  tipo: 'gasto' | 'sueldo' | 'aguinaldo' | 'premio'
+  /** null: el sueldo, el aguinaldo o el premio de un empleado de las dos, para quien no ve su ficha (no está en todas las sucursales). */
   ref_id: number | null
   grupo: string
   rubro_id: number | null
@@ -119,6 +125,8 @@ export interface EerrPeriodo {
   ingresos_brutos: { total: number; sucursales: EerrIibbSucursal[] }
   gastos: { total: number; grupos: EerrGrupo[] }
   personal: { total: number; empleados: EerrEmpleado[] }
+  /** Aparte del sueldo y enteros en el mes de su fecha, en positivo. Falta con un server anterior. */
+  aguinaldo_premios?: { total: number; empleados: EerrAguinaldoPremio[] }
   /** El IVA pagado por la mercadería que salió en el mes, en positivo. Falta con un server anterior. */
   iva_compras?: { total: number }
   /** Los vales blancos del mes, a costo, en positivo. Falta con un server anterior. */
@@ -187,6 +195,7 @@ export type AperturaEerr =
   | { tipo: 'ingresos_brutos' }
   | { tipo: 'grupo'; grupo: string }
   | { tipo: 'personal' }
+  | { tipo: 'aguinaldo_premios' }
   | { tipo: 'compartidos' }
 
 export interface RenglonEerr {
@@ -380,6 +389,9 @@ export function renglonesEstadoResultados(actual: EerrPeriodo, anterior: EerrPer
 
   agregar('personal', 'Personal (sueldos)', 'linea', p => -num(p.personal.total),
     { apertura: { tipo: 'personal' }, nota: 'Sólo el sueldo devengado: la comisión ya está restada arriba.' })
+  // No es sueldo: con sólo esto cargado, el último renglón sigue siendo «Antes de sueldos» (loCargado).
+  agregar('aguinaldo_premios', 'Aguinaldo y premios', 'linea', p => -num(p.aguinaldo_premios?.total),
+    { apertura: { tipo: 'aguinaldo_premios' }, nota: 'Enteros en el mes de su fecha, aparte del sueldo.' })
   const grupos = new Set<string>([
     ...actual.gastos.grupos.map(g => g.grupo),
     ...anterior.gastos.grupos.map(g => g.grupo),

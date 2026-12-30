@@ -26,7 +26,8 @@ const mockAnular = vi.fn()
 const mockLiquidacionQuery = vi.fn()
 const mockReintentarDetalle = vi.fn()
 const propsLiquidar = vi.hoisted(() => ({ current: null as unknown }))
-const mockNotify = { success: vi.fn(), error: vi.fn() }
+const mockReleer = vi.fn()
+const mockNotify = { success: vi.fn(), error: vi.fn(), warning: vi.fn() }
 const estado = vi.hoisted(() => ({
   cuenta: null as unknown as CuentaEmpleado,
   isLoading: false,
@@ -38,7 +39,7 @@ const estado = vi.hoisted(() => ({
 
 vi.mock('../../hooks/queries/usePersonalQuery', () => ({
   useCuentaEmpleadoQuery: () => ({
-    data: estado.cuenta, isLoading: estado.isLoading, error: estado.error, refetch: vi.fn(),
+    data: estado.cuenta, isLoading: estado.isLoading, error: estado.error, refetch: mockReleer,
   }),
   useGuardarArregloMutation: () => ({ mutateAsync: mockGuardarArreglo }),
   useRegistrarMovimientoEmpleadoMutation: () => ({ mutateAsync: mockRegistrar }),
@@ -543,6 +544,7 @@ describe('ModalCuentaEmpleado: liquidaciones', () => {
     estado.detalle = undefined
     estado.detalleConError = false
     mockAnular.mockResolvedValue(undefined)
+    mockReleer.mockImplementation(() => Promise.resolve({ data: estado.cuenta, isSuccess: true }))
     cargar()
   })
 
@@ -654,7 +656,7 @@ describe('ModalCuentaEmpleado: liquidaciones', () => {
     expect(screen.getByText('Todavía no se le liquidó nada.')).toBeInTheDocument()
   })
 
-  it("'Anular' sólo en la última, pide motivo y llama la mutation con { liquidacionId, motivo }", async () => {
+  it("'Anular' sólo en la última, pide motivo y llama la mutation", async () => {
     estado.cuenta.liquidaciones = [
       liquidacion({ id: 32, desde: '2026-10-26', hasta: '2026-11-01', es_la_ultima: true }),
       liquidacion({ id: 31, es_la_ultima: false }),
@@ -665,7 +667,7 @@ describe('ModalCuentaEmpleado: liquidaciones', () => {
 
     await user.click(screen.getByRole('button', { name: /^Anular/ }))
     expect(screen.getByText(
-      'Se revierten sus movimientos y sus pedidos vuelven a quedar sin liquidar. Si el pago salió de una rendición ya cerrada, ese pago queda.',
+      'Se revierten el sueldo, la comisión y los ajustes, y sus pedidos vuelven a quedar sin liquidar.',
     )).toBeInTheDocument()
 
     // Sin motivo no manda.
@@ -676,8 +678,170 @@ describe('ModalCuentaEmpleado: liquidaciones', () => {
     await user.type(screen.getByLabelText(/^Por qué se anula/), '  Faltó una boleta  ')
     await user.click(screen.getByRole('button', { name: 'Anular liquidación' }))
 
-    expect(mockAnular).toHaveBeenCalledWith({ liquidacionId: 32, motivo: 'Faltó una boleta' })
+    expect(mockAnular).toHaveBeenCalledWith({ liquidacionId: 32, motivo: 'Faltó una boleta', conservarPago: true })
     expect(mockNotify.success).toHaveBeenCalledWith('Liquidación anulada')
+  })
+
+  // Decisión del dueño (29/12/2026): al anular una liquidación pagada, la pantalla pregunta si la plata ya
+  // se entregó, con el «sí» marcado. Con el sí el pago queda y la próxima liquidación lo descuenta.
+  describe('anular una liquidación pagada: ¿la plata ya se entregó?', () => {
+    const PREGUNTA = '¿La plata ya se entregó?'
+
+    /** Una liquidación con su pago de $ 370.000 del 24/10, que salió de donde diga `rendicion`. */
+    async function abrirAnulacion(rendicion: MovimientoEmpleado['rendicion'] = null, pagado = 370000) {
+      cargar({}, pagado === 0 ? [] : [
+        mov({
+          id: 41, tipo: 'pago', monto: -pagado, fecha: '2026-10-24', rendicion,
+          liquidacion: { id: 31, desde: '2026-10-19', hasta: '2026-10-25', frecuencia: 'semanal', pedidos: 3, anulada: false },
+        }),
+      ])
+      estado.cuenta.liquidaciones = [liquidacion({ pagado, rendicion })]
+      const { user } = renderCuenta()
+      await user.click(screen.getByRole('tab', { name: 'Liquidaciones' }))
+      await user.click(screen.getByRole('button', { name: /^Anular/ }))
+      return user
+    }
+
+    async function confirmar(user: ReturnType<typeof userEvent.setup>) {
+      await user.type(screen.getByLabelText(/^Por qué se anula/), 'Faltó una boleta')
+      await user.click(screen.getByRole('button', { name: 'Anular liquidación' }))
+    }
+
+    it('dice cuánto y cuándo se pagó, con el «sí» marcado, y conserva el pago', async () => {
+      const user = await abrirAnulacion()
+      const pregunta = screen.getByRole('radiogroup', { name: PREGUNTA })
+      expect(within(pregunta).getByRole('radio', { name: /^Sí/ })).toBeChecked()
+      expect(within(pregunta).getByRole('radio', { name: /^No/ })).not.toBeChecked()
+      expect(screen.getByText(`Se le pagaron ${plata(370000)} el 24/10/2026.`)).toBeInTheDocument()
+
+      await confirmar(user)
+      expect(mockAnular).toHaveBeenCalledWith({ liquidacionId: 31, motivo: 'Faltó una boleta', conservarPago: true })
+    })
+
+    it('si la plata volvió, el pago también se revierte', async () => {
+      const user = await abrirAnulacion()
+      await user.click(screen.getByRole('radio', { name: /^No/ }))
+      await confirmar(user)
+      expect(mockAnular).toHaveBeenCalledWith({ liquidacionId: 31, motivo: 'Faltó una boleta', conservarPago: false })
+    })
+
+    it('si salió de una rendición todavía abierta, pregunta igual', async () => {
+      const user = await abrirAnulacion({ transportista_nombre: 'Pablo Ríos', fecha: '2026-10-24', cerrada: false })
+      expect(screen.getByRole('radiogroup', { name: PREGUNTA })).toBeInTheDocument()
+      await confirmar(user)
+      expect(mockAnular).toHaveBeenCalledWith({ liquidacionId: 31, motivo: 'Faltó una boleta', conservarPago: true })
+    })
+
+    it('si salió de una rendición cerrada no pregunta: dice que ese pago queda', async () => {
+      const user = await abrirAnulacion({ transportista_nombre: 'Pablo Ríos', fecha: '2026-10-24', cerrada: true })
+      expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument()
+      expect(screen.getByText(/salió de una rendición ya cerrada.*ese pago queda/)).toBeInTheDocument()
+      await confirmar(user)
+      expect(mockAnular).toHaveBeenCalledWith({ liquidacionId: 31, motivo: 'Faltó una boleta', conservarPago: null })
+    })
+
+    it('con otro pago en la cuenta, de una anulada y con la rendición cerrada, mira el de esta liquidación', async () => {
+      const periodo = { desde: '2026-10-19', hasta: '2026-10-25', frecuencia: 'semanal', pedidos: 3 } as const
+      cargar({}, [
+        mov({
+          id: 40, tipo: 'pago', monto: -50000, fecha: '2026-10-23', liquidacion: { id: 30, ...periodo, anulada: true },
+          rendicion: { transportista_nombre: 'Pablo Ríos', fecha: '2026-10-23', cerrada: true },
+        }),
+        mov({ id: 41, tipo: 'pago', monto: -370000, fecha: '2026-10-24', liquidacion: { id: 31, ...periodo, anulada: false } }),
+      ])
+      estado.cuenta.liquidaciones = [liquidacion()]
+      const { user } = renderCuenta()
+      await user.click(screen.getByRole('tab', { name: 'Liquidaciones' }))
+      await user.click(screen.getByRole('button', { name: /^Anular/ }))
+      expect(screen.getByRole('radiogroup', { name: PREGUNTA })).toBeInTheDocument()
+      await confirmar(user)
+      expect(mockAnular).toHaveBeenCalledWith({ liquidacionId: 31, motivo: 'Faltó una boleta', conservarPago: true })
+    })
+
+    it('una liquidación sin pago no pregunta nada', async () => {
+      const user = await abrirAnulacion(null, 0)
+      expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument()
+      expect(screen.queryByText(/ese pago queda/)).not.toBeInTheDocument()
+      await confirmar(user)
+      expect(mockAnular).toHaveBeenCalledWith({ liquidacionId: 31, motivo: 'Faltó una boleta', conservarPago: null })
+    })
+
+    it('si anular falla, la respuesta elegida queda y el reintento la manda igual', async () => {
+      const user = await abrirAnulacion()
+      await user.click(screen.getByRole('radio', { name: /^No/ }))
+      mockAnular.mockRejectedValueOnce(new Error('Sin conexión'))
+      await confirmar(user)
+      expect(await screen.findByText('Sin conexión')).toBeInTheDocument()
+      expect(screen.getByRole('radio', { name: /^No/ })).toBeChecked()
+
+      await user.click(screen.getByRole('button', { name: 'Anular liquidación' }))
+      expect(mockAnular).toHaveBeenCalledTimes(2)
+      expect(mockAnular).toHaveBeenLastCalledWith({ liquidacionId: 31, motivo: 'Faltó una boleta', conservarPago: false })
+    })
+
+    // La rendición se puede cerrar con esta ventana abierta: el server deja el pago aunque se haya dicho que
+    // volvió (es la regla), y la pantalla no puede decir «Liquidación anulada» como si se hubiera revertido.
+    describe('se dijo que la plata volvió: se relee la cuenta', () => {
+      const ABIERTA = { transportista_nombre: 'Pablo Ríos', fecha: '2026-10-24', cerrada: false }
+
+      /** Lo que da la cuenta al releerla: la liquidación anulada y su pago como haya quedado. */
+      const trasAnular = (pago: Partial<MovimientoEmpleado>) => ({
+        ...estado.cuenta,
+        movimientos: estado.cuenta.movimientos.map(m => ({ ...m, liquidacion: m.liquidacion && { ...m.liquidacion, anulada: true }, ...pago })),
+      })
+
+      async function anularDiciendoQueVolvio() {
+        const user = await abrirAnulacion(ABIERTA)
+        await user.click(screen.getByRole('radio', { name: /^No/ }))
+        return user
+      }
+
+      it('si la rendición se cerró mientras tanto, dice que el pago quedó y por qué', async () => {
+        const user = await anularDiciendoQueVolvio()
+        mockReleer.mockResolvedValue({ data: trasAnular({ rendicion: { ...ABIERTA, cerrada: true } }), isSuccess: true })
+        await confirmar(user)
+        expect(mockNotify.warning).toHaveBeenCalledWith(
+          'Liquidación anulada, pero el pago quedó: su rendición se cerró mientras tenías la cuenta abierta. La próxima liquidación lo descuenta.',
+          { persist: true },
+        )
+        expect(mockNotify.success).not.toHaveBeenCalled()
+        expect(screen.queryByLabelText(/^Por qué se anula/)).not.toBeInTheDocument()
+      })
+
+      it('si el pago se revirtió, sólo dice que se anuló', async () => {
+        const user = await anularDiciendoQueVolvio()
+        mockReleer.mockResolvedValue({ data: trasAnular({ revertido: true }), isSuccess: true })
+        await confirmar(user)
+        expect(mockNotify.success).toHaveBeenCalledWith('Liquidación anulada')
+        expect(mockNotify.warning).not.toHaveBeenCalled()
+      })
+
+      it('si no se pudo releer, no afirma qué pasó con el pago: pide mirarlo', async () => {
+        const user = await anularDiciendoQueVolvio()
+        mockReleer.mockResolvedValue({ data: estado.cuenta, isSuccess: false })
+        await confirmar(user)
+        expect(mockNotify.warning).toHaveBeenCalledWith(
+          'Liquidación anulada. No se pudo volver a leer la cuenta: fijate en «Movimientos» si el pago se revirtió.',
+          { persist: true },
+        )
+        expect(mockNotify.success).not.toHaveBeenCalled()
+      })
+
+      it('con el «sí» no hay nada que comprobar', async () => {
+        const user = await abrirAnulacion(ABIERTA)
+        await confirmar(user)
+        expect(mockNotify.success).toHaveBeenCalledWith('Liquidación anulada')
+        expect(mockReleer).not.toHaveBeenCalled()
+      })
+    })
+
+    it('cancelar y volver a abrir arranca otra vez con el «sí»', async () => {
+      const user = await abrirAnulacion()
+      await user.click(screen.getByRole('radio', { name: /^No/ }))
+      await user.click(screen.getByRole('button', { name: 'Cancelar' }))
+      await user.click(screen.getByRole('button', { name: /^Anular/ }))
+      expect(screen.getByRole('radio', { name: /^Sí/ })).toBeChecked()
+    })
   })
 
   it('si anular falla muestra el error y deja el motivo abierto', async () => {
@@ -766,5 +930,35 @@ describe('ModalCuentaEmpleado: liquidaciones', () => {
   it('el pie dice que el sueldo y las comisiones entran al liquidar', () => {
     renderCuenta()
     expect(screen.getByText(/ El sueldo y las comisiones entran al liquidar\.$/)).toBeInTheDocument()
+  })
+})
+
+// Decisión del dueño (29/12): el aguinaldo y los premios van en renglón propio, no sumados al sueldo.
+describe('ModalCuentaEmpleado · aguinaldo y premio', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    estado.isLoading = false
+    estado.error = null
+    estado.vista = null
+    estado.detalle = undefined
+    cargar({}, [
+      mov({ id: 60, tipo: 'aguinaldo' as never, monto: 500, fecha: '2026-10-27' }),
+      mov({ id: 61, tipo: 'premio' as never, monto: 100, fecha: '2026-10-26', observacion: 'Cumplió la meta' }),
+    ])
+  })
+
+  it('se ven con su nombre y se pueden revertir', () => {
+    renderCuenta()
+    expect(screen.getByRole('button', { name: 'Revertir Aguinaldo del 27/10' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Revertir Premio del 26/10' })).toBeInTheDocument()
+    expect(screen.getByText('Cumplió la meta')).toBeInTheDocument()
+  })
+
+  it('al anular la liquidación dice que quedan en la cuenta', async () => {
+    estado.cuenta.liquidaciones = [liquidacion()]
+    const { user } = renderCuenta()
+    await user.click(screen.getByRole('tab', { name: 'Liquidaciones' }))
+    await user.click(screen.getByRole('button', { name: /^Anular/ }))
+    expect(screen.getByText(/El aguinaldo y los premios quedan en la cuenta/)).toBeInTheDocument()
   })
 })

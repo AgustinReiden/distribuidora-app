@@ -307,7 +307,9 @@ suelta en `sucursales`.
     Todo monto que mande el cliente pasa por `_monto_de_cobro`, y `CHECK pagos_monto_no_nan`
     lo cierra en la tabla;
   - el cliente es el de la boleta, no un parámetro;
-  - la fecha nunca es futura, y otra que hoy la carga sólo el admin.
+  - la fecha nunca es futura; el encargado la pone hasta `politicas_comerciales.dias_atras_cobro_encargado` días
+    atrás (3, de 0 a 30; reservada, la cambia sólo el admin), el admin cualquiera y el resto sólo hoy. La regla es una,
+    `_fecha_cobro_fuera_de_rango`, con espejo en `src/utils/fechaCobro.ts`: un cobro nuevo que tome la fecha la llama.
   **El cobro en el reparto** (`cobrar_en_reparto`, #1699; decisiones del dueño del 02/12) es el otro
   camino de quien reparte: el que lleva hoy una boleta del cliente en su recorrido del día argentino (o
   se la entregó hoy), y la oficina, cobran de una vez boletas del cliente aunque sean de otro reparto,
@@ -702,6 +704,9 @@ suelta en `sucursales`.
   dos se ven en el resumen del mes de Rendiciones (`diferencias_caja_mes`, admin y encargado). Una
   disconformidad sin número (de antes) se
   resuelve como siempre.
+  **Contar antes de ver** (`politicas_comerciales.contar_antes_de_ver`, apagado por defecto, lo cambia sólo el admin):
+  se cuenta con `contar_caja` y recién ahí se muestra cuánto tenía que haber; volver a contar pide motivo y guarda lo
+  primero (`caja_conteos`). Una pantalla nueva que muestre la plata de una caja sin cerrar la tapa hasta que se cuente.
 - **Lo que cobra la oficina se propone a la caja del chofer** (decisión del dueño del 24/12, que cambia el
   valor propuesto del #1710; quién puede poner a quién sigue igual y lo valida el server). Lo decide una
   función, `quienCobroDe` (`src/utils/quienCobro.ts`): si todo es de una sola persona, se la propone; si
@@ -748,6 +753,11 @@ suelta en `sucursales`.
   juntas se marcan con `marcar_transferencias_entro`, que llama a `marcar_transferencia` por cada una, por id: las
   que no se pueden quedan como estaban y vuelven con su motivo. En la pantalla nada cambia de lugar al marcar
   (`enSuLugar`): si los renglones suben, el toque siguiente cae en la de al lado.
+  **Lo que se devuelve de una transferencia queda a favor si la plata entró**, se devuelva antes o después de
+  marcarla (decisión del dueño, #1826). En «Entró» se suelta al bajar el total; antes, el cobro se recorta y queda en
+  `transferencia_devoluciones`, que «Entró» acredita. Un camino nuevo que recorte, borre o reponga un cobro por
+  transferencia sin verificar mantiene esa tabla (`pago_vivo_id`, `acreditado_pago_id`), y uno que marque «Entró» toma
+  antes las boletas con `_transferencias_tomar`.
 - **En el personal, el empleado se toma antes que la rendición y que el gasto** (GTO-E, ola 2 de
   #1603): los empleados por id, después la rendición, después la fila. Así lo hacen
   `registrar_movimiento_empleado`, `liquidar_empleado`, `resolver_rendicion`, `_guardar_gasto` y
@@ -757,7 +767,9 @@ suelta en `sucursales`.
   el server rechaza si otro lo cambió (decisión del dueño), y el tope del IVA es el 27 % del neto más
   un centavo por renglón de la factura (`gastos.renglones_factura`, de 1 a 99; decisión del dueño).
   `_rubro_es_sueldo` frena «sac» y «vacaciones» como palabra en cualquier parte del nombre, y
-  «comisiones» salvo la de un medio de cobro (decisión del dueño).
+  «comisiones» salvo la de un medio de cobro (decisión del dueño). También «premios», salvo los de
+  clientes, los sorteos y el del seguro: el aguinaldo y los premios son movimientos de la cuenta del empleado, no van
+  sumados al sueldo ni como gasto, y restan enteros en el mes de su fecha (decisiones del dueño del 29/12).
   El alta de un gasto y la de un empleado llevan `clave` en el JSON (`altas_por_clave`, la pone el
   hook con `useRequestIdEstable` por contenido): la misma clave con lo mismo devuelve el del primer
   intento; sin clave (un PWA de antes), como siempre (reportes-R3). La edición de un empleado
@@ -768,6 +780,13 @@ suelta en `sucursales`.
   cada sucursal paga lo que se vendió en ella), ni se le saca o se le cambia el usuario (26/11: lo
   pendiente quedaría sin ficha que lo liquide): un camino nuevo que mueva la ficha o su usuario mira
   `_empleado_comision_sin_liquidar`.
+- **Anular una liquidación pagada pregunta si la plata ya se entregó** (decisión del dueño, 29/12/2026: «Sí,
+  conservarlo»), con el «sí» marcado. Con el sí el pago queda y la próxima liquidación lo descuenta: ya lo
+  hace `_liquidacion_json` con el pago de una anulada que no tiene reversa. Si volvió, se revierte. El de una
+  rendición cerrada queda siempre. `anular_liquidacion` sin la respuesta (`p_conservar_pago` NULL) se rechaza
+  si hay un pago por decidir, para que una app de antes no lo borre callada. El conservado queda marcado en
+  `empleado_liquidaciones.pago_conservado`, que es lo que LIQ-D no cuenta: un camino nuevo que deje sin
+  reversa un movimiento de una anulada lo marca igual, o LIQ-D se pone rojo.
 - **El IVA de lo comprado con factura es costo sólo en el estado de resultados** (decisión del dueño del
   24/12). Ahí restan, después de la contribución: el IVA de la mercadería que SALIÓ en el mes
   (`_eerr_iva_compras`: en promedio con lo que había en el depósito cuando la línea tomó su costo, no el de
@@ -877,6 +896,14 @@ suelta en `sucursales`.
   front (`esNotaVigente`, B18 de #1603): la anulada no resta en ningún período. Y sólo una nota
   vigente deja la compra sin editar, anular ni cambiar de proveedor; la anulada ya devolvió lo suyo.
   El detalle de la compra (historial) la sigue mostrando, marcada, con quién, cuándo y por qué.
+- **La nota de crédito de compra resta en el mes de su fecha, la del papel** (decisión del dueño del 29/12).
+  Nunca futura ni anterior a la compra; quien no es admin carga las del mes en curso y, hasta el día
+  `politicas_comerciales.dias_nota_compra_mes_anterior` (reservada, 3), las del anterior. La regla es
+  `_fecha_nota_compra_fuera_de_rango`, con espejo en `src/utils/fechaNotaCompra.ts`: un camino nuevo que
+  cree notas de compra la llama.
+- **La foto de una factura escaneada no se guarda** (decisión del dueño del 29/12): va en el pedido a
+  `escanear-factura` y se descarta. Nada nuevo sube al bucket `facturas`; la función borra lo que suba una
+  app sin actualizar.
 - **Un envío a un producto desactivado lo reactiva sólo con la confirmación** (#1558 D7): el renglón
   trae `"reactivar": true`; sin la marca, `aceptar_movimiento_sucursal` rechaza.
 - **El total de una ZZ lo pone el server** (#1603): el subtotal, los otros impuestos y los cargos

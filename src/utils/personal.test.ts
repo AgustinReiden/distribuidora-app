@@ -206,6 +206,15 @@ describe('conceptoDeMovimiento', () => {
     })).detalle).toBe('Librería · pagó con plata propia')
   })
 
+  // Una app sin recargar recibe los tipos que sume una base más nueva: sin título, la cuenta y la liquidación
+  // de ese empleado se rompían al abrirlas.
+  it('un tipo que esta versión no conoce lleva un título genérico y su observación', () => {
+    const tipo = 'tipo_de_manana' as MovimientoEmpleado['tipo']
+    expect(conceptoDeMovimiento(mov({ tipo, monto: 500, observacion: 'Con su porqué' })))
+      .toEqual({ titulo: 'Otro movimiento', detalle: 'Con su porqué' })
+    expect(conceptoDeMovimiento(mov({ tipo, monto: 500 }))).toEqual({ titulo: 'Otro movimiento', detalle: null })
+  })
+
   it('adelanto y ajuste según el signo', () => {
     expect(conceptoDeMovimiento(mov({ tipo: 'adelanto', monto: -20000 })))
       .toEqual({ titulo: 'Adelanto en efectivo', detalle: null })
@@ -919,5 +928,18 @@ describe('motivoSinReversion', () => {
   it('la de otra sucursal lo dice, en lugar de «ya cerrada»', () => {
     expect(motivoSinReversion({ tipo: 'pago', rendicion: { ...rendicion, cerrada: true, de_otra_sucursal: true } }))
       .toBe('Salió de una rendición de otra sucursal: lo revierte un admin de esa sucursal')
+  })
+})
+
+// Decisión del dueño (29/12): el aguinaldo y los premios van en renglón propio, no sumados al sueldo.
+describe('conceptoDeMovimiento · aguinaldo y premio', () => {
+  const de = (o: object) => conceptoDeMovimiento(mov({ pedido_id: null, monto: 500, ...o } as Partial<MovimientoEmpleado>))
+
+  it('cada uno con su nombre, y su reversa también', () => {
+    expect(de({ tipo: 'aguinaldo' })).toEqual({ titulo: 'Aguinaldo', detalle: null })
+    expect(de({ tipo: 'premio', observacion: 'Cumplió la meta' })).toEqual({ titulo: 'Premio', detalle: 'Cumplió la meta' })
+    expect(de({ tipo: 'aguinaldo', monto: -500, revierte_id: 9, observacion: 'Dos veces' }))
+      .toEqual({ titulo: 'Revierte un aguinaldo', detalle: 'Dos veces' })
+    expect(de({ tipo: 'premio', monto: -100, revierte_id: 9 })).toEqual({ titulo: 'Revierte un premio', detalle: null })
   })
 })

@@ -100,18 +100,21 @@ const colorImporte = (n: number): string =>
   n > 0 ? 'text-emerald-700 dark:text-emerald-300' : n < 0 ? 'text-rose-700 dark:text-rose-300' : 'text-stone-500'
 
 /**
- * El adelanto, el ajuste, el pago suelto y la rotura de una baja de stock se revierten. La
- * mercadería y el reintegro tienen su propio origen, y lo de una liquidación viva (sueldo, comisión,
+ * El adelanto, el ajuste, el aguinaldo, el premio, el pago suelto y la rotura de una baja de stock se
+ * revierten. La mercadería y el reintegro tienen su propio origen, y lo de una liquidación viva (sueldo, comisión,
  * su pago) se deshace anulándola; la rotura de una salvedad, anulando la salvedad. El pago que
- * sobrevivió a la anulación de su liquidación (porque su rendición ya estaba cerrada) se revierte
- * como uno suelto (#1521). Uno que salió de una rendición ya cerrada no se revierte (m2 de #1392: la
- * misma regla que el server, que lo rechaza): se dice por qué en lugar del botón.
+ * sobrevivió a la anulación de su liquidación (porque la plata ya se había entregado, o porque su
+ * rendición ya estaba cerrada) se revierte como uno suelto (#1521). Uno que salió de una rendición ya
+ * cerrada no se revierte (m2 de #1392: la misma regla que el server, que lo rechaza): se dice por qué
+ * en lugar del botón.
  */
 const esReversible = (m: MovimientoEmpleado): boolean =>
-  (m.tipo === 'adelanto' || m.tipo === 'ajuste' || (m.tipo === 'pago' && (m.liquidacion === null || m.liquidacion.anulada))
+  (['adelanto', 'ajuste', 'aguinaldo', 'premio'].includes(m.tipo) || (m.tipo === 'pago' && (m.liquidacion === null || m.liquidacion.anulada))
     || (m.tipo === 'rotura' && m.merma_id !== null))
   && !m.revertido && m.revierte_id === null
 const sePuedeRevertir = (m: MovimientoEmpleado): boolean => esReversible(m) && motivoSinReversion(m) === null
+const esAguinaldoOPremioVivo = (m: MovimientoEmpleado): boolean =>
+  (m.tipo === 'aguinaldo' || m.tipo === 'premio') && !m.revertido && m.revierte_id === null
 
 /** 'Pagado $X el dd/mm/aaaa', más «de $Y» si se pagó menos y de qué rendición salió. */
 function textoPagado(l: LiquidacionResumen): string {
@@ -121,6 +124,19 @@ function textoPagado(l: LiquidacionResumen): string {
     : ''
   return `Pagado ${formatPrecio(l.pagado)} el ${fechaCompleta(l.fecha_pago)}${menos}${rendicion}`
 }
+
+/**
+ * Qué pasa con el pago al anular la liquidación: si no lo hubo, nada; el de una rendición cerrada queda
+ * siempre; el resto lo decide quien anula, que sabe si la plata ya se entregó. Si la rendición está
+ * cerrada lo dice el movimiento del pago: el resumen de la liquidación no lo trae.
+ */
+function pagoAlAnular(l: LiquidacionResumen, movimientos: MovimientoEmpleado[]): 'sin_pago' | 'queda' | 'preguntar' {
+  if (l.pagado < 0.005) return 'sin_pago'
+  return pagoDeLiquidacion(l.id, movimientos)?.rendicion?.cerrada ? 'queda' : 'preguntar'
+}
+
+const pagoDeLiquidacion = (liquidacionId: number, movimientos: MovimientoEmpleado[]): MovimientoEmpleado | undefined =>
+  movimientos.find(m => m.tipo === 'pago' && m.revierte_id === null && m.liquidacion?.id === liquidacionId)
 
 const textoSueldoYComision = (l: LiquidacionResumen): string =>
   `Sueldo ${formatPrecio(l.sueldo)} · Comisión ${formatPrecio(l.comision)}`
@@ -152,6 +168,7 @@ export default function ModalCuentaEmpleado({
   // La liquidación que está pidiendo el motivo de la anulación, y la que tiene el detalle abierto.
   const [anulandoId, setAnulandoId] = useState<number | null>(null)
   const [motivoAnulacion, setMotivoAnulacion] = useState('')
+  const [conservarPago, setConservarPago] = useState(true)
   const [errorAnulacion, setErrorAnulacion] = useState('')
   const [anulando, setAnulando] = useState(false)
   const [detalleId, setDetalleId] = useState<number | null>(null)
@@ -203,6 +220,7 @@ export default function ModalCuentaEmpleado({
   const abrirAnulacion = (id: number) => {
     setAnulandoId(id)
     setMotivoAnulacion('')
+    setConservarPago(true)
     setErrorAnulacion('')
   }
   const cerrarAnulacion = () => {
@@ -211,24 +229,42 @@ export default function ModalCuentaEmpleado({
     setErrorAnulacion('')
   }
 
+  /**
+   * Se dijo que la plata volvió, pero si la rendición se cerró con esta ventana abierta el server deja el
+   * pago igual (es la regla: una caja cerrada no cambia). Se relee la cuenta para no dar por revertido un
+   * pago que quedó. `cancelRefetch: false` se suma a la relectura que ya disparó la mutation.
+   */
+  const avisoSiElPagoQuedo = async (liquidacionId: number): Promise<string | null> => {
+    const { data: releida, isSuccess } = await refetch({ cancelRefetch: false })
+    if (!isSuccess) return 'Liquidación anulada. No se pudo volver a leer la cuenta: fijate en «Movimientos» si el pago se revirtió.'
+    const pago = pagoDeLiquidacion(liquidacionId, releida.movimientos)
+    if (!pago || pago.revertido) return null
+    return 'Liquidación anulada, pero el pago quedó: su rendición se cerró mientras tenías la cuenta abierta. La próxima liquidación lo descuenta.'
+  }
+
   const confirmarAnulacion = async () => {
-    if (anulandoId === null) return
+    const liquidacion = cuenta?.liquidaciones.find(l => l.id === anulandoId)
+    if (!cuenta || !liquidacion) return
     const texto = motivoAnulacion.trim()
     if (!texto) {
       setErrorAnulacion('Escribí por qué se anula')
       return
     }
+    const respuesta = pagoAlAnular(liquidacion, cuenta.movimientos) === 'preguntar' ? conservarPago : null
     setErrorAnulacion('')
     setAnulando(true)
+    let aviso: string | null = null
     try {
-      await anular.mutateAsync({ liquidacionId: anulandoId, motivo: texto })
+      await anular.mutateAsync({ liquidacionId: liquidacion.id, motivo: texto, conservarPago: respuesta })
+      if (respuesta === false) aviso = await avisoSiElPagoQuedo(liquidacion.id)
     } catch (err) {
       setErrorAnulacion(getErrorMessage(err))
       return
     } finally {
       setAnulando(false)
     }
-    notify.success('Liquidación anulada')
+    if (aviso) notify.warning(aviso, { persist: true })
+    else notify.success('Liquidación anulada')
     cerrarAnulacion()
   }
 
@@ -492,6 +528,7 @@ export default function ModalCuentaEmpleado({
                     const anulada = l.anulada_at !== null
                     const puedeAnular = !propio && l.es_la_ultima && !anulada
                     const abierto = detalleId === l.id
+                    const elPago = pagoAlAnular(l, cuenta.movimientos)
                     return (
                       <li key={l.id} className={cn('px-4 py-3 text-sm', anulada && 'opacity-70')}>
                         <div className="flex items-start justify-between gap-3 flex-wrap">
@@ -587,8 +624,44 @@ export default function ModalCuentaEmpleado({
                         {anulandoId === l.id && (
                           <div className="mt-3 rounded-lg bg-gray-50 dark:bg-gray-900 p-3 space-y-2">
                             <p className="text-xs text-gray-600 dark:text-gray-300">
-                              Se revierten sus movimientos y sus pedidos vuelven a quedar sin liquidar. Si el pago salió de una rendición ya cerrada, ese pago queda.
+                              Se revierten el sueldo, la comisión y los ajustes, y sus pedidos vuelven a quedar sin liquidar.
+                              {cuenta.movimientos.some(esAguinaldoOPremioVivo) && ' El aguinaldo y los premios quedan en la cuenta: si uno está mal cargado, revertilo aparte.'}
                             </p>
+                            {elPago === 'queda' && (
+                              <p className="text-xs text-gray-600 dark:text-gray-300">
+                                El pago salió de una rendición ya cerrada: ese pago queda, y la próxima liquidación lo descuenta.
+                              </p>
+                            )}
+                            {elPago === 'preguntar' && (
+                              <div className="space-y-1.5 text-sm text-gray-700 dark:text-gray-200">
+                                <p>{`Se le pagaron ${formatPrecio(l.pagado)} el ${fechaCompleta(l.fecha_pago)}.`}</p>
+                                <p id={`plata-${l.id}`} className="font-medium">¿La plata ya se entregó?</p>
+                                <div role="radiogroup" aria-labelledby={`plata-${l.id}`} className="space-y-1.5">
+                                  <label className="flex items-start gap-2">
+                                    <input
+                                      type="radio"
+                                      name={`plata-${l.id}`}
+                                      className="mt-1"
+                                      checked={conservarPago}
+                                      disabled={anulando}
+                                      onChange={() => setConservarPago(true)}
+                                    />
+                                    <span>Sí: el pago queda y la próxima liquidación lo descuenta</span>
+                                  </label>
+                                  <label className="flex items-start gap-2">
+                                    <input
+                                      type="radio"
+                                      name={`plata-${l.id}`}
+                                      className="mt-1"
+                                      checked={!conservarPago}
+                                      disabled={anulando}
+                                      onChange={() => setConservarPago(false)}
+                                    />
+                                    <span>No, la plata volvió: el pago también se revierte</span>
+                                  </label>
+                                </div>
+                              </div>
+                            )}
                             <label htmlFor={`anular-${l.id}`} className="block text-sm font-medium text-gray-700 dark:text-gray-300">
                               Por qué se anula <span className="text-red-500">*</span>
                             </label>
@@ -603,7 +676,7 @@ export default function ModalCuentaEmpleado({
                             {errorAnulacion && (
                               <p role="alert" className="text-sm text-red-600 dark:text-red-400">{errorAnulacion}</p>
                             )}
-                            <div className="flex gap-2">
+                            <div className="flex flex-wrap gap-2">
                               <Button type="button" variant="danger" size="sm" loading={anulando} disabled={anulando} onClick={() => { void confirmarAnulacion() }}>
                                 Anular liquidación
                               </Button>

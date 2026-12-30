@@ -267,7 +267,7 @@ export default function VistaClientes({
                 )}
               >
                 <AlertTriangle className="w-[18px] h-[18px] text-amber-600" aria-hidden="true" />
-                <span>Deudores</span>
+                <span>Deuda vencida</span>
               </Button>
             )}
             {puedeExportar && (
