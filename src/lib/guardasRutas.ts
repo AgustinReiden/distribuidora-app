@@ -83,6 +83,10 @@ export const GUARDAS_RUTAS = {
     permite: f => f.isAdmin,
     sino: A_PEDIDOS,
   },
+  '/historial': {
+    permite: f => f.isAdmin,
+    sino: A_PEDIDOS,
+  },
   '/configuracion': {
     permite: esAdminOrEncargado,
     sino: A_PEDIDOS,
