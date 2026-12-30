@@ -1,4 +1,4 @@
--- Ensayo de la migración NNN_conteo_en_plata: el faltante de un conteo resta del resultado del mes, en un
+-- Ensayo de la migración 614_conteo_en_plata: el faltante de un conteo resta del resultado del mes, en un
 -- renglón aparte de las mermas, y el sobrante se muestra al lado y no suma. Con su IVA una sola vez, lo que
 -- aparece después lo devuelve, el producto sin costo avisa y la plata la ven sólo admin y encargado.
 --

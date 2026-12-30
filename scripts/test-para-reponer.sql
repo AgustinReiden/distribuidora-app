@@ -1,4 +1,4 @@
--- Ensayo de la migración NNN_reponer_y_vencidos: productos_para_reponer(), o sea lo vendido en 30 días neto de
+-- Ensayo de la migración 615_reponer_y_vencidos: productos_para_reponer(), o sea lo vendido en 30 días neto de
 -- notas de crédito, el proveedor, el stock en la otra sucursal y quién la puede llamar.
 --
 -- Corre sobre la base local SIN dejar rastro: un único DO que termina SIEMPRE en RAISE EXCEPTION.

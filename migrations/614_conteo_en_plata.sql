@@ -1,5 +1,5 @@
 -- =========================================================================
--- NNN · EL FALTANTE DE UN CONTEO, EN PLATA (auditoría 2026-12, tercera tanda: «Reponer y conteos»)
+-- 614 · EL FALTANTE DE UN CONTEO, EN PLATA (auditoría 2026-12, tercera tanda: «Reponer y conteos»)
 --
 -- Ensayo: scripts/test-conteo-en-plata.sql (falla sin esta migración). Se aplica en LF. Ninguna firma
 -- cambia. El orden con la app da igual: la app nueva sin esto no muestra plata, y la app de antes con
@@ -51,11 +51,11 @@ BEGIN
     ('public._eerr_periodo(bigint,bigint[],date)', 'adb24268159ca090badc1b05a72f4ac2')
   ) AS t(f, h) LOOP
     IF to_regprocedure(r.f) IS NULL THEN
-      RAISE EXCEPTION 'mig NNN · % no existe: rehacer sobre lo vigente', r.f;
+      RAISE EXCEPTION 'mig 614 · % no existe: rehacer sobre lo vigente', r.f;
     END IF;
     SELECT md5(prosrc) INTO v FROM pg_proc WHERE oid = r.f::regprocedure;
     IF v IS DISTINCT FROM r.h THEN
-      RAISE EXCEPTION 'mig NNN · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
+      RAISE EXCEPTION 'mig 614 · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
     END IF;
   END LOOP;
 END
@@ -218,7 +218,7 @@ GRANT EXECUTE ON FUNCTION public._eerr_conteos(date, date, bigint[]) TO service_
 GRANT EXECUTE ON FUNCTION public.control_stock_valores(bigint[]) TO authenticated, service_role;
 
 -- -------------------------------------------------------------------------
--- 4 · Aplicar el conteo: el cuerpo de la 610 con lo marcado «mig NNN»
+-- 4 · Aplicar el conteo: el cuerpo de la 610 con lo marcado «mig 614»
 -- -------------------------------------------------------------------------
 
 CREATE OR REPLACE FUNCTION public.aplicar_control_stock(p_ajustes jsonb, p_observaciones text DEFAULT NULL::text, p_planilla_id uuid DEFAULT NULL::uuid, p_camiones_salieron boolean DEFAULT true)
@@ -469,7 +469,7 @@ BEGIN
     UPDATE productos SET stock = v_stock_nuevo, updated_at = now()
     WHERE id = v_producto_id AND sucursal_id = v_sucursal_id;
 
-    -- mig NNN · Cuánta plata es, al costo de ahora. Con el producto ya tomado, así que dos conteos no
+    -- mig 614 · Cuánta plata es, al costo de ahora. Con el producto ya tomado, así que dos conteos no
     -- compensan el mismo faltante.
     PERFORM public._control_stock_valorizar(v_sesion_id, v_sucursal_id, v_producto_id, v_diferencia, r.costo);
 
@@ -518,7 +518,7 @@ END;
 $function$;
 
 -- =========================================================================
--- 5 · El IVA de lo que faltó: el cuerpo de la 612 con lo marcado «mig NNN»
+-- 5 · El IVA de lo que faltó: el cuerpo de la 612 con lo marcado «mig 614»
 -- =========================================================================
 CREATE OR REPLACE FUNCTION public._eerr_iva_compras(p_desde date, p_hasta date, p_sucursales bigint[])
  RETURNS TABLE(mes date, total numeric)
@@ -554,7 +554,7 @@ AS $function$
       LEFT JOIN nota_credito_venta_items nota ON nota.merma_id = m.id
      WHERE m.clasificacion <> 'promocion'
     UNION ALL
-    -- mig NNN · Lo que faltó en un conteo, con el IVA del día en que faltó; lo que apareció después lo
+    -- mig 614 · Lo que faltó en un conteo, con el IVA del día en que faltó; lo que apareció después lo
     -- devuelve con el mismo. Sin costo no resta, y su IVA tampoco.
     SELECT c.fecha, c.sucursal_id, NULL::bigint, c.producto_id, c.resta, c.ts
       FROM public._eerr_conteos(p_desde, p_hasta, p_sucursales) c
@@ -649,7 +649,7 @@ AS $function$
 $function$;
 
 -- =========================================================================
--- 6 · El renglón del estado de resultados: el cuerpo de la 612 con lo marcado «mig NNN»
+-- 6 · El renglón del estado de resultados: el cuerpo de la 612 con lo marcado «mig 614»
 -- =========================================================================
 CREATE OR REPLACE FUNCTION public._eerr_periodo(p_sucursal_id bigint, p_sucursales bigint[], p_mes date)
  RETURNS jsonb
@@ -797,7 +797,7 @@ BEGIN
   -- estado_resultados, que lo calcula una sola vez para los dos meses.
   v_consumo := COALESCE((v_k->'consumo_interno'->>'monto')::numeric, 0);
 
-  -- mig NNN · Lo que faltó en los conteos del mes, al costo de cuando se contó, menos lo que apareció
+  -- mig 614 · Lo que faltó en los conteos del mes, al costo de cuando se contó, menos lo que apareció
   -- después. Aparte de las mermas, y después de la contribución: el gerencial no cambia. Lo que sobró sin
   -- haber faltado antes (`sobrante`) se muestra y no suma (decisión del dueño del 29/12).
   SELECT jsonb_build_object(
@@ -933,13 +933,13 @@ BEGIN
        OR has_function_privilege('anon', r.f, 'EXECUTE')
        OR has_function_privilege('authenticated', r.f, 'EXECUTE') IS DISTINCT FROM r.app
        OR NOT has_function_privilege('service_role', r.f, 'EXECUTE') THEN
-      RAISE EXCEPTION 'mig NNN · % no quedó con sus permisos', r.f;
+      RAISE EXCEPTION 'mig 614 · % no quedó con sus permisos', r.f;
     END IF;
   END LOOP;
   IF has_table_privilege('authenticated', 'public.control_stock_valorizacion', 'SELECT, INSERT, UPDATE, DELETE')
      OR has_table_privilege('anon', 'public.control_stock_valorizacion', 'SELECT, INSERT, UPDATE, DELETE')
      OR NOT (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.control_stock_valorizacion'::regclass) THEN
-    RAISE EXCEPTION 'mig NNN · control_stock_valorizacion quedó abierta';
+    RAISE EXCEPTION 'mig 614 · control_stock_valorizacion quedó abierta';
   END IF;
 END
 $post$;
