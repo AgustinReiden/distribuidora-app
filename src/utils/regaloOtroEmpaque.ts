@@ -233,6 +233,14 @@ export function evaluarCambioRegalo(args: {
 }
 
 /**
+ * Lo que le pasa a la barra de una promo de fracción cuando el regalo cambia en `delta`
+ * unidades: cuántas unidades de stock cierra (+) o reabre (−).
+ */
+export function moverBarra(antes: number, delta: number, n: number): number {
+  return Math.floor((antes + delta) / n)
+}
+
+/**
  * promos-B1 en el alta y la edición (tanda 6 bis de #1603): ¿este producto, puesto como
  * regalo de la promo, necesita su bulto y no lo tiene? Espejo de `_regalo_sin_bulto`: en una
  * promo de fracción con unidades por bloque, un regalo cuenta en la barra de SU contenedor

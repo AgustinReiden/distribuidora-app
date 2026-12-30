@@ -31,6 +31,11 @@
  * cargadas sus unidades sueltas por unidad de stock, no deja confirmar. El
  * reparto (dos filas o mas) sigue en la misma categoria. La cuenta vive en
  * `utils/regaloOtroEmpaque`.
+ *
+ * Regalar mas o menos (pedido del dueño del 30/12): el admin arranca con el regalo
+ * de hoy puesto y puede cambiar solo la cantidad. El server ya lo aceptaba (la barra
+ * mueve la diferencia y la edicion conserva el cambio). El encargado sigue topeado por
+ * lo que da la promo (decision del dueño del 16/11), asi que no se le ofrece.
  */
 import { useMemo, useState, memo } from 'react'
 import { Gift, AlertTriangle, ChevronDown, ChevronUp, Info, Plus, Trash2 } from 'lucide-react'
@@ -45,7 +50,7 @@ import { nuevoRequestId } from '../../utils/idempotencia'
 import { useNotification } from '../../contexts/NotificationContext'
 import { filtrarProductosOperativos, esProductoOperativo } from '../../utils/productosOperativos'
 import { filtrarRegalosCompatibles, esRegaloCompatible, TEXTO_REGALO_MISMA_CATEGORIA } from '../../utils/regaloCompatible'
-import { evaluarCambioRegalo, topeSustitutoRegalo } from '../../utils/regaloOtroEmpaque'
+import { evaluarCambioRegalo, moverBarra, topeSustitutoRegalo } from '../../utils/regaloOtroEmpaque'
 import { formatPrecio } from '../../utils/formatters'
 import type { ProductoDB } from '../../types'
 import type { CambioDeVersion } from '../../utils/versionPedido'
@@ -129,9 +134,14 @@ const ModalSustituirRegalo = memo(function ModalSustituirRegalo({
   const clientRequestIdSustitucion = useMemo(() => nuevoRequestId(), [])
   const clientRequestIdReparto = useMemo(() => nuevoRequestId(), [])
 
+  // La línea del pedido no trae `activo`: lo dice el catálogo.
+  const originalOperativo = esProductoOperativo(productoOriginal)
+    && esProductoOperativo(productos.find(p => String(p.id) === String(productoOriginal.id)) ?? productoOriginal)
+  // El admin puede dejar el producto y cambiar sólo la cantidad: arranca con el de hoy puesto.
+  const puedeCambiarCantidad = puedeCambiarDeProducto && originalOperativo
   // Una fila = sustitucion comun. Dos o mas = reparto en sabores.
   const [filas, setFilas] = useState<ParteReparto[]>([
-    { productoId: '', cantidad: cantidadOriginal },
+    { productoId: puedeCambiarCantidad ? String(productoOriginal.id) : '', cantidad: cantidadOriginal },
   ])
   const esReparto = filas.length > 1
   const productoNuevoId = filas[0]?.productoId ?? ''
@@ -148,7 +158,14 @@ const ModalSustituirRegalo = memo(function ModalSustituirRegalo({
     clavesFilas.agregar()
   }
   const quitarFila = (idx: number) => {
-    setFilas(prev => prev.filter((_, i) => i !== idx))
+    setFilas(prev => {
+      const quedan = prev.filter((_, i) => i !== idx)
+      // Arrepentirse de repartir vuelve al regalo entero: con la parte que le había quedado, el
+      // regalo de hoy bajaba de cantidad sin que nadie lo pidiera.
+      return quedan.length === 1 && String(quedan[0].productoId) === String(productoOriginal.id)
+        ? [{ ...quedan[0], cantidad: cantidadOriginal }]
+        : quedan
+    })
     clavesFilas.quitar(idx)
   }
   const [motivo, setMotivo] = useState<string>('')
@@ -191,12 +208,15 @@ const ModalSustituirRegalo = memo(function ModalSustituirRegalo({
   // Cambio simple (una fila) hecho por un admin: cualquier operativo (#950). La
   // cantidad se convierte por valor más abajo. Para los demás, la regla de
   // categoría de siempre.
-  const productosOpcionesSimple = puedeCambiarDeProducto ? productosContenedor : productosOpciones
+  const productosOpcionesSimple = useMemo(() => {
+    if (!puedeCambiarDeProducto) return productosOpciones
+    if (!puedeCambiarCantidad) return productosContenedor
+    return [productoOriginal, ...productosContenedor].sort((a, b) => (a.nombre || '').localeCompare(b.nombre || ''))
+  }, [puedeCambiarDeProducto, puedeCambiarCantidad, productosOpciones, productosContenedor, productoOriginal])
   // En un reparto el cliente se puede quedar con parte del sabor original, en su
   // lugar alfabetico (no arriba de todo: quien lo busca por orden no lo encuentra,
   // y "manzana no aparece" fue el reclamo). Si el original se desactivo ya no se
   // puede regalar: no se ofrece y se avisa.
-  const originalOperativo = esProductoOperativo(productoOriginal)
   const opcionesReparto = useMemo(
     () => (originalOperativo ? [productoOriginal, ...productosOpciones] : productosOpciones)
       .slice()
@@ -225,6 +245,9 @@ const ModalSustituirRegalo = memo(function ModalSustituirRegalo({
   const factorLinea = factorOriginal && factorOriginal > 0
     ? factorOriginal
     : (regaloMueveStock ? 1 : (unidadesPorBloque ?? 1))
+  // La línea de una promo de fracción cuenta botellas o paquetes, no fardos: se dice, porque
+  // «regalar 10» de una y de otra son plata muy distinta.
+  const enSueltas = !regaloMueveStock && factorLinea > 1
   const buscarProducto = (id: string | number | null | undefined) =>
     id == null || id === '' ? null : (productos.find(p => String(p.id) === String(id)) ?? null)
   // De qué producto se va a descontar el sustituto: su barra si ya tiene, el
@@ -253,6 +276,8 @@ const ModalSustituirRegalo = memo(function ModalSustituirRegalo({
       : null
   const esAdmin = puedeCambiarDeProducto
   const evaluar = (sustitutoId: string, ajusteElegido: string) => {
+    // El mismo producto: la línea sigue contando con su factor.
+    if (sustitutoId === String(productoOriginal.id)) return { tipo: 'mismo_empaque' as const, factorSustituto: factorLinea }
     const sustituto = buscarProducto(sustitutoId)
     if (!sustituto) return null
     return evaluarCambioRegalo({
@@ -294,11 +319,22 @@ const ModalSustituirRegalo = memo(function ModalSustituirRegalo({
     const c = evaluar(sustitutoId, ajusteElegido)
     const propuesta = c?.tipo === 'por_valor' && c.sugerencia ? c.sugerencia.cantidad : cantidadOriginal
     const t = topeDe(sustitutoId, ajusteElegido)
+    // El admin que ya puso «10» y después elige otro sabor del mismo empaque sigue en 10.
+    if (esAdmin && c?.tipo === 'mismo_empaque' && cambio?.tipo === 'mismo_empaque' && cantidadNum > 0) return cantidadNum
     return t != null && t >= 1 ? Math.min(propuesta, t) : propuesta
   }
 
   const cantidadNum = Number(filas[0]?.cantidad) || 0
-  const validacion = validarRepartoRegalo(filas, cantidadOriginal, String(productoOriginal.id))
+  const mismoProducto = !esReparto && String(productoNuevoId) === String(productoOriginal.id)
+  const validacion = validarRepartoRegalo(filas, cantidadOriginal, String(productoOriginal.id), { mismoProducto: puedeCambiarCantidad })
+  // Cuánto va de más sobre lo que da la promo. Sólo si las dos cantidades están en la misma
+  // unidad: el regalo de la promo o uno de su rubro con el mismo empaque.
+  const seCompara = !esReparto && esAdmin && referencia != null && productoNuevo != null && cambio != null
+    && cambio.tipo !== 'falta_bulto' && cambio.factorSustituto === referencia.factor
+    && (String(productoNuevo.id) === String(referencia.regalo.id) || esRegaloCompatible(referencia.regalo, productoNuevo))
+  const deMas = seCompara ? cantidadNum - referencia.corte : 0
+  // El server sólo reparte un regalo que sigue en lo que da la promo.
+  const yaCambioLaCantidad = !esReparto && corteLinea != null && corteLinea !== cantidadOriginal
   // Modo A descuenta stock inmediato → validar stock disponible. Lo que vuelve
   // del regalo actual cuenta como disponible para su propio producto.
   // Modo B no mueve stock unitario → no se valida.
@@ -338,7 +374,16 @@ const ModalSustituirRegalo = memo(function ModalSustituirRegalo({
   const dispSustAntes = clamp(usosSustAntes, bloqueSust)
   const dispSustDespues = clamp(usosSustDespues, bloqueSust)
   const cruzaAbajo = Math.floor(usosOrigDespues / bloque) < Math.floor(usosOrigAntes / bloque)
-  const cruzaArriba = Math.floor(usosSustDespues / bloqueSust) > Math.floor(usosSustAntes / bloqueSust)
+  const cierraSust = Math.floor(usosSustDespues / bloqueSust) - Math.floor(usosSustAntes / bloqueSust)
+  const cruzaArriba = cierraSust > 0
+  // Mismo producto: la barra (o el stock) se mueve sólo por la diferencia.
+  const mueveStockMismo = regaloMueveStock
+    ? cantidadNum - cantidadOriginal
+    : moverBarra(usosOrigAntes, cantidadNum - cantidadOriginal, bloque)
+  const unidadStock = regaloMueveStock ? '' : (Math.abs(mueveStockMismo) === 1 ? 'fardo ' : 'fardos ')
+  // El fardo sale del producto que la barra tiene anotado, que puede no ser el del regalo.
+  const deDondeSale = regaloMueveStock ? productoOriginal : buscarProducto(acumuladorOriginal?.ajuste_producto_id) ?? productoOriginal
+  const barraSinLeer = !regaloMueveStock && acumuladorOriginal === undefined
 
   const handleConfirmar = async () => {
     setError('')
@@ -376,7 +421,9 @@ const ModalSustituirRegalo = memo(function ModalSustituirRegalo({
       notify.success(
         result.idempotentReplay
           ? 'Sustitucion ya estaba registrada'
-          : 'Regalo cambiado correctamente'
+          : mismoProducto
+            ? `Ahora se regalan ${cantidadNum} de ${productoOriginal.nombre}`
+            : 'Regalo cambiado correctamente'
       )
       onSustituido?.(result.version)
       onClose()
@@ -400,13 +447,14 @@ const ModalSustituirRegalo = memo(function ModalSustituirRegalo({
           </p>
           <p className="text-sm text-emerald-700 dark:text-emerald-300">
             Cantidad: <span className="font-medium">{cantidadOriginal}</span>
+            {enSueltas && ` ${cantidadOriginal === 1 ? 'unidad suelta' : 'unidades sueltas'} (el fardo trae ${factorLinea})`}
           </p>
         </div>
 
         {/* Producto(s) nuevo(s). Una fila = sustitucion; varias = reparto. */}
         <div className="space-y-2">
           <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
-            {esReparto ? 'Repartirlo en *' : 'Cambiarlo por *'}
+            {esReparto ? 'Repartirlo en *' : puedeCambiarCantidad ? 'Qué se regala y cuánto *' : 'Cambiarlo por *'}
           </label>
           {filas.map((fila, idx) => {
             const prodFila = productos.find(p => String(p.id) === String(fila.productoId)) ?? null
@@ -505,17 +553,28 @@ const ModalSustituirRegalo = memo(function ModalSustituirRegalo({
               </div>
             )
           })}
+          {deMas > 0 && referencia && (
+            <p role="status" className="text-sm font-medium text-amber-700 dark:text-amber-300">
+              {`Por la promo van ${referencia.corte}. Vas a regalar ${cantidadNum}: ${deMas} de más${enSueltas ? ' (unidades sueltas, no fardos)' : ''}.`}
+            </p>
+          )}
           <div className="flex items-center justify-between gap-2">
-            <Button
-              type="button"
-              onClick={agregarFila}
-              variant="ghost"
-              size="sm"
-              className="gap-1 text-emerald-700 dark:text-emerald-300"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Repartir en otro sabor
-            </Button>
+            {yaCambioLaCantidad ? (
+              <p className="text-xs text-gray-500 dark:text-gray-400">
+                Para repartirlo en sabores, primero volvelo a lo que da la promo.
+              </p>
+            ) : (
+              <Button
+                type="button"
+                onClick={agregarFila}
+                variant="ghost"
+                size="sm"
+                className="gap-1 text-emerald-700 dark:text-emerald-300"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Repartir en otro sabor
+              </Button>
+            )}
             {esReparto && (
               <p
                 className={`text-xs font-medium ${validacion.faltante === 0
@@ -531,7 +590,7 @@ const ModalSustituirRegalo = memo(function ModalSustituirRegalo({
           </div>
           <p className="text-xs text-gray-500 dark:text-gray-400">
             {puedeCambiarDeProducto && !esReparto
-              ? 'Podés elegir cualquier producto. Si es de otra categoría o de otro empaque, la cantidad se sugiere por valor y la podés corregir.'
+              ? 'Podés cambiar la cantidad, el producto o los dos. Si es de otra categoría o de otro empaque, la cantidad se sugiere por valor y la podés corregir.'
               : TEXTO_REGALO_MISMA_CATEGORIA}
           </p>
           {esReparto && !originalOperativo && (
@@ -543,6 +602,7 @@ const ModalSustituirRegalo = memo(function ModalSustituirRegalo({
           {esReparto && (
             <p className="text-xs text-gray-500 dark:text-gray-400">
               Misma unidad que el regalo actual: la suma tiene que dar {cantidadOriginal}.
+              {puedeCambiarCantidad && ' Para regalar más en varios sabores, repartilo así y después subí la cantidad de cada uno.'}
             </p>
           )}
         </div>
@@ -556,7 +616,9 @@ const ModalSustituirRegalo = memo(function ModalSustituirRegalo({
             value={motivo}
             onChange={e => setMotivo(e.target.value)}
             rows={2}
-            placeholder="Ej: el cliente prefiere otro sabor, no hay stock del original..."
+            placeholder={puedeCambiarCantidad
+              ? 'Ej: es cliente nuevo y se le da más, el cliente prefiere otro sabor, no hay stock...'
+              : 'Ej: el cliente prefiere otro sabor, no hay stock del original...'}
             className="w-full px-3 py-2 border rounded-lg resize-none dark:bg-gray-700 dark:border-gray-600 dark:text-white text-sm"
           />
         </div>
@@ -582,8 +644,26 @@ const ModalSustituirRegalo = memo(function ModalSustituirRegalo({
           </div>
         )}
 
+        {/* Mismo producto, otra cantidad */}
+        {mismoProducto && validacion.ok && (
+          <div className="flex items-start gap-2 p-3 rounded-lg bg-blue-50 dark:bg-blue-900/15 border border-blue-200 dark:border-blue-800 text-sm">
+            <Info className="w-4 h-4 mt-0.5 flex-shrink-0 text-blue-600 dark:text-blue-400" />
+            <div className="space-y-1 text-blue-900 dark:text-blue-100">
+              <p className="font-medium">Cuando confirmes:</p>
+              <p>{`✓ El regalo de ${productoOriginal.nombre} pasa de ${cantidadOriginal} a ${cantidadNum}.`}</p>
+              <p>
+                {barraSinLeer
+                  ? '✓ El stock se acomoda solo.'
+                  : mueveStockMismo === 0
+                  ? '✓ El stock no cambia ahora: se descuenta un fardo cuando se completa entre varios regalos.'
+                  : `✓ Se ${mueveStockMismo > 0 ? 'descuenta' : 'devuelve'}${Math.abs(mueveStockMismo) === 1 ? '' : 'n'} ${Math.abs(mueveStockMismo)} ${unidadStock}de ${deDondeSale.nombre} ${mueveStockMismo > 0 ? 'del' : 'al'} stock ahora.`}
+              </p>
+            </div>
+          </div>
+        )}
+
         {/* Banner didactico: que va a pasar cuando confirmes */}
-        {!esReparto && productoNuevo && cantidadNum > 0 && (
+        {!esReparto && !mismoProducto && productoNuevo && cantidadNum > 0 && (
           <div className="flex items-start gap-2 p-3 rounded-lg bg-blue-50 dark:bg-blue-900/15 border border-blue-200 dark:border-blue-800 text-sm">
             <Info className="w-4 h-4 mt-0.5 flex-shrink-0 text-blue-600 dark:text-blue-400" />
             <div className="space-y-1 text-blue-900 dark:text-blue-100">
@@ -610,7 +690,7 @@ const ModalSustituirRegalo = memo(function ModalSustituirRegalo({
                   </p>
                   {cruzaArriba ? (
                     <p className="text-orange-700 dark:text-orange-300 ml-3">
-                      → Se descontara 1 fardo de {productoNuevo.nombre} del stock ahora.
+                      → {cierraSust > 1 ? `Se descontaran ${cierraSust} fardos` : 'Se descontara 1 fardo'} de {productoNuevo.nombre} del stock ahora.
                     </p>
                   ) : (
                     <p className="text-gray-600 dark:text-gray-300 ml-3 text-xs">
@@ -624,7 +704,7 @@ const ModalSustituirRegalo = memo(function ModalSustituirRegalo({
         )}
 
         {/* Configuracion avanzada — colapsada por default. Solo modo B. */}
-        {!regaloMueveStock && !esReparto && (
+        {!regaloMueveStock && !esReparto && !mismoProducto && (
           <div className="border-t border-gray-200 dark:border-gray-700 pt-3">
             <button
               type="button"
@@ -697,7 +777,7 @@ const ModalSustituirRegalo = memo(function ModalSustituirRegalo({
           variant="primary"
           size="md"
         >
-          {esReparto ? 'Repartir regalo' : 'Cambiar regalo'}
+          {esReparto ? 'Repartir regalo' : mismoProducto ? 'Guardar cantidad' : 'Cambiar regalo'}
         </Button>
       </div>
     </ModalBase>

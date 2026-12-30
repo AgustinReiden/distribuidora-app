@@ -6,7 +6,8 @@
  * línea está en subunidades (promo Fracción), las partes también. Con una sola
  * fila es una sustitución común (`sustituir_regalo_pedido`), que conserva su
  * comportamiento de siempre: cualquier cantidad mayor a 0 y un producto
- * distinto del actual.
+ * distinto del actual. El admin puede además dejar el producto y cambiar sólo la
+ * cantidad (`mismoProducto`), para regalar más de lo que da la promo.
  *
  * Y la otra mitad: al reabrir el pedido para editarlo, el resolver de promos
  * vuelve a calcular UNA bonificación por promo. Si el pedido ya tenía la promo
@@ -39,6 +40,8 @@ export function validarRepartoRegalo(
   partes: ParteReparto[],
   cantidadOriginal: number,
   productoActualId: string,
+  /** `mismoProducto`: con una fila vale dejar el producto y cambiar sólo la cantidad (el admin). */
+  opciones: { mismoProducto?: boolean } = {},
 ): ValidacionReparto {
   const errores: string[] = []
   const asignado = partes.reduce((acc, p) => acc + (Number(p.cantidad) || 0), 0)
@@ -68,7 +71,8 @@ export function validarRepartoRegalo(
         : `Te pasaste por ${-faltante}: el total tiene que ser ${cantidadOriginal}`)
     }
   } else if (partes.length === 1 && String(partes[0].productoId) === String(productoActualId)) {
-    errores.push('Elegí un producto distinto del actual')
+    if (!opciones.mismoProducto) errores.push('Elegí un producto distinto del actual')
+    else if (asignado === cantidadOriginal) errores.push('Cambiá el producto o la cantidad')
   }
 
   return { ok: errores.length === 0, asignado, faltante, esReparto, errores }
