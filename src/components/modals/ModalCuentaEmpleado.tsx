@@ -130,9 +130,11 @@ function textoPagado(l: LiquidacionResumen): string {
  */
 function pagoAlAnular(l: LiquidacionResumen, movimientos: MovimientoEmpleado[]): 'sin_pago' | 'queda' | 'preguntar' {
   if (l.pagado < 0.005) return 'sin_pago'
-  const pago = movimientos.find(m => m.tipo === 'pago' && m.revierte_id === null && m.liquidacion?.id === l.id)
-  return pago?.rendicion?.cerrada ? 'queda' : 'preguntar'
+  return pagoDeLiquidacion(l.id, movimientos)?.rendicion?.cerrada ? 'queda' : 'preguntar'
 }
+
+const pagoDeLiquidacion = (liquidacionId: number, movimientos: MovimientoEmpleado[]): MovimientoEmpleado | undefined =>
+  movimientos.find(m => m.tipo === 'pago' && m.revierte_id === null && m.liquidacion?.id === liquidacionId)
 
 const textoSueldoYComision = (l: LiquidacionResumen): string =>
   `Sueldo ${formatPrecio(l.sueldo)} · Comisión ${formatPrecio(l.comision)}`
@@ -225,6 +227,19 @@ export default function ModalCuentaEmpleado({
     setErrorAnulacion('')
   }
 
+  /**
+   * Se dijo que la plata volvió, pero si la rendición se cerró con esta ventana abierta el server deja el
+   * pago igual (es la regla: una caja cerrada no cambia). Se relee la cuenta para no dar por revertido un
+   * pago que quedó. `cancelRefetch: false` se suma a la relectura que ya disparó la mutation.
+   */
+  const avisoSiElPagoQuedo = async (liquidacionId: number): Promise<string | null> => {
+    const { data: releida, isSuccess } = await refetch({ cancelRefetch: false })
+    if (!isSuccess) return 'Liquidación anulada. No se pudo volver a leer la cuenta: fijate en «Movimientos» si el pago se revirtió.'
+    const pago = pagoDeLiquidacion(liquidacionId, releida.movimientos)
+    if (!pago || pago.revertido) return null
+    return 'Liquidación anulada, pero el pago quedó: su rendición se cerró mientras tenías la cuenta abierta. La próxima liquidación lo descuenta.'
+  }
+
   const confirmarAnulacion = async () => {
     const liquidacion = cuenta?.liquidaciones.find(l => l.id === anulandoId)
     if (!cuenta || !liquidacion) return
@@ -233,21 +248,21 @@ export default function ModalCuentaEmpleado({
       setErrorAnulacion('Escribí por qué se anula')
       return
     }
+    const respuesta = pagoAlAnular(liquidacion, cuenta.movimientos) === 'preguntar' ? conservarPago : null
     setErrorAnulacion('')
     setAnulando(true)
+    let aviso: string | null = null
     try {
-      await anular.mutateAsync({
-        liquidacionId: liquidacion.id,
-        motivo: texto,
-        conservarPago: pagoAlAnular(liquidacion, cuenta.movimientos) === 'preguntar' ? conservarPago : null,
-      })
+      await anular.mutateAsync({ liquidacionId: liquidacion.id, motivo: texto, conservarPago: respuesta })
+      if (respuesta === false) aviso = await avisoSiElPagoQuedo(liquidacion.id)
     } catch (err) {
       setErrorAnulacion(getErrorMessage(err))
       return
     } finally {
       setAnulando(false)
     }
-    notify.success('Liquidación anulada')
+    if (aviso) notify.warning(aviso, { persist: true })
+    else notify.success('Liquidación anulada')
     cerrarAnulacion()
   }
 

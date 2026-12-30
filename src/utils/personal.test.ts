@@ -206,6 +206,15 @@ describe('conceptoDeMovimiento', () => {
     })).detalle).toBe('Librería · pagó con plata propia')
   })
 
+  // Una app sin recargar recibe los tipos que sume una base más nueva: sin título, la cuenta y la liquidación
+  // de ese empleado se rompían al abrirlas.
+  it('un tipo que esta versión no conoce lleva un título genérico y su observación', () => {
+    const tipo = 'tipo_de_manana' as MovimientoEmpleado['tipo']
+    expect(conceptoDeMovimiento(mov({ tipo, monto: 500, observacion: 'Con su porqué' })))
+      .toEqual({ titulo: 'Otro movimiento', detalle: 'Con su porqué' })
+    expect(conceptoDeMovimiento(mov({ tipo, monto: 500 }))).toEqual({ titulo: 'Otro movimiento', detalle: null })
+  })
+
   it('adelanto y ajuste según el signo', () => {
     expect(conceptoDeMovimiento(mov({ tipo: 'adelanto', monto: -20000 })))
       .toEqual({ titulo: 'Adelanto en efectivo', detalle: null })
