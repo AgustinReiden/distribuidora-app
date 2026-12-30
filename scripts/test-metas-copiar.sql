@@ -93,7 +93,16 @@ BEGIN
   VALUES (v_suc, v_p[2], c_origen, '2027-01-31', 'facturacion', 600, false) RETURNING id INTO o_baja;
 
   UPDATE productos SET activo = false WHERE id IN (v_prod[2], v_prod[3]);
-  UPDATE perfiles SET activo = false WHERE id = v_p[3];
+  -- La base de CI no tiene auth.users.banned_until, que escribe el trigger del ban al desactivar: ahí se
+  -- apaga para este UPDATE (el ban de Auth no es lo que se prueba). Se deshace con el resto del ensayo.
+  IF NOT EXISTS (SELECT 1 FROM pg_attribute
+                  WHERE attrelid = 'auth.users'::regclass AND attname = 'banned_until' AND NOT attisdropped) THEN
+    ALTER TABLE public.perfiles DISABLE TRIGGER trg_perfiles_sync_acceso_auth;
+    UPDATE perfiles SET activo = false WHERE id = v_p[3];
+    ALTER TABLE public.perfiles ENABLE TRIGGER trg_perfiles_sync_acceso_auth;
+  ELSE
+    UPDATE perfiles SET activo = false WHERE id = v_p[3];
+  END IF;
   DELETE FROM usuario_sucursales WHERE usuario_id = v_p[4] AND sucursal_id = v_suc;
 
   -- --------------------------------------------------------------- llamadas ---

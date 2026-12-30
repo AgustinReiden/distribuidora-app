@@ -64,6 +64,10 @@ BEGIN
     RAISE EXCEPTION 'La lista tiene un objetivo repetido o sin identificar';
   END IF;
 
+  -- Una copia por sucursal a la vez. Sin esto, dos admins que copian meses distintos se traban: el destino de
+  -- uno es el origen del otro, y cada uno toma primero la fila que al otro le falta. El segundo espera y sigue.
+  PERFORM pg_advisory_xact_lock(hashtext('copiar_metas_preventista'), p_sucursal_id::integer);
+
   v_hasta      := (p_periodo + interval '1 month - 1 day')::date;
   v_origen_ini := (p_periodo - interval '1 month')::date;
 

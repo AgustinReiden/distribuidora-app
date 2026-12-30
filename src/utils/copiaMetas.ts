@@ -5,6 +5,21 @@
  * algo cambió no guarda ninguna. Si cambia una regla acá, cambia allá.
  */
 import type { TipoMeta } from '../hooks/queries/useMetasPreventistaQuery'
+import { ErrorDeSupabase, errorDeSupabase } from './errorDeSupabase'
+
+/** Deadlock, serialización o candado vencido: la base abortó la copia entera, no entró nada. */
+const CRUCE_CON_OTRA_ESCRITURA = new Set(['40P01', '40001', '55P03'])
+
+/** El error de `copiar_metas_preventista`, con el mensaje que se muestra en la ventana. */
+export function errorDeCopia(error: unknown): ErrorDeSupabase {
+  const e = error as { code?: unknown; message?: string } | null
+  if (typeof e?.code === 'string' && CRUCE_CON_OTRA_ESCRITURA.has(e.code)) {
+    return new ErrorDeSupabase('No se guardó nada: se cruzó con otra carga de objetivos. Volvé a tocar Guardar.', error, false)
+  }
+  // Un error sin `code` se lee como el de supabase-js sin red, que lo trae vacío.
+  const conCodigo = e && 'code' in e ? e : { ...e, code: '' }
+  return errorDeSupabase(conCodigo, 'Sin conexión: no se pudo confirmar si se guardaron. Volvé a tocar Guardar: lo que ya haya entrado no se duplica.')
+}
 
 const MESES = [
   'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
@@ -62,6 +77,39 @@ export interface DatosCopia {
   marcas: Array<{ id: string; nombre: string; activa: boolean }>
   categorias: Array<{ id: string; nombre: string; activa: boolean }>
   productos: Array<{ id: number; nombre: string; activo: boolean }>
+}
+
+/**
+ * Las metas leídas de los dos meses, partidas, y lo que hay que ir a buscar para mostrar las de origen.
+ * Con un recorrido y no con `.filter`: el gate de embeds lee como filtro de PostgREST todo `.filter`
+ * sobre lo que sale de una consulta.
+ */
+export function separarMetasDeLaCopia(metas: MetaOrigen[], destino: string) {
+  const origen: MetaOrigen[] = []
+  const yaEnElMes: MetaOrigen[] = []
+  const personas = new Set<string>()
+  const marcas = new Set<string>()
+  const categorias = new Set<string>()
+  const productos = new Set<number>()
+  for (const m of metas) {
+    if (m.periodo >= destino) {
+      yaEnElMes.push(m)
+      continue
+    }
+    origen.push(m)
+    personas.add(m.preventista_id)
+    if (m.marca_id != null) marcas.add(m.marca_id)
+    if (m.categoria_id != null) categorias.add(m.categoria_id)
+    for (const id of m.producto_ids ?? []) productos.add(id)
+  }
+  return {
+    origen,
+    destino: yaEnElMes,
+    personaIds: [...personas],
+    marcaIds: [...marcas],
+    categoriaIds: [...categorias],
+    productoIds: [...productos],
+  }
 }
 
 export interface MetaDeCopia {

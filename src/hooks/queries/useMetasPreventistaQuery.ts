@@ -14,7 +14,7 @@
  */
 import { errorDeSupabase } from '../../utils/errorDeSupabase'
 import { hoyArgentinaLocal } from '../../utils/fechaLocal'
-import { moverMes, prepararCopiaMetas, type CopiaMetas, type DatosCopia, type MetaOrigen } from '../../utils/copiaMetas'
+import { errorDeCopia, moverMes, prepararCopiaMetas, separarMetasDeLaCopia, type CopiaMetas, type DatosCopia, type MetaOrigen } from '../../utils/copiaMetas'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '../supabase/base'
 import { useSucursal } from '../../contexts/SucursalContext'
@@ -326,16 +326,11 @@ async function fetchDatosCopia(sucursalId: number, destino: string): Promise<Dat
     .order('id')
   if (metas.error) throw errorDeSupabase(metas.error, SIN_CONEXION_COPIA)
 
-  const todas = (metas.data ?? []) as MetaOrigen[]
-  const origen = todas.filter(m => m.periodo < destino)
-  const vacio: DatosCopia = { origen, destino: todas.filter(m => m.periodo >= destino), personas: [], marcas: [], categorias: [], productos: [] }
+  const { origen, destino: yaEnElMes, personaIds, marcaIds, categoriaIds, productoIds } =
+    separarMetasDeLaCopia((metas.data ?? []) as MetaOrigen[], destino)
+  const vacio: DatosCopia = { origen, destino: yaEnElMes, personas: [], marcas: [], categorias: [], productos: [] }
   if (origen.length === 0) return vacio
 
-  const unicos = <T,>(xs: Array<T | null | undefined>): T[] => [...new Set(xs.filter((x): x is T => x != null))]
-  const personaIds = unicos(origen.map(m => m.preventista_id))
-  const marcaIds = unicos(origen.map(m => m.marca_id))
-  const categoriaIds = unicos(origen.map(m => m.categoria_id))
-  const productoIds = unicos(origen.flatMap(m => m.producto_ids ?? []))
   const nada = Promise.resolve({ data: [] as unknown[], error: null })
 
   const [personas, marcas, categorias, productos] = await Promise.all([
@@ -395,11 +390,7 @@ export function useCopiarMetasPreventistaMutation() {
         p_periodo: input.periodo,
         p_metas: input.metas.map(m => ({ origen_id: m.origenId, valor_objetivo: m.valorObjetivo, version: m.version })),
       })
-      if (error) {
-        // Un error sin `code` se lee como el de supabase-js sin red, que lo trae vacío.
-        const conCodigo = 'code' in error ? error : { ...(error as { message: string }), code: '' }
-        throw errorDeSupabase(conCodigo, 'Sin conexión: no se pudo confirmar si se guardaron. Volvé a tocar Guardar: lo que ya haya entrado no se duplica.')
-      }
+      if (error) throw errorDeCopia(error)
       return data as { creadas: number; ya_estaban: number }
     },
     // También si falló: la lista se vuelve a leer y muestra qué cambió o qué llegó a entrar.

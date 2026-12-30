@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { finDeMesISO, moverMes, nombreMes, prepararCopiaMetas, type DatosCopia, type MetaOrigen } from './copiaMetas'
+import { errorDeCopia, finDeMesISO, moverMes, nombreMes, prepararCopiaMetas, separarMetasDeLaCopia, type DatosCopia, type MetaOrigen } from './copiaMetas'
 
 const meta = (id: number, extra: Partial<MetaOrigen> = {}): MetaOrigen => ({
   id, preventista_id: 'ana', periodo: '2026-12-01', periodo_fin: '2026-12-31', tipo_meta: 'facturacion',
@@ -29,6 +29,38 @@ describe('meses', () => {
     expect(finDeMesISO('2027-02-01')).toBe('2027-02-28')
     expect(finDeMesISO('2028-02-01')).toBe('2028-02-29')
     expect(nombreMes('2027-01-01')).toBe('enero')
+  })
+})
+
+describe('errorDeCopia', () => {
+  it('si la base abortó la copia por cruzarse con otra escritura, dice que no se guardó nada y que se reintente', () => {
+    for (const code of ['40P01', '40001', '55P03']) {
+      const e = errorDeCopia({ code, message: 'deadlock detected' })
+      expect(e.message).toBe('No se guardó nada: se cruzó con otra carga de objetivos. Volvé a tocar Guardar.')
+      expect(e.code).toBe(code)
+    }
+  })
+
+  it('el motivo del server llega como está, y un corte sin código se lee como falta de señal', () => {
+    expect(errorDeCopia({ code: 'P0001', message: 'No se guardó nada: Ana no está en esta sucursal' }).message)
+      .toBe('No se guardó nada: Ana no está en esta sucursal')
+    expect(errorDeCopia({ message: 'TypeError: Failed to fetch' }).message).toMatch(/^Sin conexión/)
+  })
+})
+
+describe('separarMetasDeLaCopia', () => {
+  it('parte por mes y junta sin repetir lo que hay que ir a leer, sólo de las de origen', () => {
+    const r = separarMetasDeLaCopia([
+      meta(1, { marca_id: 'm1', producto_ids: [1, 2] }),
+      meta(2, { categoria_id: 'c1', producto_ids: [2, 3] }),
+      meta(3, { preventista_id: 'beto', periodo: '2027-01-01', periodo_fin: '2027-01-31', marca_id: 'm9' }),
+    ], '2027-01-01')
+    expect(r.origen.map(m => m.id)).toEqual([1, 2])
+    expect(r.destino.map(m => m.id)).toEqual([3])
+    expect(r.personaIds).toEqual(['ana'])
+    expect(r.marcaIds).toEqual(['m1'])
+    expect(r.categoriaIds).toEqual(['c1'])
+    expect(r.productoIds).toEqual([1, 2, 3])
   })
 })
 
