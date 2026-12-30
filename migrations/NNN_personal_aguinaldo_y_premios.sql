@@ -1,5 +1,5 @@
 -- =========================================================================
--- NNN · EL AGUINALDO Y LOS PREMIOS VAN EN RENGLÓN PROPIO (después de NNN_conteo_en_plata)
+-- NNN · EL AGUINALDO Y LOS PREMIOS VAN EN RENGLÓN PROPIO (después de la 614)
 --
 -- Se aplica en LF, en una sola transacción. Ensayo: scripts/test-aguinaldo-y-premios.sql (sin esta
 -- migración falla).
@@ -32,9 +32,9 @@
 -- liquidación siguiente. personal_por_mes sigue siendo sueldo y comisión: el aviso de los sueldos sin
 -- liquidar no los cuenta. Lo ya sumado a un sueldo queda como está.
 --
--- ORDEN: después de NNN_conteo_en_plata (se escribe sobre su _eerr_periodo; el nombre de este archivo la deja
--- atrás también en el CI, que las aplica por orden alfabético) y antes que la app. La app
--- anterior no sabe titular estos movimientos: hay que recargarla antes de abrir la cuenta de quien tenga uno.
+-- ORDEN: después de la 614 (se escribe sobre su _eerr_periodo) y antes que la app. La app de
+-- NNN_anular_liquidacion_conserva_pago los muestra como «Otro movimiento»; una anterior a ésa no los sabe
+-- titular y hay que recargarla antes de abrir la cuenta de quien tenga uno.
 --
 -- PREMISAS: md5(prosrc) de las cinco funciones de Personal y de Gastos, y la lista de tipos. En
 -- _eerr_periodo, cada parte que se toca aparece una sola vez.
@@ -78,7 +78,7 @@ BEGIN
   END LOOP;
   IF (SELECT prosrc FROM pg_proc WHERE oid = to_regprocedure('public._eerr_periodo(bigint,bigint[],date)'))
        NOT LIKE '%faltantes_conteo%' THEN
-    RAISE EXCEPTION 'mig NNN · falta NNN_conteo_en_plata: va antes que ésta';
+    RAISE EXCEPTION 'mig NNN · falta la 614 (conteo_en_plata): va antes que ésta';
   END IF;
   SELECT pg_get_constraintdef(oid) INTO v FROM pg_constraint
    WHERE conrelid = 'public.empleado_movimientos'::regclass AND conname = 'empleado_movimientos_tipo_check';
