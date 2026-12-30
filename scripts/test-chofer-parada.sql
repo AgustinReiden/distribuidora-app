@@ -2559,5 +2559,9 @@ BEGIN
   SELECT count(*), count(*) FILTER (WHERE estado = 'BIEN'), count(*) FILTER (WHERE estado = 'FALLA'),
          count(*) FILTER (WHERE estado = 'NO EXISTE'), count(*) FILTER (WHERE estado = 'ERROR') INTO v_t, v_b, v_f, v_x, v_e FROM salida;
   IF v_b = v_t THEN RAISE EXCEPTION 'ENSAYO OK · % casos', v_t; END IF;
-  RAISE EXCEPTION 'ENSAYO FALLÓ · % casos: % bien, % fallan, % no existen, % con error de la prueba', v_t, v_b, v_f, v_x, v_e;
+  -- Primero cuáles, por su nombre: el CI muestra 300 letras de este renglón, sin números.
+  RAISE EXCEPTION 'ENSAYO FALLÓ · % · % casos: % bien, % fallan, % no existen, % con error de la prueba',
+    (SELECT string_agg(x.titulo || ': ' || left(COALESCE(x.detalle, 'dio nada'), 120), ' || ' ORDER BY x.n)
+       FROM (SELECT s.n, c.titulo, s.detalle FROM salida s JOIN casos c USING (n) WHERE s.estado <> 'BIEN' ORDER BY s.n LIMIT 4) x),
+    v_t, v_b, v_f, v_x, v_e;
 END $fin$;
