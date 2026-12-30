@@ -226,7 +226,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   cambiarEstado.mutateAsync.mockResolvedValue({})
   completarCambioParada.mutateAsync.mockResolvedValue({})
-  supabaseStub.rpc.mockImplementation(() => Promise.resolve({ data: { success: true }, error: null }))
+  supabaseStub.rpc.mockImplementation((fn: string) => Promise.resolve({ data: fn === 'ultima_fecha_caja_cerrada' ? null : { success: true }, error: null }))
 })
 
 describe('PedidosContainer — «Confirmar entrega» de un pedido pagado (#804)', () => {

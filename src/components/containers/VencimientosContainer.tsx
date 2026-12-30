@@ -13,8 +13,8 @@ import {
   useDarDeBajaLoteMutation,
   useRegistrarNotaCreditoLoteMutation,
 } from '../../hooks/queries/useLotesQuery'
-import { useParametrosVencimientoQuery } from '../../hooks/queries/usePoliticasComercialesQuery'
-import { useRazonDevolucionLoteQuery, useRestanteDevolucionCompraQuery } from '../../hooks/queries/useNotasCreditoQuery'
+import { useParametrosVencimientoQuery, usePoliticasComercialesQuery } from '../../hooks/queries/usePoliticasComercialesQuery'
+import { useFechaCompraDevolucionQuery, useRazonDevolucionLoteQuery, useRestanteDevolucionCompraQuery } from '../../hooks/queries/useNotasCreditoQuery'
 import { useAuth } from '../../hooks/supabase/useAuth'
 import { useNotification } from '../../contexts/NotificationContext'
 import { useSucursal } from '../../contexts/SucursalContext'
@@ -35,7 +35,8 @@ function LoadingState() {
 export default function VencimientosContainer() {
   const notify = useNotification()
   const { currentSucursalNombre } = useSucursal()
-  const { isAdminOrEncargado } = useAuth()
+  const { isAdmin, isAdminOrEncargado } = useAuth()
+  const { politicas } = usePoliticasComercialesQuery()
   // Por RPC y no por la fila de la política: depósito no la lee (#999).
   const { diasAlertaVencimiento, diasCriticoVencimiento } = useParametrosVencimientoQuery()
   const darDeBaja = useDarDeBajaLoteMutation()
@@ -44,6 +45,7 @@ export default function VencimientosContainer() {
   // queda por acreditar si tiene tope (un ajuste vigente).
   const [compraDevolucion, setCompraDevolucion] = useState<number | null>(null)
   const { data: restanteCompra = null } = useRestanteDevolucionCompraQuery(compraDevolucion)
+  const { data: fechaCompra = null } = useFechaCompraDevolucionQuery(compraDevolucion)
   // #1775: y en qué medida vino el producto del lote, para mostrar la equivalencia.
   const [loteDevolucion, setLoteDevolucion] = useState<{ compraId: number; productoId: number } | null>(null)
   const { data: razonLote = null } = useRazonDevolucionLoteQuery(loteDevolucion)
@@ -81,9 +83,10 @@ export default function VencimientosContainer() {
     cantidad: number,
     numeroNota: string,
     motivo: string,
+    fecha: string,
   ) => {
     try {
-      const res = await devolver.mutateAsync({ loteId, cantidad, numeroNota, motivo })
+      const res = await devolver.mutateAsync({ loteId, cantidad, numeroNota, motivo, fecha })
       notify.success(
         `${cantidad} u. devueltas al proveedor. Nota de crédito por ${formatPrecio(res.total)}. ` +
         `Stock del producto: ${res.stock}.`
@@ -127,6 +130,8 @@ export default function VencimientosContainer() {
         restanteCompra={restanteCompra}
         onLoteDevolucion={setLoteDevolucion}
         razonLote={razonLote}
+        fechaCompra={fechaCompra}
+        diasMesAnteriorNota={isAdmin ? null : politicas.diasNotaCompraMesAnterior}
       />
     </Suspense>
     </>

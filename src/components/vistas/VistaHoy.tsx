@@ -7,7 +7,7 @@
  *  - las dos acciones de un toque: "Nuevo pedido" (abre el alta en /pedidos) y
  *    "Marcar visita" (el mismo modal de la toolbar de /pedidos);
  *  - los objetivos del mes, el mismo panel del dashboard (`PanelMisMetas`).
- *    Sin metas cargadas no se muestra nada, igual que allá;
+ *    Sin metas cargadas se le dice al preventista, igual que allá;
  *  - las visitas que ya marcó hoy (`ListaVisitasHoy`, la misma del modal).
  *
  * No muestra la ruta optimizada: no está persistida (#725).
@@ -30,6 +30,8 @@ export interface VistaHoyProps {
   errorVisitas: unknown
   /** Objetivos del mes. Sin metas, el panel no se renderiza. */
   avanceMetas?: AvanceMetasResultado
+  /** El preventista sin metas en el mes lo lee en el panel. */
+  avisarSinMetas?: boolean
   onNuevoPedido: () => void
   onMarcarVisita: () => void
 }
@@ -40,6 +42,7 @@ export default function VistaHoy({
   cargandoVisitas,
   errorVisitas,
   avanceMetas,
+  avisarSinMetas = false,
   onNuevoPedido,
   onMarcarVisita,
 }: VistaHoyProps): React.ReactElement {
@@ -71,8 +74,8 @@ export default function VistaHoy({
       </div>
 
       {/* #1727 (M3): también sin metas, si hay venta a empleados (el panel decide qué mostrar). */}
-      {avanceMetas && (avanceMetas.metas.length > 0 || (avanceMetas.venta_mes?.empleados ?? 0) !== 0) && (
-        <PanelMisMetas avance={avanceMetas} />
+      {avanceMetas && (avanceMetas.metas.length > 0 || (avanceMetas.venta_mes?.empleados ?? 0) !== 0 || avisarSinMetas) && (
+        <PanelMisMetas avance={avanceMetas} avisarSinMetas={avisarSinMetas} />
       )}
 
       <Card as="section" aria-labelledby={idTituloVisitas}>

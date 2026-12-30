@@ -15,7 +15,10 @@ import { leerDecimalSinMiles, leerEntero, numeroConMiles } from '../../utils/nor
 import { CampoNumero } from '../ui/CampoNumero';
 import { useTrabajoEnCurso } from '../../hooks/useTrabajoEnCurso';
 import { DIAS_ATRAS_FECHA_PEDIDO_MAXIMO, DIAS_ATRAS_FECHA_PEDIDO_POR_DEFECTO } from '../../utils/fechaPedido';
+import { DIAS_NOTA_COMPRA_MES_ANTERIOR_POR_DEFECTO } from '../../utils/fechaNotaCompra';
+import FormDiasNotaCompra from '../compras/FormDiasNotaCompra';
 import { errorDeMultiploRedondeo, MULTIPLO_REDONDEO_PRECIO } from '../../utils/precios';
+import { DIAS_ATRAS_COBRO_MAXIMO, DIAS_ATRAS_COBRO_POR_DEFECTO, errorDeDiasAtrasCobro } from '../../utils/fechaCobro';
 import { DIAS_AVISO_TRANSFERENCIA_POR_DEFECTO, errorDeDiasAvisoTransferencia } from '../../utils/transferenciasAVerificar';
 import { errorDeAlicuotaIibb } from '../../utils/estadoResultados';
 import { MONTO_MINIMO_TECHO, type ModoMinimoPedido, type ReglaMinimoPedido } from '../../utils/montoMinimo';
@@ -86,6 +89,11 @@ export interface VistaConfiguracionProps {
   puedeEditarDiasAtrasFechaPedido?: boolean;
   guardandoDiasAtrasFechaPedido?: boolean;
   onGuardarDiasAtrasFechaPedido?: (dias: number) => void;
+  /** Hasta qué día del mes entra una nota de crédito de compra del mes anterior. Sin `onGuardar…` no se muestra. */
+  diasNotaCompraMesAnterior?: number;
+  puedeEditarDiasNotaCompraMesAnterior?: boolean;
+  guardandoDiasNotaCompraMesAnterior?: boolean;
+  onGuardarDiasNotaCompraMesAnterior?: (dias: number) => void;
   /**
    * Ola 3 (#1730): los días sin verificar después de los que avisa una transferencia (X, de 1 a 60).
    * Sin `onGuardarDiasAvisoTransferencia` no se muestra. Reservado: lo ven admin y encargado.
@@ -113,6 +121,17 @@ export interface VistaConfiguracionProps {
   puedeEditarRutaSaleMismoDia?: boolean;
   guardandoRutaSaleMismoDia?: boolean;
   onGuardarRutaSaleMismoDia?: (mismoDia: boolean) => void;
+  /** Hasta cuántos días atrás fecha un cobro el encargado. Sin `onGuardarDiasAtrasCobro` no se muestra. */
+  diasAtrasCobroEncargado?: number;
+  /** Solo el admin los edita; al resto se le muestran deshabilitados. */
+  puedeEditarDiasAtrasCobro?: boolean;
+  guardandoDiasAtrasCobro?: boolean;
+  onGuardarDiasAtrasCobro?: (dias: number) => void;
+  /** Si al cerrar una caja primero se cuenta y después se ve. Sin `onGuardarContarAntesDeVer` no se muestra. */
+  contarAntesDeVer?: boolean;
+  puedeEditarContarAntesDeVer?: boolean;
+  guardandoContarAntesDeVer?: boolean;
+  onGuardarContarAntesDeVer?: (activo: boolean) => void;
   /**
    * #1269: la alícuota de ingresos brutos con que el estado de resultados estima el impuesto, en %.
    * Sin `onGuardarAlicuotaIibb` no se muestra. Reservado: lo ven admin y encargado; la cambia el admin.
@@ -1036,6 +1055,175 @@ function FormRutaSaleMismoDia({
 }
 
 /**
+ * Hasta cuántos días atrás fecha un cobro el encargado (decisión del dueño, 29/12). Es de cada sucursal; solo lo
+ * cambia el admin.
+ */
+function FormDiasAtrasCobro({
+  dias,
+  puedeEditar,
+  guardando,
+  onGuardar,
+}: {
+  dias: number;
+  puedeEditar: boolean;
+  guardando: boolean;
+  onGuardar: (dias: number) => void;
+}) {
+  const [valor, setValor] = useState(String(dias));
+  useEffect(() => { setValor(String(dias)); }, [dias]);
+  useTrabajoEnCurso(leerEntero(valor) !== dias, 'configuración: días hacia atrás para cobrar sin guardar');
+
+  const n = valor.trim() === '' ? null : leerEntero(valor);
+  const motivo = errorDeDiasAtrasCobro(n ?? null);
+  const cambio = motivo === null && n !== dias;
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (motivo !== null || n === null || !puedeEditar) return;
+    onGuardar(n);
+  }
+
+  return (
+    <form
+      onSubmit={handleSubmit}
+      className="bg-white dark:bg-gray-800 border border-stone-200/80 dark:border-gray-700 rounded-xl p-5 space-y-4 shadow-warm"
+    >
+      <div>
+        <h2 className="text-sm font-semibold text-stone-900 dark:text-white flex items-center gap-2">
+          <CalendarRange className="w-4 h-4 text-stone-500" aria-hidden="true" />
+          Cobros de días anteriores
+        </h2>
+        <p className="text-xs text-stone-500 dark:text-stone-400 mt-1">
+          Hasta cuántos días atrás puede fechar un cobro el encargado. Con 0, sólo hoy. El admin no tiene
+          tope; el chofer y el preventista cobran siempre con hoy. Un día con la caja cerrada no se puede
+          cargar. De 0 a {DIAS_ATRAS_COBRO_MAXIMO}; por defecto, {DIAS_ATRAS_COBRO_POR_DEFECTO}.
+        </p>
+        {!puedeEditar && (
+          <p className="text-xs text-stone-500 dark:text-stone-400 mt-2">
+            Solo un admin puede cambiarlos.
+          </p>
+        )}
+      </div>
+
+      <div>
+        <label htmlFor="dias-atras-cobro" className="block text-sm font-medium text-stone-900 dark:text-white">
+          Días hacia atrás para cobrar
+        </label>
+        <div className="mt-2 flex items-center gap-2">
+          <CampoNumero
+            id="dias-atras-cobro"
+            entero
+            motivo={motivo}
+            value={valor}
+            onChange={setValor}
+            disabled={!puedeEditar}
+            aria-invalid={motivo !== null}
+            className="w-28 px-3 py-2 rounded-lg border border-stone-300 dark:border-gray-600 dark:bg-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+          />
+          <span className="text-stone-500 dark:text-stone-400">días</span>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-3">
+        <Button
+          type="submit"
+          variant="primary"
+          size="md"
+          disabled={guardando || !cambio || !puedeEditar}
+          loading={guardando}
+        >
+          Guardar
+        </Button>
+        {!cambio && motivo === null && (
+          <span className="text-xs text-stone-500 dark:text-stone-400">
+            Vigente: {dias} {dias === 1 ? 'día' : 'días'}
+          </span>
+        )}
+      </div>
+    </form>
+  );
+}
+
+/**
+ * Si al cerrar una caja primero se cuenta y después se ve (decisión del dueño, 29/12). Es de cada sucursal; solo lo
+ * cambia el admin.
+ */
+function FormContarAntesDeVer({
+  activo,
+  puedeEditar,
+  guardando,
+  onGuardar,
+}: {
+  activo: boolean;
+  puedeEditar: boolean;
+  guardando: boolean;
+  onGuardar: (activo: boolean) => void;
+}) {
+  const [valor, setValor] = useState(activo);
+  useEffect(() => { setValor(activo); }, [activo]);
+  useTrabajoEnCurso(valor !== activo, 'configuración: contar la caja antes de verla sin guardar');
+  const cambio = valor !== activo;
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!cambio || !puedeEditar) return;
+    onGuardar(valor);
+  }
+
+  return (
+    <form
+      onSubmit={handleSubmit}
+      className="bg-white dark:bg-gray-800 border border-stone-200/80 dark:border-gray-700 rounded-xl p-5 space-y-4 shadow-warm"
+    >
+      <div>
+        <h2 className="text-sm font-semibold text-stone-900 dark:text-white flex items-center gap-2">
+          <Banknote className="w-4 h-4 text-stone-500" aria-hidden="true" />
+          Contar la caja antes de verla
+        </h2>
+        <p className="text-xs text-stone-500 dark:text-stone-400 mt-1">
+          Con la casilla marcada, quien cierra una caja (también el admin) escribe primero cuánta plata contó y
+          recién ahí ve cuánto tenía que haber. Volver a contar pide el motivo, y queda guardado lo que se
+          contó la primera vez.
+        </p>
+        {!puedeEditar && (
+          <p className="text-xs text-stone-500 dark:text-stone-400 mt-2">
+            Solo un admin puede cambiarlo.
+          </p>
+        )}
+      </div>
+
+      <label className="flex items-center gap-2 text-sm text-stone-900 dark:text-white">
+        <input
+          type="checkbox"
+          checked={valor}
+          onChange={(e) => setValor(e.target.checked)}
+          disabled={!puedeEditar}
+          className="w-4 h-4 rounded border-stone-300 dark:border-gray-600"
+        />
+        Al cerrar una caja, primero se cuenta y después se ve
+      </label>
+
+      <div className="flex items-center gap-3">
+        <Button
+          type="submit"
+          variant="primary"
+          size="md"
+          disabled={guardando || !cambio || !puedeEditar}
+          loading={guardando}
+        >
+          Guardar
+        </Button>
+        {!cambio && (
+          <span className="text-xs text-stone-500 dark:text-stone-400">
+            Vigente: {activo ? 'primero se cuenta' : 'se ve antes de contar'}
+          </span>
+        )}
+      </div>
+    </form>
+  );
+}
+
+/**
  * #1727 (decisión del dueño 02/12): si la venta a empleados (un cliente que es la ficha de un empleado)
  * cuenta para las metas. Por defecto no. Lo pagado con adelanto de sueldo nunca cuenta. Solo el admin
  * lo cambia; las metas cerradas o ya cumplidas siguen con la regla con que se midieron.
@@ -1671,6 +1859,10 @@ export default function VistaConfiguracion({
   puedeEditarDiasAtrasFechaPedido = false,
   guardandoDiasAtrasFechaPedido = false,
   onGuardarDiasAtrasFechaPedido,
+  diasNotaCompraMesAnterior = DIAS_NOTA_COMPRA_MES_ANTERIOR_POR_DEFECTO,
+  puedeEditarDiasNotaCompraMesAnterior = false,
+  guardandoDiasNotaCompraMesAnterior = false,
+  onGuardarDiasNotaCompraMesAnterior,
   diasAvisoTransferencia = DIAS_AVISO_TRANSFERENCIA_POR_DEFECTO,
   puedeEditarDiasAvisoTransferencia = false,
   guardandoDiasAvisoTransferencia = false,
@@ -1683,6 +1875,14 @@ export default function VistaConfiguracion({
   puedeEditarRutaSaleMismoDia = false,
   guardandoRutaSaleMismoDia = false,
   onGuardarRutaSaleMismoDia,
+  diasAtrasCobroEncargado = DIAS_ATRAS_COBRO_POR_DEFECTO,
+  puedeEditarDiasAtrasCobro = false,
+  guardandoDiasAtrasCobro = false,
+  onGuardarDiasAtrasCobro,
+  contarAntesDeVer = false,
+  puedeEditarContarAntesDeVer = false,
+  guardandoContarAntesDeVer = false,
+  onGuardarContarAntesDeVer,
   alicuotaIibbPct = 0,
   puedeEditarAlicuotaIibb = false,
   guardandoAlicuotaIibb = false,
@@ -2006,6 +2206,15 @@ export default function VistaConfiguracion({
         />
       )}
 
+      {onGuardarDiasNotaCompraMesAnterior && (
+        <FormDiasNotaCompra
+          dias={diasNotaCompraMesAnterior}
+          puedeEditar={puedeEditarDiasNotaCompraMesAnterior}
+          guardando={guardandoDiasNotaCompraMesAnterior}
+          onGuardar={onGuardarDiasNotaCompraMesAnterior}
+        />
+      )}
+
       {onGuardarDiasAvisoTransferencia && (
         <FormDiasAvisoTransferencia
           dias={diasAvisoTransferencia}
@@ -2021,6 +2230,24 @@ export default function VistaConfiguracion({
           puedeEditar={puedeEditarCierraCajasDesde}
           guardando={guardandoCierraCajasDesde}
           onGuardar={onGuardarCierraCajasDesde}
+        />
+      )}
+
+      {onGuardarDiasAtrasCobro && (
+        <FormDiasAtrasCobro
+          dias={diasAtrasCobroEncargado}
+          puedeEditar={puedeEditarDiasAtrasCobro}
+          guardando={guardandoDiasAtrasCobro}
+          onGuardar={onGuardarDiasAtrasCobro}
+        />
+      )}
+
+      {onGuardarContarAntesDeVer && (
+        <FormContarAntesDeVer
+          activo={contarAntesDeVer}
+          puedeEditar={puedeEditarContarAntesDeVer}
+          guardando={guardandoContarAntesDeVer}
+          onGuardar={onGuardarContarAntesDeVer}
         />
       )}
 

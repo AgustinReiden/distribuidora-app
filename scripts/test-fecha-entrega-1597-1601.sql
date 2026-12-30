@@ -21,8 +21,9 @@
 --        sucursal) pasa; hoy-6 y hoy-30 no; mañana no.
 --   F2 · marcar_entregas_masivo, admin: hoy-60 pasa; hoy-61 y mañana no.
 --   F3 · marcar_entrega_y_pago_masivo, admin: hoy-30 pasa (y el cobro va con esa
---        fecha); hoy-61 no. El encargado sigue sólo en hoy (la regla del cobro),
---        y con hoy-30 lo frena la fecha de entrega.
+--        fecha); hoy-61 no. El encargado va hasta 3 días atrás (la regla del cobro):
+--        hoy-4 no pasa aunque la entrega sí podría, y con hoy-30 lo frena la fecha de
+--        entrega.
 --   F4 · La entrega de a una por REST (el PATCH del chofer): hoy-2 pasa, hoy-6 y
 --        mañana no. Mover la hora dentro del mismo día pasa aunque el día sea más
 --        viejo que el piso. Un preventista que no puede entregar recibe el 42501
@@ -219,9 +220,9 @@ BEGIN
     v_fallas := v_fallas || format('F3 · encargado, entrega y pago con hoy-30: %s', v_t);
   END IF;
   v_t := pg_temp.intenta(v_enc, format('SELECT public.marcar_entrega_y_pago_masivo(ARRAY[%s]::bigint[], %L::uuid, ''efectivo'', %L::date, NULL)',
-                                       v_p[10], v_tra, v_hoy - 2));
-  IF left(v_t, 5) <> '42501' THEN
-    v_fallas := v_fallas || format('F3 · encargado, entrega y pago con hoy-2 (sólo hoy): %s', v_t);
+                                       v_p[10], v_tra, v_hoy - 4));
+  IF left(v_t, 5) <> '42501' OR v_t NOT LIKE '%hasta 3 días atrás%' THEN
+    v_fallas := v_fallas || format('F3 · encargado, entrega y pago con hoy-4 (el cobro, hasta 3 días): %s', v_t);
   END IF;
   v_t := pg_temp.intenta(v_enc, format('SELECT public.marcar_entrega_y_pago_masivo(ARRAY[%s]::bigint[], %L::uuid, ''efectivo'', %L::date, NULL)',
                                        v_p[10], v_tra, v_hoy));

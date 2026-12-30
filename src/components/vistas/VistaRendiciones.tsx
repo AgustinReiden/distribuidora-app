@@ -47,8 +47,8 @@ import { useNotification } from '../../contexts/NotificationContext'
 import { useAuthData } from '../../contexts/AuthDataContext'
 import { useSucursal } from '../../contexts/SucursalContext'
 import { FORMAS_PAGO, formaPagoLabel } from '../../constants/formasPago'
-import type { ResumenRendicionDiaria, PerfilDB, EstadoRendicion, CambiosGastosRendicion, ClienteDB, ResolucionRendicion } from '../../types'
-import { cobrosVistosDe, efectivoAEntregar, quienCerro } from '../../utils/rendicionGastos'
+import type { ResumenRendicionDiaria, PerfilDB, EstadoRendicion, CambiosGastosRendicion, ClienteDB, ConteoGuardado, ResolucionRendicion } from '../../types'
+import { claveRendicion, cobrosVistosDe, efectivoAEntregar, quienCerro } from '../../utils/rendicionGastos'
 import { gastosDeResolucion, textoFaltante } from '../../utils/faltantesRendicion'
 import { lazyWithReload } from '../../utils/lazyWithReload'
 import { faltantesParaMostrar, pendienteDelFaltante, puedeCorregirCobro, quienesCobranDe } from '../../utils/quienCobro'
@@ -56,6 +56,7 @@ import CorregirCobro from '../rendiciones/CorregirCobro'
 import CobrarFaltante from '../rendiciones/CobrarFaltante'
 import DiferenciasCajaMes from '../rendiciones/DiferenciasCajaMes'
 import AvisoCajasSinCerrar from '../rendiciones/AvisoCajasSinCerrar'
+import { conteosDeCajaKeys, useConteosDeCajaQuery } from '../../hooks/queries/useConteosDeCajaQuery'
 import { usePoliticasComercialesQuery } from '../../hooks/queries/usePoliticasComercialesQuery'
 import { cajasSinCerrarKeys } from '../../hooks/queries/useCajasSinCerrarQuery'
 import { rendicionCerradaKeys } from '../../hooks/queries/useRendicionCerradaQuery'
@@ -200,11 +201,13 @@ interface ResumenCardProps {
   yoId?: string | null
   /** Es de antes de que la sucursal empezara a cerrar: no se pide, pero se puede cerrar igual. */
   sinControlar?: boolean
+  /** Con «primero se cuenta y después se ve», una sin cerrar que nadie contó: no dice ninguna cifra. */
+  sinContar?: boolean
   /** Algo cambió (un cobro corregido, lo que pagó el cliente): recargar. */
   onCambio?: () => void
 }
 
-function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onVerFicha, soloLectura = false, esPropia = false, esAdmin = false, esEncargado = false, esDeEncargado = false, personas, yoId, sinControlar = false, onCambio }: ResumenCardProps): React.ReactElement {
+function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onVerFicha, soloLectura = false, esPropia = false, esAdmin = false, esEncargado = false, esDeEncargado = false, personas, yoId, sinControlar = false, sinContar = false, onCambio }: ResumenCardProps): React.ReactElement {
   const [expandido, setExpandido] = useState(false)
   // T4: el cobro que se está corrigiendo y la línea de faltante que el cliente está pagando.
   const [corrigiendo, setCorrigiendo] = useState<number | null>(null)
@@ -253,7 +256,7 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
   // loading se re-dispararia el effect, su cleanup cancelaria el fetch en vuelo
   // y el "Cargando detalle..." quedaba colgado para siempre.
   useEffect(() => {
-    if (!expandido) return
+    if (!expandido || sinContar) return
     let cancelado = false
     setLoadingDetalle(true)
     void (async () => {
@@ -290,7 +293,7 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
       setLoadingDetalle(false)
     })()
     return () => { cancelado = true }
-  }, [expandido, resumen.fecha, resumen.transportista_id])
+  }, [expandido, sinContar, resumen.fecha, resumen.transportista_id])
 
   const clientesCtasCtes = useMemo(
     () => (detalle ?? []).filter(d => d.total_ctascte > 0),
@@ -412,7 +415,7 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
             </div>
           </div>
 
-          <div className="text-right">
+          {!sinContar && <div className="text-right">
             <p className="text-xs text-gray-500 dark:text-gray-400">Cobrado ese día</p>
             <p className="text-2xl font-bold text-gray-800 dark:text-white">
               {formatPrecio(resumen.total_general)}
@@ -420,8 +423,15 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
             <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
               Entregado: <span className="font-medium">{formatPrecio(resumen.total_entregado)}</span>
             </p>
-          </div>
+          </div>}
         </div>
+
+        {sinContar ? (
+          <div className="mt-4 bg-gray-50 dark:bg-gray-700/50 rounded-lg p-3">
+            <p className="text-xs text-gray-500 dark:text-gray-400">Cobros y efectivo a entregar</p>
+            <p className="font-semibold text-gray-800 dark:text-white">Se ve después de contar</p>
+          </div>
+        ) : (<>
 
         {/* Division Entregas vs Ctas Ctes */}
         <div className="grid grid-cols-2 gap-3 mt-4">
@@ -576,6 +586,8 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
             )}
           </div>
         )}
+
+        </>)}
 
         {/* Indicador de observaciones */}
         {resumen.observaciones && (
@@ -750,7 +762,15 @@ function ResumenCard({ resumen, onCerrar, onResolver, onDeshacer, onReabrir, onV
           </div>
         </div>
 
-        {expandido && (
+        {expandido && sinContar && (
+          <p className="mt-4 pt-3 border-t border-gray-200 dark:border-gray-700 text-sm text-gray-600 dark:text-gray-300">
+            {esPropia || (esDeEncargado && !esAdmin)
+              ? `Los cobros de esta caja se ven cuando la cuente ${esDeEncargado ? 'un admin' : 'otro encargado o un admin'}.`
+              : 'Los cobros de esta caja se ven después de contar: tocá «Cerrar rendición», escribí cuánto hay y «Ya conté».'}
+          </p>
+        )}
+
+        {expandido && !sinContar && (
           <div className="mt-4 pt-3 border-t border-gray-200 dark:border-gray-700 text-sm space-y-3">
             <div>
               <p className="text-xs text-gray-500 mb-2">
@@ -1038,6 +1058,7 @@ export default function VistaRendiciones(): React.ReactElement {
     error: falloLaCarga,
     fetchResumen,
     confirmarRendicion,
+    contarCaja,
     resolverRendicion,
     deshacerResolucion,
     desmarcarControlada
@@ -1063,7 +1084,7 @@ export default function VistaRendiciones(): React.ReactElement {
   const queryClient = useQueryClient()
   const { currentSucursalId } = useSucursal()
   // Desde qué día cierra cajas la sucursal (sin fecha, o para el chofer, null: todo como siempre).
-  const { politicas: { cierraCajasDesde } } = usePoliticasComercialesQuery()
+  const { politicas: { cierraCajasDesde, contarAntesDeVer }, ...politica } = usePoliticasComercialesQuery()
 
   // Los filtros sobreviven a salir de la pantalla (16-2).
   const { filtros, cambiar, limpiar, hayCambios } = useFiltrosRecordados(
@@ -1074,6 +1095,16 @@ export default function VistaRendiciones(): React.ReactElement {
     transportistas.map((t: PerfilDB) => String(t.id)),
     () => cambiar({ transportistaFiltro: '' }),
   )
+
+  // «Primero se cuenta y después se ve»: una sin cerrar no dice cuánto tiene que haber hasta que se contó.
+  // Es de la oficina: el chofer sigue viendo lo suyo. Mientras no se sabe cómo es la sucursal (cargando, o no se pudo
+  // leer: lo guardado en el teléfono puede ser de antes de prenderlo), no se muestra.
+  const pideContar = esOficina && contarAntesDeVer === true
+  const politicaFallo = esOficina && politica.isError === true && !politica.data
+  const sinSaberSiPide = esOficina && (politica.isLoading === true || politicaFallo)
+  const conteos = useConteosDeCajaQuery(currentSucursalId, fechaDesde, fechaHasta, pideContar)
+  const conteoDe = (r: ResumenRendicionDiaria) => conteos.get(claveRendicion(r.transportista_id, r.fecha)) ?? null
+  const sinContar = (r: ResumenRendicionDiaria): boolean => pideContar && r.estado === 'pendiente' && conteoDe(r) === null
 
   const cargar = useCallback(async (): Promise<void> => {
     await fetchResumen(fechaDesde, fechaHasta, transportistaFiltro || null)
@@ -1108,6 +1139,13 @@ export default function VistaRendiciones(): React.ReactElement {
       setGuardando(false)
     }
   }, [cerrarResumen, confirmarRendicion, notify, queryClient])
+
+  const handleContar = async (contado: number, motivo?: string): Promise<ConteoGuardado> => {
+    if (!cerrarResumen) throw new Error('No hay ninguna caja abierta')
+    const guardado = await contarCaja(cerrarResumen.fecha, cerrarResumen.transportista_id, contado, motivo)
+    queryClient.invalidateQueries({ queryKey: conteosDeCajaKeys.all(currentSucursalId) })
+    return guardado
+  }
 
   // Resolver y deshacer mueven plata de otras pantallas: los gastos de la resolución (Gastos) y las deudas
   // de los empleados (Personal). Se invalida también si la llamada falló, porque pudo haber llegado.
@@ -1190,10 +1228,20 @@ export default function VistaRendiciones(): React.ReactElement {
     total: resumenes.length,
     confirmadas: resumenes.filter(r => r.estado === 'confirmada').length,
     pendientes: resumenes.filter(r => r.estado === 'pendiente' && !quedaSinControlar(r, cierraCajasDesde)).length,
-    disconformidad: resumenes.filter(r => r.estado === 'disconformidad').length,
-    totalCobrado: resumenes.reduce((sum, r) => sum + r.total_general, 0),
-    totalEntregado: resumenes.reduce((sum, r) => sum + r.total_entregado, 0)
+    disconformidad: resumenes.filter(r => r.estado === 'disconformidad').length
   }), [resumenes, cierraCajasDesde])
+  // Los totales suman sólo las que se ven: con las otras adentro, la diferencia diría cuánto tienen.
+  const visibles = resumenes.filter(r => !sinContar(r))
+  const ocultas = resumenes.length - visibles.length
+  const totalVisible = (campo: 'total_general' | 'total_entregado'): string =>
+    sinSaberSiPide ? '…'
+      : ocultas > 0 && visibles.length === 0 ? 'Se ve después de contar'
+        : formatPrecio(visibles.reduce((sum, r) => sum + r[campo], 0))
+  const notaDeOcultas = ocultas > 0 && visibles.length > 0 && (
+    <p className="text-xs text-gray-500 dark:text-gray-400">
+      {`Sin ${ocultas === 1 ? 'la caja' : `las ${ocultas} cajas`} sin contar`}
+    </p>
+  )
 
   // Cerrar, reabrir o resolver una caja cambia la cuenta del aviso, y lo que las ventanas de cobro y de
   // entrega saben de esa caja (con lo viejo, dejaban apagado lo que el server ya acepta).
@@ -1228,7 +1276,7 @@ export default function VistaRendiciones(): React.ReactElement {
               size="md"
             >
               <Wallet className="w-4 h-4" />
-              Cta cte pendiente
+              Entregado sin cobrar
             </Button>
           )}
           <Button
@@ -1265,11 +1313,13 @@ export default function VistaRendiciones(): React.ReactElement {
         </div>
         <div className="bg-white dark:bg-gray-800 rounded-lg p-3 shadow-sm">
           <p className="text-xs text-gray-500">Cobrado total</p>
-          <p className="text-lg font-bold">{formatPrecio(stats.totalCobrado)}</p>
+          <p className="text-lg font-bold">{totalVisible('total_general')}</p>
+          {notaDeOcultas}
         </div>
         <div className="bg-white dark:bg-gray-800 rounded-lg p-3 shadow-sm">
           <p className="text-xs text-gray-500">Entregado total</p>
-          <p className="text-lg font-bold">{formatPrecio(stats.totalEntregado)}</p>
+          <p className="text-lg font-bold">{totalVisible('total_entregado')}</p>
+          {notaDeOcultas}
         </div>
       </div>
 
@@ -1340,7 +1390,9 @@ export default function VistaRendiciones(): React.ReactElement {
       </div>
 
       {/* Lista */}
-      {loading ? (
+      {politicaFallo ? (
+        <QueryErrorState onRetry={() => { void politica.refetch() }} />
+      ) : loading || sinSaberSiPide ? (
         <div className="text-center py-12">
           <RefreshCw className="w-8 h-8 animate-spin mx-auto text-gray-400" />
           <p className="mt-4 text-gray-500">Cargando rendiciones...</p>
@@ -1372,6 +1424,7 @@ export default function VistaRendiciones(): React.ReactElement {
               personas={personasQueCobran}
               yoId={user?.id ?? null}
               sinControlar={quedaSinControlar(r, cierraCajasDesde)}
+              sinContar={sinContar(r)}
               onCambio={() => { void cargar() }}
             />
           ))}
@@ -1404,6 +1457,9 @@ export default function VistaRendiciones(): React.ReactElement {
             corregirDisconformidad={cerrarResumen.estado === 'disconformidad'}
             efectivoContadoPrevio={cerrarResumen.efectivo_contado ?? null}
             redondeos={cerrarResumen.redondeos ?? null}
+            contarAntesDeVer={pideContar && cerrarResumen.estado === 'pendiente'}
+            conteoPrevio={conteoDe(cerrarResumen)}
+            onContar={handleContar}
           />
         </Suspense>
       )}

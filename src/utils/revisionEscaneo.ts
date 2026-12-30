@@ -78,8 +78,6 @@ export interface LineaRevision {
 
 export interface RevisionEscaneo {
   lineas: LineaRevision[];
-  /** Objeto del bucket `facturas` (para ver la factura al lado). null = no hay. */
-  rutaArchivo: string | null;
   /** Advertencias de la factura entera (sin línea). */
   advertenciasGenerales: string[];
   /** El renglón de bonificación del pie, si la factura lo trae (#908). */
