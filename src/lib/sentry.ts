@@ -55,13 +55,11 @@ export interface PerformanceThresholds {
   FCP: number
 }
 
-/** User context for Sentry */
-export interface SentryUser {
-  id?: string
-  email?: string
-  nombre?: string
-  username?: string
-  [key: string]: unknown
+/** Quién usa la app, para el registro de errores: el uuid, nunca el nombre ni el email. */
+export interface SesionEnSentry {
+  id: string
+  rol: string | null
+  sucursalId: number | null
 }
 
 /** Tags for Sentry context */
@@ -78,7 +76,6 @@ export interface SentryExtra {
 export interface CaptureExceptionContext {
   tags?: SentryTags
   extra?: SentryExtra
-  user?: SentryUser
 }
 
 /** Breadcrumb level */
@@ -120,7 +117,7 @@ export interface SentryModule {
   init: () => void
   captureException: (error: Error, context?: CaptureExceptionContext) => void
   captureMessage: (message: string, level?: MessageLevel) => void
-  setUser: (user: SentryUser | null) => void
+  identificarSesion: (sesion: SesionEnSentry | null) => void
   addBreadcrumb: (breadcrumb: SentryBreadcrumb) => void
   ErrorBoundary: typeof Sentry.ErrorBoundary
 }
@@ -131,7 +128,6 @@ export interface SentryModule {
 
 const SENTRY_DSN: string | undefined = import.meta.env.VITE_SENTRY_DSN
 const IS_PRODUCTION: boolean = import.meta.env.PROD
-const APP_VERSION: string = import.meta.env.VITE_APP_VERSION || '1.0.0'
 
 // Umbrales de performance para alertas
 const PERFORMANCE_THRESHOLDS: PerformanceThresholds = {
@@ -330,8 +326,8 @@ export function initSentry(): void {
   Sentry.init({
     dsn: SENTRY_DSN,
 
-    // Identificador de release para source maps
-    release: `distribuidora-app@${APP_VERSION}`,
+    // La misma identidad que /version.json: en producción, el commit publicado.
+    release: `distribuidora-app@${__APP_BUILD_ID__}`,
 
     // Solo capturar errores en producción
     enabled: IS_PRODUCTION,
@@ -595,10 +591,6 @@ export function captureException(error: Error, context: CaptureExceptionContext 
       }
     }
 
-    if (context.user) {
-      scope.setUser(context.user)
-    }
-
     Sentry.captureException(error)
   })
 }
@@ -621,18 +613,15 @@ export function captureMessage(message: string, level: MessageLevel = 'info'): v
 // USER CONTEXT
 // =============================================================================
 
-/**
- * Configura el usuario actual para contexto
- * @param user - Datos del usuario
- */
-export function setUser(user: SentryUser | null): void {
+/** De quién son los errores que siguen, con qué rol y en qué sucursal. `null` al salir. */
+export function identificarSesion(sesion: SesionEnSentry | null): void {
   if (!SENTRY_DSN) return
 
-  Sentry.setUser(user ? {
-    id: user.id,
-    email: user.email,
-    username: user.nombre || user.email
-  } : null)
+  Sentry.setUser(sesion ? { id: sesion.id } : null)
+  Sentry.setTags({
+    rol: sesion?.rol ?? undefined,
+    sucursal_id: sesion?.sucursalId != null ? String(sesion.sucursalId) : undefined,
+  })
 }
 
 // =============================================================================
@@ -682,7 +671,7 @@ const sentryModule: SentryModule = {
   init: initSentry,
   captureException,
   captureMessage,
-  setUser,
+  identificarSesion,
   addBreadcrumb,
   ErrorBoundary: SentryErrorBoundary
 }

@@ -18,6 +18,8 @@ import { NotificationProvider, useNotification } from './contexts/NotificationCo
 import { AuthDataProvider, type AuthDataContextValue } from './contexts/AuthDataContext'
 import { SucursalProvider, useSucursal } from './contexts/SucursalContext'
 import type { PerfilDB } from './types'
+import { identificarSesion } from './lib/sentry'
+import { useInformarColaDelTelefono } from './hooks/useInformarColaDelTelefono'
 import { useOfflineSync, type UseOfflineSyncReturn } from './hooks/useOfflineSync'
 import { useRealtimeInvalidation } from './hooks/useRealtimeInvalidation'
 import { useSyncManager, type SyncDependencies } from './hooks/useSyncManager'
@@ -227,6 +229,8 @@ function MainAppInner({ user, perfil, logout, authReady }: {
     sincronizarPedidos
   } = offlineSync
 
+  useInformarColaDelTelefono({ userId: user?.id ?? null, isOnline })
+
   const hasPendingSync = pedidosPendientes.length > 0
 
   useEffect(() => {
@@ -294,6 +298,13 @@ function MainAppInner({ user, perfil, logout, authReady }: {
 
   // Use sucursal-resolved role for permissions
   const effectiveRol = currentSucursalRol ?? perfil?.rol
+  const userId = user?.id ?? null
+  useEffect(() => {
+    identificarSesion(userId ? { id: userId, rol: effectiveRol ?? null, sucursalId: currentSucursalId } : null)
+  }, [userId, effectiveRol, currentSucursalId])
+  // Al salir se desmonta la app: sin esto los errores del login quedarían a nombre del anterior.
+  useEffect(() => () => identificarSesion(null), [])
+
   const isAdmin = effectiveRol === 'admin'
   const isPreventista = effectiveRol === 'preventista'
   // Los roles extra (mig 155) SUMAN capacidades al rol primario, no lo

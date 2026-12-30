@@ -9,14 +9,13 @@ name: Cierre de recorridos vencidos
 # controla por fecha y chofer, y nada los cerraba: se acumularon 70 entre agosto
 # y octubre de 2026. Un recorrido "en curso" viejo traba la fecha de ese chofer
 # (uq_recorrido_vigente) y obliga al front a esquivarlo (src/utils/fechaRuta.ts).
-# En prod no hay pg_cron (decisión del #661), así que este workflow llama
-# `cerrar_recorridos_vencidos()` una vez por día.
+# Este workflow llama `cerrar_recorridos_vencidos()` una vez por día y, de respaldo de
+# pg_cron, `avisar_rutas_abiertas()` y `revisar_telefonos_callados()`.
 #
 # El corte es el día ARGENTINO (mig 334): correrlo a mano a cualquier hora no
 # cierra la ruta que se está haciendo hoy. Los recorridos con una parada todavía
-# 'asignado' quedan abiertos y el resumen los cuenta: eso lo resuelve una persona, y
-# mientras tanto el workflow sale ROJO (exit 3 de scripts/cerrar-recorridos.mjs; Rut-B1 y
-# Var-B17): antes salía verde y nadie veía la ruta trabada.
+# 'asignado' quedan abiertos: los resuelve la oficina de la sucursal, que se entera por la
+# campanita y por el resumen de Telegram. Rojo es sólo que algo no pudo correr.
 #
 # ATRASO DE ACTIONS
 # -----------------

@@ -1,8 +1,8 @@
 /**
  * AvisosPedidos
  *
- * Los paneles de alerta de /pedidos —las rutas que quedaron abiertas,
- * `PanelPedidosNoEntregados` y `PanelPedidosTrabados`— plegados detrás de una línea de resumen (#714). Iban
+ * Los paneles de alerta de /pedidos —las rutas que quedaron abiertas, los teléfonos con pedidos sin
+ * cargar, `PanelPedidosNoEntregados` y `PanelPedidosTrabados`— plegados detrás de una línea de resumen (#714). Iban
  * antes del título de la vista y ocupaban varias líneas cada vez que tenían
  * datos; ahora se ve "2 avisos: …" y un clic los despliega tal cual son.
  *
@@ -19,6 +19,7 @@ import { useId, useState } from 'react'
 import { AlertTriangle, ChevronDown } from 'lucide-react'
 import { usePedidosTrabadosQuery } from '../../hooks/queries/usePedidosTrabadosQuery'
 import { useRutasAbiertasQuery } from '../../hooks/queries/useRutasAbiertasQuery'
+import { usePedidosEnTelefonosQuery } from '../../hooks/queries/usePedidosEnTelefonosQuery'
 import { usePedidosSinResolverQuery } from '../../hooks/queries'
 import AvisoRutasAbiertas, { type AvisoRutasAbiertasProps } from '../recorridos/AvisoRutasAbiertas'
 import { usePlegadoDeRutas } from '../../hooks/usePlegadoDeRutas'
@@ -27,17 +28,20 @@ import { sinLasDeRutasAbiertas } from '../../utils/rutaAbierta'
 import { cn } from '../../lib/utils'
 import Card from '../ui/Card'
 import { IconBadge } from '../ui/IconBadge'
+import PanelPedidosEnTelefonos from './PanelPedidosEnTelefonos'
 import PanelPedidosNoEntregados from './PanelPedidosNoEntregados'
 import PanelPedidosTrabados, { type PanelPedidosTrabadosProps } from './PanelPedidosTrabados'
 
-/** `enabled` es admin o encargado: con eso se ven los trabados y las rutas abiertas. */
+/** `enabled` es admin o encargado: con eso se ven los trabados, las rutas abiertas y los teléfonos. */
 export type AvisosPedidosProps = PanelPedidosTrabadosProps
   & Pick<AvisoRutasAbiertasProps, 'onSeEntrego' | 'onNoSeEntrego'>
 
 export default function AvisosPedidos({ enabled, onVolverAPendiente, onSeEntrego, onNoSeEntrego }: AvisosPedidosProps) {
-  // No entra en `cargando`: sin señal reintenta un rato y taparía los otros dos avisos.
+  // Estas dos no entran en `cargando`: sin señal reintentan un rato y taparían los otros avisos.
   const rutasQuery = useRutasAbiertasQuery(enabled)
   const rutas = enabled ? (rutasQuery.data ?? []) : []
+  const telefonosQuery = usePedidosEnTelefonosQuery(enabled)
+  const telefonos = enabled ? (telefonosQuery.data ?? []) : []
   const trabadosQuery = usePedidosTrabadosQuery(enabled)
   const noEntregadosQuery = usePedidosSinResolverQuery()
   const [expandido, setExpandido] = useState(false)
@@ -54,6 +58,7 @@ export default function AvisosPedidos({ enabled, onVolverAPendiente, onSeEntrego
     trabados: enabled ? sinLasDeRutasAbiertas(trabadosQuery.data ?? [], rutas).length : 0,
     noEntregados: noEntregadosQuery.data?.length ?? 0,
     rutasAbiertas: rutas.length,
+    telefonos: telefonos.length,
   })
 
   if (cargando || !resumen) return null
@@ -105,6 +110,7 @@ export default function AvisosPedidos({ enabled, onVolverAPendiente, onSeEntrego
               onNoSeEntrego={onNoSeEntrego}
             />
           )}
+          <PanelPedidosEnTelefonos telefonos={telefonos} />
           <PanelPedidosNoEntregados />
           <PanelPedidosTrabados enabled={enabled} rutasAbiertas={rutas} onVolverAPendiente={onVolverAPendiente} />
         </div>

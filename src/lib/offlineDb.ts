@@ -273,7 +273,7 @@ function esDelUsuarioActivo(
  * Dueño de una operación: el que anotó la cola al encolarla o, en una heredada
  * que no lo anotó, el `usuarioId` de su payload. `undefined` si no tiene.
  */
-function duenioDeLaOperacion(op: PendingOperation): string | undefined {
+export function duenioDeLaOperacion(op: PendingOperation): string | undefined {
   if (op.userId != null) return op.userId
   const usuarioId = op.payload?.usuarioId
   return typeof usuarioId === 'string' && usuarioId !== '' ? usuarioId : undefined
@@ -300,6 +300,15 @@ export async function getPendingOperations(
     .and(op => esDelUsuarioActivo(op, userId, sucursalId))
     .sortBy('createdAt')
     .then(ops => ops.slice(0, limit))
+}
+
+/** Todo pedido que sigue en este teléfono, de quien sea y de cualquier sucursal: esperando o rechazado. */
+export async function getPedidosEnElTelefono(): Promise<PendingOperation[]> {
+  return db.pendingOperations
+    .where('status')
+    .anyOf(['pending', 'processing', 'failed'])
+    .and(op => op.type === 'CREATE_PEDIDO')
+    .toArray()
 }
 
 /** Cuántos pedidos sin sincronizar tiene el usuario en una sucursal que no es la activa. */
