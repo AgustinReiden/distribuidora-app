@@ -307,8 +307,8 @@ function Vacio({ children }: { children: React.ReactNode }): React.ReactElement 
 const comprobante = (g: EerrGasto): string =>
   [etiquetaComprobante(g.comprobante as ComprobanteGasto), g.comprobante_numero].filter(Boolean).join(' ')
 const puesto = (codigo: string | null): string => (codigo ? etiquetaPuesto(codigo as PuestoEmpleado) : '')
-// En lo compartido, el detalle de un sueldo es el puesto; el de un gasto, lo que se escribió.
-const detalle = (it: EerrCompartidoItem): string | null => (it.tipo === 'sueldo' ? puesto(it.detalle) : it.detalle)
+// En lo compartido, el detalle de un gasto es lo que se escribió; el de lo del personal, el puesto.
+const detalle = (it: EerrCompartidoItem): string | null => (it.tipo === 'gasto' ? it.detalle : puesto(it.detalle))
 const cuota = (g: EerrGasto): string => (g.cuotas > 1 ? `${g.cuota} de ${g.cuotas}` : '')
 const reparto = (it: EerrCompartidoItem): string =>
   it.reparto.map(r => `${r.sucursal ?? `#${r.sucursal_id}`} ${porcentajeConComa(r.porcentaje)} %`).join(' · ')
@@ -430,6 +430,24 @@ function Apertura({ apertura, p, datos, sucursalId }: {
           </tbody>
         </table>
       )
+    case 'aguinaldo_premios': {
+      const empleados = p.aguinaldo_premios?.empleados ?? []
+      return empleados.length === 0 ? <Vacio>Sin aguinaldos ni premios en el mes.</Vacio> : (
+        <table className={TABLA}>
+          <thead><tr><th className={TH}>Empleado</th><th className={`${TH} ${ANCHA}`}>Puesto</th><th className={`${TH} text-right`}>Aguinaldo</th><th className={`${TH} text-right`}>Premio</th></tr></thead>
+          <tbody>
+            {empleados.map(e => (
+              <tr key={`${e.empleado_id}-${e.sucursal_id}`}>
+                <td className={TD}>{e.empleado}<Pie>{puesto(e.puesto)}</Pie></td>
+                <td className={`${TD} ${ANCHA}`}>{puesto(e.puesto)}</td>
+                <td className={TDN}>{money(e.aguinaldo)}</td>
+                <td className={TDN}>{money(e.premio)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )
+    }
     case 'grupo': {
       const g = p.gastos.grupos.find(x => x.grupo === apertura.grupo)
       if (!g || g.rubros.length === 0) return <Vacio>Sin gastos de {rotuloGrupo(apertura.grupo)} este mes.</Vacio>
@@ -465,9 +483,9 @@ function Apertura({ apertura, p, datos, sucursalId }: {
         <div className="space-y-3">
           <p className="text-xs text-stone-700 dark:text-stone-300 mt-2">
             Total compartido del mes: {money(p.compartidos.total)}. Cada gasto se reparte con el % que se fijó al cargarlo, y cada
-            sueldo con el % de la ficha del empleado vigente ese mes. La diferencia del redondeo la absorbe la sucursal de menor número.
+            sueldo, aguinaldo o premio con el % de la ficha del empleado vigente ese mes. La diferencia del redondeo la absorbe la sucursal de menor número.
           </p>
-          {p.compartidos.items.length === 0 ? <Vacio>Sin gastos ni sueldos compartidos este mes.</Vacio> : (
+          {p.compartidos.items.length === 0 ? <Vacio>Sin gastos ni personal compartido este mes.</Vacio> : (
             <table className={TABLA}>
               <thead><tr><th className={TH}>Concepto</th><th className={`${TH} ${ANCHA}`}>Grupo</th><th className={`${TH} ${ANCHA}`}>Reparto</th><th className={`${TH} text-right`}>Total</th><th className={`${TH} text-right`}>Le toca</th></tr></thead>
               <tbody>

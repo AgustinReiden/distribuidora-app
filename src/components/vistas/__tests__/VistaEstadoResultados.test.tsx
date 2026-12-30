@@ -171,3 +171,28 @@ describe('VistaEstadoResultados', () => {
     expect(screen.getByRole('cell', { name: 'Error inventario' })).toBeInTheDocument()
   })
 })
+
+// Decisión del dueño (29/12): el aguinaldo y los premios van en renglón propio, no sumados al sueldo.
+describe('VistaEstadoResultados · aguinaldo y premios', () => {
+  it('el renglón se abre y dice de quién es cada uno', async () => {
+    const actual = periodo(NOV, { gasto: 800, sueldo: 1000 })
+    Object.assign(actual, {
+      aguinaldo_premios: {
+        total: 600,
+        empleados: [{ empleado_id: 1, empleado: 'Ana', puesto: 'ayudante', sucursal_id: 1, aguinaldo: 500, premio: 100, monto: 600 }],
+      },
+      resultado_sucursal: actual.resultado_sucursal - 600,
+      ganancia: actual.ganancia - 600,
+    })
+    const user = pantalla(actual, periodo(OCT, { gasto: 800, sueldo: 1000 }))
+    // Antes de abrir: abierto hay dos tablas, y `ultima` busca la única.
+    expect(ultima()).toHaveTextContent('Ganancia')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Aguinaldo y premios' }))
+    const fila = screen.getByRole('row', { name: /^Ana/ })
+    expect(fila).toHaveTextContent(/500/)
+    expect(fila).toHaveTextContent(/100/)
+    expect(screen.getByRole('columnheader', { name: 'Aguinaldo' })).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'Premio' })).toBeInTheDocument()
+  })
+})

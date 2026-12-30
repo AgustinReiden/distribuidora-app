@@ -756,7 +756,9 @@ suelta en `sucursales`.
   el server rechaza si otro lo cambió (decisión del dueño), y el tope del IVA es el 27 % del neto más
   un centavo por renglón de la factura (`gastos.renglones_factura`, de 1 a 99; decisión del dueño).
   `_rubro_es_sueldo` frena «sac» y «vacaciones» como palabra en cualquier parte del nombre, y
-  «comisiones» salvo la de un medio de cobro (decisión del dueño).
+  «comisiones» salvo la de un medio de cobro (decisión del dueño). También «premios», salvo los de
+  clientes, los sorteos y el del seguro: el aguinaldo y los premios son movimientos de la cuenta del empleado, no van
+  sumados al sueldo ni como gasto, y restan enteros en el mes de su fecha (decisiones del dueño del 29/12).
   El alta de un gasto y la de un empleado llevan `clave` en el JSON (`altas_por_clave`, la pone el
   hook con `useRequestIdEstable` por contenido): la misma clave con lo mismo devuelve el del primer
   intento; sin clave (un PWA de antes), como siempre (reportes-R3). La edición de un empleado

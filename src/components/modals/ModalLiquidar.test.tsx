@@ -679,3 +679,54 @@ describe('ModalLiquidar: período, pago y confirmación', () => {
     expect(screen.getByText('Liquidación Semana 19/10 al 25/10, anulada · la pagó la oficina')).toBeInTheDocument()
   })
 })
+
+// Decisión del dueño (29/12): el aguinaldo y los premios van en renglón propio, no sumados al sueldo.
+describe('ModalLiquidar · aguinaldo y premio', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    estado.isLoading = false
+    estado.isError = false
+    estado.delDia = undefined
+    mockLiquidar.mockResolvedValue(31)
+    const base = { ...VISTA.movimientos[0], pedido_id: null, observacion: null }
+    cargar({
+      sueldo: { propuesto: 1000, arreglo_desde: '2026-09-01' },
+      comisiones: { total: 0, base: 0, detalle: [] },
+      ajustes: { total: 0, detalle: [] },
+      movimientos: [
+        { ...base, id: 5, tipo: 'aguinaldo' as never, monto: 500 },
+        { ...base, id: 6, tipo: 'premio' as never, monto: 100, observacion: 'Cumplió la meta' },
+      ],
+      saldo_actual: 600,
+      a_pagar: 1600,
+    })
+  })
+
+  it('van en su renglón, y el sueldo queda como estaba, sin pedir un motivo', async () => {
+    const { user } = renderModal()
+    expect(screen.getByText('Aguinaldo')).toBeInTheDocument()
+    expect(screen.getByText(`+${plata(500)}`)).toBeInTheDocument()
+    expect(screen.getByText('Premio')).toBeInTheDocument()
+    expect(screen.getByText('Cumplió la meta')).toBeInTheDocument()
+    expect(campoSueldo().value).toBe('1.000,00')
+    expect(aPagarMostrado()).toBe(plata(1600))
+    await user.click(screen.getByRole('button', { name: 'Confirmar y registrar el pago' }))
+    expect(mockLiquidar).toHaveBeenCalledWith({
+      empleadoId: 7,
+      liquidacion: expect.objectContaining({ sueldo: 1000, motivo_sueldo: null, pago: 1600, a_pagar_esperado: 1600 }),
+    })
+  })
+
+  it('al subir el sueldo a mano avisa que un aguinaldo o un premio va aparte', async () => {
+    cargar({
+      sueldo: { propuesto: 1000, arreglo_desde: '2026-09-01' }, comisiones: { total: 0, base: 0, detalle: [] },
+      ajustes: { total: 0, detalle: [] }, movimientos: [], saldo_actual: 0, a_pagar: 1000,
+    })
+    const { user } = renderModal()
+    expect(campoSueldo().value).toBe('1.000,00')
+    expect(screen.queryByText(/aguinaldo o un premio/)).not.toBeInTheDocument()
+    await user.clear(campoSueldo())
+    await user.type(campoSueldo(), '1500')
+    expect(screen.getByText(/aguinaldo o un premio/)).toBeInTheDocument()
+  })
+})

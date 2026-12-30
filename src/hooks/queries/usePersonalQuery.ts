@@ -292,6 +292,8 @@ export function useRegistrarMovimientoEmpleadoMutation() {
     // tiene que volver a pedirse para que quien reintenta vea qué pasó.
     onSettled: (_data, _error, { movimiento }) => {
       queryClient.invalidateQueries({ queryKey: personalKeys.all(currentSucursalId) })
+      // Un aguinaldo o un premio resta en el estado de resultados.
+      queryClient.invalidateQueries({ queryKey: ['estado-resultados'] })
       if (movimiento.origen_pago === 'rendicion') invalidarRendiciones(queryClient, currentSucursalId)
     },
   })
@@ -307,7 +309,8 @@ export function useRevertirMovimientoEmpleadoMutation() {
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: personalKeys.all(currentSucursalId) })
-      // Lo que se revierte puede ser un pago que había salido de una rendición.
+      // Lo que se revierte puede ser un aguinaldo o un premio, o un pago que había salido de una rendición.
+      queryClient.invalidateQueries({ queryKey: ['estado-resultados'] })
       invalidarRendiciones(queryClient, currentSucursalId)
     },
   })
