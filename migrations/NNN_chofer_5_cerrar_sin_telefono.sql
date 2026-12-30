@@ -11,6 +11,10 @@
 --     falta. Con el motivo escrito (motivo_incompleta, en el mismo JSON del cierre) se cierra igual.
 -- 2 · Quedan en la rendición el motivo, qué faltaba y cuándo se supo por última vez del teléfono.
 -- 3 · Lo que llega después no toca la caja cerrada: queda para revisar (chofer 2).
+-- 4 · Si hay una corrección de plata de esa caja sin resolver, avisa antes de cerrar: cuál es, cuánto se cobró y a cuánto
+--     pide corregirlo (decisión del dueño 30/12). No la traba: se cierra igual confirmándolo, y queda quién, cuándo y con
+--     cuáles. Quien confirma manda las que vio (correcciones_vistas, los ids que trae el DETAIL del aviso): si después
+--     llegó otra, o el chofer cambió una, vuelve a avisar.
 --
 -- Un chofer que ese día no usó la pantalla nueva no tiene contactos ni paradas terminadas: su caja se cierra como hoy.
 -- La que ya está en disconformidad se corrige como siempre: lo que faltaba se respondió al cerrarla.
@@ -18,7 +22,8 @@
 -- ORDEN DE LOCKS: ninguno nuevo. Se mira con la rendición tomada (paso 2 de confirmar_rendicion): una parada que está
 -- llegando espera, y al entrar ve la caja cerrada.
 -- PREMISAS: el md5 de confirmar_rendicion.
--- Revertir: CREATE OR REPLACE de confirmar_rendicion con el cuerpo de la 617, DROP de _caja_falta y _caja_falta_texto y de las tres columnas.
+-- Revertir: CREATE OR REPLACE de confirmar_rendicion con el cuerpo de la 617, DROP de _caja_falta, _caja_falta_texto,
+--   _caja_correcciones y _cobro_texto, y de las cuatro columnas.
 -- =========================================================================
 
 BEGIN;
@@ -45,6 +50,7 @@ ALTER TABLE public.rendiciones_control
   ADD COLUMN motivo_incompleta text,
   ADD COLUMN faltaba jsonb,
   ADD COLUMN telefono_ultimo_contacto timestamptz,
+  ADD COLUMN correcciones_avisadas jsonb,
   ADD CONSTRAINT rendiciones_control_incompleta CHECK (
     (motivo_incompleta IS NULL) = (faltaba IS NULL)
     AND (motivo_incompleta IS NULL OR length(btrim(motivo_incompleta)) BETWEEN 3 AND 500)
@@ -55,6 +61,9 @@ COMMENT ON COLUMN public.rendiciones_control.faltaba IS
   'Qué faltaba al cerrarla: {sin_marcar, sin_mandar, para_revisar, en_hoja}, en cantidades.';
 COMMENT ON COLUMN public.rendiciones_control.telefono_ultimo_contacto IS
   'La última vez que se había comunicado el teléfono del chofer cuando se cerró con algo pendiente.';
+
+COMMENT ON COLUMN public.rendiciones_control.correcciones_avisadas IS
+  'Las correcciones de plata que estaban sin resolver cuando se cerró, y quién confirmó cerrarla igual: {por, at, motivo, correcciones: [{id, parada_id, pedido_id, cobro, pide}]}. NULL: no había ninguna.';
 
 -- ---------------------------------------------------------------------------
 -- 2 · Qué le falta a una caja.
@@ -106,6 +115,39 @@ AS $function$
 $function$;
 REVOKE ALL ON FUNCTION public._caja_falta_texto(jsonb) FROM PUBLIC, anon, authenticated;
 
+CREATE FUNCTION public._cobro_texto(p_cobro jsonb)
+RETURNS text
+LANGUAGE sql
+IMMUTABLE
+SET search_path TO 'public', 'pg_temp'
+AS $function$
+  -- El cobro de una parada, o el que se pide: «$ 500,00 en efectivo y $ 300,00 por transferencia».
+  SELECT CASE p_cobro->>'tipo'
+    WHEN 'pago' THEN (SELECT string_agg(public._plata_texto(m.monto) || CASE m.forma WHEN 'transferencia' THEN ' por ' WHEN 'tarjeta' THEN ' con ' ELSE ' en ' END || m.forma, ' y ' ORDER BY m.forma)
+                        FROM (SELECT e->>'forma_pago' AS forma, sum((e->>'monto')::numeric) AS monto FROM jsonb_array_elements(p_cobro->'metodos') e GROUP BY 1) m)
+    WHEN 'en_hoja' THEN 'lo que dice la hoja'
+    ELSE public._plata_texto(0) END;
+$function$;
+REVOKE ALL ON FUNCTION public._cobro_texto(jsonb) FROM PUBLIC, anon, authenticated;
+
+CREATE FUNCTION public._caja_correcciones(p_chofer uuid, p_sucursal_id bigint, p_fecha date)
+RETURNS TABLE(id bigint, parada_id bigint, pedido_id bigint, cliente text, cobro text, pide text)
+LANGUAGE sql
+STABLE
+SET search_path TO 'public', 'pg_temp'
+AS $function$
+  -- Las correcciones de plata sin resolver de esa caja: la del día en que entró el cobro, que no siempre es el de la parada.
+  SELECT c.id, p.id, p.pedido_id, k.nombre_fantasia::text, public._cobro_texto(p.cobro), public._cobro_texto(c.propuesta->'cobro')
+    FROM public.paradas_correcciones c
+    JOIN public.paradas_terminadas p ON p.id = c.parada_id
+    CROSS JOIN LATERAL public._correccion_mirar(c.id) m
+    LEFT JOIN public.clientes k ON k.id = p.cliente_id
+   WHERE c.sucursal_id = p_sucursal_id AND c.estado = 'pendiente' AND p.chofer_id = p_chofer AND m.mueve_plata AND m.fecha_cobro = p_fecha;
+$function$;
+COMMENT ON FUNCTION public._caja_correcciones(uuid, bigint, date) IS
+  'Las correcciones de plata sin resolver de la caja de un chofer ese día. La usa confirmar_rendicion para avisar antes de cerrar.';
+REVOKE ALL ON FUNCTION public._caja_correcciones(uuid, bigint, date) FROM PUBLIC, anon, authenticated;
+
 -- ---------------------------------------------------------------------------
 -- 3 · confirmar_rendicion: lo pregunta antes de cerrar y lo deja anotado.
 -- ---------------------------------------------------------------------------
@@ -122,6 +164,11 @@ $de$, $a$  v_conteo_1     numeric;
   v_falta        jsonb;
   v_contacto     timestamptz;
   v_motivo_falta text;
+  -- Y con una corrección de plata sin resolver.
+  v_vistas       bigint[];
+  v_correcciones jsonb;
+  v_sin_ver      boolean;
+  v_cuales       text;
 BEGIN
 $a$),
     ($de$  -- 3c · Primero se cuenta, después se ve (decisión del dueño 29/12)$de$,
@@ -151,6 +198,39 @@ $a$),
   END IF;
 
   -- 3c · Primero se cuenta, después se ve (decisión del dueño 29/12)$a$),
+    ($de$  -- 4 · lo que vio el modal: los gastos, los pagos al personal (gastos 5) y$de$,
+     $a$  -- 3d · Una corrección de plata de esta caja sin resolver (decisión del dueño 30/12): avisa y no traba. Después de
+  --      contar, porque dice montos. Confirma quien manda las que vio, y si falta alguna vuelve a avisar. Sin esa
+  --      lista, vale haber escrito por qué se cierra igual, si no es la respuesta a algo que le falta a la caja.
+  IF jsonb_typeof(COALESCE(p_gastos_rendicion->'correcciones_vistas', 'null')) <> 'null' THEN
+    IF jsonb_typeof(p_gastos_rendicion->'correcciones_vistas') <> 'array'
+       OR jsonb_path_exists(p_gastos_rendicion, '$.correcciones_vistas[*] ? (@.type() != "number" || @ < 1 || @ > 999999999999999 || @ != @.floor())') THEN
+      RAISE EXCEPTION 'Las correcciones que se vieron vienen con un formato inválido' USING ERRCODE = '22023';
+    END IF;
+    v_vistas := ARRAY(SELECT (e #>> '{}')::numeric::bigint FROM jsonb_array_elements(p_gastos_rendicion->'correcciones_vistas') e);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM rendiciones_control rc
+                  WHERE rc.fecha = p_fecha AND rc.transportista_id = p_transportista_id AND rc.sucursal_id = v_sucursal_id) THEN
+    SELECT jsonb_agg(to_jsonb(x) - 'cliente' ORDER BY x.id), bool_or(x.id <> ALL (COALESCE(v_vistas, '{}'))),
+           string_agg(format('en la boleta #%s de %s cobró %s y el chofer pide %s', x.pedido_id, x.cliente, x.cobro,
+                             CASE WHEN x.pide = x.cobro THEN 'corregir lo que se entregó' ELSE 'corregirlo a ' || x.pide END), '; ' ORDER BY x.id)
+      INTO v_correcciones, v_sin_ver, v_cuales
+      FROM public._caja_correcciones(p_transportista_id, v_sucursal_id, p_fecha) x;
+  END IF;
+  IF v_correcciones IS NOT NULL THEN
+    v_motivo_falta := NULLIF(btrim(p_gastos_rendicion->>'motivo_incompleta', E' \t\n\r'), '');
+    IF v_sin_ver AND NOT (v_vistas IS NULL AND v_falta IS NULL AND COALESCE(length(v_motivo_falta) BETWEEN 3 AND 500, false)) THEN
+      RAISE EXCEPTION 'Esta caja tiene %: %. Resolvelo antes de cerrarla, o confirmá que la cerrás igual: para aceptarlo después hay que reabrir la caja. Si no ves dónde confirmarlo, actualizá la app.',
+        CASE jsonb_array_length(v_correcciones) WHEN 1 THEN 'una corrección de plata sin resolver' ELSE jsonb_array_length(v_correcciones) || ' correcciones de plata sin resolver' END, v_cuales
+        USING ERRCODE = '22023', HINT = 'correcciones_pendientes', DETAIL = v_correcciones::text;
+    ELSIF v_falta IS NULL AND length(v_motivo_falta) NOT BETWEEN 3 AND 500 THEN
+      RAISE EXCEPTION 'Escribí en pocas palabras por qué cerrás la caja igual' USING ERRCODE = '22023';
+    END IF;
+    v_correcciones := jsonb_strip_nulls(jsonb_build_object('por', auth.uid(), 'at', now(), 'motivo', v_motivo_falta, 'correcciones', v_correcciones));
+    IF v_falta IS NULL THEN v_motivo_falta := NULL; END IF;
+  END IF;
+
+  -- 4 · lo que vio el modal: los gastos, los pagos al personal (gastos 5) y$a$),
     ($de$    fecha, transportista_id, sucursal_id, estado, observaciones, efectivo_contado,
     controlada_at, controlada_por
   )
@@ -158,11 +238,11 @@ $a$),
     p_fecha, p_transportista_id, v_sucursal_id, p_estado, p_observaciones, v_contado,
     now(), auth.uid()
   )$de$, $a$    fecha, transportista_id, sucursal_id, estado, observaciones, efectivo_contado,
-    controlada_at, controlada_por, motivo_incompleta, faltaba, telefono_ultimo_contacto
+    controlada_at, controlada_por, motivo_incompleta, faltaba, telefono_ultimo_contacto, correcciones_avisadas
   )
   VALUES (
     p_fecha, p_transportista_id, v_sucursal_id, p_estado, p_observaciones, v_contado,
-    now(), auth.uid(), v_motivo_falta, v_falta, v_contacto
+    now(), auth.uid(), v_motivo_falta, v_falta, v_contacto, v_correcciones
   )$a$)
   ) AS t(de, a) LOOP
     IF (length(v_def) - length(replace(v_def, r.de, ''))) / length(r.de) <> 1 THEN
@@ -180,7 +260,8 @@ DECLARE v text;
 BEGIN
   SELECT string_agg(p.oid::regprocedure::text, ', ') INTO v
     FROM pg_proc p
-   WHERE p.oid IN ('public._caja_falta(uuid,bigint,date)'::regprocedure, 'public._caja_falta_texto(jsonb)'::regprocedure)
+   WHERE p.oid IN ('public._caja_falta(uuid,bigint,date)'::regprocedure, 'public._caja_falta_texto(jsonb)'::regprocedure,
+                   'public._caja_correcciones(uuid,bigint,date)'::regprocedure, 'public._cobro_texto(jsonb)'::regprocedure)
      AND (has_function_privilege('anon', p.oid, 'EXECUTE') OR has_function_privilege('authenticated', p.oid, 'EXECUTE'));
   IF v IS NOT NULL THEN
     RAISE EXCEPTION 'mig NNN chofer 5 · quedó expuesta: %', v;

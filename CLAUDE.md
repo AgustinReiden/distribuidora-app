@@ -493,8 +493,9 @@ suelta en `sucursales`.
   deshacer un rechazo le devuelve a la boleta un cobro o un saldo), y nunca quien hizo la parada. Cómo se anula una salvedad vive en
   `anular_salvedad_impl` (`anular_salvedad` sólo mira quién): los cambios van ahí.
   **La caja de quien usó la pantalla nueva ese día** no se cierra con paradas sin marcar o sin mandar, cobros para revisar
-  o cobros en la hoja sin cargar (`_caja_falta`), salvo con `motivo_incompleta`. Quien toma varias de estas filas usa
-  `_parada_tomar`, que tiene el orden de los locks.
+  o cobros en la hoja sin cargar (`_caja_falta`), salvo con `motivo_incompleta`. Con una corrección de plata sin
+  resolver avisa y se cierra igual confirmando las que se vieron (`correcciones_vistas`; si llegó otra, vuelve a avisar), y
+  queda en `correcciones_avisadas`. Quien toma varias de estas filas usa `_parada_tomar`, que tiene el orden de los locks.
 - **La diferencia de un canje es informativa** (#1329). `_aplicar_cambio_producto` mueve el
   stock y guarda `cambios_productos.diferencia_monto`, pero no toca `saldo_cuenta`: sin boleta
   ni pago detrás rompe CC-A y no se puede cobrar. Si hay que cobrarla, se hace un pedido.
