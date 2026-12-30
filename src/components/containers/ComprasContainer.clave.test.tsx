@@ -14,6 +14,7 @@ vi.mock('../../hooks/queries', () => {
   return {
     useComprasQuery: () => ({ data: [], isLoading: false }),
     useComprasTransferenciasQuery: () => ({ data: null }),
+    usePoliticasComercialesQuery: () => ({ politicas: { diasNotaCompraMesAnterior: 3 } }),
     useCompraQuery: () => ({ data: undefined }),
     useTraerCompraFresca: () => vi.fn(),
     useProveedoresQuery: () => ({ data: [] }),

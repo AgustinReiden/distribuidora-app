@@ -92,10 +92,10 @@ activa, salvo donde se dice «de todas las sucursales».
 |---|---|
 | Finalidad | Cargar compras leyendo la imagen de la factura. |
 | Base legal | Obligación legal contable; interés legítimo. |
-| Datos | Imagen de la factura (nombre y CUIT del proveedor, renglones, montos) en un bucket privado cuyo path empieza por la sucursal. |
-| Acceso | Admin y encargado (policies de Storage por sucursal activa). El depósito no lee compras. |
-| Retención | Fiscal, igual que T2. |
-| Destinatarios | Supabase Storage; Google Gemini (la imagen). |
+| Datos | Imagen de la factura (nombre y CUIT del proveedor, renglones, montos). Va en el pedido, se lee y se descarta; de ella queda sólo la compra que se registra. |
+| Acceso | Admin y encargado. El depósito no lee compras. |
+| Retención | La imagen no se guarda. La que sube una app sin actualizar la borra la función al leerla; si esa lectura no llega a empezar, queda en el bucket privado `facturas`, junto con las anteriores a este cambio, hasta que se vacíe a mano. La compra, fiscal, igual que T2. El comprobante es el papel. |
+| Destinatarios | Google Gemini (la imagen); Supabase Storage, sólo las que suba una app sin actualizar. |
 
 ## T8. Ubicación y rutas
 

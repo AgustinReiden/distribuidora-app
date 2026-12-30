@@ -1245,6 +1245,8 @@ export interface NotaCreditoFormInput {
    * recalcula). Ajuste sin mercadería: lo que declara quien la carga.
    */
   impuestosInternos?: number;
+  /** La del papel del proveedor (AAAA-MM-DD): el mes en el que resta. Sin ella, hoy. */
+  fecha?: string;
   usuarioId?: string | null;
   /** Vacío = ajuste sin mercadería (descuento, precio, II). */
   items: Array<{

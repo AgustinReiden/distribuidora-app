@@ -4,8 +4,10 @@
 // estructurados (schema v2) más advertencias de cuadre. Reemplaza al workflow
 // de n8n, que era público, sin auth y con la key en el workflow.
 //
-// Request (POST): { path } — objeto del bucket `facturas` que el front acaba de
-//   subir, con la forma `<sucursal_id>/<uuid>.<ext>` (ver ruta.ts).
+// Request (POST): el archivo en el cuerpo, con su Content-Type (image/*, application/pdf u
+//   octet-stream). No pasa por Storage: la foto no se guarda en ningún lado.
+//   Una app sin actualizar manda { path }, el objeto del bucket `facturas` que acaba de subir,
+//   con la forma `<sucursal_id>/<uuid>.<ext>` (ver ruta.ts): se baja, se borra y se lee.
 // Response 200: { success: true, data: FacturaV2, advertencias, modelo }
 // Error:        { success: false, error } con 4xx/5xx (mensajes para el usuario).
 //
@@ -41,6 +43,10 @@ const handler = crearHandler({
     const { data, error } = await getServiceRoleClient().storage.from(BUCKET_FACTURAS).download(objeto);
     if (error || !data) return null;
     return new Uint8Array(await data.arrayBuffer());
+  },
+  borrar: async (objeto) => {
+    const { error } = await getServiceRoleClient().storage.from(BUCKET_FACTURAS).remove([objeto]);
+    if (error) throw error;
   },
   generar: (pedido) => callGemini(pedido, { model: modelo }),
   geminiConfigurado: !!Deno.env.get("GEMINI_API_KEY"),

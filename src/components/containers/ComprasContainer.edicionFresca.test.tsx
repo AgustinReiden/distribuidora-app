@@ -24,6 +24,7 @@ const RECIEN_LEIDA = { id: 77, items: [{ id: 5 }, { id: 6 }] }
 vi.mock('../../hooks/queries', () => ({
   useComprasQuery: () => ({ data: [DE_LA_LISTA], isLoading: false }),
   useComprasTransferenciasQuery: () => ({ data: null }),
+  usePoliticasComercialesQuery: () => ({ politicas: { diasNotaCompraMesAnterior: 3 } }),
   useCompraQuery: () => ({ data: undefined }),
   useTraerCompraFresca: () => traerCompraFresca,
   useProveedoresQuery: () => ({ data: [] }),
