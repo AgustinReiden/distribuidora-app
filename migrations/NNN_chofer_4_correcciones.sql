@@ -229,7 +229,7 @@ AS $function$
         FROM public.pagos g WHERE g.id = ANY (public._cobro_pagos(co.id, k.sucursal_id))
       UNION ALL
       SELECT r.recorte->>'forma_pago', (r.recorte->>'monto')::numeric + COALESCE((r.recorte->>'redondeo')::numeric, 0),
-             -- Los suyos: los aplica siempre _parada_entregar (al llegar, cuando la oficina aplica la entrega, o al corregirla).
+             -- Los suyos no cuentan: los aplica siempre _parada_entregar, y antes de cargar el cobro (_parada_entrega_primero).
              r.salvedad_id = ANY (k.salvedades)
         FROM public._cobro_recortes(co.id, k.sucursal_id) r) z
      GROUP BY z.forma
@@ -580,7 +580,15 @@ BEGIN
   -- 1 · El cobro que había. Se deshace si cambió, o si cambia la mercadería (se vuelve a cargar igual, sobre el total nuevo).
   v_toca := (m.cambia_cobro OR m.cambia_entrega) AND m.como NOT IN ('no_hubo', 'anulado', 'descartado');
   IF v_toca AND m.como = 'cambiado' THEN
-    RAISE EXCEPTION 'El cobro de esta parada ya no está como se cargó (lo cambió la oficina, o le sacó plata un rechazo que no es de esta parada): corregilo desde la boleta.' USING ERRCODE = 'P0001', HINT = 'cobro_cambiado';
+    -- Si la corrección lo saca, alcanza con anularlo; y si además le saca la entrega, un pedido con una salvedad viva no
+    -- vuelve a la calle: la que cargó la oficina también se anula.
+    RAISE EXCEPTION 'El cobro de esta parada ya no está como se cargó (lo cambió la oficina, o le sacó plata un rechazo que no es de esta parada): %.',
+      CASE WHEN q->'cobro'->>'tipo' = 'pago' THEN 'corregilo desde la boleta'
+           WHEN m.cambia_entrega AND r.entrega = 'aplicada' AND r.resultado = 'entregado' AND NOT COALESCE((r.antes->>'entregado')::boolean, false)
+                AND EXISTS (SELECT 1 FROM salvedades_items s WHERE s.pedido_id = r.pedido_id AND s.estado_resolucion <> 'anulada' AND s.id <> ALL (r.salvedades))
+             THEN 'anulá el cobro de esta parada y la salvedad que cargó la oficina en ese pedido, y volvé a aceptar la corrección'
+           ELSE 'anulá el cobro de esta parada y volvé a aceptar la corrección' END
+      USING ERRCODE = 'P0001', HINT = 'cobro_cambiado';
   ELSIF m.cambia_cobro AND q IS NOT NULL AND m.como = 'descartado' THEN
     RAISE EXCEPTION 'El cobro de esta parada se descartó porque era la misma plata que ya había cargado la oficina: lo que hay que corregir es el cobro de la oficina.'
       USING ERRCODE = 'P0001', HINT = 'cobro_descartado';
@@ -671,6 +679,10 @@ BEGIN
       v_motivos := v_motivos || public._parada_motivos_cobro(r.id);
     END IF;
     IF v_carga THEN
+      IF public._parada_entrega_primero(r.id, ARRAY(SELECT b::bigint FROM jsonb_array_elements_text(q->'cobro'->'boletas') b)) THEN
+        RAISE EXCEPTION 'Primero resolvé la entrega de esa parada (aplicala o sacala de la lista), y después el cobro: si entra antes, la boleta o la caja quedan mal.'
+          USING ERRCODE = 'P0001', HINT = 'entrega_pendiente';
+      END IF;
       v_c := public._cobro_reparto_aplicar(r.cliente_id, v_suc,
                ARRAY(SELECT o.id::bigint FROM pedidos o JOIN jsonb_array_elements_text(q->'cobro'->'boletas') b ON b::bigint = o.id WHERE o.sucursal_id = v_suc AND o.cliente_id = r.cliente_id),
                q->'cobro'->'metodos', m.fecha_cobro, NULL, q->'cobro'->>'referencia', NULL, r.chofer_id, r.hoja_fecha, true,

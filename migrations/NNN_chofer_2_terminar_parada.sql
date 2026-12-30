@@ -1375,6 +1375,22 @@ GRANT EXECUTE ON FUNCTION public.vuelta_del_reparto_pendientes(date) TO authenti
 -- ---------------------------------------------------------------------------
 -- 9 · Lo que decide la oficina.
 -- ---------------------------------------------------------------------------
+CREATE FUNCTION public._parada_entrega_primero(p_parada_id bigint, p_boletas bigint[])
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SET search_path TO 'public', 'pg_temp'
+AS $function$
+  -- Si, antes de cargar un cobro de esas boletas, hay que resolver la entrega de la parada, que quedó sin aplicar:
+  --   · el pedido no está en la calle: la plata quedaría suelta y la boleta debiendo;
+  --   · rechazó algo que todavía no se descontó: el rechazo le sacaría esa plata al cobro, y el chofer la tiene en la mano.
+  --     Descontado antes, lo de más queda a favor del cliente.
+  SELECT EXISTS (SELECT 1 FROM public.paradas_terminadas p JOIN public.pedidos o ON o.id = p.pedido_id AND o.sucursal_id = p.sucursal_id
+                  WHERE p.id = p_parada_id AND p.entrega = 'sin_aplicar' AND p.resultado = 'entregado' AND p.pedido_id = ANY (p_boletas)
+                    AND o.estado <> 'cancelado' AND (o.estado NOT IN ('entregado', 'asignado') OR jsonb_array_length(p.no_entregado) > 0));
+$function$;
+REVOKE ALL ON FUNCTION public._parada_entrega_primero(bigint, bigint[]) FROM PUBLIC, anon, authenticated;
+
 CREATE FUNCTION public.resolver_cobro_para_revisar(p_id bigint, p_decision text, p_motivo text, p_huella text)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -1420,11 +1436,8 @@ BEGIN
   END IF;
 
   IF p_decision = 'aceptar' THEN
-    -- El pedido de la parada no está en la calle y su entrega todavía no se aplicó: aceptada ahora, la plata quedaría suelta
-    -- y la boleta debiendo. Primero se resuelve la entrega.
-    IF r.entrega = 'sin_aplicar' AND r.resultado = 'entregado' AND r.pedido_id = ANY (c.pedido_ids)
-       AND EXISTS (SELECT 1 FROM pedidos o WHERE o.id = r.pedido_id AND o.estado NOT IN ('entregado', 'asignado', 'cancelado', 'anulado')) THEN
-      RAISE EXCEPTION 'Primero resolvé la entrega de esa parada (aplicala o sacala de la lista): si no, la boleta queda debiendo y la plata suelta.'
+    IF public._parada_entrega_primero(r.id, c.pedido_ids) THEN
+      RAISE EXCEPTION 'Primero resolvé la entrega de esa parada (aplicala o sacala de la lista), y después el cobro: si entra antes, la boleta o la caja quedan mal.'
         USING ERRCODE = 'P0001', HINT = 'entrega_pendiente';
     END IF;
     -- En la caja de su día si sigue abierta; si no, en la de hoy. Nunca en la de mañana.
