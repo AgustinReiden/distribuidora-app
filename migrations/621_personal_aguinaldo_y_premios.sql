@@ -1,5 +1,5 @@
 -- =========================================================================
--- NNN · EL AGUINALDO Y LOS PREMIOS VAN EN RENGLÓN PROPIO (después de la 614)
+-- 621 · EL AGUINALDO Y LOS PREMIOS VAN EN RENGLÓN PROPIO (después de la 620)
 --
 -- Se aplica en LF, en una sola transacción. Ensayo: scripts/test-aguinaldo-y-premios.sql (sin esta
 -- migración falla).
@@ -33,7 +33,7 @@
 -- liquidar no los cuenta. Lo ya sumado a un sueldo queda como está.
 --
 -- ORDEN: después de la 614 (se escribe sobre su _eerr_periodo) y antes que la app. La app de
--- NNN_anular_liquidacion_conserva_pago los muestra como «Otro movimiento»; una anterior a ésa no los sabe
+-- 620_anular_liquidacion_conserva_pago los muestra como «Otro movimiento»; una anterior a ésa no los sabe
 -- titular y hay que recargarla antes de abrir la cuenta de quien tenga uno.
 --
 -- PREMISAS: md5(prosrc) de las cinco funciones de Personal y de Gastos, y la lista de tipos. En
@@ -73,17 +73,17 @@ BEGIN
   LOOP
     SELECT md5(prosrc) INTO v FROM pg_proc WHERE oid = to_regprocedure(r.f);
     IF v IS DISTINCT FROM r.h THEN
-      RAISE EXCEPTION 'mig NNN · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
+      RAISE EXCEPTION 'mig 621 · % cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', r.f, v;
     END IF;
   END LOOP;
   IF (SELECT prosrc FROM pg_proc WHERE oid = to_regprocedure('public._eerr_periodo(bigint,bigint[],date)'))
        NOT LIKE '%faltantes_conteo%' THEN
-    RAISE EXCEPTION 'mig NNN · falta la 614 (conteo_en_plata): va antes que ésta';
+    RAISE EXCEPTION 'mig 621 · falta la 614 (conteo_en_plata): va antes que ésta';
   END IF;
   SELECT pg_get_constraintdef(oid) INTO v FROM pg_constraint
    WHERE conrelid = 'public.empleado_movimientos'::regclass AND conname = 'empleado_movimientos_tipo_check';
   IF v IS DISTINCT FROM 'CHECK ((tipo = ANY (ARRAY[''mercaderia''::text, ''reintegro''::text, ''adelanto''::text, ''ajuste''::text, ''sueldo''::text, ''comision''::text, ''ajuste_comision''::text, ''pago''::text, ''faltante''::text, ''rotura''::text])))' THEN
-    RAISE EXCEPTION 'mig NNN · la lista de tipos de movimiento cambió: %', v;
+    RAISE EXCEPTION 'mig 621 · la lista de tipos de movimiento cambió: %', v;
   END IF;
 END
 $premisas$;
@@ -95,7 +95,7 @@ DECLARE
   n int := (length(p_def) - length(replace(p_def, p_viejo, ''))) / length(p_viejo);
 BEGIN
   IF n <> 1 THEN
-    RAISE EXCEPTION 'mig NNN · un ancla aparece % veces (esperaba 1): %', n, left(p_viejo, 120);
+    RAISE EXCEPTION 'mig 621 · un ancla aparece % veces (esperaba 1): %', n, left(p_viejo, 120);
   END IF;
   RETURN replace(p_def, p_viejo, p_nuevo);
 END
@@ -230,7 +230,7 @@ $a$    FROM pp JOIN public.empleados e ON e.id = pp.empleado_id;
 $a$,
 $a$    FROM pp JOIN public.empleados e ON e.id = pp.empleado_id;
 
-  -- mig NNN · El aguinaldo y los premios, aparte del sueldo y enteros en el mes de su fecha (decisiones
+  -- mig 621 · El aguinaldo y los premios, aparte del sueldo y enteros en el mes de su fecha (decisiones
   -- del dueño del 29/12). Los de un empleado de las dos van abajo, en lo compartido.
   WITH ap AS (
     SELECT p.empleado_id, p.sucursal_id,
@@ -302,7 +302,7 @@ BEGIN
 $a$                  WHERE l.empleado_id = p_empleado_id AND l.de_las_dos) THEN
 $a$,
 $a$                  WHERE l.empleado_id = p_empleado_id AND l.de_las_dos)
-     -- mig NNN: un aguinaldo o un premio se reparte aunque no haya ningún sueldo liquidado.
+     -- mig 621: un aguinaldo o un premio se reparte aunque no haya ningún sueldo liquidado.
      AND NOT EXISTS (SELECT 1 FROM public.empleado_movimientos m
                       WHERE m.empleado_id = p_empleado_id AND m.de_las_dos_al_cargar) THEN
 $a$);
@@ -320,7 +320,7 @@ BEGIN
 $a$transferencias?)\M')
 $a$,
 $a$transferencias?)\M')
-      -- mig NNN: los premios van en la cuenta del empleado. Sí son gasto los de clientes, los sorteos y las
+      -- mig 621: los premios van en la cuenta del empleado. Sí son gasto los de clientes, los sorteos y las
       -- rifas, y el del seguro, que es lo que se paga por la póliza.
       OR (y.n ~ '\mpremios?\M' AND y.n !~ '\m(clientes?|sorteos?|rifas?|seguros?)\M')
 $a$);
@@ -344,7 +344,7 @@ BEGIN
   -- El CHECK del nombre usa _rubro_es_sueldo y no se vuelve a mirar solo.
   SELECT string_agg(nombre, ', ') INTO v FROM public.gasto_rubros WHERE public._rubro_es_sueldo(nombre);
   IF v IS NOT NULL THEN
-    RAISE EXCEPTION 'mig NNN · hay rubros de gasto que pasan a ser de la cuenta del empleado: %', v;
+    RAISE EXCEPTION 'mig 621 · hay rubros de gasto que pasan a ser de la cuenta del empleado: %', v;
   END IF;
   SELECT string_agg(t.f, ', ') INTO v
     FROM (VALUES ('public.registrar_movimiento_empleado(bigint,jsonb,uuid)', true, true),
@@ -360,7 +360,7 @@ BEGIN
       OR has_function_privilege('authenticated', p.oid, 'EXECUTE') <> t.autenticado
       OR NOT has_function_privilege('service_role', p.oid, 'EXECUTE');
   IF v IS NOT NULL THEN
-    RAISE EXCEPTION 'mig NNN · cambiaron los permisos, el DEFINER o el search_path de: %', v;
+    RAISE EXCEPTION 'mig 621 · cambiaron los permisos, el DEFINER o el search_path de: %', v;
   END IF;
 END
 $post$;
