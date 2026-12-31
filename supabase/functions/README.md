@@ -49,6 +49,14 @@ SUPABASE_URL=https://localhost:54321
 SUPABASE_SERVICE_ROLE_KEY=eyJ... # del comando `supabase status`
 ```
 
+## Claves y altas de usuarios
+
+`clave-provisoria` (`{usuario_id}`) y `alta-usuario` (`{nombre, email, rol, sucursal_id}`) las llama la app con la
+sesión de un admin y devuelven una sola vez la clave que inventan. Quién puede lo decide la base
+(`clave_provisoria_preparar`, `alta_usuario_preparar`), no la función. Usan `APP_ORIGIN`, como `optimizar-ruta` y
+`escanear-factura`, y ningún secret nuevo. La clave no se escribe en ningún registro: ante un error de Auth se
+anota que falló, sin el detalle.
+
 ## Levantar localmente
 
 ```bash

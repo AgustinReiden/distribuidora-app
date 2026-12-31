@@ -15,7 +15,7 @@
     "pedido_historial": { "INSERT": "tabla" },
     "pedidos": { "UPDATE": ["estado", "fecha", "fecha_entrega", "fecha_entrega_programada", "notas", "retiro_deposito", "transportista_id"] },
     "perfil_roles": { "INSERT": "tabla", "DELETE": "tabla" },
-    "perfiles": { "UPDATE": "tabla" },
+    "perfiles": { "UPDATE": ["activo", "nombre", "rol", "zona"] },
     "productos": { "INSERT": "tabla", "UPDATE": "tabla", "DELETE": "tabla" },
     "promocion_productos": { "INSERT": "tabla" },
     "promocion_reglas": { "INSERT": "tabla" },

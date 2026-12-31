@@ -6,10 +6,14 @@
  * controla por fecha y chofer, y nada los cerraba: se acumularon 70 entre agosto
  * y octubre de 2026. `cerrar_recorridos_vencidos()` (mig 183, corregida en las
  * migs 330 y 334) pasa a `completado` los de días pasados (día argentino) sin
- * ninguna parada todavía 'asignado'; los que tienen pendientes quedan abiertos
- * y se cuentan (el script sale con 3 y el workflow queda rojo hasta que una
- * persona los resuelva). En prod no hay pg_cron (#661): este script, corrido por
- * `.github/workflows/cerrar-recorridos.yml`, es quien la llama.
+ * ninguna parada todavía 'asignado'; los que tienen pendientes quedan abiertos.
+ *
+ * Ésos los avisa `avisar_rutas_abiertas()` a la oficina de la sucursal, por la campanita. La corre
+ * pg_cron cada mañana (job `avisar-rutas-abiertas`) y acá va de respaldo: llamarla dos veces no
+ * avisa dos veces. Por eso una ruta abierta ya no deja rojo este workflow; rojo es que algo no corrió.
+ *
+ * También de respaldo, `revisar_telefonos_callados()`: avisa del teléfono que no vuelve y a los 7 días
+ * borra lo que había informado, que son datos de clientes. Corre aunque el aviso de rutas haya fallado.
  *
  * Requiere env: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY (la función es
  * server-only: sólo la ejecuta service_role).
@@ -30,7 +34,7 @@ const headers = {
   'Content-Type': 'application/json',
 };
 
-/** Llama un RPC por PostgREST. Muere con exit 2 si la llamada en sí falla:
+/** Llama un RPC por PostgREST. Si la llamada en sí falla, el script sale con 2:
  *  un cierre que no pudo correr tiene que verse rojo, no verde. */
 async function rpc(nombre, body = {}) {
   const res = await fetch(`${base}/rest/v1/rpc/${nombre}`, {
@@ -39,26 +43,40 @@ async function rpc(nombre, body = {}) {
     body: JSON.stringify(body),
   });
   if (!res.ok) {
-    console.error(`El RPC ${nombre}() falló: HTTP ${res.status}\n${await res.text()}`);
-    process.exit(2);
+    throw new Error(`El RPC ${nombre}() falló: HTTP ${res.status}\n${await res.text()}`);
   }
   return res.json();
 }
 
-// RETURNS TABLE(cerrados, con_pendientes): PostgREST la devuelve como array.
-const filas = await rpc('cerrar_recorridos_vencidos', { p_sucursal_id: null });
-const fila = Array.isArray(filas) ? filas[0] : null;
-if (!fila || !Number.isInteger(fila.cerrados) || !Number.isInteger(fila.con_pendientes)) {
-  console.error(`cerrar_recorridos_vencidos() devolvió algo inesperado: ${JSON.stringify(filas)}`);
-  process.exit(2);
+/** Rojo, pero sin cortar lo que sigue. Y no process.exit(): con la conexión todavía cerrándose, Node
+ *  se cae en Windows con otro código. */
+function fallo(err) {
+  console.error(err.message);
+  process.exitCode = 2;
 }
-console.log(`cerrar_recorridos_vencidos(): ${fila.cerrados} cerrado(s).`);
-if (fila.con_pendientes > 0) {
-  // Rut-B1 / Var-B17: el cierre en sí anduvo, pero un recorrido de un día pasado con una
-  // parada todavía 'asignado' traba la fecha de ese chofer (uq_recorrido_vigente) hasta que
-  // una persona la resuelva. Salir verde lo escondía: sale rojo (exit 3, distinto del 2 de
-  // "no pudo correr") y con una anotación, para que alguien lo vea en Actions.
-  console.log(`Quedan ${fila.con_pendientes} recorrido(s) de días pasados con paradas todavía asignadas: resolverlas a mano.`);
-  console.log(`::error title=Recorridos trabados::${fila.con_pendientes} recorrido(s) de días pasados con paradas todavía asignadas: hay que resolverlas a mano.`);
-  process.exit(3);
+
+try {
+  // RETURNS TABLE(cerrados, con_pendientes): PostgREST la devuelve como array.
+  const filas = await rpc('cerrar_recorridos_vencidos', { p_sucursal_id: null });
+  const fila = Array.isArray(filas) ? filas[0] : null;
+  if (!fila || !Number.isInteger(fila.cerrados) || !Number.isInteger(fila.con_pendientes)) {
+    throw new Error(`cerrar_recorridos_vencidos() devolvió algo inesperado: ${JSON.stringify(filas)}`);
+  }
+  console.log(`cerrar_recorridos_vencidos(): ${fila.cerrados} cerrado(s).`);
+  if (fila.con_pendientes > 0) {
+    console.log(`Quedan ${fila.con_pendientes} recorrido(s) de días pasados con boletas sin marcar: los resuelve la oficina.`);
+  }
+} catch (err) {
+  fallo(err);
+}
+
+for (const [nombre, que] of [
+  ['avisar_rutas_abiertas', 'aviso(s)'],
+  ['revisar_telefonos_callados', 'teléfono(s) avisado(s) o dado(s) de baja'],
+]) {
+  try {
+    console.log(`${nombre}(): ${await rpc(nombre)} ${que}.`);
+  } catch (err) {
+    fallo(err);
+  }
 }

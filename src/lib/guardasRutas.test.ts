@@ -61,6 +61,7 @@ const ENTRAN: Record<RutaGuardada, readonly Rol[]> = {
   '/mis-entregas': ['admin', 'encargado', 'preventista', 'transportista'],
   '/reportes': ['admin'],
   '/usuarios': ['admin'],
+  '/historial': ['admin'],
   '/proveedores': ['admin'],
   '/gastos': ['admin', 'encargado'],
   '/vehiculos': ['admin'],

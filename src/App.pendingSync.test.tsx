@@ -33,6 +33,7 @@ vi.mock('./hooks/useOfflineSync', () => ({ useOfflineSync: vi.fn() }))
 vi.mock('./hooks/useReparto', () => ({ useEnvioReparto: () => ({ cola: [] }) }))
 vi.mock('./lib/envioReparto', () => ({ faltaMandar: () => false }))
 vi.mock('./hooks/useRealtimeInvalidation', () => ({ useRealtimeInvalidation: vi.fn() }))
+vi.mock('./hooks/useInformarColaDelTelefono', () => ({ useInformarColaDelTelefono: vi.fn() }))
 vi.mock('./contexts/NotificationContext', () => ({
   NotificationProvider: ({ children }: { children: ReactNode }) => children,
   useNotification: () => ({ error: vi.fn(), warning: vi.fn(), success: vi.fn(), info: vi.fn() }),

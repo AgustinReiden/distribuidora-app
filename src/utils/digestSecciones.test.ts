@@ -37,6 +37,8 @@ const SECCIONES_EN_LA_BASE = [
   'riesgo_preventistas',
   'mis_ventas',
   'mis_atrasados',
+  'rutas_abiertas',
+  'transferencias',
 ];
 
 describe('SECCIONES_DIGEST', () => {
@@ -113,7 +115,7 @@ describe('seccionesParaRol', () => {
       [
         'ventas', 'top_clientes', 'top_productos', 'stock_critico', 'deuda',
         'pendientes_entrega', 'pendientes_pago', 'recorridos', 'rendiciones',
-        'vencimientos', 'riesgo_preventistas',
+        'vencimientos', 'riesgo_preventistas', 'rutas_abiertas', 'transferencias',
       ].sort(),
     );
   });

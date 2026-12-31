@@ -12,4 +12,4 @@
  *
  * Un literal de string, como PRODUCTO_COLUMNAS: supabase-js tipa el `select` desde el texto.
  */
-export const PERFIL_COLUMNAS = 'id, nombre, rol, activo, created_at, zona'
+export const PERFIL_COLUMNAS = 'id, nombre, rol, activo, created_at, zona, clave_provisoria'

@@ -6,7 +6,7 @@
  * usuario se lo sigue editando.
  */
 import '@testing-library/jest-dom/vitest'
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import UsuariosContainer from './UsuariosContainer'
 import type { PerfilDB } from '../../types'
@@ -40,6 +40,9 @@ vi.mock('../../contexts/NotificationContext', () => ({
 vi.mock('../../hooks/useResetOnSucursalChange', () => ({
   useResetOnSucursalChange: () => undefined,
 }))
+vi.mock('../modals/ModalClaveProvisoria', () => ({ default: () => null }))
+// En qué sucursales trabaja se prueba en UsuariosContainer.claveYSucursales.test.tsx.
+vi.mock('../modals/SucursalesDeUsuario', () => ({ default: () => null }))
 vi.mock('../../contexts/SucursalContext', () => ({
   useSucursal: () => ({ currentSucursalNombre: 'Sucursal de prueba' }),
 }))
@@ -47,6 +50,8 @@ vi.mock('../../contexts/SucursalContext', () => ({
 // La lista y el formulario son lazy: el import en frío, con la máquina cargada, pasa los 5 s de
 // setup.js. La cota sólo cuenta cuando el elemento NO aparece (si aparece, findBy vuelve en el acto).
 const ESPERA_LAZY = { timeout: 20000 }
+// Con la máquina muy cargada ni esos 20 s alcanzaban para el primer import: se hace antes.
+beforeAll(async () => { await import('../vistas/VistaUsuarios'); await import('../modals/ModalUsuario') }, 120000)
 
 beforeEach(() => {
   vi.clearAllMocks()

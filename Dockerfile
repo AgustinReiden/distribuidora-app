@@ -25,13 +25,14 @@ ARG VITE_GOOGLE_MAP_ID
 # Key de mosaicos CARTO del mapa Leaflet. Sin esto el mapa cae a OpenStreetMap.
 ARG VITE_CARTO_API_KEY
 ARG VITE_SENTRY_DSN
-ARG VITE_APP_VERSION
 ARG VITE_TELEGRAM_BOT_USERNAME
 ARG VITE_N8N_WEBHOOK_URL
 # Identidad del build para /version.json. Sin esto el build cae al fallback por
 # timestamp (`t<base36>`), que sirve para detectar deploys nuevos pero no dice
 # qué commit corre: pasarle el SHA hace que el dato sirva para soporte.
 ARG VITE_BUILD_ID
+# El commit que publica Coolify: lo pasa si «Source commit availability» está en «Available during build».
+ARG SOURCE_COMMIT
 
 RUN npm run build:strict
 

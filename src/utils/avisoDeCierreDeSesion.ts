@@ -9,7 +9,7 @@
  * que sobrevive hasta que se monta el login.
  */
 
-export type MotivoDeCierre = 'inactividad' | 'desactivado'
+export type MotivoDeCierre = 'inactividad' | 'desactivado' | 'sesion-cerrada'
 
 const CLAVE = 'sesion:motivo-de-cierre'
 
@@ -19,6 +19,8 @@ export const MENSAJES_DE_CIERRE: Record<MotivoDeCierre, string> = {
   inactividad: 'Tu sesión se cerró por inactividad. Ingresá de nuevo para seguir.',
   // 1600-b15: un desactivado con el token todavía vivo veía la app vacía, sin explicación.
   desactivado: 'Tu usuario está desactivado, así que no podés usar la app. Si tenías un pedido o un cobro a medio cargar, no se guardó; lo que quedó en la cola de este teléfono sin señal se conserva. Consultá con el administrador.',
+  // Cambiar la clave (o que te pongan una provisoria) cierra las sesiones de los otros equipos.
+  'sesion-cerrada': 'Tu sesión en este equipo se cerró. Si se cambió tu clave, ingresá con la de ahora. Si tenías algo a medio cargar, no se guardó; lo que quedó en la cola de este teléfono sin señal se conserva.',
 }
 
 function esMotivo(valor: unknown): valor is MotivoDeCierre {

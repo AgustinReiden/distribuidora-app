@@ -1,4 +1,4 @@
-import { UserCog, Edit2 } from 'lucide-react';
+import { UserCog, UserPlus, Edit2 } from 'lucide-react';
 import { getRolLabel } from '../../utils/formatters';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
@@ -15,6 +15,7 @@ export interface VistaUsuariosProps {
   errorEmails?: boolean;
   onReintentarEmails?: () => void;
   onEditarUsuario: (usuario: PerfilDB) => void;
+  onNuevoUsuario: () => void;
 }
 
 export default function VistaUsuarios({
@@ -22,15 +23,17 @@ export default function VistaUsuarios({
   loading,
   errorEmails = false,
   onReintentarEmails,
-  onEditarUsuario
+  onEditarUsuario,
+  onNuevoUsuario
 }: VistaUsuariosProps) {
   return (
     <div className="space-y-4">
-      <div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold text-gray-800 dark:text-white">Usuarios</h1>
-        <p className="text-gray-600 dark:text-gray-400 text-sm mt-1">
-          Para crear usuarios, hacelo desde Supabase → Authentication → Users
-        </p>
+        <Button variant="primary" size="md" onClick={onNuevoUsuario}>
+          <UserPlus className="w-4 h-4" aria-hidden="true" />
+          Nuevo usuario
+        </Button>
       </div>
 
       {errorEmails && !loading && (
@@ -78,6 +81,9 @@ export default function VistaUsuarios({
                       }`}>
                         {usuario.activo ? 'Activo' : 'Inactivo'}
                       </span>
+                      {usuario.clave_provisoria && (
+                        <span className="block mt-1 text-xs text-amber-700 dark:text-amber-400">Falta que elija su clave</span>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-right">
                       <Button
