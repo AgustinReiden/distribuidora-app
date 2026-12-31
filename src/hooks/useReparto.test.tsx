@@ -15,7 +15,7 @@ vi.mock('../lib/supabase', () => ({
   },
   MARCA_DE_BUILD: 'prueba',
 }))
-const avisos = vi.hoisted(() => ({ warning: vi.fn() }))
+const avisos = vi.hoisted(() => ({ warning: vi.fn(), info: vi.fn() }))
 vi.mock('../contexts/NotificationContext', () => ({ useNotification: () => avisos }))
 const { useReparto } = await import('./useReparto')
 const { agregar, borrar, cambiar, leerCola } = await import('../lib/colaReparto')
@@ -65,6 +65,20 @@ describe('la hoja del chofer', () => {
     expect((await leerCola('u1')).map(x => x.clave)).toEqual(['de-hoy', 'falta'])
     // La que no entró no se ve más en ningún lado: se lo dice antes de sacarla.
     expect(avisos.warning).toHaveBeenCalledExactlyOnceWith('No entró tu corrección de Kiosco Rosa: Tu caja ya cerró', { persist: true })
+  })
+
+  it('la que resolvió la oficina se ve mientras dure esa ruta, aunque la hayan sacado de la hoja; la de ayer se va diciendo qué pasó', async () => {
+    const { result } = renderHook(() => useReparto('u1', 1))
+    await waitFor(() => { expect(result.current.ruta).not.toBeNull() })
+    await act(async () => { await result.current.preparar() })
+    const deHoy = await agregar({ ...deCorreccion('de-hoy', 7, { parada_id: null }), tipo: 'parada', envio: { terminada_at: '2027-01-04T13:00:00Z' } } as never)
+    const deAyer = await agregar({ ...deCorreccion('de-ayer', 6, { parada_id: null }), tipo: 'parada', envio: { terminada_at: '2027-01-03T13:00:00Z' } } as never)
+    const suCorreccion = await agregar(deCorreccion('su-correccion', 6, { parada_id: null }, 'de-ayer'))
+    for (const x of [deHoy, deAyer, suCorreccion]) await cambiar(x.id, { estado: 'resuelta', resolucion: 'La cargué a mano' })
+    servidor.contesta = fn => ({ data: fn === 'mi_reparto' ? { fecha: '2027-01-04', pantalla_nueva: true, margen_redondeo: 70, paradas: [parada(2)] } : { success: true }, error: null })
+    await act(async () => { await result.current.pedir() })
+    expect((await leerCola('u1')).map(x => x.clave)).toEqual(['de-hoy'])
+    expect(avisos.info).toHaveBeenCalledExactlyOnceWith('La oficina resolvió tu parada de Kiosco Rosa: La cargué a mano', { persist: true })
   })
 
   it('no saca la parada que espera su corrección, ni lo de otra sucursal', async () => {

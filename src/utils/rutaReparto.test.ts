@@ -127,6 +127,13 @@ describe('la ruta', () => {
     expect(deHoy[0].quedo).toBeNull()
     expect(deAntes.map(x => [x.id, x.sucursal, x.parada.pedido_id])).toEqual([[-100, 2, 1], [-5, 1, 1], [-800, 1, 8]])
   })
+  it('una que resolvió la oficina no tiene corrección que mostrar, y si había pedido una dice que no salió', () => {
+    const resuelta = enCola(1, { estado: 'resuelta', resolucion: 'La cargué a mano' })
+    const correccion = { ...enCola(1, { id: 101, clave: 'c1', estado: 'resuelta' }), tipo: 'correccion', de: resuelta.clave, envio: { parada_id: null, motivo: 'no_era_esta', nota: null, propuesta: null } } as EnCola
+    const [sola] = verRuta(ruta([parada(1)]), [resuelta], 1).deHoy
+    const [con] = verRuta(ruta([parada(1)]), [resuelta, correccion], 1).deHoy
+    expect([sola.correccion, sola.correccionSinSalir, con.correccion, con.correccionSinSalir]).toEqual([null, false, null, true])
+  })
   it('la que sigue: la próxima de la ruta, después las que saltó y al final las de más tarde', () => {
     const { deHoy } = verRuta(ruta([1, 2, 3, 4].map(i => parada(i)), [2]), [enCola(3)], 1)
     expect(siguiente(deHoy, null)?.id).toBe(1)

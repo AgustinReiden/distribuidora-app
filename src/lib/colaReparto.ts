@@ -2,7 +2,8 @@
  * Lo que el chofer terminó, guardado en su teléfono hasta que la oficina lo tenga.
  *
  * Base propia, aparte de la cola de pedidos (`offlineDb`): lo de acá es una entrega y un cobro. Una parada sin mandar
- * no se descarta nunca y sale con la clave con que se guardó; de las correcciones vale la última que pidió. Cerrar sesión no la borra: queda oculta hasta que vuelva a entrar el
+ * no se descarta nunca y sale con la clave con que se guardó, salvo que el sistema no la haya aceptado y la oficina la dé
+ * por resuelta; de las correcciones vale la última que pidió. Cerrar sesión no la borra: queda oculta hasta que vuelva a entrar el
  * mismo usuario, que es quien la puede mandar.
  *
  * Lo enviado se queda un rato más: hasta que llega una hoja de ruta pedida después de mandarlo, es lo único que dice que esa
@@ -27,12 +28,15 @@ export type NuevaEnCola = Comun & ({ tipo: 'parada'; envio: EnvioParada } | { ti
 export type EnCola = NuevaEnCola & {
   /** El orden en que se cargaron. */
   id: number
-  estado: 'pendiente' | 'rechazada' | 'enviada'
+  /** resuelta: no entró, y la oficina se ocupó. No se manda más. */
+  estado: 'pendiente' | 'rechazada' | 'resuelta' | 'enviada'
   /** Por qué no la aceptó la oficina. */
   error: string | null
+  /** Lo que dijo la oficina al darla por resuelta. */
+  resolucion?: string
   respuesta: RespuestaParada | null
 }
-type Cambio = Partial<Pick<EnCola, 'estado' | 'error' | 'respuesta'>> & { envio?: EnCola['envio'] }
+type Cambio = Partial<Pick<EnCola, 'estado' | 'error' | 'resolucion' | 'respuesta'>> & { envio?: EnCola['envio'] }
 
 class BaseDelReparto extends Dexie {
   cola!: Table<EnCola, number>

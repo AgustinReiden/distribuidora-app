@@ -32,11 +32,12 @@ function Recien({ v, que, mandando, onVer }: { v: ParadaVista; que: 'terminada' 
   if (que === 'tarde') return <div role="status"><Nota><b className="block">{nombre}: queda para más tarde</b>Te la vuelvo a mostrar al final.</Nota></div>
   if (que === 'oficina') return <div role="status"><Nota tono="celeste"><b className="block">{nombre}</b>{comoQuedo(v, 0)}.</Nota></div>
   const entro = v.salida === 'enviada' || v.quedo === 'oficina'
+  const comoFue = v.salida === 'rechazada' || v.salida === 'resuelta' ? '' : v.quedo === 'oficina' ? ': cambio hecho' : v.borrador?.motivo ? ': no se entregó' : ': listo'
   return (
     <div role="status" className={`mb-3 flex items-center justify-between gap-3 rounded-[14px] px-3 py-2.5 text-[15.5px] ${entro ? 'bg-green-100 text-green-900 dark:bg-green-950 dark:text-green-200' : 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200'}`}>
       <span>
-        <b className="block">{nombre}: {v.quedo === 'oficina' ? 'cambio hecho' : v.borrador?.motivo ? 'no se entregó' : 'listo'}</b>{' '}
-        {entro ? 'La oficina ya lo tiene.' : v.salida === 'rechazada' ? 'No entró. Tocá para ver por qué.' : mandando ? 'Guardado acá, enviando…' : 'Guardado acá, falta enviar.'}
+        <b className="block">{nombre}{comoFue}</b>{' '}
+        {entro ? 'La oficina ya lo tiene.' : v.salida === 'resuelta' ? 'La resolvió la oficina.' : v.salida === 'rechazada' ? 'No entró. Tocá para ver por qué.' : mandando ? 'Guardado acá, enviando…' : 'Guardado acá, falta enviar.'}
       </span>
       {v.quedo === 'terminada' && <button type="button" onClick={onVer} className="min-h-[44px] flex-none font-semibold underline underline-offset-4">Ver o corregir</button>}
     </div>
@@ -110,7 +111,7 @@ export function VistaLista({ enfocar, deHoy, deAntes, margen, aMedias, onVer }: 
       <ul>{deHoy.map((v, i) => <Fila key={v.id} v={v} numero={i + 1} margen={margen} onVer={() => { onVer(v.id) }} />)}</ul>
       {deAntes.length > 0 && (
         <>
-          <h3 className="mt-5 text-lg font-bold">Sin enviar, de otra ruta</h3>
+          <h3 className="mt-5 text-lg font-bold">{deAntes.some(v => v.salida === 'resuelta') ? 'De otra ruta' : 'Sin enviar, de otra ruta'}</h3>
           <ul>{deAntes.map(v => <Fila key={v.id} v={v} numero={null} margen={margen} onVer={() => { onVer(v.id) }} />)}</ul>
         </>
       )}
@@ -128,6 +129,7 @@ const QUE_PIDIO: Record<MotivoCorreccion, string> = {
 function ComoEsta({ v }: { v: ParadaVista }): ReactElement {
   const c = v.cobro
   if (v.salida === 'rechazada') return <Nota tono="roja"><b>No entró.</b> {v.error?.replace(/\.$/, '')}. Anotala en la hoja y avisá a la oficina.</Nota>
+  if (v.salida === 'resuelta') return <Nota tono="verde"><b>La resolvió la oficina.</b> Dijeron: {v.resolucion?.replace(/\.$/, '')}. No hace falta que la mandes.{v.correccionSinSalir && ' La corrección que pediste no salió: si hace falta, contales.'}</Nota>
   if (v.salida === 'pendiente') return <Nota><b>Guardado en este teléfono, falta enviar.</b> Sale cuando haya señal y la app esté abierta.</Nota>
   if (c?.estado === 'para_revisar') return <Nota><b>{PORQUE_EN_REVISION[c.motivos?.[0] ?? ''] ?? 'El cobro no coincide con lo que tiene la oficina.'}</b> Lo tuyo quedó en revisión: no se pierde y no se cuenta dos veces.</Nota>
   const porque = c?.resuelto_motivo ? ` Dijeron: ${c.resuelto_motivo}` : ''

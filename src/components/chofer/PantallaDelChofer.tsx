@@ -151,6 +151,7 @@ export default function PantallaDelChofer({ reparto, usuario, sucursal, onVolver
   const pedirCorreccion = (motivo: MotivoCorreccion, nota: string | null, propuesta: Propuesta | null): Promise<void> => ocupandose(async () => {
     const v = buscar(e.viendo)
     if (!v) { poner({ error: YA_SALIO }); return }
+    if (v.salida === 'resuelta') { poner({ error: `La oficina ya resolvió esta parada mientras la corregías. Dijeron: ${v.resolucion ?? ''}. Si hay que cambiar algo, contales.` }); return }
     // Vuelve a la parada en el acto y la corrección aparece al quedar guardada. Si el teléfono no la guarda, vuelve acá y lo dice.
     const hecha: Estado = { ...e, vista: 'hecha', pila: [], error: null, ...LIMPIA }
     let volvio = false
@@ -252,7 +253,7 @@ export default function PantallaDelChofer({ reparto, usuario, sucursal, onVolver
     const v = buscar(e.viendo)
     switch (e.vista) {
       case 'salida': return {
-        cuerpo: <VistaSalida enfocar={enfocar} ruta={ruta} estado={salida} deAntes={deAntes.length} />,
+        cuerpo: <VistaSalida enfocar={enfocar} ruta={ruta} estado={salida} deAntes={deAntes.filter(x => x.salida !== 'resuelta').length} />,
         pie: ruta?.preparadaEn ? <Boton tipo="principal" onClick={() => { poner({ vista: 'parada', pila: [] }) }}>Ir a la primera parada</Boton>
           : ruta && ruta.paradas.length === 0 ? <Boton tipo="principal" disabled={ocupado} onClick={() => { void ocupandose(async () => { await pedir() }) }}>Buscar de nuevo</Boton>
           : <Boton tipo="principal" disabled={ocupado} onClick={() => { void preparar() }}>Preparar salida</Boton>,
@@ -270,7 +271,7 @@ export default function PantallaDelChofer({ reparto, usuario, sucursal, onVolver
         pie: (
           <>
             {v.salida === 'rechazada' && <Boton tipo="principal" disabled={ocupado} onClick={() => { void probarDeNuevo(v.enCola!.id) }}>Probar de nuevo</Boton>}
-            {v.quedo === 'terminada' && v.salida !== 'rechazada' && (
+            {v.quedo === 'terminada' && v.salida !== 'rechazada' && v.salida !== 'resuelta' && (
               <>
                 {v.correccion?.estado === 'pendiente' && v.correccion.motivo === 'no_era_esta' && <Boton tipo="principal" onClick={() => { corregir(borradorVacio(), 'parada', true) }}>Ahora sí estoy acá: cargarla</Boton>}
                 <Boton onClick={() => { ir('mal') }}>{v.correccion?.estado === 'pendiente' ? 'Cambiar lo que pedí' : 'Me equivoqué'}</Boton>

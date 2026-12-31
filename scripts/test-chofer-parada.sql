@@ -14,6 +14,7 @@
 --   llega el martes. (1 a 6: las pruebas que aprobó el dueño el 30/12/2026. 2.03, 2.04 y 4.10
 --   esperan lo aprobado, pero se arman distinto: la boleta de otro reparto la carga un administrador, porque un encargado no
 --   puede ponerle a un chofer una boleta que llevó otro; y la 4.10 lee la caja en una sentencia aparte.)
+--   5.16 a 5.29 · La parada que el sistema no aceptó (aprobadas el 31/12/2026); 5.30 a 5.40 salieron al programar y al revisar.
 --   7 y 8 · Bordes de las correcciones y del cierre que salieron al programar, y lo que encontró la revisión independiente
 --   (7.18 en adelante). 8.11 a 8.17 son también de aceptación: cerrar con una corrección de plata sin resolver (30/12/2026).
 --   9 · Qué movimientos toman la caja.
@@ -1744,6 +1745,243 @@ BEGIN
   RETURN pg_temp.rechazo('sacarlo sin decir por qué', sin, 'por qué|motivo') || pg_temp.paso('sacarlo de la lista', a) || pg_temp.n('ya no está', 0, pg_temp.en_hoja(b[2])) || pg_temp.paso('cerrar sin más preguntas', k)
       || pg_temp.n('debe', 1000, pg_temp.debe(b[2]));
 END $f$;
+-- ------------------------------------------------------------------ 5.16 a 5.29 · la que el sistema no aceptó -
+-- El teléfono le cuenta a la oficina cuál no entró y por qué, y un administrador la da por resuelta (dueño, 31/12/2026).
+INSERT INTO casos VALUES
+ ('5.16','El teléfono avisa cuál no entró: la oficina ve qué había cargado y por qué, y nada de eso queda cargado'),
+ ('5.17','Un administrador la da por resuelta: la caja se cierra sin pedir motivo, y queda quién y por qué'),
+ ('5.18','Darla por resuelta sin decir por qué'), ('5.19','Quién puede darla por resuelta'),
+ ('5.20','Le quedaban dos sin mandar y una se dio por resuelta: la caja sigue pidiendo por la otra'),
+ ('5.21','El teléfono, que todavía no sabía, la avisa otra vez: no vuelve a contar y se entera de por qué'),
+ ('5.22','Ya resuelta, el chofer la manda otra vez: no entra'), ('5.23','La manda otra vez antes de que la resuelvan, y entra: sale sola de la lista'),
+ ('5.24','La avisa dos veces: figura una'), ('5.25','Es de ayer: destraba la caja de ayer y la de hoy'),
+ ('5.26','El pedido sigue sin marcar: resolverla no lo tapa'), ('5.27','El teléfono avisa algo que no se entiende: la oficina igual se entera'),
+ ('5.28','Darla por resuelta dos veces'), ('5.29','La oficina ve si esa boleta ya la cargó a mano o no');
+CREATE FUNCTION pg_temp.una_que_no(e jsonb, p_clave uuid, p_error text DEFAULT 'El pedido no está en tu reparto') RETURNS jsonb LANGUAGE sql AS $f$
+  SELECT jsonb_build_array(jsonb_build_object('clave', p_clave, 'envio', e, 'error', p_error)) $f$;
+CREATE FUNCTION pg_temp.avisa(p_k text, p_sin_mandar int, p_no jsonb) RETURNS jsonb LANGUAGE sql AS $f$
+  SELECT pg_temp.r(p_k, format('SELECT public.reparto_contacto(%s, ''prueba'', %L::jsonb)', p_sin_mandar, p_no)) $f$;
+CREATE FUNCTION pg_temp.no_entraron(p_k text DEFAULT 'EN') RETURNS jsonb LANGUAGE sql AS $f$
+  SELECT COALESCE(pg_temp.pendientes(p_k)->'paradas_rechazadas', '[]'::jsonb) $f$;
+CREATE FUNCTION pg_temp.la_que_no(p bigint, p_k text DEFAULT 'EN') RETURNS jsonb LANGUAGE sql AS $f$
+  SELECT x FROM jsonb_array_elements(pg_temp.no_entraron(p_k)) x WHERE x->>'pedido_id' = p::text $f$;
+CREATE FUNCTION pg_temp.por_resuelta(p_k text, p_id bigint, p_motivo text DEFAULT 'prueba: la cargué a mano') RETURNS jsonb LANGUAGE sql AS $f$
+  SELECT pg_temp.r(p_k, format('SELECT public.resolver_parada_rechazada(%L::bigint, %L)', p_id, p_motivo)) $f$;
+-- Una de verdad: la boleta la lleva otro chofer, CH cobró $ 1.000 en efectivo y el sistema no la acepta. Su clave.
+CREATE FUNCTION pg_temp.no_entra(p bigint, e jsonb) RETURNS uuid LANGUAGE plpgsql AS $f$
+DECLARE k uuid := gen_random_uuid(); j jsonb := pg_temp.terminar('CH', e, k);
+BEGIN
+  IF NOT j ? 'error' THEN RAISE EXCEPTION 'esta parada tenía que rechazarse: %', j; END IF;
+  j := pg_temp.avisa('CH', 1, pg_temp.una_que_no(e, k, substr(j->>'error', 7)));
+  IF j ? 'error' THEN RAISE EXCEPTION 'el teléfono no pudo avisar: %', j; END IF;
+  RETURN k;
+END $f$;
+
+-- Otra parada de ese día, que sí entró: $ 1.000 en efectivo. Sin nada que rendir, la caja no se cierra.
+CREATE FUNCTION pg_temp.trabajo(p_dias int DEFAULT 0) RETURNS bigint LANGUAGE sql AS $f$
+  SELECT pg_temp.hecha('CH', pg_temp.envio(pg_temp.boleta(pg_temp.cliente(), 10, 'CH', p_dias), pg_temp.pago(pg_temp.ef(1000)), p_dias)) $f$;
+
+CREATE FUNCTION pg_temp.c5_16() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10, 'C2'); k uuid := pg_temp.no_entra(p, pg_temp.envio(p, pg_temp.pago(pg_temp.ef(1000)))); x jsonb := pg_temp.la_que_no(p);
+BEGIN
+  RETURN pg_temp.b('la oficina la ve', x IS NOT NULL) || pg_temp.t('de quién', 'ZZ CH', x->>'chofer_nombre') || pg_temp.t('qué cliente', 'ZZ prueba chofer', x->>'cliente_nombre')
+      || pg_temp.t('de qué día', pg_temp.hoy()::text, x->>'fecha') || pg_temp.t('qué había cargado', 'entregado', x->>'resultado')
+      || pg_temp.n('cuánto había cobrado', 1000, (x->'cobro'->'metodos'->0->>'monto')::numeric) || pg_temp.b(format('por qué no entró: %s', x->>'error'), x->>'error' ~ 'no está en tu reparto')
+      || pg_temp.n('no cobró nada', 0, pg_temp.pagado(p)) || pg_temp.t('ni la entregó', 'asignado', pg_temp.estado(p)) || pg_temp.n('ni está en la caja', 0, pg_temp.caja('CH'));
+END $f$;
+CREATE FUNCTION pg_temp.c5_17() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE t bigint := pg_temp.trabajo(); c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10, 'C2'); k uuid := pg_temp.no_entra(p, pg_temp.envio(p, pg_temp.pago(pg_temp.ef(1000)))); x jsonb := pg_temp.la_que_no(p); antes jsonb; j jsonb; d jsonb; q jsonb;
+BEGIN
+  antes := pg_temp.cerrar('EN', 'CH');
+  j := pg_temp.por_resuelta('AD', (x->>'id')::bigint, 'prueba: era de otro chofer');
+  d := pg_temp.cerrar('EN', 'CH');
+  EXECUTE 'SELECT to_jsonb(r) FROM public.paradas_rechazadas r WHERE id = $1' INTO q USING (x->>'id')::bigint;
+  RETURN pg_temp.rechazo('antes, cerrar sin motivo', antes, 'sin mandar') || pg_temp.paso('darla por resuelta', j) || pg_temp.b('sale de la lista', pg_temp.la_que_no(p) IS NULL)
+      || pg_temp.paso('después, cerrar sin motivo', d) || pg_temp.t('la caja', 'confirmada', pg_temp.caja_estado('CH'))
+      || pg_temp.t('quién', pg_temp.u('AD')::text, q->>'resuelta_por') || pg_temp.t('por qué', 'prueba: era de otro chofer', q->>'resuelto_motivo') || pg_temp.b('cuándo', q->>'resuelta_at' IS NOT NULL)
+      || pg_temp.n('no cobra nada', 0, pg_temp.pagado(p)) || pg_temp.t('ni entrega nada', 'asignado', pg_temp.estado(p)) || pg_temp.n('ni toca la caja', 1000, pg_temp.caja('CH'));
+END $f$;
+CREATE FUNCTION pg_temp.c5_18() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE t bigint := pg_temp.trabajo(); c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10, 'C2'); k uuid := pg_temp.no_entra(p, pg_temp.envio(p, pg_temp.pago(pg_temp.ef(1000)))); i bigint := (pg_temp.la_que_no(p)->>'id')::bigint;
+BEGIN
+  RETURN pg_temp.rechazo('sin motivo', pg_temp.por_resuelta('AD', i, NULL), 'por qué') || pg_temp.rechazo('con espacios', pg_temp.por_resuelta('AD', i, '   '), 'por qué')
+      || pg_temp.b('sigue en la lista', pg_temp.la_que_no(p) IS NOT NULL) || pg_temp.rechazo('la caja sigue pidiendo el motivo', pg_temp.cerrar('EN', 'CH'), 'sin mandar');
+END $f$;
+CREATE FUNCTION pg_temp.c5_19() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10, 'C2'); x uuid := pg_temp.no_entra(p, pg_temp.envio(p, pg_temp.pago(pg_temp.ef(1000)))); i bigint := (pg_temp.la_que_no(p)->>'id')::bigint; k text; v text := '';
+BEGIN
+  FOREACH k IN ARRAY ARRAY['EN', 'CH', 'C2', 'PV', 'DE', 'AX'] LOOP v := v || pg_temp.no_puede(k || ' la da por resuelta', pg_temp.por_resuelta(k, i)); END LOOP;
+  RETURN v || pg_temp.b('un encargado la ve', pg_temp.la_que_no(p, 'EN') IS NOT NULL) || pg_temp.b('el administrador de otra sucursal, no', pg_temp.la_que_no(p, 'AX') IS NULL)
+      || pg_temp.paso('un administrador', pg_temp.por_resuelta('AD', i));
+END $f$;
+CREATE FUNCTION pg_temp.c5_20() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE t bigint := pg_temp.trabajo(); c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10, 'C2'); e jsonb := pg_temp.envio(p, pg_temp.pago(pg_temp.ef(1000))); k uuid := pg_temp.no_entra(p, e); antes jsonb; j jsonb;
+BEGIN
+  PERFORM pg_temp.avisa('CH', 2, pg_temp.una_que_no(e, k));
+  antes := pg_temp.cerrar('EN', 'CH'); j := pg_temp.por_resuelta('AD', (pg_temp.la_que_no(p)->>'id')::bigint);
+  RETURN pg_temp.rechazo('antes', antes, '2 paradas sin mandar') || pg_temp.paso('darla por resuelta', j) || pg_temp.rechazo('después', pg_temp.cerrar('EN', 'CH'), ' 1 parada sin mandar');
+END $f$;
+CREATE FUNCTION pg_temp.c5_21() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE t bigint := pg_temp.trabajo(); c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10, 'C2'); e jsonb := pg_temp.envio(p, pg_temp.pago(pg_temp.ef(1000))); k uuid := pg_temp.no_entra(p, e); j jsonb;
+BEGIN
+  PERFORM pg_temp.por_resuelta('AD', (pg_temp.la_que_no(p)->>'id')::bigint, 'prueba: era de otro chofer');
+  j := pg_temp.avisa('CH', 1, pg_temp.una_que_no(e, k));
+  RETURN pg_temp.paso('avisar', j) || pg_temp.t('le dice cuál', k::text, j->'resueltas'->0->>'clave') || pg_temp.t('y por qué', 'prueba: era de otro chofer', j->'resueltas'->0->>'motivo')
+      || pg_temp.b('no vuelve a la lista', pg_temp.la_que_no(p) IS NULL) || pg_temp.paso('la caja se cierra', pg_temp.cerrar('EN', 'CH'));
+END $f$;
+CREATE FUNCTION pg_temp.c5_22() RETURNS text LANGUAGE plpgsql AS $f$
+-- La boleta ahora sí es de él: sin la marca, entraría.
+DECLARE c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10); e jsonb := pg_temp.envio(p, pg_temp.pago(pg_temp.ef(1000))); k uuid := gen_random_uuid(); j jsonb;
+BEGIN
+  PERFORM pg_temp.avisa('CH', 1, pg_temp.una_que_no(e, k)); PERFORM pg_temp.por_resuelta('AD', (pg_temp.la_que_no(p)->>'id')::bigint, 'prueba: era de otro chofer');
+  j := pg_temp.terminar('CH', e, k);
+  RETURN pg_temp.rechazo('mandarla otra vez', j, 'resuelta.*era de otro chofer') || pg_temp.t('la boleta', 'asignado', pg_temp.estado(p)) || pg_temp.n('pagado', 0, pg_temp.pagado(p)) || pg_temp.n('la caja', 0, pg_temp.caja('CH'));
+END $f$;
+CREATE FUNCTION pg_temp.c5_23() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10); e jsonb := pg_temp.envio(p, pg_temp.pago(pg_temp.ef(1000))); k uuid := gen_random_uuid(); i bigint; antes boolean; j jsonb;
+BEGIN
+  PERFORM pg_temp.avisa('CH', 1, pg_temp.una_que_no(e, k)); antes := pg_temp.la_que_no(p) IS NOT NULL; i := (pg_temp.la_que_no(p)->>'id')::bigint;
+  j := pg_temp.terminar('CH', e, k);
+  RETURN pg_temp.b('estaba en la lista', antes) || pg_temp.paso('mandarla otra vez', j) || pg_temp.n('pagado', 1000, pg_temp.pagado(p)) || pg_temp.b('sale de la lista', pg_temp.la_que_no(p) IS NULL)
+      || pg_temp.rechazo('darla por resuelta', pg_temp.por_resuelta('AD', i), 'ya entró') || pg_temp.paso('la caja se cierra', pg_temp.cerrar('EN', 'CH')) || pg_temp.n('lo que entregó', 1000, pg_temp.caja('CH'));
+END $f$;
+CREATE FUNCTION pg_temp.c5_24() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10, 'C2'); e jsonb := pg_temp.envio(p, pg_temp.pago(pg_temp.ef(1000))); k uuid := pg_temp.no_entra(p, e); i text := pg_temp.la_que_no(p)->>'id';
+BEGIN
+  PERFORM pg_temp.avisa('CH', 1, pg_temp.una_que_no(e, k)); PERFORM pg_temp.avisa('CH', 1, pg_temp.una_que_no(e, k) || pg_temp.una_que_no(e, k));
+  RETURN pg_temp.n('cuántas', 1, jsonb_array_length(pg_temp.no_entraron())) || pg_temp.t('la misma', i, pg_temp.la_que_no(p)->>'id');
+END $f$;
+CREATE FUNCTION pg_temp.c5_25() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE t bigint := pg_temp.trabajo(1); t2 bigint := pg_temp.trabajo(); c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10, 'C2', 1); e jsonb := pg_temp.envio(p, pg_temp.pago(pg_temp.ef(1000)), 1); k uuid; x jsonb; ayer jsonb; hoy jsonb; j jsonb;
+BEGIN
+  INSERT INTO public.reparto_contactos (chofer_id, sucursal_id, fecha, sin_mandar) VALUES (pg_temp.u('CH'), 1, pg_temp.hoy() - 1, 1) ON CONFLICT (chofer_id, sucursal_id, fecha) DO UPDATE SET sin_mandar = 1;
+  k := pg_temp.no_entra(p, e); x := pg_temp.la_que_no(p);
+  ayer := pg_temp.cerrar('AD', 'CH', 1); hoy := pg_temp.cerrar('AD', 'CH');
+  j := pg_temp.por_resuelta('AD', (x->>'id')::bigint);
+  RETURN pg_temp.t('es de ayer', (pg_temp.hoy() - 1)::text, x->>'fecha') || pg_temp.rechazo('la de ayer, antes', ayer, 'sin mandar') || pg_temp.rechazo('la de hoy, antes', hoy, 'sin mandar')
+      || pg_temp.paso('darla por resuelta', j) || pg_temp.paso('la de ayer', pg_temp.cerrar('AD', 'CH', 1)) || pg_temp.paso('la de hoy', pg_temp.cerrar('AD', 'CH'));
+END $f$;
+CREATE FUNCTION pg_temp.c5_26() RETURNS text LANGUAGE plpgsql AS $f$
+-- Es de su hoja, y el sistema no la aceptó porque dice que rechazaron 11 de 10.
+DECLARE t bigint := pg_temp.trabajo(); c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10); k uuid := pg_temp.no_entra(p, pg_temp.envio(p, pg_temp.menos(pg_temp.renglon(p), 11, 'rechazo') || pg_temp.pago(pg_temp.ef(1000)))); j jsonb; d jsonb;
+BEGIN
+  j := pg_temp.por_resuelta('AD', (pg_temp.la_que_no(p)->>'id')::bigint); d := pg_temp.cerrar('EN', 'CH');
+  RETURN pg_temp.paso('darla por resuelta', j) || pg_temp.rechazo('cerrar', d, '1 parada sin marcar') || pg_temp.b('ya no habla de sin mandar', d->>'error' !~ 'sin mandar');
+END $f$;
+CREATE FUNCTION pg_temp.c5_27() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE t bigint := pg_temp.trabajo(); a uuid := gen_random_uuid(); b uuid := gen_random_uuid(); j jsonb; l jsonb; v text;
+BEGIN
+  j := pg_temp.avisa('CH', 2, jsonb_build_array(NULL, 5, 'hola', jsonb_build_object('clave', 'no es una clave'),
+    jsonb_build_object('clave', a, 'envio', 'hola', 'error', repeat('x', 9000)),
+    jsonb_build_object('clave', b, 'envio', '{"pedido_id": "abc", "terminada_at": "ayer", "resultado": 7, "cobro": {"tipo": "pago", "metodos": [{"forma_pago": "efectivo", "monto": "NaN"}]}}'::jsonb)));
+  l := pg_temp.no_entraron();
+  v := pg_temp.paso('avisar', j) || pg_temp.n('las que tienen clave', 2, jsonb_array_length(l)) || pg_temp.b('dice de quién', (SELECT bool_and(x->>'chofer_nombre' = 'ZZ CH') FROM jsonb_array_elements(l) x))
+    || pg_temp.b('el motivo no es un libro', (SELECT max(length(x->>'error')) FROM jsonb_array_elements(l) x) <= 500) || pg_temp.rechazo('la caja sigue pidiendo', pg_temp.cerrar('EN', 'CH'), '2 paradas sin mandar');
+  -- Tampoco si no es ni una lista.
+  RETURN v || pg_temp.paso('avisar sin lista', pg_temp.avisa('CH', 2, '"hola"')) || pg_temp.paso('se pueden resolver', pg_temp.por_resuelta('AD', (l->0->>'id')::bigint));
+END $f$;
+CREATE FUNCTION pg_temp.c5_28() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE t bigint := pg_temp.trabajo(); c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10, 'C2'); e jsonb := pg_temp.envio(p, pg_temp.pago(pg_temp.ef(1000))); k uuid := pg_temp.no_entra(p, e); i bigint := (pg_temp.la_que_no(p)->>'id')::bigint; j jsonb; d jsonb;
+BEGIN
+  PERFORM pg_temp.avisa('CH', 3, pg_temp.una_que_no(e, k));
+  j := pg_temp.por_resuelta('AD', i, 'prueba: la primera'); d := pg_temp.por_resuelta('A2', i, 'prueba: la segunda');
+  RETURN pg_temp.paso('la primera', j) || pg_temp.rechazo('la segunda', d, 'ya se') || pg_temp.rechazo('descuenta una sola', pg_temp.cerrar('EN', 'CH'), '2 paradas sin mandar')
+      || pg_temp.t('queda la primera', 'prueba: la primera', pg_temp.avisa('CH', 3, pg_temp.una_que_no(e, k))->'resueltas'->0->>'motivo');
+END $f$;
+CREATE FUNCTION pg_temp.c5_29() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10, 'C2'); k uuid := pg_temp.no_entra(p, pg_temp.envio(p, pg_temp.pago(pg_temp.ef(1000)))); antes jsonb := pg_temp.la_que_no(p)->'boleta'; d jsonb;
+BEGIN
+  PERFORM pg_temp.hecha('C2', pg_temp.envio(p, pg_temp.pago(pg_temp.ef(1000)))); d := pg_temp.la_que_no(p)->'boleta';
+  RETURN pg_temp.t('sin entregar', 'asignado', antes->>'estado') || pg_temp.n('debía', 1000, (antes->>'debe')::numeric) || pg_temp.t('entregada', 'entregado', d->>'estado') || pg_temp.n('debe', 0, (d->>'debe')::numeric);
+END $f$;
+-- 5.30 a 5.35: salieron al programar.
+INSERT INTO casos VALUES
+ ('5.30','El teléfono de otro chofer con la misma clave no toca la de uno, ni lee por qué se resolvió'),
+ ('5.31','Por la app no se lee ni se escribe la lista de las que no entraron'),
+ ('5.32','La oficina ve el nombre de lo que no dejó'), ('5.33','No entra por otra cosa: vale el último motivo, hasta que la resuelven'),
+ ('5.34','Una boleta de otra sucursal: no dice de quién es'), ('5.35','Con el reloj del teléfono mal, y avisada después de haber entrado');
+CREATE FUNCTION pg_temp.c5_30() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10, 'C2'); e jsonb := pg_temp.envio(p, pg_temp.pago(pg_temp.ef(1000))); k uuid := pg_temp.no_entra(p, e); i bigint := (pg_temp.la_que_no(p)->>'id')::bigint; j jsonb; v text;
+BEGIN
+  PERFORM pg_temp.avisa('C2', 1, pg_temp.una_que_no(e, k, 'otra cosa'));
+  v := pg_temp.n('cada uno la suya', 2, jsonb_array_length(pg_temp.no_entraron())) || pg_temp.b('la primera sigue igual', EXISTS (SELECT 1 FROM jsonb_array_elements(pg_temp.no_entraron()) x
+         WHERE (x->>'id')::bigint = i AND x->>'chofer_nombre' = 'ZZ CH' AND x->>'error' ~ 'no está en tu reparto'));
+  PERFORM pg_temp.por_resuelta('AD', i, 'prueba: lo hablé con él'); j := pg_temp.avisa('C2', 1, pg_temp.una_que_no(e, k, 'otra cosa'));
+  RETURN v || pg_temp.n('al otro no le dice nada', 0, jsonb_array_length(j->'resueltas')) || pg_temp.n('y le sigue faltando', 1, (SELECT sin_mandar FROM public.reparto_contactos WHERE chofer_id = pg_temp.u('C2') AND fecha = pg_temp.hoy()));
+END $f$;
+CREATE FUNCTION pg_temp.c5_31() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10, 'C2'); k uuid := pg_temp.no_entra(p, pg_temp.envio(p, pg_temp.pago(pg_temp.ef(1000)))); q text; v text := '';
+BEGIN
+  FOREACH q IN ARRAY ARRAY['AD', 'EN', 'CH'] LOOP
+    v := v || pg_temp.rechazo(q || ' la lee', pg_temp.rest(q, 'SELECT * FROM public.paradas_rechazadas'), '^42501')
+           || pg_temp.rechazo(q || ' la resuelve a mano', pg_temp.rest(q, 'UPDATE public.paradas_rechazadas SET resuelto_motivo = ''x'', resuelta_at = now(), resuelta_por = auth.uid()'), '^42501')
+           || pg_temp.rechazo(q || ' la borra', pg_temp.rest(q, 'DELETE FROM public.paradas_rechazadas'), '^42501');
+  END LOOP;
+  RETURN v || pg_temp.b('sigue ahí', pg_temp.la_que_no(p) IS NOT NULL);
+END $f$;
+CREATE FUNCTION pg_temp.c5_32() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10, 'C2'); i bigint := pg_temp.renglon(p); k uuid := pg_temp.no_entra(p, pg_temp.envio(p, pg_temp.menos(i, 2, 'roto') || pg_temp.pago(pg_temp.ef(800)))); x jsonb := pg_temp.la_que_no(p);
+BEGIN
+  RETURN pg_temp.n('cuántos', 2, (x->'no_entregado'->0->>'cantidad')::numeric) || pg_temp.t('qué', 'ZZ fardo', pg_temp.nombre_de(i));
+END $f$;
+CREATE FUNCTION pg_temp.c5_33() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10, 'C2'); e jsonb := pg_temp.envio(p, pg_temp.pago(pg_temp.ef(1000))); k uuid := pg_temp.no_entra(p, e); i bigint := (pg_temp.la_que_no(p)->>'id')::bigint; v text;
+BEGIN
+  PERFORM pg_temp.avisa('CH', 1, pg_temp.una_que_no(e, k, 'Ahora es otra cosa')); v := pg_temp.t('el último', 'Ahora es otra cosa', pg_temp.la_que_no(p)->>'error');
+  PERFORM pg_temp.por_resuelta('AD', i); PERFORM pg_temp.avisa('CH', 1, pg_temp.una_que_no(e, k, 'La oficina ya dio por resuelta esta parada'));
+  RETURN v || pg_temp.t('ya resuelta, queda por lo que fue', 'Ahora es otra cosa', (SELECT error FROM public.paradas_rechazadas WHERE id = i));
+END $f$;
+CREATE FUNCTION pg_temp.c5_34() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE c bigint; o bigint; x jsonb;
+BEGIN
+  INSERT INTO public.clientes (razon_social, nombre_fantasia, direccion, sucursal_id) VALUES ('ZZ de la otra', 'ZZ de la otra', 'Calle Prueba 2', 2) RETURNING id INTO c;
+  INSERT INTO public.pedidos (cliente_id, fecha, total, estado, usuario_id, sucursal_id) VALUES (c, pg_temp.hoy(), 500, 'pendiente', pg_temp.u('AX'), 2) RETURNING id INTO o;
+  PERFORM pg_temp.avisa('CH', 1, pg_temp.una_que_no(jsonb_build_object('pedido_id', o, 'resultado', 'entregado', 'cobro', '{"tipo": "queda_debiendo"}'::jsonb), gen_random_uuid()));
+  x := pg_temp.no_entraron()->0;
+  RETURN pg_temp.t('qué había cargado', 'queda_debiendo', x->'cobro'->>'tipo') || pg_temp.b('ni el cliente ni la boleta', x->>'cliente_nombre' IS NULL AND x->>'pedido_id' IS NULL AND x->'boleta' = 'null'::jsonb)
+      || pg_temp.n('en la otra sucursal no figura', 0, jsonb_array_length(pg_temp.no_entraron('AX')));
+END $f$;
+CREATE FUNCTION pg_temp.c5_35() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10); e jsonb := pg_temp.envio(p, pg_temp.pago(pg_temp.ef(1000))); k uuid := gen_random_uuid(); t text; v text := '';
+BEGIN
+  FOREACH t IN ARRAY ARRAY['1970-01-01T10:00:00Z', '2150-01-01T10:00:00Z', '-infinity', 'infinity', '2026-02-31T10:00:00Z', '4714-11-24 BC'] LOOP
+    PERFORM pg_temp.avisa('CH', 1, pg_temp.una_que_no(e || jsonb_build_object('terminada_at', t), gen_random_uuid()));
+  END LOOP;
+  v := pg_temp.n('las seis', 6, jsonb_array_length(pg_temp.no_entraron())) || pg_temp.b('con un día posible', (SELECT bool_and((x->>'fecha')::date BETWEEN pg_temp.hoy() - 60 AND pg_temp.hoy()) FROM jsonb_array_elements(pg_temp.no_entraron()) x));
+  PERFORM pg_temp.terminar('CH', e, k); PERFORM pg_temp.avisa('CH', 1, pg_temp.una_que_no(e, k));
+  RETURN v || pg_temp.n('la que entró no se suma', 6, jsonb_array_length(pg_temp.no_entraron())) || pg_temp.n('y se cobró una vez', 1000, pg_temp.pagado(p));
+END $f$;
+-- 5.36 a 5.40: la caja pregunta por las que no entraron, no sólo por la cuenta que dijo el teléfono (revisión del 31/12).
+INSERT INTO casos VALUES
+ ('5.36','Después de la que no entró entra otra: la caja la sigue pidiendo'), ('5.37','Otro teléfono del mismo chofer dice que no le falta nada: la caja la sigue pidiendo'),
+ ('5.38','La de ayer no entra recién hoy: la caja de ayer la pide'), ('5.39','Dos que no entraron, entra otra y se resuelve una: la caja pide la que queda'),
+ ('5.40','La caja de un día en que lo único que se sabe de ese teléfono es la que no entró');
+CREATE FUNCTION pg_temp.la_pide_hasta_resolverla(p bigint, p_dias int DEFAULT 0) RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE antes jsonb := pg_temp.cerrar('AD', 'CH', p_dias); j jsonb := pg_temp.por_resuelta('AD', (pg_temp.la_que_no(p)->>'id')::bigint);
+BEGIN
+  RETURN pg_temp.rechazo('cerrar sin motivo', antes, ' 1 parada sin mandar') || pg_temp.paso('darla por resuelta', j) || pg_temp.paso('cerrar después', pg_temp.cerrar('AD', 'CH', p_dias));
+END $f$;
+CREATE FUNCTION pg_temp.c5_36() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10, 'C2'); k uuid := pg_temp.no_entra(p, pg_temp.envio(p, pg_temp.pago(pg_temp.ef(1000)))); t bigint := pg_temp.trabajo();
+BEGIN RETURN pg_temp.la_pide_hasta_resolverla(p); END $f$;
+CREATE FUNCTION pg_temp.c5_37() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE t bigint := pg_temp.trabajo(); c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10, 'C2'); k uuid := pg_temp.no_entra(p, pg_temp.envio(p, pg_temp.pago(pg_temp.ef(1000)))); j jsonb := pg_temp.avisa('CH', 0, NULL);
+BEGIN RETURN pg_temp.paso('el otro avisa', j) || pg_temp.la_pide_hasta_resolverla(p); END $f$;
+CREATE FUNCTION pg_temp.c5_38() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE t bigint := pg_temp.trabajo(1); c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10, 'C2', 1); k uuid := pg_temp.no_entra(p, pg_temp.envio(p, pg_temp.pago(pg_temp.ef(1000)), 1));
+BEGIN RETURN pg_temp.la_pide_hasta_resolverla(p, 1); END $f$;
+CREATE FUNCTION pg_temp.c5_39() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10, 'C2'); q bigint := pg_temp.boleta(c, 10, 'C2'); e jsonb := pg_temp.envio(p, pg_temp.pago(pg_temp.ef(1000))); f jsonb := pg_temp.envio(q, pg_temp.pago(pg_temp.ef(1000)));
+        k uuid := pg_temp.no_entra(p, e); l uuid := pg_temp.no_entra(q, f); t bigint; j jsonb;
+BEGIN
+  PERFORM pg_temp.avisa('CH', 2, pg_temp.una_que_no(e, k) || pg_temp.una_que_no(f, l)); t := pg_temp.trabajo();
+  j := pg_temp.cerrar('AD', 'CH'); PERFORM pg_temp.por_resuelta('AD', (pg_temp.la_que_no(p)->>'id')::bigint);
+  RETURN pg_temp.rechazo('con las dos', j, ' 2 paradas sin mandar') || pg_temp.la_pide_hasta_resolverla(q);
+END $f$;
+CREATE FUNCTION pg_temp.c5_40() RETURNS text LANGUAGE plpgsql AS $f$
+-- Lo demás de ayer lo cargó con la pantalla de siempre.
+DECLARE t bigint := pg_temp.cobrada('CH', 10, 1); c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10, 'C2', 1); k uuid := pg_temp.no_entra(p, pg_temp.envio(p, pg_temp.pago(pg_temp.ef(1000)), 1));
+BEGIN RETURN pg_temp.la_pide_hasta_resolverla(p, 1); END $f$;
 
 -- ================================================================== 6 · el cobro del lunes que llega el martes =
 -- Acá «ayer» es el lunes y «hoy» el martes.

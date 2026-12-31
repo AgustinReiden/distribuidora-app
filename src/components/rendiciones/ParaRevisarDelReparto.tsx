@@ -2,13 +2,14 @@
  * «Para revisar», en Rendiciones: lo que el teléfono de los choferes dejó para que decida una persona.
  *
  * Un cobro que no coincidía con lo que tenía la oficina no es plata hasta que un administrador lo decide. Una corrección que
- * mueve plata la acepta también sólo un administrador, y nunca quien hizo la parada. El resto lo resuelve cualquiera de la oficina.
+ * mueve plata la acepta también sólo un administrador, y nunca quien hizo la parada. La parada que el sistema no aceptó la da
+ * por resuelta un administrador, y no carga nada. El resto lo resuelve cualquiera de la oficina.
  */
 import { useId, useState, type ReactElement, type ReactNode } from 'react'
 import { useDecidirDelRepartoMutation, useVueltaDelRepartoQuery, type DecisionDelReparto } from '../../hooks/queries/useVueltaDelRepartoQuery'
 import { formatFecha } from '../../utils/formatters'
 import { hora, plata } from '../../utils/paradaReparto'
-import { cuantosParaDecidir, metodosEnTexto, noDejado, paradaEnTexto, PORQUE_PARA_REVISAR, PORQUE_SIN_APLICAR, QUE_CORRIGE, telefonosConNoticias } from '../../utils/vueltaDelReparto'
+import { boletaHoy, cuantosParaDecidir, metodosEnTexto, noDejado, paradaEnTexto, PORQUE_PARA_REVISAR, PORQUE_SIN_APLICAR, QUE_CORRIGE, telefonosConNoticias } from '../../utils/vueltaDelReparto'
 import ModalBase from '../modals/ModalBase'
 import { Button } from '../ui/Button'
 
@@ -53,7 +54,7 @@ function VentanaDecidir({ decision: d, onClose, onListo }: { decision: Decision;
 function Item({ quien, cliente, boletas, fecha, children, botones }: { quien: string | null; cliente: string | null; boletas: number[]; fecha: string; children: ReactNode; botones?: ReactNode }): ReactElement {
   return (
     <li className="border-t border-amber-200 py-3 first:border-t-0 dark:border-amber-900">
-      <p className="font-semibold text-gray-900 dark:text-gray-100">{cliente ?? 'Cliente'} <span className="font-normal text-gray-600 dark:text-gray-400">{`· boleta ${boletas.map(b => `#${b}`).join(', ')} · ${quien ?? 'Chofer'} · ${formatFecha(fecha)}`}</span></p>
+      <p className="font-semibold text-gray-900 dark:text-gray-100">{cliente ?? 'Cliente'} <span className="font-normal text-gray-600 dark:text-gray-400">{`${boletas.length ? `· boleta ${boletas.map(b => `#${b}`).join(', ')} ` : ''}· ${quien ?? 'Chofer'} · ${formatFecha(fecha)}`}</span></p>
       <div className="mt-1 space-y-0.5 text-sm text-gray-700 dark:text-gray-300">{children}</div>
       {botones && <div className="mt-2 flex flex-wrap gap-2">{botones}</div>}
     </li>
@@ -96,6 +97,18 @@ export default function ParaRevisarDelReparto({ esAdmin, usuarioId, onResuelto }
                 <p>{`El chofer mandó ${metodosEnTexto(c.metodos)}${c.referencia ? ` (ref. ${c.referencia})` : ''}. `}<b>Todavía no está en ninguna caja.</b></p>
                 <p>{c.motivos.map(m => PORQUE_PARA_REVISAR[m] ?? m).join('. ')}.{c.ya_cargado > 0 && ` Ya hay cargados ${plata(c.ya_cargado)}.`}</p>
                 {c.diferencia_caja != null && c.diferencia_caja !== 0 && <Aviso>{`En la caja de ese día ${c.diferencia_caja > 0 ? 'sobraron' : 'faltaron'} ${plata(Math.abs(c.diferencia_caja))}.`}</Aviso>}
+                {!esAdmin && <p>{SOLO_ADMIN}</p>}
+              </Item>
+            ))}
+            {v.paradas_rechazadas?.map(p => (
+              <Item key={`r${p.id}`} quien={p.chofer_nombre} cliente={p.cliente_nombre} boletas={p.pedido_id == null ? [] : [p.pedido_id]} fecha={p.fecha} botones={esAdmin && boton('Dar por resuelta', {
+                explica: 'No se carga nada: ni la entrega ni el cobro. Hacelo si ya lo cargaste a mano o si no corresponde. El chofer lee lo que escribas.',
+                pideMotivo: true, llamar: m => ({ rpc: 'resolver_parada_rechazada', args: { p_id: p.id, p_motivo: m } }),
+              })}>
+                <p><b>El sistema no aceptó esta parada:</b> {p.error.replace(/\.$/, '')}.</p>
+                <p>{p.resultado && p.cobro ? `El chofer había puesto: ${paradaEnTexto({ ...p, resultado: p.resultado, cobro: p.cobro }, v.productos)}.` : 'No se entiende qué había puesto: preguntale al chofer.'}{p.nota && ` «${p.nota}»`} <b>No está cargado.</b></p>
+                {p.boleta && <p>{`Hoy la boleta está ${boletaHoy(p.boleta)}.`}</p>}
+                {p.cobro?.tipo === 'pago' && (p.boleta?.debe ?? 0) > 0 && <Aviso>Si cobró de verdad, cargá el cobro en la boleta antes de darla por resuelta.</Aviso>}
                 {!esAdmin && <p>{SOLO_ADMIN}</p>}
               </Item>
             ))}

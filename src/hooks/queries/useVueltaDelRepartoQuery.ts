@@ -28,7 +28,7 @@ export function useVueltaDelRepartoQuery() {
 }
 
 export interface DecisionDelReparto {
-  rpc: 'resolver_cobro_para_revisar' | 'resolver_correccion_parada' | 'resolver_parada_pendiente'
+  rpc: 'resolver_cobro_para_revisar' | 'resolver_correccion_parada' | 'resolver_parada_pendiente' | 'resolver_parada_rechazada'
   args: Record<string, unknown>
 }
 export function useDecidirDelRepartoMutation() {

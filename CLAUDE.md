@@ -502,6 +502,12 @@ suelta en `sucursales`.
   Sólo es un rechazo lo que contestó la base con un motivo: la falta de red, la sesión vencida o el servidor ocupado se
   vuelven a probar solos. Ninguna pantalla descarta una parada sin mandar. Y `confirmar_rendicion` recibe siempre
   `correcciones_vistas`, aunque vaya vacía: la pone `useRendiciones`, así ningún cierre se la olvida.
+  **La parada que la base no acepta** no se pierde ni se carga sola (decisión del dueño del 31/12): el teléfono avisa cuál es
+  y por qué (`reparto_contacto`, `p_rechazadas`), la oficina la ve en «Para revisar» (`paradas_rechazadas`) y sólo un
+  administrador la da por resuelta, con su motivo (`resolver_parada_rechazada`). No es plata ni una entrega: no mueve nada y
+  ningún reporte la suma. Resuelta, deja de contar para cerrar la caja, el chofer lee el motivo y `terminar_parada` ya no la
+  deja entrar. `_caja_falta` las cuenta una por una: `reparto_contactos.sin_mandar` es lo último que dijo un teléfono y baja
+  cuando entra otra, así que solo no alcanza para saber si falta algo. La que entró tiene su clave en `pagos_solicitudes`: una lectura de las que faltan resolver la excluye.
 - **La diferencia de un canje es informativa** (#1329). `_aplicar_cambio_producto` mueve el
   stock y guarda `cambios_productos.diferencia_monto`, pero no toca `saldo_cuenta`: sin boleta
   ni pago detrás rompe CC-A y no se puede cobrar. Si hay que cobrarla, se hace un pedido.

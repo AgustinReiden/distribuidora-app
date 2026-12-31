@@ -116,10 +116,16 @@ export function useReparto(usuario: string, sucursal: number): Reparto {
     const antes = rutaRef.current?.fecha === fecha ? rutaRef.current : null
     const nueva: RutaDelChofer = { fecha, margen: Number(margen_redondeo ?? 0), paradas: antes?.preparadaEn ? conLasSacadas(antes.paradas, paradas) : paradas, preparadaEn: antes?.preparadaEn ?? null, tarde: antes?.tarde ?? [] }
     const deEstaHoja = (x: EnCola): boolean => paradas.some(p => p.pedido_id === x.pedido_id && p.recorrido_id === x.parada.recorrido_id)
-    const sobran = guardado.filter(x => (x.estado === 'enviada' && !esperadas.has(x.clave)) || (x.estado === 'rechazada' && x.tipo === 'correccion' && !deEstaHoja(x)))
+    // La que la oficina dio por resuelta se ve mientras dure esa ruta, también si la sacaron de la hoja.
+    const deEstaRuta = (x: EnCola): boolean => nueva.paradas.some(p => p.pedido_id === x.pedido_id && p.recorrido_id === x.parada.recorrido_id)
+    const sobran = guardado.filter(x => (x.estado === 'enviada' && !esperadas.has(x.clave)) || (x.estado === 'rechazada' && x.tipo === 'correccion' && !deEstaHoja(x)) || (x.estado === 'resuelta' && !deEstaRuta(x)))
     if (poner(nueva) && sobran.length) {
       // Una corrección que no entró, de una parada que ya no se ve: es la última vez que se le puede decir.
-      for (const x of sobran) if (x.estado === 'rechazada') avisar.current.warning(`No entró tu corrección de ${x.parada.cliente_nombre}: ${x.error ?? 'hablá con la oficina'}`, { persist: true })
+      // La que resolvió la oficina, igual.
+      for (const x of sobran) {
+        if (x.estado === 'rechazada') avisar.current.warning(`No entró tu corrección de ${x.parada.cliente_nombre}: ${x.error ?? 'hablá con la oficina'}`, { persist: true })
+        if (x.estado === 'resuelta' && x.tipo === 'parada') avisar.current.info(`La oficina resolvió tu parada de ${x.parada.cliente_nombre}: ${x.resolucion ?? ''}`, { persist: true })
+      }
       await borrar(sobran.map(x => x.id))
       await releer()
     }

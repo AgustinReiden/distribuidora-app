@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# El servidor de la pantalla del chofer (migraciones chofer 1 a 5): dos personas a la vez, en dos sesiones psql reales contra
+# El servidor de la pantalla del chofer (migraciones chofer 1 a 6): dos personas a la vez, en dos sesiones psql reales contra
 # una base DESCARTABLE de Docker. NUNCA contra prod: confirma lo que escribe y no lo borra.
 #
 #   CONTENEDOR=<contenedor> [DB=postgres] [SLEEP=8] bash scripts/concurrencia/chofer-cruces.sh [X1a X1b …]
@@ -12,6 +12,7 @@
 #   X7 aceptar una corrección que el chofer está cambiando · X8 cancelar el pedido · X9 pasarlo a otro chofer
 #   X10 una venta que usa el saldo a favor de un cobro que se anula · X11 dos choferes con lo viejo del mismo cliente
 #   X12 un cobro de la oficina y el cierre · X13 un fardo rechazado y una cancelación de la misma hoja (tres sesiones)
+#   X14 dar por resuelta una que no entró mientras el teléfono la manda de nuevo · X15 y mientras el teléfono avisa
 set -u
 C="${CONTENEDOR:?Falta CONTENEDOR (una base descartable con las migraciones)}"; SLEEP="${SLEEP:-8}"; T="$(mktemp -d)"
 export MSYS_NO_PATHCONV=1
@@ -92,14 +93,16 @@ quedo() {
   q -c "SELECT format('boleta %s pagada %s, otra %s, vieja %s, caja %s, caja2 %s, a favor %s, cobrado al cliente %s, cierre %s', (SELECT estado FROM pedidos WHERE id = $P), (SELECT trim_scale(monto_pagado) FROM pedidos WHERE id = $P),
       (SELECT trim_scale(monto_pagado) FROM pedidos WHERE id = $P2), COALESCE((SELECT trim_scale(monto_pagado)::text FROM pedidos WHERE id = $O), '-'), trim_scale(public._rendicion_efectivo_a_entregar($SUC, '$CH', public._tablero_hoy())),
       trim_scale(public._rendicion_efectivo_a_entregar($SUC, '$C2', public._tablero_hoy())), (SELECT trim_scale(COALESCE(sum(monto), 0)) FROM pagos WHERE cliente_id = $CLI AND pedido_id IS NULL), (SELECT trim_scale(COALESCE(sum(monto), 0)) FROM pagos WHERE cliente_id = $CLI),
-      COALESCE((SELECT estado || ' con ' || trim_scale(efectivo_contado) FROM rendiciones_control WHERE sucursal_id = $SUC AND transportista_id = '$CH'), 'abierta'))" | tr -d '\n'; echo ", para revisar ${r:-?}"
+      COALESCE((SELECT estado || ' con ' || trim_scale(efectivo_contado) FROM rendiciones_control WHERE sucursal_id = $SUC AND transportista_id = '$CH'), 'abierta'))" | tr -d '\n'; echo ", para revisar ${r:-?}, sin mandar $(q -c "SELECT COALESCE(sum(sin_mandar), 0) FROM reparto_contactos WHERE sucursal_id = $SUC AND chofer_id = '$CH'")"
 }
 
 # $1 código, $2 título, $3 cómo tiene que quedar (sin «boleta»: sólo se compara eso, como patrón), $4 qué tiene que pasarle a S2
 # (pasa | rechazo | cualquiera). Usa Q1/L1 y Q2/L2 (quién y qué). S2 repetida si dio «volvé a intentar» y hay REINTENTA=1.
 cruce() {
   local a="$T/$1-1" b="$T/$1-2" s1c s2e f r='' e2
-  ( sesion S1 "$Q1" "$L1" "$SLEEP" > "$a" ) & sleep 1.5
+  ( sesion S1 "$Q1" "$L1" "$SLEEP" > "$a" ) &
+  # Con la PC cargada S1 tarda en conectarse: sin esperarla, S2 entraba primero.
+  for _ in $(seq 40); do grep -q 'S1 empieza' "$a" 2>/dev/null && break; sleep 0.5; done; sleep 1.5
   sesion S2 "$Q2" "$L2" 0 > "$b"; wait
   cat "$a" "$b" > "$T/$1-crudo"
   if grep -qE 'function public\.[a-z_]+\(.*does not exist' "$a" "$b"; then printf '%-5s %-9s %s\n' "$1" "NO EXISTE" "$2"; grep -hoE 'function public\.[a-z_]+\(' "$a" "$b" | sort -u | sed 's/^/                 /; s/($//'; return; fi
@@ -185,9 +188,21 @@ uno() {
        ( q -c "BEGIN; SELECT 1 FROM productos WHERE id = $PROD FOR UPDATE; SELECT pg_sleep(9); COMMIT" >/dev/null ) & sleep 1.5
        Q1=$AD; L1="SELECT public.cancelar_pedido_con_stock($P2, 'prueba', '$AD'::uuid)"; Q2=$CH; L2=$t; SLEEP=2
        cruce $X "$TIT" "boleta entregado pagada 900, .*caja 1400, .*a favor 0, .*para revisar 0" pasa ;;
+  X14a|X14b|X15a|X15b) usa $X || return
+       local av re; av="SELECT public.reparto_contacto(1, 'prueba', jsonb_build_array(jsonb_build_object('clave', '$K1', 'envio', jsonb_build_object('pedido_id', $P), 'error', 'prueba')))"
+       TIT=x; prepara "$CH" "$av" || return
+       re="SELECT public.resolver_parada_rechazada($(q -c "SELECT id FROM paradas_rechazadas WHERE clave = '$K1'"), 'prueba: cargada a mano')"
+       case $X in
+       X14a) TIT="Se da por resuelta y a la vez el teléfono la manda otra vez"; Q1=$AD; L1=$re; Q2=$CH; L2=$(terminar CH "$P" 1000 "$K1" "$P")
+             cruce $X "$TIT" "boleta asignado pagada 0, .*caja 500, .*para revisar 0, sin mandar 0" rechazo ;;
+       X14b) TIT="El teléfono la manda otra vez y a la vez se da por resuelta"; Q1=$CH; L1=$(terminar CH "$P" 1000 "$K1" "$P"); Q2=$AD; L2=$re
+             cruce $X "$TIT" "boleta entregado pagada 1000, .*caja 1500, .*para revisar 0, sin mandar 0" rechazo ;;
+       X15a) TIT="Se da por resuelta y a la vez el teléfono avisa que le falta"; Q1=$AD; L1=$re; Q2=$CH; L2=$av; cruce $X "$TIT" "boleta asignado pagada 0, .*sin mandar 0" pasa ;;
+       X15b) TIT="El teléfono avisa que le falta y a la vez se da por resuelta"; Q1=$CH; L1=$av; Q2=$AD; L2=$re; cruce $X "$TIT" "boleta asignado pagada 0, .*sin mandar 0" pasa ;;
+       esac ;;
   esac
 }
-TODOS=(X1a X1b X2 X3a X3b X4a X4b X5 X6a X6b X7 X8 X9 X10a X10b X11 X12 X13); [ $# -gt 0 ] && TODOS=("$@")
+TODOS=(X1a X1b X2 X3a X3b X4a X4b X5 X6a X6b X7 X8 X9 X10a X10b X11 X12 X13 X14a X14b X15a X15b); [ $# -gt 0 ] && TODOS=("$@")
 n=0; for x in "${TODOS[@]}"; do ( uno "$x" > "$T/$x.txt" 2>&1 ) & n=$((n + 1)); [ $((n % 4)) = 0 ] && wait; done; wait
 for x in "${TODOS[@]}"; do cat "$T/$x.txt"; done
 b=$(cat "$T"/X*.txt | grep -c ' BIEN '); f=$(cat "$T"/X*.txt | grep -c ' FALLA '); e=$(cat "$T"/X*.txt | grep -c ' NO EXISTE '); r=$(cat "$T"/X*.txt | grep -c ' ERROR ')

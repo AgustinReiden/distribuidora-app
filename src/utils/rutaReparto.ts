@@ -26,9 +26,13 @@ export interface ParadaVista {
   /** Lo que se cargó, si la terminó él. */
   borrador: Borrador | null
   hora: string | null
-  salida: 'enviada' | 'pendiente' | 'rechazada' | null
+  salida: EnCola['estado'] | null
   /** Por qué no la aceptó la oficina. */
   error: string | null
+  /** No entró, y la oficina la dio por resuelta: qué dijo. */
+  resolucion: string | null
+  /** Y había pedido una corrección, que ya no se manda. */
+  correccionSinSalir: boolean
   enCola: { id: number; clave: string } | null
   parada_id: number | null
   entrega: ParadaReparto['entrega']
@@ -47,12 +51,12 @@ function verParada(p: ParadaReparto, sucursal: number, cola: readonly EnCola[], 
   const local = ultima(suyas.filter(x => x.tipo === 'parada'))
   const pedido = ultima(suyas.filter(x => x.tipo === 'correccion'))
   const v: ParadaVista = {
-    id: p.pedido_id, sucursal, parada: p, quedo: null, borrador: null, hora: null, salida: null, error: null, enCola: null,
+    id: p.pedido_id, sucursal, parada: p, quedo: null, borrador: null, hora: null, salida: null, error: null, resolucion: null, correccionSinSalir: false, enCola: null,
     parada_id: p.parada_id, entrega: p.entrega, cobro: p.cobro, correccion: null, masTarde: tarde.includes(p.pedido_id),
   }
   if (local?.tipo === 'parada') {
     Object.assign(v, {
-      parada: local.parada, quedo: 'terminada', borrador: borradorDe(local.envio), hora: local.envio.terminada_at, salida: local.estado, error: local.error,
+      parada: local.parada, quedo: 'terminada', borrador: borradorDe(local.envio), hora: local.envio.terminada_at, salida: local.estado, error: local.error, resolucion: local.resolucion ?? null, correccionSinSalir: pedido?.estado === 'resuelta',
       enCola: { id: local.id, clave: local.clave }, parada_id: local.respuesta?.parada_id ?? null, entrega: local.respuesta?.entrega ?? null, cobro: local.respuesta?.cobro ?? null,
     } satisfies Partial<ParadaVista>)
   } else if (p.parada_id != null) {
@@ -63,7 +67,7 @@ function verParada(p: ParadaReparto, sucursal: number, cola: readonly EnCola[], 
     } satisfies Partial<ParadaVista>)
   } else if (p.sacada || p.estado === 'cancelado') v.quedo = 'cancelada'
   else if (hechasAca.has(p.pedido_id) || p.estado === 'entregado' || (p.estado_entrega != null && p.estado_entrega !== 'pendiente')) v.quedo = 'oficina'
-  if (v.quedo !== 'terminada') return v
+  if (v.quedo !== 'terminada' || v.salida === 'resuelta') return v
 
   if (pedido?.tipo === 'correccion') {
     const { motivo, nota, propuesta } = pedido.envio
@@ -108,6 +112,7 @@ export function comoQuedo(v: ParadaVista, margen: number): string {
   if (v.quedo === 'oficina') return esCanje(v.parada) && v.parada.estado_entrega !== 'no_entregado' ? 'Cambio hecho' : v.parada.estado_entrega === 'no_entregado' ? 'La oficina la marcó sin entregar' : 'La oficina la marcó entregada'
   if (v.quedo === 'terminada') {
     if (v.salida === 'rechazada') return 'No entró: tocala para ver por qué'
+    if (v.salida === 'resuelta') return 'La resolvió la oficina'
     if (v.entrega === 'sin_aplicar') return 'La tiene que revisar la oficina'
     if (v.cobro?.estado === 'para_revisar') return 'En revisión'
     if (v.correccion?.salida === 'rechazada') return 'Tu corrección no entró'

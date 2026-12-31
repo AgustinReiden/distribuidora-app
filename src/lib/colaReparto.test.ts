@@ -27,7 +27,7 @@ vi.mock('./supabase', () => ({
   MARCA_DE_BUILD: 'prueba',
 }))
 
-const { agregar, borrar, leerCola } = await import('./colaReparto')
+const { agregar, borrar, cambiar, leerCola } = await import('./colaReparto')
 const { arrancar, enviarPendientes, fotoDelEnvio, guardarYMandar } = await import('./envioReparto')
 
 const envio = (pedido: number): EnvioParada => ({
@@ -143,6 +143,86 @@ describe('la cola del reparto', () => {
     await enviarPendientes()
     expect(servidor.llamadas.filter(l => l.fn === 'terminar_parada').map(l => l.sucursal)).toEqual(['1', '2'])
     expect(servidor.llamadas.filter(l => l.fn === 'reparto_contacto').map(l => [l.sucursal, l.args.p_sin_mandar])).toEqual([['1', 0], ['2', 1]])
+  })
+
+  describe('la que el sistema no aceptó', () => {
+    const avisos = (): Array<Record<string, unknown>> => servidor.llamadas.filter(l => l.fn === 'reparto_contacto').map(l => l.args)
+    /** La primera no entra, y la oficina ya resolvió las que se le nombren. */
+    const noEntra = (porque = 'no está en tu reparto', resueltas: string[] = []) => (fn: string, args: Record<string, unknown>): Respuesta => {
+      if ((args.p_parada as EnvioParada | undefined)?.pedido_id === 1) return mal('42501', porque)
+      if (fn !== 'reparto_contacto') return bien(fn, args)
+      const suyas = (args.p_rechazadas as Array<{ clave: string }>).filter(x => resueltas.includes(x.clave))
+      return { data: { success: true, resueltas: suyas.map(x => ({ clave: x.clave, motivo: 'La cargué a mano' })) }, error: null }
+    }
+
+    it('viaja con su clave, lo que cargó y el motivo, sin lo que estaba viendo; la que falta mandar, no', async () => {
+      servidor.contesta = (fn, args) => ((args.p_parada as EnvioParada | undefined)?.pedido_id === 2 ? mal('40001', 'volvé a intentar') : noEntra()(fn, args))
+      await parada(1)
+      await parada(2)
+      await enviarPendientes()
+      expect(avisos()).toHaveLength(1)
+      expect(avisos()[0]).toMatchObject({ p_sin_mandar: 2, p_rechazadas: [{ clave: 'clave-1', error: 'no está en tu reparto', envio: { pedido_id: 1, resultado: 'entregado', cobro: { tipo: 'en_hoja' } } }] })
+      expect(JSON.parse(JSON.stringify(avisos()[0].p_rechazadas))[0].envio).not.toHaveProperty('visto')
+    })
+
+    it('resuelta por la oficina, no se manda más, tampoco la corrección que la esperaba, y se avisa que no queda nada', async () => {
+      servidor.contesta = noEntra(undefined, ['clave-1'])
+      await parada(1)
+      await agregar({ clave: 'c1', usuario: 'u1', sucursal: 1, tipo: 'correccion', pedido_id: 1, de: 'clave-1', envio: { parada_id: null, motivo: 'no_era_esta', nota: null, propuesta: null }, parada: {} as never })
+      await enviarPendientes()
+      expect(await estados()).toEqual(['1 resuelta', '1 resuelta'])
+      expect((await leerCola('u1'))[0]).toMatchObject({ resolucion: 'La cargué a mano', error: 'no está en tu reparto' })
+      expect(avisos().map(a => [a.p_sin_mandar, (a.p_rechazadas as unknown[]).length])).toEqual([[1, 1], [0, 0]])
+      servidor.llamadas = []
+      await enviarPendientes()
+      expect(servidor.llamadas).toEqual([])
+    })
+
+    it('si no entra otra vez, avisa aunque la cantidad sea la misma: puede ser por otra cosa', async () => {
+      servidor.contesta = noEntra()
+      await parada(1)
+      await enviarPendientes()
+      await cambiar((await leerCola('u1'))[0].id, { estado: 'pendiente', error: null })
+      servidor.contesta = noEntra('la caja ya cerró')
+      await enviarPendientes()
+      expect(avisos().map(a => [a.p_sin_mandar, (a.p_rechazadas as Array<{ error: string }>)[0].error])).toEqual([[1, 'no está en tu reparto'], [1, 'la caja ya cerró']])
+    })
+
+    it('la corrección que se guarda cuando la oficina ya la resolvió tampoco queda colgada', async () => {
+      servidor.contesta = noEntra(undefined, ['clave-1'])
+      await parada(1)
+      await enviarPendientes()
+      await guardarYMandar({ clave: 'c1', usuario: 'u1', sucursal: 1, tipo: 'correccion', pedido_id: 1, de: 'clave-1', envio: { parada_id: null, motivo: 'no_era_esta', nota: null, propuesta: null }, parada: {} as never })
+      await enviarPendientes()
+      expect(await estados()).toEqual(['1 resuelta', '1 resuelta'])
+      expect(avisos().map(a => a.p_sin_mandar)).toEqual([1, 0])
+    })
+
+    it('después de que entra otra, vuelve a decir que ésa le falta: la oficina la había descontado', async () => {
+      servidor.contesta = noEntra()
+      await parada(1)
+      await enviarPendientes()
+      await parada(2)
+      await enviarPendientes()
+      expect(await estados()).toEqual(['1 rechazada', '2 enviada'])
+      expect(avisos().map(a => [a.p_sin_mandar, (a.p_rechazadas as unknown[]).length])).toEqual([[1, 1], [1, 1]])
+    })
+
+    it('al abrir la app, avisa también a la otra sucursal donde le quedó una', async () => {
+      const x = await parada(1, 2) as { id: number }
+      await cambiar(x.id, { estado: 'rechazada', error: 'no está en tu reparto' })
+      servidor.contesta = noEntra()
+      await enviarPendientes()
+      expect(servidor.llamadas.filter(l => l.fn === 'reparto_contacto').map(l => [l.sucursal, l.args.p_sin_mandar])).toEqual([['2', 1]])
+    })
+
+    it('una que ya entró no se toca aunque la oficina la nombre', async () => {
+      servidor.contesta = (fn, args) => (fn === 'reparto_contacto' ? { data: { success: true, resueltas: [{ clave: 'clave-2', motivo: 'x' }] }, error: null } : bien(fn, args))
+      await parada(2)
+      await enviarPendientes()
+      expect(await estados()).toEqual(['2 enviada'])
+      expect(avisos()).toHaveLength(1)
+    })
   })
 
   it('al cerrar la app con un envío viajando, lo que sigue sale con la app de nuevo abierta y una sola vez', async () => {

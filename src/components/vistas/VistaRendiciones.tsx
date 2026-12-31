@@ -1285,7 +1285,10 @@ export default function VistaRendiciones(): React.ReactElement {
             </Button>
           )}
           <Button
-            onClick={cargar}
+            onClick={() => {
+              void cargar()
+              queryClient.invalidateQueries({ queryKey: vueltaDelRepartoKeys.all(currentSucursalId) })
+            }}
             disabled={loading}
             variant="primary"
             size="md"

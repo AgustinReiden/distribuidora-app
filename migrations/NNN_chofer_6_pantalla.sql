@@ -1,8 +1,8 @@
 -- =========================================================================
 -- NNN · LA PANTALLA DEL CHOFER: A QUIÉN LE APARECE Y LA RUTA COMPLETA (sobre chofer 1 a 5)
 --
--- Se aplica en LF, después de las cinco del servidor. Ensayo: scripts/test-chofer-parada.sql, casos 0.11 a 0.37 (sin
--- esta migración fallan).
+-- Se aplica en LF, después de las cinco del servidor. Ensayo: scripts/test-chofer-parada.sql, casos 0.11 a 0.37 y 5.16 a
+-- 5.40 (sin esta migración fallan).
 --
 -- Decisión del dueño (29/12 y 30/12): la pantalla nueva arranca con un chofer y se suma de a uno. Un administrador marca
 -- quiénes la usan en su sucursal, desde Configuración; el resto sigue con la de siempre.
@@ -17,17 +17,23 @@
 --     pedido). Sin costos.
 -- 4 · mi_reparto() suma pantalla_nueva, margen_redondeo y, por parada, detalle.
 -- 5 · politica_comercial_reservada() suma la columna al final. Cambia el RETURNS: va con DROP y CREATE.
--- 6 · vuelta_del_reparto_pendientes() suma productos: el nombre de los renglones que el chofer no dejó, para que la oficina
---     vea qué acepta.
+-- 6 · La parada que el sistema no aceptó (decisión del dueño del 31/12). El teléfono sólo decía cuántas le quedaban sin
+--     mandar; ahora dice cuál no entró y por qué (reparto_contacto suma p_rechazadas; cambia la firma, va con DROP) y queda en
+--     paradas_rechazadas. Un administrador la da por resuelta con su motivo (resolver_parada_rechazada): deja de contar para
+--     cerrar la caja y terminar_parada ya no la deja entrar. _caja_falta las cuenta una por una: la cuenta que dijo el
+--     teléfono baja cuando entra otra, o si avisa otro teléfono, y con ella sola la caja se cerraba callada. No es plata ni una entrega: no mueve nada.
+-- 7 · vuelta_del_reparto_pendientes() suma paradas_rechazadas y productos: el nombre de los renglones que el chofer no dejó,
+--     para que la oficina vea qué acepta.
 --
 -- Apagarla no toca nada de lo que ya se terminó, y lo que quedó en el teléfono se manda igual (terminar_parada no mira
 -- esta lista). La app publicada sigue igual con esta base, y la app nueva sin esta migración muestra la de siempre.
 --
--- PREMISAS: el md5 de prosrc de las tres funciones que reemplaza.
+-- PREMISAS: el md5 de prosrc de las seis funciones que reemplaza.
 -- LOCKS: ADD COLUMN con default constante sobre politicas_comerciales (una fila por sucursal), breve, con lock_timeout.
 --
--- Revertir: mi_reparto() y vuelta_del_reparto_pendientes() de chofer 2, y politica_comercial_reservada() de la 618; DROP de
--- _parada_detalle, de actualizar_choferes_pantalla_nueva y de la columna.
+-- Revertir: mi_reparto(), vuelta_del_reparto_pendientes(), terminar_parada() y reparto_contacto() de chofer 2, _caja_falta() de chofer 5, y
+-- politica_comercial_reservada() de la 618; DROP de _parada_detalle, de actualizar_choferes_pantalla_nueva, de
+-- resolver_parada_rechazada, de paradas_rechazadas (guarda quién resolvió qué: copiarla antes) y de la columna.
 -- =========================================================================
 
 BEGIN;
@@ -53,6 +59,18 @@ BEGIN
   SELECT md5(prosrc) INTO v FROM pg_proc WHERE oid = to_regprocedure('public.mi_reparto(date)');
   IF v IS DISTINCT FROM 'a84c9ad99dae13d43ea7211822d866ab' THEN
     RAISE EXCEPTION 'chofer 6 · mi_reparto() cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', v;
+  END IF;
+  SELECT md5(prosrc) INTO v FROM pg_proc WHERE oid = to_regprocedure('public.terminar_parada(jsonb,uuid)');
+  IF v IS DISTINCT FROM '70e20c13e7995ead1a62395d3c67e7a6' THEN
+    RAISE EXCEPTION 'chofer 6 · terminar_parada() cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', v;
+  END IF;
+  SELECT md5(prosrc) INTO v FROM pg_proc WHERE oid = to_regprocedure('public.reparto_contacto(integer,text)');
+  IF v IS DISTINCT FROM '9f64c264e654c579d8af5b5dce456928' THEN
+    RAISE EXCEPTION 'chofer 6 · reparto_contacto() cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', v;
+  END IF;
+  SELECT md5(prosrc) INTO v FROM pg_proc WHERE oid = to_regprocedure('public._caja_falta(uuid,bigint,date)');
+  IF v IS DISTINCT FROM '5adc63d95d4cdadcae50d24eb6e3d27a' THEN
+    RAISE EXCEPTION 'chofer 6 · _caja_falta() cambió desde que se leyó (md5 %): rehacer sobre el cuerpo vigente', v;
   END IF;
   SELECT md5(prosrc) INTO v FROM pg_proc WHERE oid = to_regprocedure('public.vuelta_del_reparto_pendientes(date)');
   IF v IS DISTINCT FROM '933024c178ffd63e051fd72112159195' THEN
@@ -279,7 +297,224 @@ REVOKE ALL ON FUNCTION public.politica_comercial_reservada() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.politica_comercial_reservada() TO authenticated, service_role;
 
 -- ---------------------------------------------------------------------------
--- 6 · Qué fue lo que no se dejó.
+-- 6 · La parada que el sistema no aceptó.
+-- ---------------------------------------------------------------------------
+CREATE TABLE public.paradas_rechazadas (
+  id               bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  sucursal_id      bigint NOT NULL,
+  chofer_id        uuid NOT NULL,
+  -- La clave con que el teléfono la mandó: la misma en todos los intentos.
+  clave            uuid NOT NULL,
+  pedido_id        bigint,
+  -- El día que dijo el teléfono, nunca después de hoy.
+  dia              date NOT NULL,
+  -- Lo que mandó, sin lo que estaba viendo, y lo mismo ya leído. carga NULL: no se entiende.
+  envio            jsonb,
+  carga            jsonb,
+  error            text NOT NULL,
+  avisada_at       timestamptz NOT NULL DEFAULT now(),
+  resuelta_por     uuid,
+  resuelta_at      timestamptz,
+  resuelto_motivo  text,
+  CONSTRAINT paradas_rechazadas_clave UNIQUE (chofer_id, clave),
+  CONSTRAINT paradas_rechazadas_resuelta CHECK ((resuelta_at IS NULL) = (resuelta_por IS NULL) AND (resuelta_at IS NULL) = (resuelto_motivo IS NULL)
+    AND length(btrim(resuelto_motivo)) > 0)
+);
+COMMENT ON TABLE public.paradas_rechazadas IS
+  'Las paradas que el servidor no aceptó, como las cuenta el teléfono del chofer. No son una entrega ni un pago: nada las suma. La que después entró tiene su clave en pagos_solicitudes. Sólo de server.';
+CREATE INDEX paradas_rechazadas_lista ON public.paradas_rechazadas (sucursal_id) WHERE resuelta_at IS NULL;
+ALTER TABLE public.paradas_rechazadas ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.paradas_rechazadas FROM PUBLIC, anon, authenticated;
+
+DROP FUNCTION public.reparto_contacto(integer, text);
+CREATE FUNCTION public.reparto_contacto(p_sin_mandar integer, p_version text DEFAULT NULL, p_rechazadas jsonb DEFAULT NULL)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE
+  v_suc       bigint  := public.current_sucursal_id();
+  v_hoy       date    := public._tablero_hoy();
+  -- Las que contó como sin mandar y la oficina ya resolvió: el teléfono se entera con esta respuesta.
+  v_resueltas jsonb   := '[]'::jsonb;
+  v_quedan    integer;
+  v_carga     jsonb;
+  v_dia       date;
+  r           record;
+BEGIN
+  IF v_suc IS NULL OR NOT public._actua_como_transportista(auth.uid(), v_suc) THEN
+    RAISE EXCEPTION 'Sólo el teléfono de un chofer avisa cuántas paradas le quedan sin mandar' USING ERRCODE = '42501';
+  END IF;
+  IF p_sin_mandar IS NULL OR p_sin_mandar NOT BETWEEN 0 AND 1000 THEN
+    RAISE EXCEPTION 'La cantidad de paradas sin mandar no se entiende' USING ERRCODE = '22023';
+  END IF;
+  -- Lo que no se entiende no frena el aviso: sin él, la oficina no sabría ni cuántas faltan. En orden de clave, por si avisan
+  -- dos teléfonos a la vez.
+  FOR r IN
+    SELECT DISTINCT ON (x.clave) x.clave::uuid AS clave, x.envio, x.error, x.envio->>'terminada_at' AS cuando
+      FROM (SELECT lower(e->>'clave') AS clave, e->'envio' AS envio, COALESCE(left(NULLIF(btrim(e->>'error'), ''), 500), 'El teléfono no dijo por qué') AS error
+              FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p_rechazadas) = 'array' THEN p_rechazadas ELSE '[]'::jsonb END) e LIMIT 200) x
+     WHERE x.clave ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+     ORDER BY x.clave
+  LOOP
+    BEGIN
+      v_carga := public._parada_leer(r.envio, true);
+    EXCEPTION WHEN OTHERS THEN
+      v_carga := NULL;
+    END;
+    -- El día que dice el teléfono, dentro de lo posible. Con una hora que no se entiende, hoy.
+    BEGIN
+      v_dia := COALESCE(LEAST(v_hoy, GREATEST(v_hoy - 60, (r.cuando::timestamptz AT TIME ZONE 'America/Argentina/Buenos_Aires')::date)), v_hoy);
+    EXCEPTION WHEN OTHERS THEN
+      v_dia := v_hoy;
+    END;
+    -- Toma la fila: si la están resolviendo, espera y lee cómo quedó.
+    INSERT INTO paradas_rechazadas AS p (sucursal_id, chofer_id, clave, pedido_id, dia, envio, carga, error)
+    SELECT v_suc, auth.uid(), r.clave,
+           COALESCE((v_carga->>'pedido_id')::bigint, CASE WHEN pg_input_is_valid(r.envio->>'pedido_id', 'bigint') THEN (r.envio->>'pedido_id')::bigint END),
+           v_dia,
+           CASE WHEN jsonb_typeof(r.envio) = 'object' AND length((r.envio - 'visto')::text) <= 20000 THEN r.envio - 'visto' END, v_carga, r.error
+     WHERE NOT EXISTS (SELECT 1 FROM pagos_solicitudes s WHERE s.client_request_id = r.clave)
+    ON CONFLICT (chofer_id, clave) DO UPDATE SET error = CASE WHEN p.resuelta_at IS NULL THEN excluded.error ELSE p.error END;
+    SELECT v_resueltas || COALESCE(jsonb_agg(jsonb_build_object('clave', p.clave, 'motivo', p.resuelto_motivo)), '[]'::jsonb) INTO v_resueltas
+      FROM paradas_rechazadas p WHERE p.chofer_id = auth.uid() AND p.sucursal_id = v_suc AND p.clave = r.clave AND p.resuelta_at IS NOT NULL;
+  END LOOP;
+
+  v_quedan := GREATEST(p_sin_mandar - jsonb_array_length(v_resueltas), 0);
+  -- El teléfono dice cuántas le quedan en total: las de los días anteriores no pueden ser más que eso.
+  -- Por fecha, como terminar_parada y resolver_parada_rechazada: en otro orden se traban.
+  UPDATE reparto_contactos c SET sin_mandar = v_quedan
+    FROM (SELECT k.fecha FROM reparto_contactos k
+           WHERE k.chofer_id = auth.uid() AND k.sucursal_id = v_suc AND k.fecha < v_hoy AND k.sin_mandar > v_quedan ORDER BY k.fecha FOR UPDATE) d
+   WHERE c.chofer_id = auth.uid() AND c.sucursal_id = v_suc AND c.fecha = d.fecha;
+  INSERT INTO reparto_contactos AS c (chofer_id, sucursal_id, fecha, sin_mandar, version)
+  VALUES (auth.uid(), v_suc, v_hoy, v_quedan, left(NULLIF(btrim(p_version), ''), 60))
+  ON CONFLICT (chofer_id, sucursal_id, fecha) DO UPDATE
+     SET ultimo_contacto = now(), sin_mandar = excluded.sin_mandar, version = COALESCE(excluded.version, c.version);
+  RETURN jsonb_build_object('success', true, 'resueltas', v_resueltas);
+END
+$function$;
+COMMENT ON FUNCTION public.reparto_contacto(integer, text, jsonb) IS
+  'El teléfono del chofer avisa que está vivo, cuántas paradas le quedan sin mandar y, de ésas, cuáles no se aceptaron: [{clave, envio, error}]. Contesta cuáles ya resolvió la oficina, con su motivo.';
+REVOKE ALL ON FUNCTION public.reparto_contacto(integer, text, jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.reparto_contacto(integer, text, jsonb) TO authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.terminar_parada(p_parada jsonb, p_client_request_id uuid)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE
+  v_parada    jsonb;
+  v_contenido jsonb;
+  v_previo    jsonb;
+  v_resultado jsonb;
+  v_dijeron   text;
+BEGIN
+  IF public.current_sucursal_id() IS NULL OR NOT public._actua_como_transportista(auth.uid(), public.current_sucursal_id()) THEN
+    RAISE EXCEPTION 'Sólo el chofer que lleva el reparto termina una parada' USING ERRCODE = '42501';
+  END IF;
+  IF p_client_request_id IS NULL THEN
+    RAISE EXCEPTION 'Falta la clave del envío' USING ERRCODE = '22023';
+  END IF;
+  v_parada := public._parada_leer(p_parada);
+  -- La hora, la nota, la referencia y lo que se veía no hacen otra parada: el reintento las puede cambiar.
+  v_contenido := (v_parada - ARRAY['terminada_at', 'nota', 'visto']) #- '{cobro,referencia}';
+
+  v_previo := public.pago_solicitud_abrir(p_client_request_id, 'terminar_parada', v_contenido);
+  IF v_previo IS NOT NULL THEN
+    RETURN v_previo || jsonb_build_object('idempotent_replay', true);
+  END IF;
+  -- La que el sistema no había aceptado y un administrador ya dio por resuelta no entra después: puede estar cargada a mano.
+  -- Con la clave tomada: resolver_parada_rechazada toma la misma.
+  SELECT r.resuelto_motivo INTO v_dijeron FROM paradas_rechazadas r
+   WHERE r.chofer_id = auth.uid() AND r.clave = p_client_request_id AND r.resuelta_at IS NOT NULL;
+  IF FOUND THEN
+    RAISE EXCEPTION 'La oficina ya dio por resuelta esta parada: %', v_dijeron USING ERRCODE = 'P0001', HINT = 'parada_resuelta';
+  END IF;
+  v_resultado := public.terminar_parada_impl(v_parada, v_contenido);
+  PERFORM public.pago_solicitud_cerrar(p_client_request_id, v_resultado);
+  RETURN v_resultado;
+END
+$function$;
+
+CREATE FUNCTION public.resolver_parada_rechazada(p_id bigint, p_motivo text)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE
+  v_suc    bigint := public.current_sucursal_id();
+  v_motivo text   := NULLIF(btrim(p_motivo, E' \t\n\r'), '');
+  r        paradas_rechazadas%ROWTYPE;
+BEGIN
+  IF v_suc IS NULL OR NOT public.es_admin() THEN
+    RAISE EXCEPTION 'Sólo un administrador da por resuelta una parada que no entró' USING ERRCODE = '42501';
+  END IF;
+  IF v_motivo IS NULL THEN
+    RAISE EXCEPTION 'Escribí por qué: es lo que lee el chofer y lo que después explica la decisión' USING ERRCODE = '22023';
+  END IF;
+  SELECT * INTO r FROM paradas_rechazadas WHERE id = p_id AND sucursal_id = v_suc;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Parada no encontrada' USING ERRCODE = 'P0002';
+  END IF;
+  -- La misma toma que pago_solicitud_abrir: si el teléfono la está mandando de nuevo, una espera a la otra.
+  PERFORM pg_advisory_xact_lock(hashtextextended(r.clave::text, 0));
+  SELECT * INTO r FROM paradas_rechazadas WHERE id = p_id FOR UPDATE;
+  IF r.resuelta_at IS NOT NULL THEN
+    RAISE EXCEPTION 'Esta parada ya se dio por resuelta: volvé a mirar la lista' USING ERRCODE = 'P0001', HINT = 'ya_resuelta';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pagos_solicitudes s WHERE s.client_request_id = r.clave) THEN
+    RAISE EXCEPTION 'Esta parada ya entró: volvé a mirar la lista' USING ERRCODE = 'P0001', HINT = 'ya_resuelta';
+  END IF;
+  UPDATE paradas_rechazadas SET resuelta_por = auth.uid(), resuelta_at = now(), resuelto_motivo = v_motivo WHERE id = p_id;
+  -- Una menos de las que ese teléfono dijo que le quedaban, en su día y en los que siguieron. Por fecha, como terminar_parada.
+  UPDATE reparto_contactos c SET sin_mandar = GREATEST(c.sin_mandar - 1, 0)
+    FROM (SELECT k.fecha FROM reparto_contactos k WHERE k.chofer_id = r.chofer_id AND k.sucursal_id = v_suc AND k.fecha >= r.dia ORDER BY k.fecha FOR UPDATE) d
+   WHERE c.chofer_id = r.chofer_id AND c.sucursal_id = v_suc AND c.fecha = d.fecha;
+  RETURN jsonb_build_object('success', true);
+END
+$function$;
+COMMENT ON FUNCTION public.resolver_parada_rechazada(bigint, text) IS
+  'Un administrador da por resuelta una parada que el sistema no aceptó, con su motivo. No carga la entrega ni el cobro: sólo deja de esperarla.';
+REVOKE ALL ON FUNCTION public.resolver_parada_rechazada(bigint, text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.resolver_parada_rechazada(bigint, text) TO authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public._caja_falta(p_chofer uuid, p_sucursal_id bigint, p_fecha date)
+RETURNS jsonb
+LANGUAGE sql
+STABLE
+SET search_path TO 'public', 'pg_temp'
+AS $function$
+  -- NULL: no le falta nada, o ese día el chofer no usó la pantalla nueva.
+  -- Las que ese día no entraron y nadie resolvió. La cuenta que dijo el teléfono no alcanza: baja cuando entra otra.
+  WITH no_entraron AS (
+    SELECT count(*) AS n FROM public.paradas_rechazadas r
+     WHERE r.chofer_id = p_chofer AND r.sucursal_id = p_sucursal_id AND r.dia = p_fecha AND r.resuelta_at IS NULL
+       AND NOT EXISTS (SELECT 1 FROM public.pagos_solicitudes s WHERE s.client_request_id = r.clave))
+  SELECT x.falta
+    FROM (SELECT jsonb_build_object(
+                   'sin_marcar', public._reparto_sin_marcar(p_chofer, p_sucursal_id, p_fecha),
+                   'sin_mandar', GREATEST((SELECT n FROM no_entraron), COALESCE((SELECT c.sin_mandar FROM public.reparto_contactos c
+                                            WHERE c.chofer_id = p_chofer AND c.sucursal_id = p_sucursal_id AND c.fecha = p_fecha), 0)),
+                   'para_revisar', (SELECT count(*) FROM public.cobros_para_revisar r
+                                     WHERE r.sucursal_id = p_sucursal_id AND r.cobrado_por = p_chofer AND r.fecha = p_fecha AND r.estado = 'pendiente'),
+                   'en_hoja', (SELECT count(*) FROM public.paradas_terminadas p
+                                WHERE p.sucursal_id = p_sucursal_id AND p.chofer_id = p_chofer AND p.dia = p_fecha
+                                  AND p.anulada_at IS NULL AND p.cobro->>'tipo' = 'en_hoja' AND public._parada_en_hoja(p.id))) AS falta
+           WHERE EXISTS (SELECT 1 FROM public.reparto_contactos c
+                          WHERE c.chofer_id = p_chofer AND c.sucursal_id = p_sucursal_id AND c.fecha = p_fecha)
+              OR EXISTS (SELECT 1 FROM public.paradas_terminadas p
+                          WHERE p.chofer_id = p_chofer AND p.sucursal_id = p_sucursal_id AND p.hoja_fecha = p_fecha)
+              OR (SELECT n FROM no_entraron) > 0) x
+   WHERE EXISTS (SELECT 1 FROM jsonb_each_text(x.falta) e WHERE e.value <> '0');
+$function$;
+
+-- ---------------------------------------------------------------------------
+-- 7 · Lo que ve la oficina: las que no entraron, y qué fue lo que no se dejó.
 -- ---------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.vuelta_del_reparto_pendientes(p_fecha date DEFAULT NULL)
 RETURNS jsonb
@@ -335,14 +570,30 @@ BEGIN
        WHERE p.sucursal_id = v_suc AND p.anulada_at IS NULL AND p.cobro->>'tipo' = 'en_hoja' AND p.hoja_resuelta_at IS NULL
          AND p.entrega <> 'sin_aplicar' AND public._parada_en_hoja(p.id)), '[]'::jsonb),
     'correcciones', public._vuelta_correcciones(v_suc),
+    -- Las que el sistema no aceptó. Con cómo está hoy esa boleta: si alguien ya la cargó a mano, se ve.
+    'paradas_rechazadas', COALESCE((
+      SELECT jsonb_agg(jsonb_build_object(
+               'id', r.id, 'pedido_id', o.id, 'chofer_id', r.chofer_id, 'chofer_nombre', f.nombre, 'cliente_nombre', k.nombre_fantasia, 'fecha', r.dia,
+               'resultado', r.carga->'resultado', 'motivo', r.carga->'motivo', 'nota', r.carga->'nota', 'no_entregado', COALESCE(r.carga->'no_entregado', '[]'::jsonb),
+               'cobro', r.carga->'cobro', 'error', r.error,
+               'boleta', CASE WHEN o.id IS NOT NULL THEN jsonb_build_object('estado', o.estado, 'total', o.total, 'debe', GREATEST(o.total - COALESCE(o.monto_pagado, 0), 0)) END) ORDER BY r.dia, r.id)
+        FROM paradas_rechazadas r
+        LEFT JOIN perfiles f ON f.id = r.chofer_id
+        LEFT JOIN pedidos o ON o.id = r.pedido_id AND o.sucursal_id = v_suc
+        LEFT JOIN clientes k ON k.id = o.cliente_id
+       WHERE r.sucursal_id = v_suc AND r.resuelta_at IS NULL
+         AND NOT EXISTS (SELECT 1 FROM pagos_solicitudes s WHERE s.client_request_id = r.clave)), '[]'::jsonb),
     -- El nombre de cada renglón de las paradas de arriba: lo que no se dejó viene por número de renglón, y uno que se rechazó
     -- entero ya no está en la boleta.
     'productos', COALESCE((
       SELECT jsonb_object_agg(x->>'id', x->>'producto')
-        FROM paradas_terminadas p
-        CROSS JOIN LATERAL jsonb_array_elements(public._parada_detalle(p.pedido_id, v_suc, p.id)->'renglones') x
-       WHERE p.sucursal_id = v_suc AND p.anulada_at IS NULL
-         AND (p.entrega = 'sin_aplicar' OR EXISTS (SELECT 1 FROM paradas_correcciones k WHERE k.parada_id = p.id AND k.estado = 'pendiente'))), '{}'::jsonb),
+        FROM (SELECT p.pedido_id, p.id FROM paradas_terminadas p
+               WHERE p.sucursal_id = v_suc AND p.anulada_at IS NULL
+                 AND (p.entrega = 'sin_aplicar' OR EXISTS (SELECT 1 FROM paradas_correcciones k WHERE k.parada_id = p.id AND k.estado = 'pendiente'))
+              UNION ALL
+              SELECT r.pedido_id, NULL FROM paradas_rechazadas r
+               WHERE r.sucursal_id = v_suc AND r.resuelta_at IS NULL AND jsonb_array_length(r.carga->'no_entregado') > 0) p(pedido_id, id)
+        CROSS JOIN LATERAL jsonb_array_elements(public._parada_detalle(p.pedido_id, v_suc, p.id)->'renglones') x), '{}'::jsonb),
     'telefonos', COALESCE((
       SELECT jsonb_agg(jsonb_build_object(
                'chofer_id', x.chofer_id, 'chofer_nombre', f.nombre, 'ultimo_contacto', c.ultimo_contacto, 'version', c.version,
@@ -355,5 +606,26 @@ BEGIN
        WHERE x.chofer_id IS NOT NULL), '[]'::jsonb));
 END
 $function$;
+
+DO $post$
+DECLARE
+  v text;
+BEGIN
+  IF has_table_privilege('authenticated', 'public.paradas_rechazadas', 'SELECT, INSERT, UPDATE, DELETE') OR has_table_privilege('anon', 'public.paradas_rechazadas', 'SELECT, INSERT, UPDATE, DELETE')
+     OR NOT (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.paradas_rechazadas'::regclass) THEN
+    RAISE EXCEPTION 'chofer 6 · paradas_rechazadas quedó al alcance de la app';
+  END IF;
+  -- Dos versiones de la misma función y PostgREST no sabe a cuál llamar.
+  SELECT string_agg(p.oid::regprocedure::text, ', ') INTO v FROM pg_proc p
+   WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN ('reparto_contacto', 'terminar_parada', 'resolver_parada_rechazada', 'mi_reparto', 'vuelta_del_reparto_pendientes')
+     AND (has_function_privilege('anon', p.oid, 'EXECUTE') OR NOT has_function_privilege('authenticated', p.oid, 'EXECUTE') OR NOT p.prosecdef
+          OR (SELECT count(*) FROM pg_proc q WHERE q.pronamespace = p.pronamespace AND q.proname = p.proname) > 1);
+  IF v IS NOT NULL THEN
+    RAISE EXCEPTION 'chofer 6 · una función de la app quedó repetida o con otros permisos: %', v;
+  END IF;
+END
+$post$;
+
+NOTIFY pgrst, 'reload schema';
 
 COMMIT;

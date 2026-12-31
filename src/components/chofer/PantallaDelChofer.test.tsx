@@ -5,7 +5,7 @@
 import { act, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEUDA_DE_PABLO, FOGON, LUNA, PABLO, ROSA, ServidorDelReparto, type PedidoFalso } from '../../test/servidorDelReparto'
-import { abrirRuta, cortarSenal, enLaLista, parada, prepararTelefono, telefono, terminarConHoja, texto, tocar, volverSenal } from '../../test/telefonoDelChofer'
+import { abrirRuta, cortarSenal, enLaLista, parada, prepararTelefono, telefono, terminarConHoja, terminarEnEfectivo, texto, tocar, volverSenal } from '../../test/telefonoDelChofer'
 
 vi.mock('../../lib/supabase', () => ({
   supabase: {
@@ -189,3 +189,37 @@ it('si el teléfono no la puede guardar y se perdió la respuesta de la oficina,
   expect(s.terminadas).toHaveLength(1)
   expect(new Set(s.envios().map(x => x.args.p_client_request_id)).size).toBe(1)
 }, 30_000)
+
+it('si no entró, el cartel de recién no dice «listo»', async () => {
+  s.rechazarParada.set(ROSA.id, [{ code: '42501', message: 'El pedido #401 no está en tu reparto', details: '', hint: '' }])
+  await salir(ROSA, FOGON)
+  await terminarEnEfectivo()
+  await parada('Rotisería El Fogón')
+  expect(await screen.findByText(/No entró\. Tocá para ver por qué/)).toBeVisible()
+  expect(texto()).not.toMatch(/Kiosco Rosa: listo/)
+})
+
+it('si la oficina la da por resuelta mientras la corrige, se lo dice: no guarda una corrección que no va a salir', async () => {
+  await salir(ROSA, FOGON)
+  await cortarSenal()
+  await terminarConHoja()
+  await parada('Rotisería El Fogón')
+  await tocar('Ver o corregir')
+  await tocar('Me equivoqué')
+  await tocar('No se entregó')
+  await tocar('Estaba cerrado')
+  // Vuelve la señal: no entra, y cuando el teléfono avisa la oficina ya se ocupó.
+  s.rechazarParada.set(ROSA.id, [{ code: '42501', message: 'El pedido #401 no está en tu reparto', details: '', hint: '' }])
+  const atender = s.atender.bind(s)
+  vi.spyOn(s, 'atender').mockImplementation(async (fn, args, sucursal) => {
+    const r = await atender(fn, args, sucursal)
+    const avisadas = (args?.p_rechazadas ?? []) as Array<{ clave: string }>
+    return fn === 'reparto_contacto' && !r.error ? { data: { success: true, resueltas: avisadas.map(x => ({ clave: x.clave, motivo: 'La cargué a mano' })) }, error: null } : r
+  })
+  await volverSenal()
+  await waitFor(() => { expect(s.contactos[s.contactos.length - 1]).toBe(0) })
+  await act(async () => { await new Promise(r => setTimeout(r, 100)) })
+  await tocar('Mandar a la oficina')
+  expect(await screen.findByText(/ya resolvió esta parada mientras la corregías\. Dijeron: La cargué a mano/)).toBeVisible()
+  expect(s.envios('pedir_correccion_parada')).toHaveLength(0)
+})

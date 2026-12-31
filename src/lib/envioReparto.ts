@@ -88,6 +88,10 @@ let enVuelo: Promise<void> | null = null
 let otraVez = false
 /** Las sucursales a las que avisar cuántas quedan, y lo último que se les dijo. */
 const contactos = new Map<number, { dicho: number | null; cuando: number }>()
+/** Con la próxima pasada, aunque la cantidad sea la misma: cambió cuáles son o por qué. */
+const avisarYa = (sucursal: number): void => { contactos.set(sucursal, { dicho: null, cuando: 0 }) }
+/** Entró una: la oficina la descontó de lo último que se le dijo, así que si todavía faltan hay que decirlo de nuevo. */
+const entroUna = (sucursal: number): void => { if (contactos.get(sucursal)?.dicho !== 0) avisarYa(sucursal) }
 
 let guardadas = 0
 
@@ -120,11 +124,39 @@ function mandarUna(x: NuevaEnCola): Promise<Resultado<RespuestaParada>> {
 export async function mandarSinGuardar(x: NuevaEnCola): Promise<boolean> {
   const r = await mandarUna(x)
   if (r.que === 'entro' && (x.tipo === 'correccion' || r.datos?.parada_id != null)) recordar(x, 'enviada', { respuesta: r.datos })
-  else if (r.que === 'rechazo') recordar(x, 'rechazada', { error: r.error })
+  else if (r.que === 'rechazo') { recordar(x, 'rechazada', { error: r.error }); avisarYa(x.sucursal) }
   else return false
   poner({ entraron: foto.entraron + 1 })
   await releer()
+  if (r.que === 'rechazo') void enviarPendientes()
   return true
+}
+
+interface Resuelta { clave: string; motivo: string }
+/** Las que el sistema no aceptó, para que la oficina sepa cuáles son: qué había cargado y por qué no entró. */
+const lasQueNoEntraron = (sucursal: number): Array<{ clave: string; envio: unknown; error: string | null }> => foto.cola
+  .filter(x => x.sucursal === sucursal && x.tipo === 'parada' && x.estado === 'rechazada')
+  .map(x => ({ clave: x.clave, envio: { ...x.envio, visto: undefined }, error: x.error }))
+
+/** Las que le faltan a la oficina. La corrección que espera a una que no entró no es otra parada. */
+const cuantasQuedan = (sucursal: number): number => foto.cola.filter(x => x.sucursal === sucursal && faltaMandar(x)
+  && !(x.tipo === 'correccion' && x.envio.parada_id == null && foto.cola.some(y => y.tipo === 'parada' && y.clave === x.de && y.estado === 'rechazada'))).length
+
+/** La oficina se ocupó de ésas: quedan a la vista con lo que dijo, y no se mandan más. La corrección que esperaba a una, tampoco. */
+async function anotarResueltas(resueltas: readonly Resuelta[]): Promise<void> {
+  let cambio = false
+  for (const { clave, motivo } of resueltas) {
+    for (const x of foto.cola) {
+      const suya = x.tipo === 'parada' ? x.clave === clave && x.estado === 'rechazada' : x.de === clave && x.envio.parada_id == null
+      if (!suya) continue
+      await cambiar(x.id, { estado: 'resuelta', resolucion: motivo })
+      cambio = true
+    }
+  }
+  if (!cambio) return
+  await releer()
+  // Que la oficina sepa que ya no le queda.
+  otraVez = true
 }
 
 /** Una pasada por lo pendiente. Devuelve si hay que volver a probar solo. */
@@ -135,6 +167,8 @@ async function pasada(): Promise<boolean> {
   const mia = tanda
   const sigue = (): boolean => usuario === de && activos > 0 && tanda === mia
   const cola = [...await releer()]
+  // También donde no está parado: esa oficina tiene que saber que le falta una, aunque el chofer no vuelva a abrir ahí.
+  for (const x of cola) if (faltaMandar(x) && !contactos.has(x.sucursal)) avisarYa(x.sucursal)
   for (let i = 0; i < cola.length; i++) {
     let x = cola[i]
     // Cerró sesión, o entró otro: lo de éste no puede salir con la sesión del otro.
@@ -143,7 +177,14 @@ async function pasada(): Promise<boolean> {
     // Una corrección sale después de su parada, con el número que le dieron: también la que se pidió mientras esa parada viajaba.
     if (x.tipo === 'correccion' && x.envio.parada_id == null) {
       const { de: suya, envio } = x
-      const numero = cola.find(y => y.tipo === 'parada' && y.clave === suya && y.estado === 'enviada')?.respuesta?.parada_id
+      const madre = cola.find(y => y.tipo === 'parada' && y.clave === suya)
+      // La oficina la resolvió mientras la corregía: ya no hay parada que corregir, y sin esto quedaría esperándola siempre.
+      if (madre?.estado === 'resuelta') {
+        await cambiar(x.id, { estado: 'resuelta', resolucion: madre.resolucion })
+        await releer()
+        continue
+      }
+      const numero = madre?.estado === 'enviada' ? madre.respuesta?.parada_id : null
       if (numero == null) continue
       x = cola[i] = { ...x, envio: { ...envio, parada_id: numero } }
       await cambiar(x.id, { envio: x.envio })
@@ -154,12 +195,12 @@ async function pasada(): Promise<boolean> {
       cola[i] = { ...x, ...entro }
       await cambiar(x.id, entro)
       fallos = 0
-      contactos.set(x.sucursal, contactos.get(x.sucursal) ?? { dicho: null, cuando: 0 })
+      if (x.tipo === 'parada' || !contactos.has(x.sucursal)) entroUna(x.sucursal)
       poner({ entraron: foto.entraron + 1 })
       await releer()
     } else if (r.que === 'rechazo') {
       await cambiar(x.id, { estado: 'rechazada', error: r.error })
-      contactos.set(x.sucursal, contactos.get(x.sucursal) ?? { dicho: null, cuando: 0 })
+      avisarYa(x.sucursal)
       await releer()
     } else if (r.que === 'sesion' && !renovada && await renovarSesion()) {
       renovada = true
@@ -172,12 +213,13 @@ async function pasada(): Promise<boolean> {
   }
   for (const [sucursal, c] of contactos) {
     if (!sigue()) return false
-    const quedan = foto.cola.filter(x => x.sucursal === sucursal && faltaMandar(x)).length
+    const quedan = cuantasQuedan(sucursal)
     if (c.dicho === quedan && Date.now() - c.cuando < CONTACTO_MS) continue
-    const r = await llamar('reparto_contacto', { p_sin_mandar: Math.min(quedan, 1000), p_version: MARCA_DE_BUILD.slice(0, 60) }, sucursal)
+    const r = await llamar<{ resueltas?: Resuelta[] } | null>('reparto_contacto', { p_sin_mandar: Math.min(quedan, 1000), p_version: MARCA_DE_BUILD.slice(0, 60), p_rechazadas: lasQueNoEntraron(sucursal) }, sucursal)
     // Si no le corresponde avisar (ya no reparte ahí), no se insiste.
     if (r.que === 'entro' || r.que === 'rechazo') contactos.set(sucursal, { dicho: quedan, cuando: Date.now() })
     else reintentar = true
+    if (r.que === 'entro' && r.datos?.resueltas?.length) await anotarResueltas(r.datos.resueltas)
   }
   return reintentar
 }

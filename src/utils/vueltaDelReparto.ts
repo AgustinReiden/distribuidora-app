@@ -17,9 +17,17 @@ export interface CorreccionParaResolver extends DeParada {
 }
 export interface EntregaSinAplicar extends DeParada { resultado: 'entregado' | 'no_entregado'; motivo: string | null; detalle: string | null; no_entregado?: NoEntregado[]; cobro: EstadoCobro | null }
 export interface CobroEnHoja extends DeParada { nota: string | null }
+/** La que el sistema no aceptó. resultado y cobro null: lo que mandó no se entiende. */
+export interface ParadaRechazada extends Omit<DeParada, 'parada_id' | 'pedido_id'> {
+  id: number; pedido_id: number | null; error: string; nota: string | null
+  resultado: 'entregado' | 'no_entregado' | null; motivo: Propuesta['motivo']; no_entregado: NoEntregado[]; cobro: CobroEnvio | null
+  /** Cómo está hoy, para saber si alguien ya la cargó a mano. null: no está. */
+  boleta: { estado: string; total: number; debe: number } | null
+}
 export interface TelefonoDelReparto { chofer_id: string; chofer_nombre: string | null; ultimo_contacto: string | null; sin_mandar: number; sin_marcar: number }
 export interface VueltaDelReparto {
   cobros_para_revisar: CobroParaRevisar[]; correcciones: CorreccionParaResolver[]; entregas_sin_aplicar: EntregaSinAplicar[]; cobros_en_hoja: CobroEnHoja[]; telefonos: TelefonoDelReparto[]
+  paradas_rechazadas?: ParadaRechazada[]
   /** El nombre de cada renglón de las correcciones y de las entregas sin marcar. */
   productos?: Record<string, string>
 }
@@ -52,6 +60,12 @@ export function paradaEnTexto(q: CorreccionParaResolver['antes'], productos?: Vu
   return `Se entregó${menos && `, menos ${menos}`}: ${cobro}`
 }
 
+/** «entregada y paga», «sin entregar y debe $ 54.000». */
+export function boletaHoy(b: NonNullable<ParadaRechazada['boleta']>): string {
+  const estado = b.estado === 'entregado' ? 'entregada' : b.estado === 'cancelado' ? 'cancelada' : 'sin entregar'
+  return b.estado === 'cancelado' ? estado : `${estado} y ${b.debe > 0 ? `debe ${plata(b.debe)}` : 'paga'}`
+}
+
 /** Los teléfonos que dieron señales: de quien sigue con la pantalla de antes no hay nada para decir. */
 export const telefonosConNoticias = (v: VueltaDelReparto): TelefonoDelReparto[] => v.telefonos.filter(t => t.ultimo_contacto != null)
-export const cuantosParaDecidir = (v: VueltaDelReparto): number => v.cobros_para_revisar.length + v.correcciones.length + v.entregas_sin_aplicar.length + v.cobros_en_hoja.length
+export const cuantosParaDecidir = (v: VueltaDelReparto): number => v.cobros_para_revisar.length + v.correcciones.length + v.entregas_sin_aplicar.length + v.cobros_en_hoja.length + (v.paradas_rechazadas?.length ?? 0)
