@@ -21,6 +21,7 @@ import {
   useActualizarDiasAvisoTransferenciaMutation,
   useActualizarCierraCajasDesdeMutation,
   useActualizarRutaSaleMismoDiaMutation,
+  useActualizarChoferesPantallaNuevaMutation,
   useActualizarDiasAtrasCobroMutation,
   useActualizarContarAntesDeVerMutation,
   useActualizarAlicuotaIibbMutation,
@@ -28,6 +29,7 @@ import {
   useActualizarVentaEmpleadosCuentaMetasMutation,
   useImpactoMinimoQuery,
 } from '../../hooks/queries/usePoliticasComercialesQuery'
+import { useTransportistasQuery } from '../../hooks/queries/useUsuariosQuery'
 import { useNotification } from '../../contexts/NotificationContext'
 import { useSucursal } from '../../contexts/SucursalContext'
 import { useAuthData } from '../../contexts/AuthDataContext'
@@ -63,6 +65,8 @@ export default function ConfiguracionContainer() {
   const actualizarDiasAvisoTransferencia = useActualizarDiasAvisoTransferenciaMutation()
   const actualizarCierraCajasDesde = useActualizarCierraCajasDesdeMutation()
   const actualizarRutaSaleMismoDia = useActualizarRutaSaleMismoDiaMutation()
+  const actualizarPantallaNueva = useActualizarChoferesPantallaNuevaMutation()
+  const { data: choferes } = useTransportistasQuery()
   const actualizarDiasAtrasCobro = useActualizarDiasAtrasCobroMutation()
   const actualizarContarAntesDeVer = useActualizarContarAntesDeVerMutation()
   const actualizarAlicuotaIibb = useActualizarAlicuotaIibbMutation()
@@ -223,6 +227,15 @@ export default function ConfiguracionContainer() {
     }
   }, [actualizarRutaSaleMismoDia, notify])
 
+  const handleGuardarPantallaNueva = useCallback(async (ids: string[]) => {
+    try {
+      await actualizarPantallaNueva.mutateAsync(ids)
+      notify.success('Guardado. Cada chofer la ve la próxima vez que abra la app con señal.')
+    } catch (err) {
+      notify.error(err instanceof Error ? err.message : 'No se pudo guardar la configuración')
+    }
+  }, [actualizarPantallaNueva, notify])
+
   const handleGuardarDiasAtrasCobro = useCallback(async (dias: number) => {
     try {
       await actualizarDiasAtrasCobro.mutateAsync(dias)
@@ -349,6 +362,12 @@ export default function ConfiguracionContainer() {
         puedeEditarRutaSaleMismoDia={isAdmin}
         guardandoRutaSaleMismoDia={actualizarRutaSaleMismoDia.isPending}
         onGuardarRutaSaleMismoDia={handleGuardarRutaSaleMismoDia}
+        // La base no le da el reparto a un administrador ni a un encargado, aunque tengan el extra (_actua_como_transportista).
+        choferes={choferes?.filter(c => c.rol !== 'admin' && c.rol !== 'encargado')}
+        choferesPantallaNueva={politicas.choferesPantallaNueva}
+        puedeEditarPantallaNueva={isAdmin}
+        guardandoPantallaNueva={actualizarPantallaNueva.isPending}
+        onGuardarPantallaNueva={handleGuardarPantallaNueva}
         diasAtrasCobroEncargado={politicas.diasAtrasCobroEncargado}
         puedeEditarDiasAtrasCobro={isAdmin}
         guardandoDiasAtrasCobro={actualizarDiasAtrasCobro.isPending}

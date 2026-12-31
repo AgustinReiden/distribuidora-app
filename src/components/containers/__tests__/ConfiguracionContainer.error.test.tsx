@@ -37,10 +37,12 @@ vi.mock('../../../hooks/queries/usePoliticasComercialesQuery', () => {
     useActualizarAlicuotaIibbMutation: mutacion,
     useActualizarMargenRedondeoCobroMutation: mutacion,
     useActualizarVentaEmpleadosCuentaMetasMutation: mutacion,
+    useActualizarChoferesPantallaNuevaMutation: mutacion,
     useImpactoMinimoQuery: () => ({ data: undefined, isFetching: false }),
   }
 })
 
+vi.mock('../../../hooks/queries/useUsuariosQuery', () => ({ useTransportistasQuery: () => ({ data: [] }) }))
 vi.mock('../../../contexts/NotificationContext', () => ({
   useNotification: () => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }),
 }))

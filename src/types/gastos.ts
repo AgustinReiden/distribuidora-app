@@ -179,6 +179,10 @@ export interface CambiosGastosRendicion {
   /** Rend-B7 (T5): las huellas del resumen (`huella_pagos_personal`, `huella_faltantes`), tal como llegaron. */
   huella_pagos_personal?: string
   huella_faltantes?: string
+  /** Chofer 5: las correcciones de plata sin resolver que se vieron antes de cerrar. Va en todo cierre, aunque no haya ninguna. */
+  correcciones_vistas?: number[]
+  /** Chofer 5: por qué se cierra aunque falten paradas, cobros para revisar o cobros de la hoja. */
+  motivo_incompleta?: string
   /** T5: la clave del cierre. El mismo cierre reintentado con la misma clave no se vuelve a guardar. */
   clave?: string
   /**

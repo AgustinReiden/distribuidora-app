@@ -106,7 +106,7 @@ describe('useRendiciones — gastos de la rendición', () => {
     const llamada = rpc.mock.calls.find(c => c[0] === 'confirmar_rendicion')!
     expect(llamada[1]).toEqual({
       p_fecha: '2026-10-05', p_transportista_id: 'tr-1', p_estado: 'confirmada',
-      p_observaciones: 'ok', p_gastos_rendicion: { ...cambios, clave: expect.any(String) },
+      p_observaciones: 'ok', p_gastos_rendicion: { ...cambios, correcciones_vistas: [], clave: expect.any(String) },
     })
     expect(llamada[1]).not.toHaveProperty('p_gastos')
   })

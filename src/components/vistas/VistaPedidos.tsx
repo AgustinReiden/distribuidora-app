@@ -11,6 +11,7 @@ import QueryErrorState from '../layout/QueryErrorState';
 import Paginacion from '../layout/Paginacion';
 import { PedidoCard, PedidoFilters, PedidoStats } from '../pedidos';
 import RutaActivaTransportista from '../rutaActiva/RutaActivaTransportista';
+import RutaDelChofer from '../chofer/RutaDelChofer';
 import type { DatosPagoDividido } from '../rutaActiva/useEntregaParada';
 import { esTransportistaPuro as calcularTransportistaPuro } from '../../utils/rutaActiva';
 import PedidosViewHeader from '../pedidos/PedidosViewHeader';
@@ -241,16 +242,19 @@ export default function VistaPedidos({
   // Si es transportista, mostrar la pantalla map-first "Ruta Activa"
   // (reemplaza a VistaRutaTransportista; el flujo de entrega es el mismo).
   if (esTransportistaPuro || (puedeAlternarRuta && modoRuta)) {
+    const onVolver = esTransportistaPuro ? undefined : onSalirDeRuta;
     return (
-      <RutaActivaTransportista
-        onMarcarEntregado={onMarcarEntregado}
-        userId={userId}
-        onRegistrarSalvedad={onRegistrarSalvedad}
-        onRegistrarPago={onRegistrarPago}
-        onRegistrarPagoDividido={onRegistrarPagoDividido}
-        onEntregarSinCobrar={onEntregarSinCobrar}
-        onVolver={esTransportistaPuro ? undefined : onSalirDeRuta}
-      />
+      <RutaDelChofer usuario={userId} onVolver={onVolver}>
+        <RutaActivaTransportista
+          onMarcarEntregado={onMarcarEntregado}
+          userId={userId}
+          onRegistrarSalvedad={onRegistrarSalvedad}
+          onRegistrarPago={onRegistrarPago}
+          onRegistrarPagoDividido={onRegistrarPagoDividido}
+          onEntregarSinCobrar={onEntregarSinCobrar}
+          onVolver={onVolver}
+        />
+      </RutaDelChofer>
     );
   }
 

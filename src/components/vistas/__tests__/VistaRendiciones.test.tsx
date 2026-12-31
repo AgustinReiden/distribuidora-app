@@ -487,7 +487,7 @@ describe('VistaRendiciones — acciones por estado', () => {
       p_estado: 'confirmada',
       p_observaciones: 'todo ok',
       // T5: con la clave del cierre (el reintento de lo mismo no se vuelve a guardar).
-      p_gastos_rendicion: { vistos: [], guardar: [], quitar: [], pagos_personal_visto: 0, clave: expect.any(String) },
+      p_gastos_rendicion: { vistos: [], guardar: [], quitar: [], pagos_personal_visto: 0, correcciones_vistas: [], clave: expect.any(String) },
     })
     expect(llamadas('confirmar_rendicion')[0][1]).not.toHaveProperty('p_gastos')
     await waitFor(() => expect(notifyMock.success).toHaveBeenCalledWith('Rendición confirmada'))

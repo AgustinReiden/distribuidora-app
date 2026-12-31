@@ -496,6 +496,12 @@ suelta en `sucursales`.
   o cobros en la hoja sin cargar (`_caja_falta`), salvo con `motivo_incompleta`. Con una corrección de plata sin
   resolver avisa y se cierra igual confirmando las que se vieron (`correcciones_vistas`; si llegó otra, vuelve a avisar), y
   queda en `correcciones_avisadas`. Quien toma varias de estas filas usa `_parada_tomar`, que tiene el orden de los locks.
+  **La pantalla del chofer** (`src/components/chofer/`) la ve sólo quien está en `politicas_comerciales.choferes_pantalla_nueva`
+  (reservada, la cambia sólo el admin); los demás siguen con la de siempre. Lo que termina se guarda en el teléfono
+  (`colaReparto`) antes de decirle que quedó, y sale por `envioReparto` desde cualquier pantalla, con su clave y su sucursal.
+  Sólo es un rechazo lo que contestó la base con un motivo: la falta de red, la sesión vencida o el servidor ocupado se
+  vuelven a probar solos. Ninguna pantalla descarta una parada sin mandar. Y `confirmar_rendicion` recibe siempre
+  `correcciones_vistas`, aunque vaya vacía: la pone `useRendiciones`, así ningún cierre se la olvida.
 - **La diferencia de un canje es informativa** (#1329). `_aplicar_cambio_producto` mueve el
   stock y guarda `cambios_productos.diferencia_monto`, pero no toca `saldo_cuenta`: sin boleta
   ni pago detrás rompe CC-A y no se puede cobrar. Si hay que cobrarla, se hace un pedido.

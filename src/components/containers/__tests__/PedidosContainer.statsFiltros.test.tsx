@@ -522,11 +522,12 @@ describe('VistaPedidos real — le pasa a PedidoStats los filtros y el onFiltros
     expect(within(grupo).queryAllByText(/^\$/)).toEqual([])
   })
 
-  it('el transportista puro ve el mapa de la ruta, sin tiles', () => {
+  it('el transportista puro ve el mapa de la ruta, sin tiles', async () => {
     const roles: Roles = { isAdmin: false, isPreventista: false, isTransportista: true, isEncargado: false }
     render(<VistaPedidosReal {...propsVista(roles)} />)
 
-    expect(screen.getByText('Mapa de la ruta activa')).toBeInTheDocument()
+    // La primera vez, antes pregunta si ese chofer usa la pantalla nueva.
+    expect(await screen.findByText('Mapa de la ruta activa')).toBeInTheDocument()
     expect(screen.queryByRole('group', { name: NOMBRE_GRUPO })).not.toBeInTheDocument()
   })
 })
