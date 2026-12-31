@@ -251,7 +251,7 @@ BEGIN
   END IF;
   -- MR1 · sin mirar la transferencia, el cobro vuelve con su −21 y la boleta debe sólo los $ 2.000.
   BEGIN
-    PERFORM pg_temp.mutar('public.anular_salvedad(bigint,text,text)',
+    PERFORM pg_temp.mutar('public.anular_salvedad_impl(bigint,text,text)',
                           'WHERE tv.id = public._cobro_no_entro_cliente(', 'WHERE false AND tv.id = public._cobro_no_entro_cliente(');
     PERFORM pg_temp.anular(v_ad, v_sal);
     RAISE EXCEPTION USING ERRCODE = 'ZZ0MU', MESSAGE = pg_temp.falta(v_b)::text;

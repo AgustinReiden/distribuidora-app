@@ -43,7 +43,8 @@ C="${CONTENEDOR:?Falta CONTENEDOR (una base descartable de docker con la migraci
 SLEEP="${SLEEP:-6}"
 TMP="${TMPDIR:-/tmp}"
 psqlc() { docker exec -i "$C" psql -U postgres -h localhost -d postgres -X -q -At -v ON_ERROR_STOP=1 "$@"; }
-IMPL="public.cobrar_en_reparto_impl(bigint,bigint[],jsonb,date,text,text,uuid)"
+# El reparto vive en _cobro_reparto_aplicar (chofer 1): cobrar_en_reparto_impl valida y la llama.
+IMPL="public._cobro_reparto_aplicar(bigint,bigint,bigint[],jsonb,date,text,text,uuid,uuid,date,boolean,bigint)"
 
 psqlc -c "SELECT to_regprocedure('public.cobrar_en_reparto(bigint,bigint[],jsonb,date,text,text,uuid,uuid)') IS NOT NULL" | grep -q t \
   || { echo "la base no tiene la migración del cobro en el reparto"; exit 2; }
@@ -165,7 +166,7 @@ falla() { echo "   FALLA: $1"; FALLAS=$((FALLAS + 1)); }
 hay() { grep -q "$2" "$TMP/r1699-$1-s1.out" "$TMP/r1699-$1-s2.out"; }
 
 DEF=$(psqlc -c "SELECT pg_get_functiondef('$IMPL'::regprocedure)")
-# $1, $2 … pares (ancla, reemplazo): arma una copia de cobrar_en_reparto_impl con cada ancla cambiada (cada una tiene
+# $1, $2 … pares (ancla, reemplazo): arma una copia de _cobro_reparto_aplicar con cada ancla cambiada (cada una tiene
 # que aparecer una vez).
 mutar() {
   local sql="DO \$m\$ DECLARE v text := pg_get_functiondef('$IMPL'::regprocedure); BEGIN "
@@ -175,14 +176,14 @@ mutar() {
     shift 2
   done
   sql+="EXECUTE v; END \$m\$"
-  psqlc -c "$sql" >/dev/null || { falla "no se pudo armar la copia de cobrar_en_reparto_impl"; return 1; }
+  psqlc -c "$sql" >/dev/null || { falla "no se pudo armar la copia de _cobro_reparto_aplicar"; return 1; }
 }
 restituir() {
   printf '%s
-' "$DEF" | psqlc >/dev/null || falla "NO SE RESTITUYÓ cobrar_en_reparto_impl"
+' "$DEF" | psqlc >/dev/null || falla "NO SE RESTITUYÓ _cobro_reparto_aplicar"
   [ "$(psqlc -c "SELECT position('FOR UPDATE);' in prosrc) > 0 AND position('AND cliente_id = p_cliente_id' in prosrc) > 0
                          AND position('OR (COALESCE(estado' in prosrc) > 0 AND position('pg_sleep' in prosrc) = 0
-                    FROM pg_proc WHERE oid = '$IMPL'::regprocedure")" = "t" ]     || falla "cobrar_en_reparto_impl no quedó como estaba"
+                    FROM pg_proc WHERE oid = '$IMPL'::regprocedure")" = "t" ]     || falla "_cobro_reparto_aplicar no quedó como estaba"
 }
 TOMA_FOR_UPDATE="E'ORDER BY id\n       FOR UPDATE);'"
 TOMA_CLIENTE="E'AND cliente_id = p_cliente_id\n       AND (id = ANY (v_ids)'"
