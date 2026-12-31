@@ -17,6 +17,7 @@ import type {
   GastoDeRendicion,
   ResolucionRendicion
 } from '../../types'
+import { frenoDelCierre } from '../../utils/cierreConPendientes'
 import { claveRendicion } from '../../utils/rendicionGastos'
 import { useRequestIdEstable } from '../useRequestIdEstable'
 
@@ -234,12 +235,15 @@ export function useRendiciones(): UseRendicionesReturn {
       p_transportista_id: transportistaId,
       p_estado: estado,
       p_observaciones: observaciones,
-      p_gastos_rendicion: { ...gastos, clave: gastos.clave ?? claveCierre(huella) }
+      // `correcciones_vistas` va siempre: es el único lugar que cierra cajas, y sin ella un aviso no se podría confirmar.
+      p_gastos_rendicion: { correcciones_vistas: [], ...gastos, clave: gastos.clave ?? claveCierre(huella) }
     })
 
     if (!error) claveCierre.olvidar([huella])
     if (error) {
-      const fallo = errorNotificado(error, 'Error al cerrar rendición', 'Sin conexión: no se pudo confirmar el cierre de la rendición. Revisá su estado antes de reintentar.')
+      const sinConexion = 'Sin conexión: no se pudo confirmar el cierre de la rendición. Revisá su estado antes de reintentar.'
+      // Lo que se puede confirmar igual lo muestra la ventana de cierre, no un aviso que se va.
+      const fallo = frenoDelCierre(error) ? errorDeSupabase(error, sinConexion) : errorNotificado(error, 'Error al cerrar rendición', sinConexion)
       // El server contestó con un error: no se escribió nada, así que la clave no nombra ningún cierre
       // (y una clave rechazada, como la de un cierre que se reabrió, no se queda trabada). Sin servidor
       // la llamada pudo haber entrado: la clave se guarda para el reintento.

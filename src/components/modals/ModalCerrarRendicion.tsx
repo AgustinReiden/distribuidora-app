@@ -25,6 +25,7 @@ import { AvisoCamposEnRojo } from '../ui/AvisoCamposEnRojo'
 import { RegistroIlegiblesContext, useRegistroIlegibles } from '../../hooks/useRegistroIlegibles'
 import { diaArgentino, formatPrecio } from '../../utils/formatters'
 import { lazyWithReload } from '../../utils/lazyWithReload'
+import { frenoDelCierre, type FrenoDelCierre } from '../../utils/cierreConPendientes'
 import { etiquetaComprobante, puedeTocarGasto } from '../../utils/gastos'
 import { gastosDeResolucion } from '../../utils/faltantesRendicion'
 import {
@@ -171,6 +172,10 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
   const contadoVencido = cambiaContado && diasDesdeLaRendicion > DIAS_PARA_CORREGIR_CONTADO
   const ilegibles = useRegistroIlegibles()
   const [observaciones, setObservaciones] = useState<string>(observacionesPrevias || '')
+  // Lo que frenó el cierre y se puede confirmar igual. El motivo y lo visto quedan: puede frenar por una cosa y después por la otra.
+  const [freno, setFreno] = useState<FrenoDelCierre | null>(null)
+  const [motivoIncompleta, setMotivoIncompleta] = useState('')
+  const [vistas, setVistas] = useState<number[]>([])
   // Los gastos que mostró el modal al abrirse, con su `updated_at`: el server rechaza el cierre si
   // alguno se cargó, se quitó o se editó mientras tanto.
   const [vistos] = useState<GastoVisto[]>(() => gastosVistos(gastos))
@@ -282,12 +287,25 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
     if (contado === null || ilegibles.hay || aEntregar < 0 || contadoVencido || oculto || recontando) return
     if (cambiaContado && !motivoContado.trim()) return
     const cambios = cambiosDelCierre(items, vistos, pagosPersonalVisto, faltantesVisto, cobrosVisto, huellas, contado)
-    await onConfirmar(
-      estado,
-      observaciones.trim() || null,
-      cambiaContado ? { ...cambios, motivo_contado: motivoContado.trim() } : cambios
-    )
+    const correcciones = freno?.tipo === 'correcciones' ? freno.vistas : vistas
+    setVistas(correcciones)
+    try {
+      await onConfirmar(estado, observaciones.trim() || null, {
+        ...cambios,
+        ...(cambiaContado ? { motivo_contado: motivoContado.trim() } : {}),
+        correcciones_vistas: correcciones,
+        ...(motivoIncompleta.trim() ? { motivo_incompleta: motivoIncompleta.trim() } : {}),
+      })
+    } catch (e) {
+      setFreno(frenoDelCierre(e))
+    }
   }
+  const noCerrarTodavia = (): void => {
+    setFreno(null)
+    setMotivoIncompleta('')
+    setVistas([])
+  }
+  const faltaDecirPorQue = freno?.tipo === 'falta' && motivoIncompleta.trim().length < 3
 
   return (
     <ModalBase title={corregirDisconformidad ? 'Corregir el cierre' : 'Cerrar rendición'} onClose={onClose} maxWidth="max-w-2xl">
@@ -640,20 +658,39 @@ const ModalCerrarRendicion = memo(function ModalCerrarRendicion({
 
       </RegistroIlegiblesContext.Provider>
 
+      {freno && (
+        <div role="alert" className="border-t border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200">
+          <p className="font-medium">{freno.texto}</p>
+          {freno.tipo === 'falta' && (
+            <>
+              <label htmlFor="cierre-incompleta" className="mt-3 block font-medium">¿Por qué la cerrás igual?</label>
+              <textarea
+                id="cierre-incompleta"
+                rows={2}
+                maxLength={500}
+                value={motivoIncompleta}
+                onChange={e => setMotivoIncompleta(e.target.value)}
+                className="mt-1 w-full resize-none rounded-lg border px-3 py-2 text-gray-900 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+              />
+            </>
+          )}
+        </div>
+      )}
+
       {/* Footer */}
       <div className="flex items-center justify-end gap-2 p-4 border-t bg-gray-50 dark:bg-gray-800 dark:border-gray-700">
-        <Button variant="ghost" size="md" onClick={onClose} disabled={guardando}>
-          Cancelar
+        <Button variant="ghost" size="md" onClick={freno ? noCerrarTodavia : onClose} disabled={guardando}>
+          {freno ? 'No cerrar todavía' : 'Cancelar'}
         </Button>
         {!oculto && <Button
           variant={estado === 'confirmada' ? 'success' : 'danger'}
           size="md"
           onClick={handleSubmit}
           disabled={guardando || recontando || contado === null || ilegibles.hay || aEntregar < 0 || contadoVencido
-            || (cambiaContado && !motivoContado.trim()) || (estado === 'disconformidad' && !observaciones.trim())}
+            || (cambiaContado && !motivoContado.trim()) || (estado === 'disconformidad' && !observaciones.trim()) || faltaDecirPorQue}
           loading={guardando}
         >
-          {corregirDisconformidad ? 'Guardar la corrección' : estado === 'confirmada' ? 'Confirmar rendición' : 'Marcar disconformidad'}
+          {freno ? 'Cerrar igual' : corregirDisconformidad ? 'Guardar la corrección' : estado === 'confirmada' ? 'Confirmar rendición' : 'Marcar disconformidad'}
         </Button>}
       </div>
     </ModalBase>

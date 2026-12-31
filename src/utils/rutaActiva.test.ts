@@ -31,6 +31,8 @@ vi.mock('../components/rutaActiva/RutaActivaTransportista', async () => {
       h('div', { 'data-pantalla': 'mapa', 'data-con-volver': String(onVolver !== undefined) }),
   }
 })
+// Qué pantalla de reparto le toca a cada chofer se prueba en components/chofer; acá importa cuándo se ve la ruta.
+vi.mock('../components/chofer/RutaDelChofer', () => ({ default: ({ children }: { children: ReactNode }) => children }))
 vi.mock('../components/pedidos', async () => {
   const { createElement: h } = await import('react')
   const nada = () => h('div')

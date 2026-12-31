@@ -614,7 +614,7 @@ BEGIN
   END IF;
 
   -- L1 · el producto antes que los pagos
-  SELECT prosrc INTO v_src FROM pg_proc WHERE oid = 'public.anular_salvedad(bigint,text,text)'::regprocedure;
+  SELECT prosrc INTO v_src FROM pg_proc WHERE oid = 'public.anular_salvedad_impl(bigint,text,text)'::regprocedure;
   IF position('PERFORM 1 FROM productos' IN v_src) = 0
      OR position('PERFORM 1 FROM productos' IN v_src) > position('PERFORM 1 FROM pagos' IN v_src) THEN
     v_fallas := v_fallas || 'L1 · anular_salvedad bloquea los pagos antes que el producto'::text;

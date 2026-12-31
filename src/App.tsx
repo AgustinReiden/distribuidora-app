@@ -21,6 +21,8 @@ import type { PerfilDB } from './types'
 import { identificarSesion } from './lib/sentry'
 import { useInformarColaDelTelefono } from './hooks/useInformarColaDelTelefono'
 import { useOfflineSync, type UseOfflineSyncReturn } from './hooks/useOfflineSync'
+import { useEnvioReparto } from './hooks/useReparto'
+import { faltaMandar } from './lib/envioReparto'
 import { useRealtimeInvalidation } from './hooks/useRealtimeInvalidation'
 import { useSyncManager, type SyncDependencies } from './hooks/useSyncManager'
 import { trackFirstAuthenticatedRender } from './utils/authPerformance'
@@ -213,6 +215,8 @@ function MainAppInner({ user, perfil, logout, authReady }: {
   const notify = useNotification()
   const location = useLocation()
   const offlineSync = useOfflineSync()
+  // Lo que el chofer terminó sin señal sale desde cualquier pantalla, no sólo desde la ruta.
+  const reparto = useEnvioReparto(user?.id)
   const {
     currentSucursalId,
     currentSucursalNombre,
@@ -274,6 +278,23 @@ function MainAppInner({ user, perfil, logout, authReady }: {
         { persist: true }
       )
     }
+    const noEntraron = reparto.cola.filter(x => x.tipo === 'parada' && x.estado === 'rechazada').length
+    const sinMandar = reparto.cola.filter(faltaMandar).length - noEntraron
+    if (sinMandar > 0) {
+      const soloCorreccion = !reparto.cola.some(x => x.tipo === 'parada' && x.estado === 'pendiente')
+      notify.warning(
+        sinMandar === 1
+          ? `Queda 1 ${soloCorreccion ? 'corrección' : 'parada'} del reparto sin mandar. Se guarda en este teléfono y sale sola cuando vuelvas a entrar con este mismo usuario.`
+          : `Quedan ${sinMandar} cosas del reparto sin mandar. Se guardan en este teléfono y salen solas cuando vuelvas a entrar con este mismo usuario.`,
+        { persist: true }
+      )
+    }
+    if (noEntraron > 0) {
+      notify.warning(
+        `${noEntraron === 1 ? '1 parada del reparto no entró' : `${noEntraron} paradas del reparto no entraron`}: avisá a la oficina. En este teléfono ${noEntraron === 1 ? 'queda guardada' : 'quedan guardadas'}.`,
+        { persist: true }
+      )
+    }
     // Los rechazados van aparte: no están en `pedidosPendientes`, y el aviso de arriba les
     // prometería que se mandan solos. Sin esperar: contar la cola no puede demorar la salida.
     if (user) {
@@ -295,7 +316,7 @@ function MainAppInner({ user, perfil, logout, authReady }: {
     } catch (err) {
       console.error('Error during logout:', err)
     }
-  }, [currentSucursalId, hasPendingSync, logout, notify, pedidosPendientes.length, user])
+  }, [currentSucursalId, hasPendingSync, logout, notify, pedidosPendientes.length, reparto.cola, user])
 
   // Use sucursal-resolved role for permissions
   const effectiveRol = currentSucursalRol ?? perfil?.rol

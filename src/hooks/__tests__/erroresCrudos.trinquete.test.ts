@@ -117,6 +117,9 @@ const PERMITIDOS: Record<string, number> = {
   // El mismo catch (e) { notify.error(...); throw e }, mudado desde PedidosContainer con la entrega:
   // relanza lo de mutateAsync/usePagos, ya normalizado.
   'components/pedidos/EntregaDeBoleta.tsx': 1,
+  // el catch del cierre relanza sólo el freno que se puede confirmar («a esta caja le falta…»): la ventana necesita el
+  // rechazo para mostrarlo, y lo que llega de useRendiciones ya salió de errorDeSupabase.
+  'components/vistas/VistaRendiciones.tsx': 1,
   // cargo_2_edicion: catch (err) { if (esRechazoDeEnvio(err)) ...pregunta; throw err } en
   // doGuardar. Relanza lo que onSaveItems (handleGuardarItemsEdicion) ya normalizó con
   // errorDeSupabase o armó como Error propio; el catch de afuera lo muestra.

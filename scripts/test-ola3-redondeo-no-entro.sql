@@ -251,7 +251,7 @@ BEGIN
   END IF;
   -- MA6 · sin el cobro_id en los pagos de las boletas, el «No entró» no encuentra el redondeo.
   BEGIN
-    PERFORM pg_temp.mutar('public.cobrar_en_reparto_impl(bigint,bigint[],jsonb,date,text,text,uuid)',
+    PERFORM pg_temp.mutar('public._cobro_reparto_aplicar(bigint,bigint,bigint[],jsonb,date,text,text,uuid,uuid,date,boolean,bigint)',
                           'v_usuario, v_sucursal_id, v_cobrador, p_red[j], v_cobro_id)',
                           'v_usuario, v_sucursal_id, v_cobrador, p_red[j], NULL)');
     v_b := pg_temp.boleta(v_c[11], 3571, v_t, v_ad);
@@ -589,7 +589,7 @@ BEGIN
   END IF;
   -- MI3 · sin el cobro_id en el cobro repuesto, el «No entró» no encuentra su −21.
   BEGIN
-    PERFORM pg_temp.mutar('public.anular_salvedad(bigint,text,text)',
+    PERFORM pg_temp.mutar('public.anular_salvedad_impl(bigint,text,text)',
                           'COALESCE((r_rec.e->>''cobro_id'')::bigint, (r_rec.e->''marcas''->>''cobro_id'')::bigint)', 'NULL');
     PERFORM pg_temp.r(v_ad, format('SELECT public.anular_salvedad(%s, ''ensayo R1750'', NULL)::text', v_sal));
     PERFORM pg_temp.no_entro(v_ad, v_tv);

@@ -327,7 +327,7 @@ describe('ModalCerrarRendicion — agregar, quitar y confirmar', () => {
 
     expect(onConfirmar).toHaveBeenCalledWith('confirmada', null, {
       vistos: [{ id: 7, updated_at: visto(7) }], guardar: [], quitar: [], pagos_personal_visto: 0, faltantes_visto: 0,
-      cobros_visto: COBROS, efectivo_contado: 1195300,
+      cobros_visto: COBROS, efectivo_contado: 1195300, correcciones_vistas: [],
     })
   })
 
@@ -384,7 +384,7 @@ describe('ModalCerrarRendicion — permisos', () => {
     await user.click(screen.getByRole('button', { name: 'Confirmar rendición' }))
     expect(onConfirmar).toHaveBeenCalledWith('confirmada', null, {
       vistos: [{ id: 7, updated_at: visto(7) }, { id: 8, updated_at: visto(8) }], guardar: [], quitar: [], pagos_personal_visto: 0, faltantes_visto: 0,
-      cobros_visto: COBROS, efectivo_contado: 1186300,
+      cobros_visto: COBROS, efectivo_contado: 1186300, correcciones_vistas: [],
     })
   })
 })

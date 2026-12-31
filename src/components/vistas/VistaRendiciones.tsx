@@ -62,7 +62,10 @@ import { cajasSinCerrarKeys } from '../../hooks/queries/useCajasSinCerrarQuery'
 import { rendicionCerradaKeys } from '../../hooks/queries/useRendicionCerradaQuery'
 import { ultimaFechaCajaCerradaKeys } from '../../hooks/queries/useUltimaFechaCajaCerradaQuery'
 import { filtrosDeCajasSinCerrar, quedaSinCerrar, quedaSinControlar } from '../../utils/cajasSinCerrar'
+import ParaRevisarDelReparto from '../rendiciones/ParaRevisarDelReparto'
 import TransferenciasAVerificar from '../rendiciones/TransferenciasAVerificar'
+import { vueltaDelRepartoKeys } from '../../hooks/queries/useVueltaDelRepartoQuery'
+import { frenoDelCierre } from '../../utils/cierreConPendientes'
 import RedondeosDeRendicion from '../rendiciones/RedondeosDeRendicion'
 import type { PersonaQueCobra } from '../rendiciones/CampoQuienCobro'
 import { errorDeSupabase } from '../../utils/errorDeSupabase'
@@ -1132,13 +1135,15 @@ export default function VistaRendiciones(): React.ReactElement {
       // Los gastos del cierre se guardaron con él: la vista Gastos no puede mostrar una lista vieja.
       queryClient.invalidateQueries({ queryKey: gastosKeys.todas() })
       notify.success(estado === 'confirmada' ? 'Rendición confirmada' : 'Disconformidad registrada')
+      queryClient.invalidateQueries({ queryKey: vueltaDelRepartoKeys.all(currentSucursalId) })
       setCerrarResumen(null)
-    } catch {
-      // Error ya notificado en el hook
+    } catch (e) {
+      // Lo que se puede confirmar igual lo muestra la ventana; lo demás ya lo notificó el hook.
+      if (frenoDelCierre(e)) throw e
     } finally {
       setGuardando(false)
     }
-  }, [cerrarResumen, confirmarRendicion, notify, queryClient])
+  }, [cerrarResumen, confirmarRendicion, notify, queryClient, currentSucursalId])
 
   const handleContar = async (contado: number, motivo?: string): Promise<ConteoGuardado> => {
     if (!cerrarResumen) throw new Error('No hay ninguna caja abierta')
@@ -1280,7 +1285,10 @@ export default function VistaRendiciones(): React.ReactElement {
             </Button>
           )}
           <Button
-            onClick={cargar}
+            onClick={() => {
+              void cargar()
+              queryClient.invalidateQueries({ queryKey: vueltaDelRepartoKeys.all(currentSucursalId) })
+            }}
             disabled={loading}
             variant="primary"
             size="md"
@@ -1292,6 +1300,9 @@ export default function VistaRendiciones(): React.ReactElement {
       </div>
 
       {esOficina && <AvisoCajasSinCerrar onVerlas={desde => cambiar(filtrosDeCajasSinCerrar(desde))} />}
+
+      {/* Lo que el teléfono de los choferes dejó para que decida la oficina. */}
+      {esOficina && <ParaRevisarDelReparto esAdmin={isAdmin} usuarioId={user?.id ?? null} onResuelto={() => { void cargar() }} />}
 
       {/* Stats */}
       <div className="grid grid-cols-2 md:grid-cols-6 gap-3">

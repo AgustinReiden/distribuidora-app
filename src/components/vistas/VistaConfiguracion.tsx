@@ -121,6 +121,13 @@ export interface VistaConfiguracionProps {
   puedeEditarRutaSaleMismoDia?: boolean;
   guardandoRutaSaleMismoDia?: boolean;
   onGuardarRutaSaleMismoDia?: (mismoDia: boolean) => void;
+  /** Quienes reparten en la sucursal, y a cuáles se les muestra la pantalla nueva. Sin `onGuardarPantallaNueva` no se muestra. */
+  choferes?: ReadonlyArray<{ id: string; nombre: string }>;
+  choferesPantallaNueva?: readonly string[];
+  /** Solo el admin lo cambia (la RPC rechaza al resto); el encargado lo ve. */
+  puedeEditarPantallaNueva?: boolean;
+  guardandoPantallaNueva?: boolean;
+  onGuardarPantallaNueva?: (ids: string[]) => void;
   /** Hasta cuántos días atrás fecha un cobro el encargado. Sin `onGuardarDiasAtrasCobro` no se muestra. */
   diasAtrasCobroEncargado?: number;
   /** Solo el admin los edita; al resto se le muestran deshabilitados. */
@@ -1054,6 +1061,75 @@ function FormRutaSaleMismoDia({
   );
 }
 
+const NINGUNO: readonly never[] = [];
+
+/** A qué choferes se les muestra la pantalla nueva del reparto: la prueba arranca con uno y se suman de a uno. */
+function FormPantallaDelChofer({
+  choferes,
+  encendidos,
+  puedeEditar,
+  guardando,
+  onGuardar,
+}: {
+  choferes: ReadonlyArray<{ id: string; nombre: string }>;
+  encendidos: readonly string[];
+  puedeEditar: boolean;
+  guardando: boolean;
+  onGuardar: (ids: string[]) => void;
+}) {
+  // Lo tocado y sin guardar; el resto sigue a lo guardado.
+  const [tocados, setTocados] = useState<Readonly<Record<string, boolean>>>({});
+  useEffect(() => { setTocados({}); }, [encendidos]);
+  const loUsa = (id: string): boolean => tocados[id] ?? encendidos.includes(id);
+  const cambio = choferes.some((c) => loUsa(c.id) !== encendidos.includes(c.id));
+  useTrabajoEnCurso(cambio, 'configuración: quién usa la pantalla nueva del chofer sin guardar');
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!cambio || !puedeEditar) return;
+    onGuardar(choferes.filter((c) => loUsa(c.id)).map((c) => c.id));
+  }
+
+  return (
+    <form
+      onSubmit={handleSubmit}
+      className="bg-white dark:bg-gray-800 border border-stone-200/80 dark:border-gray-700 rounded-xl p-5 shadow-warm"
+    >
+      <fieldset className="space-y-2">
+        <legend className="text-sm font-semibold text-stone-900 dark:text-white flex items-center gap-2">
+          <Truck className="w-4 h-4 text-stone-500" aria-hidden="true" />
+          Pantalla nueva del chofer
+        </legend>
+        <p className="text-xs text-stone-500 dark:text-stone-400">
+          Quiénes reparten con la pantalla de una parada por vez. Los demás siguen con la de siempre. Se la podés
+          apagar cuando quieras: lo que ya cargaron queda, y lo que falta mandar sale igual.
+        </p>
+        {!puedeEditar && (
+          <p className="text-xs text-stone-500 dark:text-stone-400">Solo un admin puede cambiarlo.</p>
+        )}
+        {choferes.length === 0 && (
+          <p className="text-sm text-stone-600 dark:text-stone-300">En esta sucursal no hay choferes activos.</p>
+        )}
+        {choferes.map((c) => (
+          <label key={c.id} className="flex min-h-[44px] items-center gap-2 text-sm text-stone-900 dark:text-white">
+            <input
+              type="checkbox"
+              checked={loUsa(c.id)}
+              onChange={(e) => { const usa = e.target.checked; setTocados((t) => ({ ...t, [c.id]: usa })); }}
+              disabled={!puedeEditar}
+              className="w-4 h-4 rounded border-stone-300 dark:border-gray-600"
+            />
+            {c.nombre}
+          </label>
+        ))}
+        <Button type="submit" variant="primary" size="md" disabled={guardando || !cambio || !puedeEditar} loading={guardando}>
+          Guardar
+        </Button>
+      </fieldset>
+    </form>
+  );
+}
+
 /**
  * Hasta cuántos días atrás fecha un cobro el encargado (decisión del dueño, 29/12). Es de cada sucursal; solo lo
  * cambia el admin.
@@ -1875,6 +1951,11 @@ export default function VistaConfiguracion({
   puedeEditarRutaSaleMismoDia = false,
   guardandoRutaSaleMismoDia = false,
   onGuardarRutaSaleMismoDia,
+  choferes = NINGUNO,
+  choferesPantallaNueva = NINGUNO,
+  puedeEditarPantallaNueva = false,
+  guardandoPantallaNueva = false,
+  onGuardarPantallaNueva,
   diasAtrasCobroEncargado = DIAS_ATRAS_COBRO_POR_DEFECTO,
   puedeEditarDiasAtrasCobro = false,
   guardandoDiasAtrasCobro = false,
@@ -2257,6 +2338,16 @@ export default function VistaConfiguracion({
           puedeEditar={puedeEditarRutaSaleMismoDia}
           guardando={guardandoRutaSaleMismoDia}
           onGuardar={onGuardarRutaSaleMismoDia}
+        />
+      )}
+
+      {onGuardarPantallaNueva && (
+        <FormPantallaDelChofer
+          choferes={choferes}
+          encendidos={choferesPantallaNueva}
+          puedeEditar={puedeEditarPantallaNueva}
+          guardando={guardandoPantallaNueva}
+          onGuardar={onGuardarPantallaNueva}
         />
       )}
 

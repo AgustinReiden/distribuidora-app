@@ -487,7 +487,7 @@ describe('VistaRendiciones — acciones por estado', () => {
       p_estado: 'confirmada',
       p_observaciones: 'todo ok',
       // T5: con la clave del cierre (el reintento de lo mismo no se vuelve a guardar).
-      p_gastos_rendicion: { vistos: [], guardar: [], quitar: [], pagos_personal_visto: 0, clave: expect.any(String) },
+      p_gastos_rendicion: { vistos: [], guardar: [], quitar: [], pagos_personal_visto: 0, correcciones_vistas: [], clave: expect.any(String) },
     })
     expect(llamadas('confirmar_rendicion')[0][1]).not.toHaveProperty('p_gastos')
     await waitFor(() => expect(notifyMock.success).toHaveBeenCalledWith('Rendición confirmada'))
@@ -742,6 +742,17 @@ describe('VistaRendiciones — encabezado', () => {
 
     await waitFor(() => expect(llamadas('obtener_resumen_rendiciones')).toHaveLength(2))
     expect(llamadas('obtener_resumen_rendiciones')[1][1]).toEqual(primero)
+  })
+
+  it('"Refrescar" también trae lo que el reparto dejó para revisar', async () => {
+    const user = userEvent.setup()
+    await renderVista()
+    await screen.findAllByText('Pedro Chofer', { selector: 'span' })
+    await waitFor(() => expect(llamadas('vuelta_del_reparto_pendientes')).toHaveLength(1))
+
+    await user.click(screen.getByRole('button', { name: /Refrescar/ }))
+
+    await waitFor(() => expect(llamadas('vuelta_del_reparto_pendientes')).toHaveLength(2))
   })
 
   it('"Entregado sin cobrar" abre el modal con el mismo rango y el transportista elegido', async () => {

@@ -490,6 +490,47 @@ suelta en `sucursales`.
   frena. Esos caminos toman antes el empleado de la ficha (`_adelanto_tomar_empleado`, GTO-E). Un
   camino nuevo que suelte pagos de una boleta hace lo mismo con sus adelantos; si no, lo frenan el
   CHECK `pagos_adelanto_con_boleta` y su trigger.
+- **La parada del chofer llega en un solo envío, y lo que no coincide lo decide una persona** (decisión del dueño del
+  30/12; migraciones chofer 1 a 5). `terminar_parada` recibe la entrega, lo que no se entregó y el cobro, todo o nada, y
+  una parada tiene una sola fila vigente en `paradas_terminadas`: el mismo envío no entrega ni cobra dos veces. El
+  teléfono devuelve en `visto` lo que le dio `mi_reparto`; si el cobro no coincide con lo que hay hoy, queda **entero** en
+  `cobros_para_revisar`. Eso **no es plata**: no va a `pagos`, a la caja ni al saldo, y ningún reporte lo suma. Un
+  administrador lo acepta (entra al día del cobro o, si esa caja cerró, a la de hoy) o lo descarta, con su motivo. La
+  entrega se marca igual aunque el cobro quede afuera; si no se puede, queda `sin_aplicar` y la oficina la ve en
+  `vuelta_del_reparto_pendientes`. Un camino nuevo que decida sobre esa lista manda la `huella` de lo que se vio.
+  El mismo envío es el mismo `contenido` con la misma `terminada_at`: con otra hora es otra vez que pasó. Si el pedido
+  volvió a quedar sin entregar (`_parada_volvio`), la parada se termina de nuevo y la de antes queda `superada_at`: ya no
+  cuenta como terminada, pero lo que se cobró en ella sigue. Una entrega que se revirtió tampoco se corrige, aunque hoy
+  figure entregada: la hizo otra parada o la marcó la oficina, y la corrección se la desharía. Una lectura nueva de «la parada
+  vigente» filtra `anulada_at IS NULL AND superada_at IS NULL`; una de su plata, sólo `anulada_at`.
+  **Todo cambio de la plata de una caja toma su rendición** (`pagos_en_caja`, trigger de `pagos`): compartida y sin
+  esperar, 40001 «volvé a intentar» si se está cerrando. Un camino nuevo de cobro no hace nada; uno que sólo mueve
+  plata ya cobrada entre boletas prende `app.reimputacion_pagos`.
+  **Un cobro del reparto se anula entero** (`anular_cobro`, sólo un administrador, con motivo): todos los pagos de su
+  `cobro_id`, con lo que fue a otras boletas o a favor, y la foto en `cobros_anulados`. Un camino que reponga un pago no
+  repone el de un cobro anulado (COBRO-ANULADO de `auditoria_integridad()`).
+  **Corregir una parada terminada** (`pedir_correccion_parada` y `resolver_correccion_parada`) la deshace y la vuelve a
+  aplicar en la misma fila: queda como si se hubiera cargado bien, con su hora y su caja, y el saldo a favor vuelve a la
+  boleta que pagaba. Si mueve plata la acepta sólo un administrador (`mueve_plata` de `_correccion_mirar`: también cuando
+  deshacer un rechazo le devuelve a la boleta un cobro o un saldo), y nunca quien hizo la parada. Cómo se anula una salvedad vive en
+  `anular_salvedad_impl` (`anular_salvedad` sólo mira quién): los cambios van ahí.
+  **La caja de quien usó la pantalla nueva ese día** no se cierra con paradas sin marcar o sin mandar, cobros para revisar
+  o cobros en la hoja sin cargar (`_caja_falta`), salvo con `motivo_incompleta`. Con una corrección de plata sin
+  resolver avisa y se cierra igual confirmando las que se vieron (`correcciones_vistas`; si llegó otra, vuelve a avisar), y
+  queda en `correcciones_avisadas`. Quien toma varias de estas filas usa `_parada_tomar`, que tiene el orden de los locks.
+  **La pantalla del chofer** (`src/components/chofer/`) la ve sólo quien está en `politicas_comerciales.choferes_pantalla_nueva`
+  (reservada, la cambia sólo el admin); los demás siguen con la de siempre. Lo que termina se guarda en el teléfono
+  (`colaReparto`) antes de decirle que quedó, y sale por `envioReparto` desde cualquier pantalla, con su clave y su sucursal.
+  Sólo es un rechazo lo que contestó la base con un motivo: la falta de red, la sesión vencida o el servidor ocupado se
+  vuelven a probar solos (con la sesión cerrada en otro equipo la base dice que no es chofer: ante un 42501, `llamar`
+  pregunta `mi_sesion_abierta()` antes de darla por rechazada). Ninguna pantalla descarta una parada sin mandar. Y `confirmar_rendicion` recibe siempre
+  `correcciones_vistas`, aunque vaya vacía: la pone `useRendiciones`, así ningún cierre se la olvida.
+  **La parada que la base no acepta** no se pierde ni se carga sola (decisión del dueño del 31/12): el teléfono avisa cuál es
+  y por qué (`reparto_contacto`, `p_rechazadas`), la oficina la ve en «Para revisar» (`paradas_rechazadas`) y sólo un
+  administrador la da por resuelta, con su motivo (`resolver_parada_rechazada`). No es plata ni una entrega: no mueve nada y
+  ningún reporte la suma. Resuelta, deja de contar para cerrar la caja, el chofer lee el motivo y `terminar_parada` ya no la
+  deja entrar. `_caja_falta` las cuenta una por una: `reparto_contactos.sin_mandar` es lo último que dijo un teléfono y baja
+  cuando entra otra, así que solo no alcanza para saber si falta algo. La que entró tiene su clave en `pagos_solicitudes`: una lectura de las que faltan resolver la excluye.
 - **La diferencia de un canje es informativa** (#1329). `_aplicar_cambio_producto` mueve el
   stock y guarda `cambios_productos.diferencia_monto`, pero no toca `saldo_cuenta`: sin boleta
   ni pago detrás rompe CC-A y no se puede cobrar. Si hay que cobrarla, se hace un pedido.
