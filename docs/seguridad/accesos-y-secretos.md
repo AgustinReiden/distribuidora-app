@@ -7,14 +7,17 @@ Sin valores de secretos ni credenciales: dónde viven, quién los toca, cuándo 
 Las reglas técnicas están en `CLAUDE.md`; acá el procedimiento.
 
 1. El dueño o un admin pide el alta: quién, rol, sucursal. Se anota quién lo aprobó.
-2. **El signup está cerrado.** El alta es por el panel de la app o por la admin API; el rol y la sucursal salen
-   de `app_metadata`, nunca de lo que escribe el usuario (`handle_new_user`). Sin `app_metadata` nace
-   preventista activo de la primera sucursal activa.
+2. **El signup está cerrado.** El alta es desde la app, en Usuarios → «Nuevo usuario»: un admin elige el rol y una
+   sucursal suya, y la app muestra una sola vez la clave provisoria para dictársela. La persona elige la propia al
+   entrar. Un administrador no se crea desde la app. Uno creado desde el panel de Supabase nace preventista activo
+   de la primera sucursal activa, y después un admin le cambia el rol y la sucursal desde Usuarios.
 3. Un admin sólo gestiona usuarios que comparten sucursal con él, y sólo cambia el rol, el activo, el bot o las
    sucursales de quien está en **todas** sus sucursales. Nadie se edita a sí mismo, tampoco un admin.
 4. Un usuario con sucursales tiene una por defecto; nadie queda sin sucursal.
-5. MFA y contraseña: lo configura el dueño en el panel de Supabase Auth. Estado actual: `a confirmar por el dueño`.
-6. Si usa el bot, se le genera un código de vinculación (10 minutos, de un solo uso).
+5. Si alguien se olvida la clave, un admin de todas sus sucursales le pone una provisoria desde Usuarios: se cierran
+   sus sesiones y tiene que elegir otra al entrar. A un admin se la cambia el dueño, en el panel de Supabase.
+6. MFA y contraseña: lo configura el dueño en el panel de Supabase Auth. Estado actual: `a confirmar por el dueño`.
+7. Si usa el bot, se le genera un código de vinculación (10 minutos, de un solo uso).
 
 ## 2. Baja de un usuario
 

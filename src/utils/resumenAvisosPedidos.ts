@@ -19,6 +19,8 @@ export interface ConteoAvisosPedidos {
   noEntregados: number
   /** Rutas de días anteriores que quedaron abiertas (admin y encargado). */
   rutasAbiertas?: number
+  /** Teléfonos con pedidos sin mandar o rechazados (admin y encargado). */
+  telefonos?: number
 }
 
 export interface ResumenAvisosPedidos {
@@ -33,6 +35,7 @@ export function resumenAvisosPedidos({
   trabados,
   noEntregados,
   rutasAbiertas = 0,
+  telefonos = 0,
 }: ConteoAvisosPedidos): ResumenAvisosPedidos | null {
   const partes: string[] = []
 
@@ -41,6 +44,9 @@ export function resumenAvisosPedidos({
     partes.push(rutasAbiertas === 1 ? '1 ruta quedó abierta' : `${rutasAbiertas} rutas quedaron abiertas`)
   }
 
+  if (telefonos > 0) {
+    partes.push(`${telefonos === 1 ? '1 teléfono' : `${telefonos} teléfonos`} con pedidos sin cargar`)
+  }
   if (trabados > 0) {
     partes.push(
       trabados === 1 ? '1 pedido trabado en asignado' : `${trabados} pedidos trabados en asignado`,

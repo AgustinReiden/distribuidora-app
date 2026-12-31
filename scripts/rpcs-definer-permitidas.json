@@ -3,13 +3,16 @@
   "parametros": {
     "asignar_preventista_zona(bigint,uuid,boolean).p_preventista_id": "el preventista tiene que estar en usuario_sucursales de la sucursal de la zona, que es la activa",
     "bot_admin_audit_log(date,date,text,uuid,integer).p_perfil_id": "cada fila pasa por la sucursal del evento contra las del admin, o, si es anterior a la mig 503 y no tiene, por las sucursales del usuario, todas del admin (#1552); el parámetro sólo filtra",
+    "cambiar_sucursales_usuario(uuid,bigint[],bigint,boolean).p_sucursales": "cada una tiene que estar entre las del que llama (usuario_sucursales de auth.uid()), y las que la persona ya tenía las cubre admin_abarca_sucursales_de(p_usuario_id)",
     "consultar_control_rendicion(uuid,date).p_transportista_id": "encargado o admin; el JOIN filtra por la sucursal activa",
     "control_rendicion_cerrado(uuid,bigint,date).p_transportista_id": "la sucursal se acota a las del que llama; el parámetro sólo filtra las rendiciones de esa sucursal",
     "crear_pedido_idempotente(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid,text,jsonb).p_preventista_id": "lo pasa a crear_pedido_completo, que lo valida contra la sucursal activa",
     "crear_pedido_idempotente(bigint,numeric,uuid,jsonb,text,text,text,date,text,numeric,numeric,date,uuid,text,jsonb).p_usuario_id": "lo pasa a crear_pedido_completo, que exige p_usuario_id = auth.uid()",
+    "historial_cambios(date,date,text,uuid,bigint,timestamp with time zone,integer).p_usuario": "cada fila pasa por _audit_fila_visible (las sucursales del admin que llama); el parámetro sólo filtra, y tiene que andar con quien ya no es de su sucursal",
     "marcar_entrega_y_pago_masivo(bigint[],uuid,text,date,uuid).p_transportista_id": "lo pasa a marcar_entrega_y_pago_masivo_impl, que filtra pedidos y pagos por la sucursal activa",
     "marcar_entregas_masivo(bigint[],uuid,date).p_transportista_id": "encargado o admin; el UPDATE filtra por la sucursal activa",
     "obtener_pedidos_ctacte_pendientes(date,date,uuid).p_transportista_id": "encargado o admin; los pedidos son de la sucursal activa, el parámetro sólo filtra",
+    "perfil_con_historia_en_sucursal(uuid).p_usuario_id": "es la policy que deja leer el nombre de quien vendió o repartió en la sucursal activa: los pedidos que mira son sólo los de current_sucursal_id()",
     "reporte_stock_red(bigint).p_sucursal_id": "global a propósito, decisión del dueño (02/11, #1334): todo admin ve el stock, el precio y el costo de cualquier sucursal, para pedirle mercadería a otra antes de comprar"
   },
   "tablas": {

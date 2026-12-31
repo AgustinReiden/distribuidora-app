@@ -47,8 +47,8 @@ afterEach(() => {
   limpiarRed()
 })
 
-/** Lo que hace falta para saber quién es y en qué sucursal está: sale antes de saberla. */
-const PARA_SABER_LA_SUCURSAL = ['perfiles', 'usuario_sucursales', 'perfil_roles']
+/** Lo que hace falta para saber quién es, si su sesión sigue abierta y en qué sucursal está: sale antes de saberla. */
+const PARA_SABER_LA_SUCURSAL = ['perfiles', 'usuario_sucursales', 'perfil_roles', 'mi_sesion_abierta']
 
 it('al abrir en Pedidos, ninguna lista se pide sin sucursal y ninguna se pide dos veces', async () => {
   red.respuestas.usuario_sucursales = async () => {

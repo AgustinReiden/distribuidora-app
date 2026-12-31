@@ -11,6 +11,7 @@ import { lazyWithReload } from '../../utils/lazyWithReload'
 
 const VistaUsuarios = lazyWithReload(() => import('../vistas/VistaUsuarios'))
 const ModalUsuario = lazyWithReload(() => import('../modals/ModalUsuario'))
+const ModalNuevoUsuario = lazyWithReload(() => import('../modals/ModalNuevoUsuario'))
 
 function LoadingState(): React.ReactElement {
   return (
@@ -35,9 +36,11 @@ export default function UsuariosContainer(): React.ReactElement {
 
   const [usuarioEditando, setUsuarioEditando] = useState<PerfilDB | null>(null)
   const [modalUsuarioOpen, setModalUsuarioOpen] = useState(false)
+  const [altaAbierta, setAltaAbierta] = useState(false)
 
   // Cerrar modal al cambiar de sucursal.
   useResetOnSucursalChange(() => {
+    setAltaAbierta(false)
     setModalUsuarioOpen(false)
     setUsuarioEditando(null)
   })
@@ -74,6 +77,7 @@ export default function UsuariosContainer(): React.ReactElement {
           zona: usuario.rol === 'preventista' ? usuario.zona || null : null,
           // C4b v2: los roles extra en el mismo guardado (si el modal los tenía cargados).
           ...(usuario.rolesExtra !== undefined ? { rolesExtra: usuario.rolesExtra } : {}),
+          ...(usuario.sucursales ? { sucursales: usuario.sucursales } : {}),
         }
       })
       notify.success('Usuario actualizado')
@@ -94,8 +98,15 @@ export default function UsuariosContainer(): React.ReactElement {
           errorEmails={emails.isError}
           onReintentarEmails={() => { void emails.refetch() }}
           onEditarUsuario={handleEditarUsuario}
+          onNuevoUsuario={() => setAltaAbierta(true)}
         />
       </Suspense>
+
+      {altaAbierta && (
+        <Suspense fallback={null}>
+          <ModalNuevoUsuario onClose={() => setAltaAbierta(false)} />
+        </Suspense>
+      )}
 
       {modalUsuarioOpen && usuarioEditando && (
         <Suspense fallback={null}>

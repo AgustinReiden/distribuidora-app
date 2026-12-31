@@ -100,7 +100,7 @@ import TopNavigation from '../TopNavigation'
 const RUTAS_PERMITIDAS_POR_ROL: Record<RolUsuario, readonly string[]> = {
   admin: [
     '/dashboard', '/mis-entregas', '/pedidos', '/clientes', '/productos',
-    '/reportes', '/usuarios', '/configuracion', '/recorridos', '/recorrido-preventista',
+    '/reportes', '/usuarios', '/historial', '/configuracion', '/recorridos', '/recorrido-preventista',
     '/compras', '/proveedores', '/vencimientos', '/horarios-clientes', '/promociones',
     '/transferencias', '/rendiciones', '/salvedades', '/cuentas-por-cobrar', '/analytics', '/comisiones',
     '/metas', '/reportes-gerenciales', '/estado-resultados', '/bot-telegram', '/geolocalizacion', '/gastos', '/vehiculos', '/personal',
@@ -178,7 +178,7 @@ const LABELS_POR_ROL = {
 
 /** La seccion "Administración" del menu del usuario, por rol (#713). */
 const ADMINISTRACION_POR_ROL = {
-  admin: ['Usuarios', 'Configuración', 'Bot Telegram'],
+  admin: ['Usuarios', 'Configuración', 'Historial', 'Bot Telegram'],
   encargado: ['Configuración'],
   preventista: [],
   transportista: [],
@@ -221,6 +221,7 @@ const RUTA_DE_LA_ETIQUETA: Record<string, string> = {
   'Vehículos': '/vehiculos',
   'Personal': '/personal',
   'Usuarios': '/usuarios',
+  'Historial': '/historial',
   'Bot Telegram': '/bot-telegram',
   'Configuración': '/configuracion',
 }
@@ -489,7 +490,7 @@ describe('TopNavigation — Administración en el menu del usuario y "Exportar a
     expect(screen.queryByText('Administración')).toBeNull()
   })
 
-  it('el admin ve en el menu del usuario la seccion "Administración" con Usuarios, Configuración y Bot Telegram', async () => {
+  it('el admin ve en el menu del usuario la seccion "Administración" con Usuarios, Configuración, Historial y Bot Telegram', async () => {
     renderNav(['admin'])
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Menu de usuario' }))
@@ -497,7 +498,7 @@ describe('TopNavigation — Administración en el menu del usuario y "Exportar a
     const seccion = screen.getByRole('group', { name: 'Administración' })
     expect(within(seccion).getByText('Administración')).toBeInTheDocument()
     expect(ordenado(within(seccion).getAllByRole('button').map(textoDe)))
-      .toEqual(ordenado(['Usuarios', 'Configuración', 'Bot Telegram']))
+      .toEqual(ordenado(['Usuarios', 'Configuración', 'Historial', 'Bot Telegram']))
     // "Cerrar sesion" sigue en el menu, fuera de la seccion.
     expect(within(seccion).queryByRole('button', { name: 'Cerrar sesion' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Cerrar sesion' })).toBeInTheDocument()
@@ -519,7 +520,7 @@ describe('TopNavigation — Administración en el menu del usuario y "Exportar a
       expect(screen.getByRole('button', { name: 'Cerrar sesion' })).toBeInTheDocument()
       expect(seccionAdministracion()).toBeNull()
       expect(screen.queryByText('Administración')).toBeNull()
-      for (const item of ['Usuarios', 'Configuración', 'Bot Telegram']) {
+      for (const item of ['Usuarios', 'Configuración', 'Historial', 'Bot Telegram']) {
         expect(screen.queryByRole('button', { name: item })).toBeNull()
       }
     },
@@ -553,7 +554,7 @@ describe('TopNavigation — Administración en el menu del usuario y "Exportar a
       renderNav([rol])
       const barra = await etiquetasDelEscritorio()
       const panel = etiquetasDelMovil()
-      for (const movido of ['Usuarios', 'Configuración', 'Bot Telegram']) {
+      for (const movido of ['Usuarios', 'Configuración', 'Historial', 'Bot Telegram']) {
         expect(barra).not.toContain(movido)
         expect(panel).not.toContain(movido)
       }

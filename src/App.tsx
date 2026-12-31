@@ -18,6 +18,8 @@ import { NotificationProvider, useNotification } from './contexts/NotificationCo
 import { AuthDataProvider, type AuthDataContextValue } from './contexts/AuthDataContext'
 import { SucursalProvider, useSucursal } from './contexts/SucursalContext'
 import type { PerfilDB } from './types'
+import { identificarSesion } from './lib/sentry'
+import { useInformarColaDelTelefono } from './hooks/useInformarColaDelTelefono'
 import { useOfflineSync, type UseOfflineSyncReturn } from './hooks/useOfflineSync'
 import { useRealtimeInvalidation } from './hooks/useRealtimeInvalidation'
 import { useSyncManager, type SyncDependencies } from './hooks/useSyncManager'
@@ -54,6 +56,7 @@ const cargarPantallasDiarias = {
   Usuarios: () => import('./components/containers/UsuariosContainer'),
   Configuracion: () => import('./components/containers/ConfiguracionContainer'),
 }
+const ElegirClaveScreen = lazyWithReload(() => import('./components/auth/ElegirClaveScreen'))
 const ClientesContainer = lazyWithReload(cargarPantallasDiarias.Clientes)
 const ComprasContainer = lazyWithReload(cargarPantallasDiarias.Compras)
 const VencimientosContainer = lazyWithReload(cargarPantallasDiarias.Vencimientos)
@@ -104,6 +107,7 @@ const RecorridosContainer = lazyWithReload(() => import('./components/containers
 const RecorridoPreventistaContainer = lazyWithReload(() => import('./components/containers/RecorridoPreventistaContainer'))
 const MovimientosContainer = lazyWithReload(() => import('./components/containers/MovimientosContainer'))
 const PromocionesContainer = lazyWithReload(() => import('./components/containers/PromocionesContainer'))
+const HistorialContainer = lazyWithReload(() => import('./components/containers/HistorialContainer'))
 const VistaBotTelegramContainer = lazyWithReload(() => import('./components/containers/VistaBotTelegramContainer'))
 
 function LoadingVista(): ReactElement {
@@ -226,6 +230,8 @@ function MainAppInner({ user, perfil, logout, authReady }: {
     sincronizarPedidos
   } = offlineSync
 
+  useInformarColaDelTelefono({ userId: user?.id ?? null, isOnline })
+
   const hasPendingSync = pedidosPendientes.length > 0
 
   useEffect(() => {
@@ -293,6 +299,13 @@ function MainAppInner({ user, perfil, logout, authReady }: {
 
   // Use sucursal-resolved role for permissions
   const effectiveRol = currentSucursalRol ?? perfil?.rol
+  const userId = user?.id ?? null
+  useEffect(() => {
+    identificarSesion(userId ? { id: userId, rol: effectiveRol ?? null, sucursalId: currentSucursalId } : null)
+  }, [userId, effectiveRol, currentSucursalId])
+  // Al salir se desmonta la app: sin esto los errores del login quedarían a nombre del anterior.
+  useEffect(() => () => identificarSesion(null), [])
+
   const isAdmin = effectiveRol === 'admin'
   const isPreventista = effectiveRol === 'preventista'
   // Los roles extra (mig 155) SUMAN capacidades al rol primario, no lo
@@ -421,6 +434,11 @@ function MainAppInner({ user, perfil, logout, authReady }: {
                 <Route
                   path="/configuracion"
                   element={guardar('/configuracion', <ConfiguracionContainer />)}
+                />
+
+                <Route
+                  path="/historial"
+                  element={guardar('/historial', <HistorialContainer />)}
                 />
 
                 <Route
@@ -569,13 +587,22 @@ function MainAppInner({ user, perfil, logout, authReady }: {
 }
 
 function AppContent(): ReactElement {
-  const { user, perfil, loading } = useAuth()
+  const { user, perfil, loading, logout } = useAuth()
 
   if (loading) {
     return (
       <div className="min-h-screen bg-gray-100 dark:bg-gray-900 flex items-center justify-center transition-colors">
         <Loader2 className="w-8 h-8 animate-spin text-blue-600" aria-label="Cargando" />
       </div>
+    )
+  }
+
+  // Con una clave provisoria el servidor no da ni guarda nada: antes de la app, elegir la propia.
+  if (user && perfil?.clave_provisoria) {
+    return (
+      <Suspense fallback={<LoadingVista />}>
+        <ElegirClaveScreen usuarioId={user.id} email={user.email} onLogout={() => { void logout() }} />
+      </Suspense>
     )
   }
 

@@ -25,6 +25,11 @@ function resolverBuildId() {
     || process.env.GITHUB_SHA
   if (desdeCI) return desdeCI.slice(0, 12)
 
+  // El de Coolify. Con el commit apagado en el panel no viene, o viene un texto fijo («unknown»): con ése
+  // todas las publicaciones tendrían la misma identidad y la app no vería la nueva.
+  const desdeCoolify = process.env.SOURCE_COMMIT ?? ''
+  if (/^[0-9a-f]{12,}$/i.test(desdeCoolify)) return desdeCoolify.slice(0, 12)
+
   try {
     return execSync('git rev-parse --short=12 HEAD', {
       stdio: ['ignore', 'pipe', 'ignore'],

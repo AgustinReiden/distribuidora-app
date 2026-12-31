@@ -58,6 +58,8 @@ on:
           - telegram-digest
           - optimizar-ruta
           - escanear-factura
+          - clave-provisoria
+          - alta-usuario
 
 permissions:
   contents: read
