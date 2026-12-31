@@ -4,21 +4,12 @@ import BarraProgresoMeta from '../metas/BarraProgresoMeta';
 import type { AvanceMetasResultado } from '../../hooks/queries';
 import { formatPrecio } from '../../utils/formatters';
 import { textoVentaEmpleadosMetas } from '../../utils/ventaEmpleados';
+import { nombreMes } from '../../utils/copiaMetas';
 
 export interface PanelMisMetasProps {
   avance: AvanceMetasResultado;
-}
-
-const MESES = [
-  'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
-  'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre',
-];
-
-/** "2026-08-01" → "agosto". Se parsea a mano: `new Date('2026-08-01')` es UTC
- *  y en Argentina devuelve julio. */
-function nombreMes(periodo: string): string {
-  const mes = Number(periodo.slice(5, 7));
-  return MESES[mes - 1] ?? '';
+  /** Al preventista sin metas en el mes se le dice que todavía no se las cargaron. */
+  avisarSinMetas?: boolean;
 }
 
 /**
@@ -32,18 +23,26 @@ function nombreMes(periodo: string): string {
  *    cuenta todo lo no cancelado). Los números no coinciden y hay que decirlo,
  *    o el preventista desconfía de los dos.
  */
-const PanelMisMetas = memo(function PanelMisMetas({ avance }: PanelMisMetasProps) {
+const PanelMisMetas = memo(function PanelMisMetas({ avance, avisarSinMetas = false }: PanelMisMetasProps) {
   // #1727 (M3): sin metas en el mes, el panel igual muestra la venta a empleados si la hay.
   const hayVentaEmpleados = !!avance?.venta_mes && avance.venta_mes.empleados !== 0;
   if (!avance?.metas?.length) {
-    if (!hayVentaEmpleados || !avance?.venta_mes) return null;
+    const conVenta = hayVentaEmpleados && avance?.venta_mes ? avance.venta_mes : null;
+    if (!conVenta && !avisarSinMetas) return null;
     return (
       <section className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4">
-        <h2 className="font-semibold dark:text-white flex items-center gap-1.5 mb-2">
-          <Target className="w-4 h-4 text-blue-600" />
-          Mi venta de {nombreMes(avance.periodo)}
-        </h2>
-        <LineasVentaEmpleados ventaMes={avance.venta_mes} />
+        {conVenta && (
+          <h2 className="font-semibold dark:text-white flex items-center gap-1.5 mb-2">
+            <Target className="w-4 h-4 text-blue-600" />
+            Mi venta de {nombreMes(avance.periodo)}
+          </h2>
+        )}
+        {avisarSinMetas && (
+          <p className={`text-sm text-gray-600 dark:text-gray-300 ${conVenta ? 'mb-3' : ''}`}>
+            Todavía no tenés objetivos cargados para {nombreMes(avance.periodo)}.
+          </p>
+        )}
+        {conVenta && <LineasVentaEmpleados ventaMes={conVenta} />}
       </section>
     );
   }

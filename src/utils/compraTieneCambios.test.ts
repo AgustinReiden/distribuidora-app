@@ -119,7 +119,7 @@ describe('compraTieneCambios', () => {
               resolucion: { tipo: 'pendiente' },
               advertencias: [],
             }],
-            rutaArchivo: null, advertenciasGenerales: [], bonificacionPie: null,
+            advertenciasGenerales: [], bonificacionPie: null,
           },
         },
       })

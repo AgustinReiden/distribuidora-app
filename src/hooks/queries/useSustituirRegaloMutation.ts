@@ -8,7 +8,7 @@
  * Maneja respuestas `{ success: false, error: '...' }` del RPC convirtiendo
  * el error a Error JS para que onError se dispare en TanStack Query.
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { supabase } from '../supabase/base'
 import type {
   DividirRegaloInput,
@@ -124,6 +124,10 @@ export function regaloReferenciaDeRpc(data: unknown): RegaloReferencia | null {
   }
 }
 
+/** La barra de cada regalo: con la de antes, el próximo cambio decía mal cuántos fardos se descuentan. */
+const invalidarBarras = (queryClient: QueryClient) =>
+  queryClient.invalidateQueries({ predicate: q => q.queryKey[0] === 'promociones' && q.queryKey[2] === 'acumulador' })
+
 /**
  * Hook que expone la mutation. En `onSuccess` invalida pedidos + productos
  * para que la UI vea el nuevo stock y la nueva composicion del pedido.
@@ -135,6 +139,9 @@ export function useSustituirRegaloMutation() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['pedidos'] })
       queryClient.invalidateQueries({ queryKey: ['productos'] })
+      // Si no, al volver a abrir la edición enseguida el regalo se armaba sin el cambio.
+      queryClient.invalidateQueries({ queryKey: ['pedido-sustituciones'] })
+      invalidarBarras(queryClient)
     },
   })
 }
@@ -186,6 +193,7 @@ export function useDividirRegaloMutation() {
       queryClient.invalidateQueries({ queryKey: ['pedidos'] })
       queryClient.invalidateQueries({ queryKey: ['productos'] })
       queryClient.invalidateQueries({ queryKey: ['pedido-sustituciones'] })
+      invalidarBarras(queryClient)
     },
   })
 }

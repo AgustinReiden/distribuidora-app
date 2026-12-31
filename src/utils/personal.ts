@@ -228,6 +228,8 @@ const TITULO_REVERSION: Partial<Record<MovimientoEmpleado['tipo'], string>> = {
   pago: 'Revierte un pago',
   faltante: 'Se deshizo un faltante de rendición',
   rotura: 'Revierte una rotura',
+  aguinaldo: 'Revierte un aguinaldo',
+  premio: 'Revierte un premio',
 }
 
 /** Lo que hace falta para titular un movimiento: lo comparten la cuenta y la vista previa de la liquidación. */
@@ -282,6 +284,10 @@ export function conceptoDeMovimiento(m: MovimientoParaConcepto): { titulo: strin
       }
     case 'rotura':
       return { titulo: 'Rotura a su cargo', detalle: observacion }
+    case 'aguinaldo':
+      return { titulo: 'Aguinaldo', detalle: observacion }
+    case 'premio':
+      return { titulo: 'Premio', detalle: observacion }
     case 'pago': {
       if (m.liquidacion) {
         const liq = `Liquidación ${periodo}${m.liquidacion.anulada ? ', anulada' : ''}`
@@ -289,6 +295,11 @@ export function conceptoDeMovimiento(m: MovimientoParaConcepto): { titulo: strin
       }
       return { titulo: 'Pago', detalle: observacion ?? `Pago suelto · ${rendicion ?? 'lo pagó la oficina'}` }
     }
+    default:
+      // Una base más nueva que esta app puede mandar un tipo que acá no existe: sin título se caía toda la
+      // pantalla. El `never` hace que un tipo que sí se suma acá no compile hasta tener su caso.
+      void (m.tipo satisfies never)
+      return { titulo: 'Otro movimiento', detalle: observacion }
   }
 }
 
@@ -440,8 +451,9 @@ export function errorDeArreglo(
  * el efectivo de ésa. Con `hoy` en null no se miden las fechas (el schema del modal no lo conoce).
  */
 export function errorDeMovimiento(m: MovimientoManualPayload, hoy: string | null, saldo?: number): string | null {
-  if (m.tipo === 'adelanto' || m.tipo === 'pago') {
+  if (m.tipo !== 'ajuste') {
     if (!(m.monto > 0)) return 'El monto tiene que ser mayor a cero'
+    if (m.tipo === 'premio' && !m.observacion?.trim()) return 'El premio necesita una observación que diga por qué'
     if (m.tipo === 'pago' && saldo !== undefined && m.monto - Math.max(saldo, 0) >= 0.005) {
       return 'No se le puede pagar más de lo que se le debe: si le adelantás plata, cargá un adelanto'
     }

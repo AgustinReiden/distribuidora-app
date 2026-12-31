@@ -48,6 +48,22 @@ describe('claves de idempotencia del regalo sin crypto.randomUUID (1598-b9)', ()
     expect(rpcCalls[0].args.p_client_request_id).toMatch(UUID)
   })
 
+  it('al cambiar un regalo quedan viejos los cambios del pedido y las barras, no las demás promos', async () => {
+    const qc = new QueryClient()
+    const claves = {
+      cambios: ['pedido-sustituciones', 1, '601'],
+      barra: ['promociones', 1, 'acumulador', '9', '81'],
+      lista: ['promociones', 1, 'list'],
+    }
+    for (const k of Object.values(claves)) qc.setQueryData(k, [])
+    const { result } = renderHook(() => useSustituirRegaloMutation(), {
+      wrapper: ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>,
+    })
+    await result.current.mutateAsync({ pedidoItemId: 1, productoNuevoId: 1, cantidadNueva: 10, motivo: 'cliente nuevo' } as never)
+    const viejo = (k: unknown[]) => qc.getQueryState(k)?.isInvalidated
+    expect([viejo(claves.cambios), viejo(claves.barra), viejo(claves.lista)]).toEqual([true, true, false])
+  })
+
   it('con la clave que pasa el caller usa esa', async () => {
     const { result } = renderHook(() => useSustituirRegaloMutation(), { wrapper: wrapper() })
     await result.current.mutateAsync({ pedidoItemId: 1, productoNuevoId: 2, cantidadNueva: 3, motivo: 'x', clientRequestId: 'abc' } as never)

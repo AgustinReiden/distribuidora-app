@@ -318,7 +318,7 @@ BEGIN
 
   CREATE FUNCTION pg_temp.an(p_liq bigint, p_mot text DEFAULT 'Ensayo')
   RETURNS text LANGUAGE sql AS $f$
-    SELECT format('SELECT public.anular_liquidacion(p_liquidacion_id => %s, p_motivo => %L)', p_liq, p_mot);
+    SELECT format('SELECT public.anular_liquidacion(p_liquidacion_id => %s, p_motivo => %L, p_conservar_pago => false)', p_liq, p_mot);
   $f$;
 
   CREATE FUNCTION pg_temp.ob(p_liq bigint)
@@ -1157,7 +1157,7 @@ BEGIN
     END LOOP;
     FOR g IN SELECT f FROM unnest(ARRAY[
                'public.previsualizar_liquidacion(bigint)', 'public.liquidar_empleado(bigint,jsonb,uuid)',
-               'public.anular_liquidacion(bigint,text)', 'public.obtener_liquidacion(bigint)',
+               'public.anular_liquidacion(bigint,text,boolean)', 'public.obtener_liquidacion(bigint)',
                'public.obtener_resumen_rendiciones(date,date,uuid)',
                'public.confirmar_rendicion(date,uuid,text,jsonb,text)']) f LOOP
       IF has_function_privilege('anon', g.f, 'EXECUTE') OR NOT has_function_privilege('authenticated', g.f, 'EXECUTE') THEN

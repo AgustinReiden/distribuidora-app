@@ -253,7 +253,7 @@ BEGIN
 
   CREATE FUNCTION pg_temp.an(p_liq bigint)
   RETURNS text LANGUAGE sql AS $f$
-    SELECT format('SELECT public.anular_liquidacion(p_liquidacion_id => %s, p_motivo => %L)', p_liq, 'Ensayo 1521');
+    SELECT format('SELECT public.anular_liquidacion(p_liquidacion_id => %s, p_motivo => %L, p_conservar_pago => false)', p_liq, 'Ensayo 1521');
   $f$;
 
   CREATE FUNCTION pg_temp.saldo(p_emp bigint)

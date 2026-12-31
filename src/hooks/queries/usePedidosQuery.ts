@@ -26,7 +26,7 @@ import {
 } from '../../utils/construirFiltrosPedidos'
 import { traerTodo } from '../../utils/paginacion'
 import { errorDeSupabase } from '../../utils/errorDeSupabase'
-import { PEDIDO_ITEM_COLUMNAS } from '../../lib/pedidoItemColumnas'
+import { PEDIDO_ITEM_COLUMNAS, PEDIDO_PRODUCT_COLS } from '../../lib/pedidoItemColumnas'
 import { camposComboRPC, type CamposCombo } from '../../utils/combosPedido'
 import { mismoTotalDelAlta } from '../../utils/totalDelAlta'
 import type { ExcepcionVentaPayload } from '../../utils/montoMinimo'
@@ -164,7 +164,6 @@ interface ActualizarEstadoInput {
 // Se usan template literals con `as const` para que `.select()` conserve la
 // inferencia de PostgREST: un string sin literal-type degradaria el resultado
 // a GenericStringError. Mantener sincronizado con el tipo PedidoDB.
-const PEDIDO_PRODUCT_COLS = 'id, nombre, codigo, categoria, subcategoria_id, unidades_de_venta_por_fardo, etiqueta_bulto' as const
 // `descuento_porcentaje` + `descuentos_categoria` viajan porque ModalEditarPedido
 // re-resuelve los precios al editar: sin ellos un producto agregado en la edición
 // entraba a precio de lista y el cliente con descuento lo pagaba de más. El embed

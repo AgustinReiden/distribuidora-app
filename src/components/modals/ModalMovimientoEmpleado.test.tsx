@@ -55,7 +55,7 @@ describe('ModalMovimientoEmpleado', () => {
       screen.getByText('A su favor suma a lo que la empresa le debe; en contra, a lo que él le debe a la empresa.'),
     ).toBeInTheDocument()
     // No es un gasto del mes: el que carga ahí el aguinaldo no lo ve en el estado de resultados.
-    expect(screen.getByText(/no cuenta como gasto del mes\. El aguinaldo va al liquidar/)).toBeInTheDocument()
+    expect(screen.getByText(/no cuenta como gasto del mes\. El aguinaldo y los premios se cargan con su tipo/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'En contra' }))
     await user.type(screen.getByLabelText(/^Monto/), '3000')
 
@@ -286,5 +286,45 @@ describe('ModalMovimientoEmpleado', () => {
       expect(onSave).not.toHaveBeenCalled()
       expect(await screen.findByText('El monto tiene que ser mayor a cero')).toBeInTheDocument()
     })
+  })
+})
+
+// Decisión del dueño (29/12): el aguinaldo y los premios van en renglón propio, no sumados al sueldo.
+describe('ModalMovimientoEmpleado · aguinaldo y premio', () => {
+  it('un aguinaldo de 500 se manda con su tipo, y dice en qué mes resta', async () => {
+    const { onSave, user } = renderModal()
+    await user.click(screen.getByRole('button', { name: 'Aguinaldo' }))
+    expect(screen.getByText(/aparte del sueldo/)).toHaveTextContent('octubre 2026')
+    await user.type(screen.getByLabelText(/^Monto/), '500')
+    await user.click(screen.getByRole('button', { name: 'Registrar movimiento' }))
+    expect(onSave).toHaveBeenCalledWith({ tipo: 'aguinaldo', monto: 500, fecha: '2026-10-29', observacion: null })
+  })
+
+  it('con otra fecha, dice el mes de esa fecha', async () => {
+    const { user } = renderModal()
+    await user.click(screen.getByRole('button', { name: 'Aguinaldo' }))
+    const fecha = screen.getByLabelText(/^Fecha/)
+    await user.clear(fecha)
+    await user.type(fecha, '2026-09-30')
+    expect(screen.getByText(/aparte del sueldo/)).toHaveTextContent('septiembre 2026')
+  })
+
+  it('un premio pide por qué: sin eso no se manda', async () => {
+    const { onSave, user } = renderModal()
+    await user.click(screen.getByRole('button', { name: 'Premio' }))
+    await user.type(screen.getByLabelText(/^Monto/), '100')
+    await user.click(screen.getByRole('button', { name: 'Registrar movimiento' }))
+    expect(onSave).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toHaveTextContent(/por qué/)
+
+    await user.type(screen.getByLabelText(/^Por qué/), 'Cumplió la meta')
+    await user.click(screen.getByRole('button', { name: 'Registrar movimiento' }))
+    expect(onSave).toHaveBeenCalledWith({ tipo: 'premio', monto: 100, fecha: '2026-10-29', observacion: 'Cumplió la meta' })
+  })
+
+  it('el ajuste ya no manda a sumar el aguinaldo al sueldo', async () => {
+    const { user } = renderModal()
+    await user.click(screen.getByRole('button', { name: 'Ajuste' }))
+    expect(screen.getByText(/no cuenta como gasto del mes/)).not.toHaveTextContent(/sumalo al sueldo/)
   })
 })

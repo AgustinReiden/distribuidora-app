@@ -387,3 +387,40 @@ describe('auxiliares', () => {
     expect(errorDeAlicuotaIibb(Number.NaN)).toMatch(/Escribí/)
   })
 })
+
+// Decisión del dueño (29/12): el aguinaldo y los premios van en renglón propio, no sumados al sueldo.
+describe('aguinaldo y premios', () => {
+  /** Un mes con `extras` de aguinaldo y premios ya restados por el server. */
+  const con = (extras: number, over: Parameters<typeof periodo>[0] = {}): EerrPeriodo => {
+    const p = periodo(over)
+    return {
+      ...p, aguinaldo_premios: { total: extras, empleados: [] },
+      resultado_sucursal: p.resultado_sucursal - extras, ganancia: p.ganancia - extras,
+    } as EerrPeriodo
+  }
+  const gasto = { gastos: [{ grupo: 'otros', total: 50 }] }
+
+  it('van en su renglón, justo después de los sueldos, y la tabla cierra', () => {
+    const filas = renglonesEstadoResultados(con(600, { ...gasto, personal: 1000 }), con(0, { ...gasto, personal: 1000 }))
+    const ids = filas.map(f => f.id)
+    expect(ids.slice(ids.indexOf('personal'), ids.indexOf('resultado_sucursal'))).toEqual(['personal', 'aguinaldo_premios', 'grupo:otros'])
+    const fila = filas.find(f => f.id === 'aguinaldo_premios')!
+    expect(fila.label).toBe('Aguinaldo y premios')
+    expect([fila.actual, fila.anterior]).toEqual([-600, 0])
+    expect(filas.find(f => f.id === 'personal')!.actual).toBe(-1000)
+    expect(renglonesQueNoCierran(filas, 'actual')).toEqual([])
+    expect(renglonesQueNoCierran(filas, 'anterior')).toEqual([])
+  })
+
+  it('un mes sin aguinaldo ni premios no muestra el renglón, y con el server de antes tampoco', () => {
+    expect(renglonesEstadoResultados(con(0), con(0)).some(f => f.id === 'aguinaldo_premios')).toBe(false)
+    expect(renglonesEstadoResultados(periodo(), periodo()).some(f => f.id === 'aguinaldo_premios')).toBe(false)
+  })
+
+  it('con el aguinaldo cargado y los sueldos sin liquidar, el último renglón sigue siendo «Antes de sueldos»', () => {
+    expect(rotuloUltimoRenglon(con(600, gasto))).toBe('Antes de sueldos')
+    const compartido = periodo({ ...gasto, parte: 30 })
+    compartido.compartidos.items = [{ tipo: 'aguinaldo', parte: 30 } as unknown as EerrCompartidoItem]
+    expect(loCargado(compartido)).toEqual({ gastos: true, sueldos: false })
+  })
+})

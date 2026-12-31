@@ -77,7 +77,8 @@ describe('ModalSustituirRegalo — otro empaque u otro producto (#950)', () => {
 
   it('el admin ve productos de otra categoría en el cambio simple', () => {
     renderModal()
-    expect(opciones(1)).toEqual(['Manaos Naranja 3L', 'Papas Fritas', 'Placer Pomelo 500'])
+    // El regalo de hoy también está: el admin puede cambiarle sólo la cantidad (30/12).
+    expect(opciones(1)).toEqual(['Manaos Manzana 3L', 'Manaos Naranja 3L', 'Papas Fritas', 'Placer Pomelo 500'])
   })
 
   it('quien no es admin sigue viendo sólo la misma categoría', () => {

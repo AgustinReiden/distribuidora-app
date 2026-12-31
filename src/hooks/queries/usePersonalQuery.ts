@@ -292,6 +292,8 @@ export function useRegistrarMovimientoEmpleadoMutation() {
     // tiene que volver a pedirse para que quien reintenta vea qué pasó.
     onSettled: (_data, _error, { movimiento }) => {
       queryClient.invalidateQueries({ queryKey: personalKeys.all(currentSucursalId) })
+      // Un aguinaldo o un premio resta en el estado de resultados.
+      queryClient.invalidateQueries({ queryKey: ['estado-resultados'] })
       if (movimiento.origen_pago === 'rendicion') invalidarRendiciones(queryClient, currentSucursalId)
     },
   })
@@ -307,7 +309,8 @@ export function useRevertirMovimientoEmpleadoMutation() {
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: personalKeys.all(currentSucursalId) })
-      // Lo que se revierte puede ser un pago que había salido de una rendición.
+      // Lo que se revierte puede ser un aguinaldo o un premio, o un pago que había salido de una rendición.
+      queryClient.invalidateQueries({ queryKey: ['estado-resultados'] })
       invalidarRendiciones(queryClient, currentSucursalId)
     },
   })
@@ -336,17 +339,26 @@ export function useLiquidarEmpleadoMutation() {
   })
 }
 
+/**
+ * Anula la última liquidación. `conservarPago`: true, la plata ya se entregó y el pago queda (la próxima
+ * liquidación lo descuenta); false, volvió y se revierte; null, no había nada que preguntar (sin pago, o
+ * de una rendición cerrada, que queda siempre). Con null y un pago por decidir, el server lo rechaza.
+ */
 export function useAnularLiquidacionMutation() {
   const queryClient = useQueryClient()
   const { currentSucursalId } = useSucursal()
   return useMutation({
-    mutationFn: async ({ liquidacionId, motivo }: { liquidacionId: number; motivo: string }): Promise<void> => {
-      const { error } = await supabase.rpc('anular_liquidacion', { p_liquidacion_id: liquidacionId, p_motivo: motivo })
+    mutationFn: async ({ liquidacionId, motivo, conservarPago }: {
+      liquidacionId: number; motivo: string; conservarPago: boolean | null
+    }): Promise<void> => {
+      const { error } = await supabase.rpc('anular_liquidacion', {
+        p_liquidacion_id: liquidacionId, p_motivo: motivo, p_conservar_pago: conservarPago,
+      })
       if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar la anulación. Revisá la cuenta del empleado antes de reintentar.')
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: personalKeys.all(currentSucursalId) })
-      // Si el pago salió de una rendición pendiente, se revierte y el efectivo vuelve.
+      // Si el pago salió de una rendición pendiente y la plata volvió, se revierte y el efectivo vuelve.
       invalidarRendiciones(queryClient, currentSucursalId)
     },
   })

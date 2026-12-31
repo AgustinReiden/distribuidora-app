@@ -67,14 +67,14 @@ function lineasFactura(): LineaRevision[] {
 function Harness() {
   const [state, dispatch] = useReducer(compraReducer, {
     ...initialState,
-    revisionEscaneo: { lineas: lineasFactura(), rutaArchivo: null, advertenciasGenerales: [], bonificacionPie: null },
+    revisionEscaneo: { lineas: lineasFactura(), advertenciasGenerales: [], bonificacionPie: null },
   })
   const ilegibles = useRegistroIlegibles()
   return (
     <RegistroIlegiblesContext.Provider value={ilegibles.registro}>
       {state.revisionEscaneo && (
         <RevisionEscaneoTabla revision={state.revisionEscaneo} productos={CATALOGO} proveedorId={null}
-                              dispatch={dispatch} renderCrear={null} obtenerUrlFactura={null} />
+                              dispatch={dispatch} renderCrear={null} archivo={null} />
       )}
       <ul aria-label="Líneas de la compra">
         {state.items.map((it, i) => <li key={i}>{it.productoNombre}</li>)}

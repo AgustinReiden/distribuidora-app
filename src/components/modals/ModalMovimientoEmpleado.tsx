@@ -1,9 +1,10 @@
 /**
  * ModalMovimientoEmpleado — un movimiento manual en la cuenta del empleado (entrega 3 de gastos).
  *
- * Hay tres: el adelanto en efectivo (plata que sale de la oficina a cuenta del sueldo), el pago
- * suelto (plata que se le paga de lo que tiene a favor, de la oficina o de una rendición) y el
- * ajuste (a favor o en contra, siempre con su porqué). La mercadería, el reintegro y las
+ * Hay cinco: el adelanto en efectivo (plata que sale de la oficina a cuenta del sueldo), el pago
+ * suelto (plata que se le paga de lo que tiene a favor, de la oficina o de una rendición), el
+ * aguinaldo y el premio (a su favor, y restan en el estado de resultados en el mes de su fecha) y
+ * el ajuste (a favor o en contra, siempre con su porqué). La mercadería, el reintegro y las
  * roturas entran solos desde su origen, no por acá. El adelanto y el pago viajan positivos (el
  * server los guarda negativos); el ajuste, con su signo. El pago no pasa de lo que se le debe
  * (`saldo`): lo de más es un adelanto (#1521). Las reglas las repite `errorDeMovimiento` con los
@@ -20,6 +21,7 @@ import { cn } from '../../lib/utils'
 import { getErrorMessage } from '../../utils/errorHandling'
 import { noCerrarConBuscadorAbierto } from '../../utils/escapeConBuscador'
 import { formatPrecio } from '../../utils/formatters'
+import { etiquetaMes } from '../../utils/gastos'
 import {
   MENSAJE_MONTO_ILEGIBLE,
   MENSAJE_SIN_RENDICION_DEL_PAGO,
@@ -35,11 +37,11 @@ import type { Empleado, MovimientoManualPayload, PlataDelPago } from '../../type
 // eslint-disable-next-line react-refresh/only-export-components
 export const modalMovimientoSchema = z
   .object({
-    tipo: z.enum(['adelanto', 'pago', 'ajuste'], { error: 'Elegí el tipo de movimiento' }),
+    tipo: z.enum(['adelanto', 'pago', 'ajuste', 'aguinaldo', 'premio'], { error: 'Elegí el tipo de movimiento' }),
     monto: z.number({ error: 'El monto tiene que ser mayor a cero' }),
     fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, { message: 'Elegí la fecha del movimiento' }),
     observacion: z.string().nullable(),
-    // Sólo el pago las lleva; el adelanto y el ajuste no mandan ni la clave.
+    // Sólo el pago las lleva; los demás no mandan ni la clave.
     origen_pago: z.enum(['oficina', 'rendicion']).optional(),
     rendicion_transportista_id: z.string().nullable().optional(),
     rendicion_fecha: z.string().nullable().optional(),
@@ -69,6 +71,14 @@ const CLASE_INPUT =
 const CLASE_ETIQUETA = 'block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1'
 const CLASE_AYUDA = 'mt-1 text-xs text-gray-500'
 
+const AYUDA: Record<MovimientoManualPayload['tipo'], string> = {
+  adelanto: 'Plata que se le da a cuenta del sueldo. Sale de la oficina y se descuenta al liquidar.',
+  pago: 'Plata que se le paga de lo que tiene a favor.',
+  aguinaldo: 'Suma a lo que se le debe: se paga con un «Pago» o al liquidar.',
+  premio: 'Suma a lo que se le debe: se paga con un «Pago» o al liquidar.',
+  ajuste: 'A su favor suma a lo que la empresa le debe; en contra, a lo que él le debe a la empresa.',
+}
+
 const requerido = <span className="text-red-500">*</span>
 
 function Pastilla({
@@ -95,7 +105,7 @@ export default function ModalMovimientoEmpleado({
   empleado, hoy, saldo, transportistas = [], onSave, onClose,
 }: ModalMovimientoEmpleadoProps): React.ReactElement {
   const id = useId()
-  const [tipo, setTipo] = useState<'adelanto' | 'pago' | 'ajuste'>('adelanto')
+  const [tipo, setTipo] = useState<MovimientoManualPayload['tipo']>('adelanto')
   const [signo, setSigno] = useState<'favor' | 'contra'>('favor')
   const [montoTxt, setMontoTxt] = useState('')
   const [fecha, setFecha] = useState(hoy)
@@ -114,7 +124,7 @@ export default function ModalMovimientoEmpleado({
       setError(MENSAJE_MONTO_ILEGIBLE)
       return
     }
-    // El ajuste se tipea sin signo: lo da la pastilla. El adelanto viaja tal cual, y un negativo
+    // El ajuste se tipea sin signo: lo da la pastilla. Los demás viajan tal cual, y un negativo
     // lo frena `errorDeMovimiento`.
     const monto = tipo === 'ajuste'
       ? (signo === 'contra' ? -Math.abs(tipeado) : Math.abs(tipeado))
@@ -155,6 +165,8 @@ export default function ModalMovimientoEmpleado({
   const esAjuste = tipo === 'ajuste'
   const esPago = tipo === 'pago'
   const conRendicion = esPago && plata.origen_pago === 'rendicion'
+  const esExtra = tipo === 'aguinaldo' || tipo === 'premio'
+  const pideMotivo = esAjuste || tipo === 'premio'
 
   return (
     <ModalBase
@@ -170,18 +182,19 @@ export default function ModalMovimientoEmpleado({
           <div role="group" aria-labelledby={`${id}-tipo`} className="grid grid-cols-3 gap-2">
             <Pastilla activa={tipo === 'adelanto'} onClick={() => setTipo('adelanto')}>Adelanto en efectivo</Pastilla>
             <Pastilla activa={esPago} onClick={() => setTipo('pago')}>Pago</Pastilla>
+            <Pastilla activa={tipo === 'aguinaldo'} onClick={() => setTipo('aguinaldo')}>Aguinaldo</Pastilla>
+            <Pastilla activa={tipo === 'premio'} onClick={() => setTipo('premio')}>Premio</Pastilla>
             <Pastilla activa={esAjuste} onClick={() => setTipo('ajuste')}>Ajuste</Pastilla>
           </div>
-          <p className={CLASE_AYUDA}>
-            {esAjuste
-              ? 'A su favor suma a lo que la empresa le debe; en contra, a lo que él le debe a la empresa.'
-              : esPago
-                ? 'Plata que se le paga de lo que tiene a favor.'
-                : 'Plata que se le da a cuenta del sueldo. Sale de la oficina y se descuenta al liquidar.'}
-          </p>
+          <p className={CLASE_AYUDA}>{AYUDA[tipo]}</p>
+          {esExtra && fecha && (
+            <p className={CLASE_AYUDA}>
+              En el estado de resultados resta entero en {etiquetaMes(fecha)}, aparte del sueldo.
+            </p>
+          )}
           {esAjuste && (
             <p className={CLASE_AYUDA}>
-              Mueve su cuenta, pero no cuenta como gasto del mes. El aguinaldo va al liquidar: sumalo al sueldo, con su motivo.
+              Mueve su cuenta, pero no cuenta como gasto del mes. El aguinaldo y los premios se cargan con su tipo.
             </p>
           )}
         </div>
@@ -234,7 +247,7 @@ export default function ModalMovimientoEmpleado({
 
         <div>
           <label htmlFor={`${id}-obs`} className={CLASE_ETIQUETA}>
-            {esAjuste ? <>Por qué {requerido}</> : 'Observación'}
+            {pideMotivo ? <>Por qué {requerido}</> : 'Observación'}
           </label>
           <input
             id={`${id}-obs`}

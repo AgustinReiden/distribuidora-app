@@ -17,6 +17,7 @@ import {
   useActualizarDiasAtrasFechaPedidoMutation,
   useActualizarMultiploRedondeoPrecioMutation,
   useActualizarComisionPctSimulacionMutation,
+  useActualizarDiasNotaCompraMesAnteriorMutation,
   useActualizarDiasAvisoTransferenciaMutation,
   useActualizarCierraCajasDesdeMutation,
   useActualizarRutaSaleMismoDiaMutation,
@@ -58,6 +59,7 @@ export default function ConfiguracionContainer() {
   const actualizarVentana = useActualizarVentanaPrecioAnteriorMutation()
   const actualizarAlertasCombos = useActualizarAlertasCombosMutation()
   const actualizarDiasAtrasFechaPedido = useActualizarDiasAtrasFechaPedidoMutation()
+  const actualizarDiasNotaCompra = useActualizarDiasNotaCompraMesAnteriorMutation()
   const actualizarDiasAvisoTransferencia = useActualizarDiasAvisoTransferenciaMutation()
   const actualizarCierraCajasDesde = useActualizarCierraCajasDesdeMutation()
   const actualizarRutaSaleMismoDia = useActualizarRutaSaleMismoDiaMutation()
@@ -178,6 +180,19 @@ export default function ConfiguracionContainer() {
       notify.error(err instanceof Error ? err.message : 'No se pudo guardar la configuración')
     }
   }, [actualizarDiasAtrasFechaPedido, notify])
+
+  const handleGuardarDiasNotaCompra = useCallback(async (dias: number) => {
+    try {
+      await actualizarDiasNotaCompra.mutateAsync(dias)
+      notify.success(
+        dias === 0
+          ? 'Quien no es admin carga notas del proveedor sólo de este mes'
+          : `Las notas del proveedor de un mes se cargan hasta el día ${dias} del mes siguiente`
+      )
+    } catch (err) {
+      notify.error(err instanceof Error ? err.message : 'No se pudo guardar la configuración')
+    }
+  }, [actualizarDiasNotaCompra, notify])
 
   const handleGuardarDiasAvisoTransferencia = useCallback(async (dias: number) => {
     try {
@@ -318,6 +333,10 @@ export default function ConfiguracionContainer() {
         puedeEditarDiasAtrasFechaPedido={isAdmin}
         guardandoDiasAtrasFechaPedido={actualizarDiasAtrasFechaPedido.isPending}
         onGuardarDiasAtrasFechaPedido={handleGuardarDiasAtrasFechaPedido}
+        diasNotaCompraMesAnterior={politicas.diasNotaCompraMesAnterior}
+        puedeEditarDiasNotaCompraMesAnterior={isAdmin}
+        guardandoDiasNotaCompraMesAnterior={actualizarDiasNotaCompra.isPending}
+        onGuardarDiasNotaCompraMesAnterior={handleGuardarDiasNotaCompra}
         diasAvisoTransferencia={politicas.diasAvisoTransferencia}
         puedeEditarDiasAvisoTransferencia={isAdmin}
         guardandoDiasAvisoTransferencia={actualizarDiasAvisoTransferencia.isPending}

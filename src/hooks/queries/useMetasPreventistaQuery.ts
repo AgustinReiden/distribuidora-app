@@ -14,6 +14,7 @@
  */
 import { errorDeSupabase } from '../../utils/errorDeSupabase'
 import { hoyArgentinaLocal } from '../../utils/fechaLocal'
+import { errorDeCopia, moverMes, prepararCopiaMetas, separarMetasDeLaCopia, type CopiaMetas, type DatosCopia, type MetaOrigen } from '../../utils/copiaMetas'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '../supabase/base'
 import { useSucursal } from '../../contexts/SucursalContext'
@@ -175,6 +176,8 @@ export const metasKeys = {
     [...metasKeys.all(sucursalId), 'lista', periodo] as const,
   rendimiento: (sucursalId: number | null, periodo: string) =>
     [...metasKeys.all(sucursalId), 'rendimiento', periodo] as const,
+  copia: (sucursalId: number | null, destino: string) =>
+    [...metasKeys.all(sucursalId), 'copia', destino] as const,
 }
 
 /** Primer día del mes de una fecha, en formato ISO corto. */
@@ -299,6 +302,99 @@ export function useDesactivarMetaPreventistaMutation() {
       if (error) throw errorDeSupabase(error, 'Sin conexión: no se pudo confirmar la baja de la meta. Revisá la lista de metas antes de reintentar, puede haber quedado hecho.')
     },
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: metasKeys.all(currentSucursalId) })
+    },
+  })
+}
+
+// =============================================================================
+// COPIAR LAS DEL MES ANTERIOR
+// =============================================================================
+
+const SIN_CONEXION_COPIA = 'Sin conexión: no se pudo leer los objetivos del mes anterior. Revisá la señal e intentá de nuevo.'
+
+/** Lee lo que hace falta para la vista previa: las metas de los dos meses y de qué son. */
+async function fetchDatosCopia(sucursalId: number, destino: string): Promise<DatosCopia> {
+  const metas = await supabase
+    .from('metas_preventista')
+    .select('id, preventista_id, periodo, periodo_fin, tipo_meta, marca_id, categoria_id, producto_ids, valor_objetivo, updated_at')
+    // La RLS le deja ver al admin todas sus sucursales: la copia es sólo de la activa.
+    .eq('sucursal_id', sucursalId)
+    .eq('activo', true)
+    .gte('periodo', moverMes(destino, -1))
+    .lt('periodo', moverMes(destino, 1))
+    .order('id')
+  if (metas.error) throw errorDeSupabase(metas.error, SIN_CONEXION_COPIA)
+
+  const { origen, destino: yaEnElMes, personaIds, marcaIds, categoriaIds, productoIds } =
+    separarMetasDeLaCopia((metas.data ?? []) as MetaOrigen[], destino)
+  const vacio: DatosCopia = { origen, destino: yaEnElMes, personas: [], marcas: [], categorias: [], productos: [] }
+  if (origen.length === 0) return vacio
+
+  const nada = Promise.resolve({ data: [] as unknown[], error: null })
+
+  const [personas, marcas, categorias, productos] = await Promise.all([
+    supabase.from('perfiles').select('id, nombre, rol, activo, usuario_sucursales(sucursal_id)').in('id', personaIds),
+    marcaIds.length ? supabase.from('marcas').select('id, nombre, activa').in('id', marcaIds) : nada,
+    categoriaIds.length ? supabase.from('categorias').select('id, nombre, activa').in('id', categoriaIds) : nada,
+    productoIds.length ? supabase.from('productos').select('id, nombre, activo').in('id', productoIds) : nada,
+  ])
+  const error = personas.error ?? marcas.error ?? categorias.error ?? productos.error
+  if (error) throw errorDeSupabase(error, SIN_CONEXION_COPIA)
+
+  type Persona = { id: string; nombre: string | null; rol: string; activo: boolean | null; usuario_sucursales: Array<{ sucursal_id: number }> | null }
+  return {
+    ...vacio,
+    personas: ((personas.data ?? []) as Persona[]).map(p => ({
+      id: p.id,
+      nombre: p.nombre,
+      rol: p.rol,
+      activo: p.activo === true,
+      enSucursal: (p.usuario_sucursales ?? []).some(u => Number(u.sucursal_id) === Number(sucursalId)),
+    })),
+    marcas: (marcas.data ?? []) as DatosCopia['marcas'],
+    categorias: (categorias.data ?? []) as DatosCopia['categorias'],
+    productos: (productos.data ?? []) as DatosCopia['productos'],
+  }
+}
+
+/** Qué se copiaría al mes `destino` desde el anterior. */
+export function useCopiaMetasQuery(destino: string, enabled = true) {
+  const { currentSucursalId } = useSucursal()
+  return useQuery({
+    queryKey: metasKeys.copia(currentSucursalId, destino),
+    queryFn: async (): Promise<CopiaMetas> =>
+      prepararCopiaMetas(await fetchDatosCopia(currentSucursalId!, destino), destino),
+    enabled: enabled && currentSucursalId != null,
+    // Es la vista previa de un guardado: lo que se ve tiene que ser de ahora.
+    staleTime: 0,
+  })
+}
+
+export interface CopiarMetasInput {
+  sucursalId: number
+  /** Primer día del mes destino. */
+  periodo: string
+  metas: Array<{ origenId: number; valorObjetivo: number; version?: string }>
+}
+
+/** Guarda la copia: entran todas o ninguna, y lo que ya está en el mes no se toca. */
+export function useCopiarMetasPreventistaMutation() {
+  const queryClient = useQueryClient()
+  const { currentSucursalId } = useSucursal()
+
+  return useMutation({
+    mutationFn: async (input: CopiarMetasInput): Promise<{ creadas: number; ya_estaban: number }> => {
+      const { data, error } = await supabase.rpc('copiar_metas_preventista', {
+        p_sucursal_id: input.sucursalId,
+        p_periodo: input.periodo,
+        p_metas: input.metas.map(m => ({ origen_id: m.origenId, valor_objetivo: m.valorObjetivo, version: m.version })),
+      })
+      if (error) throw errorDeCopia(error)
+      return data as { creadas: number; ya_estaban: number }
+    },
+    // También si falló: la lista se vuelve a leer y muestra qué cambió o qué llegó a entrar.
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: metasKeys.all(currentSucursalId) })
     },
   })

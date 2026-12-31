@@ -17,6 +17,8 @@ export interface EscanearDeps {
   autorizar: (req: Request) => Promise<AutorizacionEscaneo>;
   /** Bytes del objeto en el bucket `facturas`, o null si no existe. */
   descargar: (objeto: string) => Promise<Uint8Array | null>;
+  /** Saca el objeto del bucket: la foto no se guarda. */
+  borrar: (objeto: string) => Promise<void>;
   generar: (pedido: GeminiGenerateContentRequest) => Promise<GeminiGenerateContentResponse>;
   /** false si falta GEMINI_API_KEY: se corta antes de descargar nada. */
   geminiConfigurado: boolean;
@@ -46,6 +48,22 @@ export interface EscanearDeps {
  */
 export { crearCors, problemaDeCors } from "../_shared/cors.ts";
 
+/** El archivo viene en el cuerpo (la app de hoy) y no como `{ path }` en JSON (una app sin actualizar). */
+function traeElArchivo(req: Request): boolean {
+  const tipo = (req.headers.get("Content-Type") ?? "").toLowerCase();
+  return tipo.startsWith("image/") || tipo.startsWith("application/pdf") || tipo.startsWith("application/octet-stream");
+}
+
+/** Por qué ese archivo no se puede leer, o null. */
+function problemaDeArchivo(bytes: Uint8Array): { status: number; mensaje: string } | null {
+  if (bytes.length === 0) return { status: 400, mensaje: "El archivo está vacío." };
+  if (bytes.length > MAX_BYTES_FACTURA) return { status: 413, mensaje: "El archivo es demasiado grande (máximo 8 MB)." };
+  if (!detectarMime(bytes)) {
+    return { status: 415, mensaje: "El archivo no es una imagen (JPG, PNG, WEBP, HEIC) ni un PDF." };
+  }
+  return null;
+}
+
 export function crearHandler(deps: EscanearDeps): (req: Request) => Promise<Response> {
   return async (req: Request): Promise<Response> => {
     const cors = deps.cors(req);
@@ -66,39 +84,67 @@ export function crearHandler(deps: EscanearDeps): (req: Request) => Promise<Resp
     const auth = await deps.autorizar(req);
     if (!auth.ok) return fallar(auth.status, auth.mensaje);
 
-    let body: unknown;
-    try {
-      body = await req.json();
-    } catch {
-      return fallar(400, "El pedido no es un JSON válido.");
+    let bytes: Uint8Array | null = null;
+    let objeto: string | null = null;
+    if (traeElArchivo(req)) {
+      // Por el largo declarado, antes de cargarlo entero en memoria; el real se mira abajo.
+      if (Number(req.headers.get("Content-Length") ?? 0) > MAX_BYTES_FACTURA) {
+        return fallar(413, "El archivo es demasiado grande (máximo 8 MB).");
+      }
+      try {
+        bytes = new Uint8Array(await req.arrayBuffer());
+      } catch {
+        return fallar(400, "El archivo no llegó completo. Probá de nuevo.");
+      }
+      const problema = problemaDeArchivo(bytes);
+      if (problema) return fallar(problema.status, problema.mensaje);
+    } else {
+      let body: unknown;
+      try {
+        body = await req.json();
+      } catch {
+        return fallar(400, "El pedido no es un JSON válido.");
+      }
+      const path = typeof body === "object" && body !== null ? (body as { path?: unknown }).path : undefined;
+      const ruta = validarRutaFactura(path, auth.sucursalId);
+      if (!ruta.ok) return fallar(ruta.status, ruta.mensaje);
+      objeto = ruta.objeto;
     }
-    const path = typeof body === "object" && body !== null ? (body as { path?: unknown }).path : undefined;
-    const ruta = validarRutaFactura(path, auth.sucursalId);
-    if (!ruta.ok) return fallar(ruta.status, ruta.mensaje);
 
-    if (!deps.geminiConfigurado) {
-      console.error("[escanear-factura] falta GEMINI_API_KEY");
-      return fallar(503, "El escáner de facturas no está configurado en el servidor. Avisale al administrador.");
-    }
-
-    // H4 de #1801: el cupo por usuario, antes de bajar el archivo y de llamar a Gemini.
-    const cupo = await deps.consumirCupo(auth.userId);
-    if (!cupo.ok) return fallar(429, mensajeCupoFacturaAgotado(cupo.motivo));
-
-    let bytes: Uint8Array | null;
     try {
-      bytes = await deps.descargar(ruta.objeto);
-    } catch (err) {
-      console.error("[escanear-factura] error al descargar:", err instanceof Error ? err.message : err);
-      return fallar(502, "No se pudo leer el archivo subido. Probá de nuevo.");
+      if (!deps.geminiConfigurado) {
+        console.error("[escanear-factura] falta GEMINI_API_KEY");
+        return fallar(503, "El escáner de facturas no está configurado en el servidor. Avisale al administrador.");
+      }
+
+      // H4 de #1801: el cupo por usuario, antes de bajar el archivo y de llamar a Gemini.
+      const cupo = await deps.consumirCupo(auth.userId);
+      if (!cupo.ok) return fallar(429, mensajeCupoFacturaAgotado(cupo.motivo));
+
+      if (objeto !== null) {
+        try {
+          bytes = await deps.descargar(objeto);
+        } catch (err) {
+          console.error("[escanear-factura] error al descargar:", err instanceof Error ? err.message : err);
+          return fallar(502, "No se pudo leer el archivo subido. Probá de nuevo.");
+        }
+      }
+    } finally {
+      // La foto no se guarda: la que subió una app sin actualizar se borra siempre, apenas se
+      // bajó o apenas se sabe que no se va a leer. Que no se pueda borrar no frena la lectura.
+      if (objeto !== null) {
+        try {
+          await deps.borrar(objeto);
+        } catch (err) {
+          console.error("[escanear-factura] no se pudo borrar la foto:", err instanceof Error ? err.message : err);
+        }
+      }
     }
     if (!bytes) return fallar(404, "No se encontró el archivo subido. Volvé a escanear la factura.");
-    if (bytes.length === 0) return fallar(400, "El archivo está vacío.");
-    if (bytes.length > MAX_BYTES_FACTURA) return fallar(413, "El archivo es demasiado grande (máximo 8 MB).");
-
+    const problema = problemaDeArchivo(bytes);
     const mime = detectarMime(bytes);
-    if (!mime) {
-      return fallar(415, "El archivo no es una imagen (JPG, PNG, WEBP, HEIC) ni un PDF.");
+    if (problema || !mime) {
+      return fallar(problema?.status ?? 415, problema?.mensaje ?? "El archivo no se puede leer.");
     }
 
     let respuesta: GeminiGenerateContentResponse;

@@ -7,11 +7,11 @@ import { fileURLToPath } from 'node:url'
  * La CSP del repo: la meta de index.html, nginx.conf y el plugin de headers de
  * vite.config.js (dev y preview) dicen lo mismo, y dejan ver la factura escaneada (INF-7, #1563).
  *
- * El visor de la factura la muestra como `blob:` (`urlLocalDeArchivo`): la imagen
+ * El visor de la factura la muestra como `blob:` (`archivoParaMostrar`): la imagen
  * entra por `img-src blob:` y el PDF, por `frame-src 'self' blob:`. Sin
  * `frame-src`, el `<iframe>` cae en `default-src 'self'`, que no incluye `blob:`,
- * y el PDF queda en blanco. Supabase no se abre a imágenes ni a frames: se baja
- * por `connect-src`.
+ * y el PDF queda en blanco. El archivo es el que se acaba de elegir: no sale de
+ * Supabase, que no se abre a imágenes ni a frames.
  *
  * Ojo: la CSP de producción vive en el panel de Coolify, no acá. Este test cuida
  * el repo; la de producción se mira con `curl -I`.

@@ -795,7 +795,9 @@ suelta en `sucursales`.
   el server rechaza si otro lo cambió (decisión del dueño), y el tope del IVA es el 27 % del neto más
   un centavo por renglón de la factura (`gastos.renglones_factura`, de 1 a 99; decisión del dueño).
   `_rubro_es_sueldo` frena «sac» y «vacaciones» como palabra en cualquier parte del nombre, y
-  «comisiones» salvo la de un medio de cobro (decisión del dueño).
+  «comisiones» salvo la de un medio de cobro (decisión del dueño). También «premios», salvo los de
+  clientes, los sorteos y el del seguro: el aguinaldo y los premios son movimientos de la cuenta del empleado, no van
+  sumados al sueldo ni como gasto, y restan enteros en el mes de su fecha (decisiones del dueño del 29/12).
   El alta de un gasto y la de un empleado llevan `clave` en el JSON (`altas_por_clave`, la pone el
   hook con `useRequestIdEstable` por contenido): la misma clave con lo mismo devuelve el del primer
   intento; sin clave (un PWA de antes), como siempre (reportes-R3). La edición de un empleado
@@ -806,6 +808,13 @@ suelta en `sucursales`.
   cada sucursal paga lo que se vendió en ella), ni se le saca o se le cambia el usuario (26/11: lo
   pendiente quedaría sin ficha que lo liquide): un camino nuevo que mueva la ficha o su usuario mira
   `_empleado_comision_sin_liquidar`.
+- **Anular una liquidación pagada pregunta si la plata ya se entregó** (decisión del dueño, 29/12/2026: «Sí,
+  conservarlo»), con el «sí» marcado. Con el sí el pago queda y la próxima liquidación lo descuenta: ya lo
+  hace `_liquidacion_json` con el pago de una anulada que no tiene reversa. Si volvió, se revierte. El de una
+  rendición cerrada queda siempre. `anular_liquidacion` sin la respuesta (`p_conservar_pago` NULL) se rechaza
+  si hay un pago por decidir, para que una app de antes no lo borre callada. El conservado queda marcado en
+  `empleado_liquidaciones.pago_conservado`, que es lo que LIQ-D no cuenta: un camino nuevo que deje sin
+  reversa un movimiento de una anulada lo marca igual, o LIQ-D se pone rojo.
 - **El IVA de lo comprado con factura es costo sólo en el estado de resultados** (decisión del dueño del
   24/12). Ahí restan, después de la contribución: el IVA de la mercadería que SALIÓ en el mes
   (`_eerr_iva_compras`: en promedio con lo que había en el depósito cuando la línea tomó su costo, no el de
@@ -915,6 +924,14 @@ suelta en `sucursales`.
   front (`esNotaVigente`, B18 de #1603): la anulada no resta en ningún período. Y sólo una nota
   vigente deja la compra sin editar, anular ni cambiar de proveedor; la anulada ya devolvió lo suyo.
   El detalle de la compra (historial) la sigue mostrando, marcada, con quién, cuándo y por qué.
+- **La nota de crédito de compra resta en el mes de su fecha, la del papel** (decisión del dueño del 29/12).
+  Nunca futura ni anterior a la compra; quien no es admin carga las del mes en curso y, hasta el día
+  `politicas_comerciales.dias_nota_compra_mes_anterior` (reservada, 3), las del anterior. La regla es
+  `_fecha_nota_compra_fuera_de_rango`, con espejo en `src/utils/fechaNotaCompra.ts`: un camino nuevo que
+  cree notas de compra la llama.
+- **La foto de una factura escaneada no se guarda** (decisión del dueño del 29/12): va en el pedido a
+  `escanear-factura` y se descarta. Nada nuevo sube al bucket `facturas`; la función borra lo que suba una
+  app sin actualizar.
 - **Un envío a un producto desactivado lo reactiva sólo con la confirmación** (#1558 D7): el renglón
   trae `"reactivar": true`; sin la marca, `aceptar_movimiento_sucursal` rechaza.
 - **El total de una ZZ lo pone el server** (#1603): el subtotal, los otros impuestos y los cargos

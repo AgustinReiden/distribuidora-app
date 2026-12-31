@@ -23,6 +23,7 @@ import { cadenaDelRegalo, cantidadBaseDeLinea, conservarRepartos, regaloParaEdit
 import { regaloQueNoCrece } from '../../utils/regaloPromoApagada';
 import { primeraLineaDeLaPromo, regaloDelPedidoParaPromo } from '../../utils/regaloDelPedido';
 import { regaloReferenciaDeRpc } from '../../hooks/queries/useSustituirRegaloMutation';
+import { traerRegalosDelPedido, type RegalosDelPedido } from '../../hooks/queries/regalosDelPedido';
 import { avisosDeCupo, promosConRegalo } from '../../utils/cupoPromo';
 import { AvisoCupoPromo } from '../ui/AvisoCupoPromo';
 import { usePreventistasAsignablesQuery } from '../../hooks/queries/useUsuariosQuery';
@@ -169,7 +170,7 @@ export interface ModalEditarPedidoProps {
 }
 
 const ModalEditarPedido = memo(function ModalEditarPedido({
-  pedido,
+  pedido: pedidoRecibido,
   productos = [],
   vencidos,
   canEditItems,
@@ -192,6 +193,19 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
   onRegaloCambiado,
   guardando
 }: ModalEditarPedidoProps) {
+  // Cambiar un regalo se guarda en el momento, con la edición abierta. Sin volver a leerlo seguía a
+  // la vista el de antes («REGALO x5» después de guardar 10) y parecía que no se había guardado.
+  // Las líneas y sus cambios se reemplazan juntos (`traerRegalosDelPedido`), nunca uno sin el otro.
+  // Las de venta no se tocan: lo que se está editando sale de `pedidoRecibido`.
+  const [regalosHoy, setRegalosHoy] = useState<RegalosDelPedido | null>(null);
+  const [relecturaRegalos, setRelecturaRegalos] = useState<'listo' | 'leyendo' | 'fallo'>('listo');
+  const pedido = useMemo(() => {
+    if (!regalosHoy || !pedidoRecibido) return pedidoRecibido;
+    return {
+      ...pedidoRecibido,
+      items: [...(pedidoRecibido.items ?? []).filter(i => !i.es_bonificacion), ...regalosHoy.lineas],
+    };
+  }, [regalosHoy, pedidoRecibido]);
   // B20: los campos de número en rojo frenan el guardado.
   const ilegibles = useRegistroIlegibles();
   // 15-17: el teclado del celular no achica la ventana (ni `vh` ni `dvh` se enteran) y «Guardar»
@@ -366,10 +380,11 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
   // (defensa en profundidad junto al trigger SQL trg_aplicar_sustituciones_regalo).
   const sustitucionesQuery = usePedidoSustitucionesQuery(pedido?.id);
   const {
-    data: sustituciones = [],
+    data: sustitucionesDeLaConsulta = [],
     isLoading: sustitucionesLoading,
     isFetching: sustitucionesFetching,
   } = sustitucionesQuery;
+  const sustituciones = regalosHoy?.sustituciones ?? sustitucionesDeLaConsulta;
   // #1191: la foto de los combos que el pedido ya tiene (pedido_combos).
   const fotosCombosQuery = useFotosCombosPedidoQuery(pedido?.id ? String(pedido.id) : undefined);
   const fotosCombos = fotosCombosQuery.data;
@@ -377,7 +392,33 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
   // las bonificaciones salen con el producto y la cantidad ORIGINALES. Guardar
   // en ese momento reinsertaba el regalo sin la sustitucion (y sin la cantidad
   // convertida por valor). No se compara ni se guarda hasta que cargan.
-  const sustitucionesCargando = Boolean(sustitucionesLoading || sustitucionesFetching);
+  // Lo mismo mientras se vuelven a leer los regalos después de cambiar uno; si esa lectura falla se
+  // sigue con los de antes, que el server resuelve bien (salvo que no se hubieran llegado a leer).
+  const sustitucionesCargando = Boolean(sustitucionesLoading || sustitucionesFetching)
+    || relecturaRegalos === 'leyendo' || (relecturaRegalos === 'fallo' && !regalosHoy);
+  const releerRegalos = async () => {
+    if (!pedidoRecibido) return;
+    setRelecturaRegalos('leyendo');
+    try {
+      setRegalosHoy(await traerRegalosDelPedido(pedidoRecibido.id));
+      setRelecturaRegalos('listo');
+    } catch {
+      setRelecturaRegalos('fallo');
+    }
+  };
+  const alCambiarUnRegalo = (version?: CambioDeVersion) => {
+    onRegaloCambiado?.(version);
+    // La consulta de los cambios se vuelve a pedir sola: se deja fija la foto de antes, línea y
+    // cambios a la vez, hasta tener las dos nuevas.
+    const cambiosDeAntes = sustitucionesQuery.data;
+    if (cambiosDeAntes) {
+      setRegalosHoy(prev => prev ?? {
+        lineas: (pedidoRecibido?.items ?? []).filter(i => i.es_bonificacion),
+        sustituciones: cambiosDeAntes,
+      });
+    }
+    void releerRegalos();
+  };
 
   // Inicializar items del pedido — sólo no-bonificaciones.
   // Las bonificaciones se recalculan reactivamente a partir del estado no-bonif
@@ -397,10 +438,10 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
   // tiene que volver las líneas a ese `pedido` viejo: lo guardado vale más que lo que dice la foto.
   const lineasGuardadasSinRefrescarRef = useRef(false);
   useEffect(() => {
-    if (pedido?.items) {
+    if (pedidoRecibido?.items) {
       const inicio: InicioDeLineas = {
-        pedidoId: String(pedido.id),
-        huella: huellaLineasGuardadas(pedido.items),
+        pedidoId: String(pedidoRecibido.id),
+        huella: huellaLineasGuardadas(pedidoRecibido.items),
       };
       if (!debeReiniciarLineas(inicioLineasRef.current, inicio, lineasTocadasRef.current || lineasGuardadasSinRefrescarRef.current)) return;
       lineasGuardadasSinRefrescarRef.current = false;
@@ -410,7 +451,7 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
       // sobre el carrito, igual que al cargar el pedido. La línea suelta manda
       // el precio y el origen; si sólo hay línea de combo, su precio sin combo.
       const porProducto = new Map<string, PedidoItemDB[]>();
-      for (const linea of pedido.items) {
+      for (const linea of pedidoRecibido.items) {
         if (linea.es_bonificacion) continue;
         const pid = String(linea.producto_id);
         porProducto.set(pid, [...(porProducto.get(pid) ?? []), linea]);
@@ -456,7 +497,7 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
       setItems(itemsFormateados);
       setItemsOriginales(JSON.parse(JSON.stringify(itemsFormateados)));
       const aMano = new Set(itemsFormateados.filter(i => 'precioOverride' in i).map(i => String(i.productoId)));
-      setLoVendido(pedido.items.filter(l => !l.es_bonificacion).map(l => ({
+      setLoVendido(pedidoRecibido.items.filter(l => !l.es_bonificacion).map(l => ({
         productoId: String(l.producto_id),
         cantidad: Number(l.cantidad),
         precio: Number(l.precio_unitario),
@@ -467,7 +508,7 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
       setPromoGuardada(null);
       setPreciosDeHoy(false);
     }
-  }, [pedido, productos]);
+  }, [pedidoRecibido, productos]);
 
   // Armar input con precios base para la resolución. Para items con override
   // manual usamos ese precio; para los demás, la lista: la del día de la venta
@@ -2134,7 +2175,9 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
                 Regalos del pedido (sustituibles)
               </p>
               <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                Cambiar el producto de un regalo deja audit trail y maneja el stock segun el modo de la promo.
+                {canCambiarRegaloDeProducto
+                  ? 'Podés cambiar el producto o regalar más de lo que da la promo. Se guarda en el momento, queda registrado quién y por qué, y el stock se acomoda solo.'
+                  : 'Podés cambiar el producto del regalo. Se guarda en el momento, queda registrado quién y por qué, y el stock se acomoda solo.'}
               </p>
             </div>
             <div className="divide-y dark:divide-gray-700">
@@ -2162,16 +2205,27 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
                   </div>
                   <Button
                     onClick={() => setSustItemTarget(regalo)}
+                    disabled={relecturaRegalos !== 'listo'}
                     variant="ghost"
                     size="sm"
                     className="gap-1 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700 hover:bg-emerald-100 dark:hover:bg-emerald-900/30"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
-                    Cambiar regalo
+                    {canCambiarRegaloDeProducto ? 'Cambiar o regalar más' : 'Cambiar regalo'}
                   </Button>
                 </div>
               ))}
             </div>
+            {relecturaRegalos === 'fallo' && (
+              <div role="alert" className="flex items-center justify-between gap-2 px-3 py-2 border-t dark:border-gray-700 bg-amber-50 dark:bg-amber-900/20">
+                <p className="text-xs text-amber-800 dark:text-amber-200">
+                  El cambio de regalo quedó guardado, pero acá se ve el de antes: no se pudo volver a leer.
+                </p>
+                <Button type="button" onClick={() => { void releerRegalos(); }} variant="ghost" size="sm" className="shrink-0 text-amber-800 dark:text-amber-200">
+                  Reintentar
+                </Button>
+              </div>
+            )}
           </div>
         )}
 
@@ -2561,7 +2615,7 @@ const ModalEditarPedido = memo(function ModalEditarPedido({
                 puedeCambiarDeProducto={canCambiarRegaloDeProducto}
                 regaloPromo={regaloPromo}
                 factorRegaloPromo={factorRegaloPromo}
-                onSustituido={onRegaloCambiado}
+                onSustituido={alCambiarUnRegalo}
                 onClose={() => setSustItemTarget(null)}
               />
             );
