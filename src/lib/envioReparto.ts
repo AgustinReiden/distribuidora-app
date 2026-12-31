@@ -53,6 +53,8 @@ export type Resultado<T> =
   | { que: 'ocupado' }
   | { que: 'sesion' }
 
+const LA_SESION = 'mi_sesion_abierta'
+
 /** Una llamada del reparto, con su plazo y su sucursal, y qué quiere decir lo que contestó. */
 export async function llamar<T>(fn: string, args: Record<string, unknown>, sucursal: number, plazo = PLAZO_MS): Promise<Resultado<T>> {
   let error: unknown
@@ -73,6 +75,12 @@ export async function llamar<T>(fn: string, args: Record<string, unknown>, sucur
   if (esErrorDeJwt(error) || pareceSesionVencida(mensaje) || /permission denied/i.test(mensaje)) return { que: 'sesion' }
   // 57014 (tardó demasiado) y PGRST202 (el servidor se está actualizando) no dicen nada de la parada.
   if (esErrorReintentable(error) || code === '57014' || code === 'PGRST202') return { que: 'ocupado' }
+  // Con la sesión cerrada desde otro equipo la base no dice que venció: dice que no es chofer (624). Eso no es de la parada.
+  if (code === '42501' && fn !== LA_SESION) {
+    const abierta = await llamar<boolean>(LA_SESION, {}, sucursal, plazo)
+    if (abierta.que === 'red' || abierta.que === 'sesion') return abierta
+    if (abierta.que === 'entro' && abierta.datos === false) return { que: 'sesion' }
+  }
   return { que: 'rechazo', error: mensaje.trim() || 'La oficina no la aceptó' }
 }
 /** Un error de programa no es falta de señal: se anota, y se vuelve a probar igual. */

@@ -522,7 +522,8 @@ suelta en `sucursales`.
   (reservada, la cambia sólo el admin); los demás siguen con la de siempre. Lo que termina se guarda en el teléfono
   (`colaReparto`) antes de decirle que quedó, y sale por `envioReparto` desde cualquier pantalla, con su clave y su sucursal.
   Sólo es un rechazo lo que contestó la base con un motivo: la falta de red, la sesión vencida o el servidor ocupado se
-  vuelven a probar solos. Ninguna pantalla descarta una parada sin mandar. Y `confirmar_rendicion` recibe siempre
+  vuelven a probar solos (con la sesión cerrada en otro equipo la base dice que no es chofer: ante un 42501, `llamar`
+  pregunta `mi_sesion_abierta()` antes de darla por rechazada). Ninguna pantalla descarta una parada sin mandar. Y `confirmar_rendicion` recibe siempre
   `correcciones_vistas`, aunque vaya vacía: la pone `useRendiciones`, así ningún cierre se la olvida.
   **La parada que la base no acepta** no se pierde ni se carga sola (decisión del dueño del 31/12): el teléfono avisa cuál es
   y por qué (`reparto_contacto`, `p_rechazadas`), la oficina la ve en «Para revisar» (`paradas_rechazadas`) y sólo un

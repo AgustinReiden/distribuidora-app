@@ -1,14 +1,15 @@
 -- =========================================================================
 -- NNN · LA PANTALLA DEL CHOFER: A QUIÉN LE APARECE Y LA RUTA COMPLETA (sobre chofer 1 a 5)
 --
--- Se aplica en LF, después de las cinco del servidor. Ensayo: scripts/test-chofer-parada.sql, casos 0.11 a 0.37 y 5.16 a
--- 5.40 (sin esta migración fallan).
+-- Se aplica en LF, después de las cinco del servidor y de la 622 (Historial). Ensayo: scripts/test-chofer-parada.sql, casos
+-- 0.11 a 0.38 y 5.16 a 5.40 (sin esta migración fallan).
 --
 -- Decisión del dueño (29/12 y 30/12): la pantalla nueva arranca con un chofer y se suma de a uno. Un administrador marca
 -- quiénes la usan en su sucursal, desde Configuración; el resto sigue con la de siempre.
 --
 -- 1 · politicas_comerciales.choferes_pantalla_nueva (de entrada, nadie). Reservada: sin GRANT de columna; la da
---     politica_comercial_reservada() a administrador y encargado. Al chofer le contesta mi_reparto() sólo por él.
+--     politica_comercial_reservada() a administrador y encargado. Al chofer le contesta mi_reparto() sólo por él. Su cambio
+--     se lee en Historial: suma su renglón a _historial_datos y el formato «usuarios» a _historial_valor.
 -- 2 · actualizar_choferes_pantalla_nueva(uuid[]): sólo un administrador, la sucursal activa, y sólo quien reparte en ella.
 -- 3 · _parada_detalle(pedido, sucursal, parada): lo que hace falta en la puerta. De una parada terminada, los renglones
 --     son los que llevaba (también los que se rechazaron enteros y el regalo que se perdió, que ya no están en la boleta) y
@@ -28,12 +29,13 @@
 -- Apagarla no toca nada de lo que ya se terminó, y lo que quedó en el teléfono se manda igual (terminar_parada no mira
 -- esta lista). La app publicada sigue igual con esta base, y la app nueva sin esta migración muestra la de siempre.
 --
--- PREMISAS: el md5 de prosrc de las seis funciones que reemplaza.
+-- PREMISAS: el md5 de prosrc de las seis funciones que reemplaza. A las dos del Historial les suma un renglón en el texto vivo.
 -- LOCKS: ADD COLUMN con default constante sobre politicas_comerciales (una fila por sucursal), breve, con lock_timeout.
 --
 -- Revertir: mi_reparto(), vuelta_del_reparto_pendientes(), terminar_parada() y reparto_contacto() de chofer 2, _caja_falta() de chofer 5, y
 -- politica_comercial_reservada() de la 618; DROP de _parada_detalle, de actualizar_choferes_pantalla_nueva, de
--- resolver_parada_rechazada, de paradas_rechazadas (guarda quién resolvió qué: copiarla antes) y de la columna.
+-- resolver_parada_rechazada, de paradas_rechazadas (guarda quién resolvió qué: copiarla antes) y de la columna; y a
+-- _historial_datos y _historial_valor se les saca el renglón que se les sumó.
 -- =========================================================================
 
 BEGIN;
@@ -123,6 +125,30 @@ COMMENT ON FUNCTION public.actualizar_choferes_pantalla_nueva(uuid[]) IS
   'Quiénes usan la pantalla nueva del reparto en la sucursal activa: la lista entera, reemplaza a la anterior. Sólo un administrador.';
 REVOKE ALL ON FUNCTION public.actualizar_choferes_pantalla_nueva(uuid[]) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.actualizar_choferes_pantalla_nueva(uuid[]) TO authenticated, service_role;
+
+-- En Historial tiene que leerse quiénes la usaban y quiénes la usan (622: una columna de politicas_comerciales sin nombre en
+-- _historial_datos no se muestra). Es una lista de personas, un formato que no había. Se cambia el texto vivo, no se copian
+-- las dos funciones: pisarlas acá borraría lo que otra migración les haya sumado. Si el pedazo no está una vez, no se aplica.
+DO $historial$
+DECLARE
+  r record;
+  v_def text;
+BEGIN
+  FOR r IN SELECT * FROM (VALUES
+      ('_historial_datos(text)', E'    (''zonas'', 1, ''nombre'', ''Nombre'', ''texto''),\n',
+       E'    (''politicas_comerciales'', 25, ''choferes_pantalla_nueva'', ''Choferes con la pantalla nueva'', ''usuarios''),\n'),
+      ('_historial_valor(text,jsonb)', E'    WHEN ''texto''    THEN left(v, 200)\n',
+       E'    WHEN ''usuarios'' THEN COALESCE((SELECT string_agg(COALESCE(p.nombre, ''n.º '' || u), '', '' ORDER BY p.nombre)\n'
+       '                                     FROM jsonb_array_elements_text(p_valor) u LEFT JOIN public.perfiles p ON p.id = u::uuid), ''Nadie'')\n')
+    ) AS t(firma, pedazo, antes) LOOP
+    v_def := pg_get_functiondef(('public.' || r.firma)::regprocedure);
+    IF length(v_def) - length(replace(v_def, r.pedazo, '')) <> length(r.pedazo) THEN
+      RAISE EXCEPTION 'chofer 6 · % cambió: no está una vez el pedazo «%»', r.firma, btrim(r.pedazo);
+    END IF;
+    EXECUTE replace(v_def, r.pedazo, r.antes || r.pedazo);
+  END LOOP;
+END
+$historial$;
 
 -- ---------------------------------------------------------------------------
 -- 3 · Lo que hace falta en la puerta.

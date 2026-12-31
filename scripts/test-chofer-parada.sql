@@ -453,7 +453,8 @@ INSERT INTO casos VALUES
  ('0.34', 'la promoción dice cuántas unidades piden cuántas de regalo'),
  ('0.35', 'a la oficina le llega el nombre de lo que no dejó, también de lo que se rechazó entero y ya no está en la boleta'),
  ('0.36', 'y el de una entrega que no se pudo marcar'),
- ('0.37', 'si el regalo se perdió entero, a la parada terminada le vuelve igual cuál era y la cuenta de la promoción');
+ ('0.37', 'si el regalo se perdió entero, a la parada terminada le vuelve igual cuál era y la cuenta de la promoción'),
+ ('0.38', 'en el Historial se lee quiénes la tenían y quiénes la tienen, con sus nombres');
 CREATE FUNCTION pg_temp.renglones_de(d jsonb) RETURNS jsonb LANGUAGE sql AS $f$
   SELECT jsonb_agg(jsonb_build_array(r->'id', r->'producto', r->'cantidad', (r->>'precio')::numeric, r->'regalo') ORDER BY (r->>'id')::bigint) FROM jsonb_array_elements(d->'renglones') r $f$;
 CREATE FUNCTION pg_temp.c0_31() RETURNS text LANGUAGE plpgsql AS $f$
@@ -531,6 +532,16 @@ BEGIN
   PERFORM pg_temp.hecha('CH', pg_temp.envio(q, pg_temp.menos(pg_temp.renglon_de(q, 'fardo_promo'), 10, 'rechazo')));
   v_despues := pg_temp.promo_de(pg_temp.en_mi_ruta('CH', q)->'detalle');
   RETURN v || pg_temp.b(format('entera: antes %s y después %s', v_antes, v_despues), v_antes = v_despues);
+END $f$;
+CREATE FUNCTION pg_temp.c0_38() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE v_ch text := (SELECT nombre FROM public.perfiles WHERE id = pg_temp.u('CH')); v_c2 text := (SELECT nombre FROM public.perfiles WHERE id = pg_temp.u('C2')); j jsonb;
+BEGIN
+  PERFORM pg_temp.encender('AD', ARRAY[pg_temp.u('CH')]);
+  j := pg_temp.r('AD', $q$SELECT jsonb_agg(c) FROM public.historial_cambios(p_tipo => 'configuracion') h, jsonb_array_elements(h.cambios) c WHERE c->>'dato' = 'Choferes con la pantalla nueva'$q$);
+  j := COALESCE(NULLIF(j, 'null'), '[]');
+  RETURN pg_temp.b(format('un cambio: %s', j), jsonb_array_length(j) = 1) || pg_temp.t('antes', 'Nadie', j->0->>'antes') || pg_temp.t('después', v_ch, j->0->>'despues')
+    || pg_temp.t('de a dos', (SELECT string_agg(n, ', ' ORDER BY n) FROM unnest(ARRAY[v_ch, v_c2]) n), public._historial_valor('usuarios', to_jsonb(ARRAY[pg_temp.u('C2'), pg_temp.u('CH')])))
+    || pg_temp.t('uno que ya no está', 'n.º 00000000-0000-0000-0000-000000000009', public._historial_valor('usuarios', '["00000000-0000-0000-0000-000000000009"]'));
 END $f$;
 
 -- ================================================================== 1 · la parada entera en un solo envío =

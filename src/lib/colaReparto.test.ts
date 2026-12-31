@@ -96,6 +96,30 @@ describe('la cola del reparto', () => {
     expect(await estados()).toEqual(['1 enviada'])
   })
 
+  // Con la sesión cerrada desde otro equipo (le cambiaron la clave) la base no dice que venció: dice que no es chofer.
+  it.each([
+    ['se cerró en otro equipo', { data: false, error: null }],
+    ['no se pudo preguntar', { data: null, error: { code: '', message: 'TypeError: Failed to fetch' } }],
+  ])('dice que no es chofer y la sesión %s: queda para mandar al volver a entrar', async (_, sesion) => {
+    await parada(1)
+    servidor.contesta = fn => (fn === 'mi_sesion_abierta' ? sesion : mal('42501', 'Sólo el chofer que lleva el reparto termina una parada'))
+    await enviarPendientes()
+    expect(await estados()).toEqual(['1 pendiente'])
+    servidor.contesta = bien
+    await enviarPendientes()
+    expect(await estados()).toEqual(['1 enviada'])
+  })
+
+  it.each([
+    ['sigue abierta', { data: true, error: null }],
+    ['no se sabe, porque la base no tiene cómo decirlo', { data: null, error: { code: 'PGRST202', message: 'Could not find the function' } }],
+  ])('dice que no es chofer y la sesión %s: ésa sí es un rechazo', async (_, sesion) => {
+    await parada(1)
+    servidor.contesta = fn => (fn === 'mi_sesion_abierta' ? sesion : mal('42501', 'Sólo el chofer que lleva el reparto termina una parada'))
+    await enviarPendientes()
+    expect(await estados()).toEqual(['1 rechazada'])
+  })
+
   it('si la sesión se pudo renovar, la manda en el momento', async () => {
     let vencida = true
     servidor.renovar = () => { vencida = false; return Promise.resolve({ data: { session: {} }, error: null }) }
