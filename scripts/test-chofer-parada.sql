@@ -1,4 +1,4 @@
--- Ensayo de las migraciones chofer 1 a 5: el servidor de la pantalla del chofer («Terminar parada»). NO SE APLICA EN PRODUCCIÓN.
+-- Ensayo de las migraciones chofer 1 a 6: el servidor de la pantalla del chofer («Terminar parada»). NO SE APLICA EN PRODUCCIÓN.
 --
 -- Arma sus propios datos en la sucursal 1 (y dos personas en la 2), corre cada caso en un bloque que se deshace y termina
 -- siempre en una excepción (ENSAYO OK / ENSAYO FALLÓ): no deja rastro. Corre sobre la base de CI, sin datos. Lista cada
@@ -8,6 +8,7 @@
 -- Gente: AD y A2 administradores, EN encargado, CH y C2 choferes, PV preventista, DE depósito, CB chofer desactivado,
 -- todos de la sucursal 1; CX y AX, chofer y administrador de la sucursal 2.
 --
+--   0 · A quién le aparece la pantalla y qué le llega (0.11 a 0.20: aprobadas por el dueño el 30/12/2026; el resto salió al programar).
 --   1 · La parada entera en un solo envío.   2 · Lo que no coincide queda para revisar.   3 · Anular un cobro completo.
 --   4 · Corregir después de terminar.        5 · Cerrar la caja sin noticias del teléfono.  6 · El cobro del lunes que
 --   llega el martes. (1 a 6: las pruebas que aprobó el dueño el 30/12/2026. 2.03, 2.04 y 4.10
@@ -362,6 +363,174 @@ INSERT INTO cosas SELECT 'promo', id FROM p;
 INSERT INTO public.promocion_reglas (promocion_id, clave, valor, sucursal_id)
 VALUES (pg_temp.x('promo'), 'cantidad_compra', 10, 1), (pg_temp.x('promo'), 'cantidad_bonificacion', 1, 1);
 INSERT INTO public.promocion_productos (promocion_id, producto_id, sucursal_id) VALUES (pg_temp.x('promo'), pg_temp.x('fardo_promo'), 1);
+
+-- ================================================================== 0 · A quién le aparece la pantalla y qué le llega =
+INSERT INTO casos VALUES
+ ('0.11', 'de entrada, ningún chofer tiene la pantalla nueva'),
+ ('0.12', 'el administrador se la enciende a uno: ése la ve y los demás no'),
+ ('0.13', 'se apaga igual que se enciende, y no borra lo que ya terminó'),
+ ('0.14', 'sólo un administrador la enciende'),
+ ('0.15', 'sólo se le enciende a quien reparte en esa sucursal y está activo'),
+ ('0.16', 'cada sucursal enciende los suyos'),
+ ('0.17', 'quiénes la tienen lo leen el administrador y el encargado, nadie más'),
+ ('0.18', 'la ruta llega con todo para la puerta: dirección, productos, cantidades y precios, sin costos'),
+ ('0.19', 'una parada que no se pudo entregar sigue diciendo qué llevaba'),
+ ('0.20', 'la ruta dice hasta cuánto se redondea en esa sucursal');
+CREATE FUNCTION pg_temp.encender(p_k text, p_quienes uuid[]) RETURNS jsonb LANGUAGE sql AS $f$
+  SELECT pg_temp.r(p_k, format('SELECT to_jsonb(public.actualizar_choferes_pantalla_nueva(%L::uuid[]))', p_quienes)) $f$;
+CREATE FUNCTION pg_temp.la_tiene(p_k text) RETURNS text LANGUAGE sql AS $f$
+  SELECT COALESCE(pg_temp.r(p_k, 'SELECT public.mi_reparto()')->>'pantalla_nueva', 'no lo dice') $f$;
+CREATE FUNCTION pg_temp.en_mi_ruta(p_k text, p bigint) RETURNS jsonb LANGUAGE sql AS $f$
+  SELECT x FROM jsonb_array_elements(pg_temp.r(p_k, 'SELECT public.mi_reparto()')->'paradas') x WHERE (x->>'pedido_id')::bigint = p $f$;
+CREATE FUNCTION pg_temp.c0_11() RETURNS text LANGUAGE sql AS $f$ SELECT pg_temp.t('CH', 'false', pg_temp.la_tiene('CH')) || pg_temp.t('C2', 'false', pg_temp.la_tiene('C2')) $f$;
+CREATE FUNCTION pg_temp.c0_12() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE j jsonb := pg_temp.encender('AD', ARRAY[pg_temp.u('CH')]);
+BEGIN RETURN pg_temp.paso('encenderla', j) || pg_temp.t('CH', 'true', pg_temp.la_tiene('CH')) || pg_temp.t('C2', 'false', pg_temp.la_tiene('C2')); END $f$;
+CREATE FUNCTION pg_temp.c0_13() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10); j jsonb; v text;
+BEGIN
+  v := pg_temp.paso('encenderla', pg_temp.encender('AD', ARRAY[pg_temp.u('CH')]));
+  PERFORM pg_temp.hecha('CH', pg_temp.envio(p, pg_temp.pago(pg_temp.ef(1000))));
+  v := v || pg_temp.paso('apagarla', pg_temp.encender('AD', '{}'));
+  RETURN v || pg_temp.t('CH', 'false', pg_temp.la_tiene('CH')) || pg_temp.n('lo cobrado', 1000, pg_temp.pagado(p)) || pg_temp.t('la parada', 'entregado', pg_temp.en_mi_ruta('CH', p)->>'resultado');
+END $f$;
+CREATE FUNCTION pg_temp.c0_14() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE k text; v text := '';
+BEGIN
+  FOREACH k IN ARRAY ARRAY['EN', 'CH', 'PV', 'DE'] LOOP v := v || pg_temp.no_puede(k, pg_temp.encender(k, ARRAY[pg_temp.u('CH')])); END LOOP;
+  RETURN v || pg_temp.t('CH', 'false', pg_temp.la_tiene('CH'));
+END $f$;
+CREATE FUNCTION pg_temp.c0_15() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE k text; v text := '';
+BEGIN
+  FOREACH k IN ARRAY ARRAY['CX', 'CB', 'PV'] LOOP v := v || pg_temp.rechazo(k, pg_temp.encender('AD', ARRAY[pg_temp.u('CH'), pg_temp.u(k)]), '^22023'); END LOOP;
+  RETURN v || pg_temp.t('y no quedó a medias', 'false', pg_temp.la_tiene('CH'));
+END $f$;
+CREATE FUNCTION pg_temp.c0_16() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE v text;
+BEGIN
+  v := pg_temp.paso('la 1', pg_temp.encender('AD', ARRAY[pg_temp.u('CH')])) || pg_temp.paso('la 2', pg_temp.encender('AX', ARRAY[pg_temp.u('CX')]));
+  RETURN v || pg_temp.t('CH', 'true', pg_temp.la_tiene('CH')) || pg_temp.t('CX', 'true', pg_temp.la_tiene('CX'));
+END $f$;
+CREATE FUNCTION pg_temp.c0_17() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE k text; v text := pg_temp.paso('encenderla', pg_temp.encender('AD', ARRAY[pg_temp.u('CH')]));
+BEGIN
+  FOREACH k IN ARRAY ARRAY['AD', 'EN'] LOOP
+    v := v || pg_temp.t(k, pg_temp.u('CH')::text, pg_temp.r(k, 'SELECT to_jsonb(p.choferes_pantalla_nueva) FROM public.politica_comercial_reservada() p')->>0);
+  END LOOP;
+  FOREACH k IN ARRAY ARRAY['CH', 'PV', 'EN'] LOOP
+    v := v || pg_temp.no_puede(k || ' por la tabla', pg_temp.rest(k, 'SELECT choferes_pantalla_nueva FROM public.politicas_comerciales'));
+  END LOOP;
+  RETURN v;
+END $f$;
+CREATE FUNCTION pg_temp.c0_18() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10, 'CH', 0, 1); x jsonb := pg_temp.en_mi_ruta('CH', p); d jsonb := x->'detalle'; v text;
+BEGIN
+  v := pg_temp.t('dirección', 'Calle Prueba 1', d->>'direccion') || pg_temp.n('total', 1000, (d->>'total')::numeric) || pg_temp.n('pagado', 0, (d->>'pagado')::numeric)
+    || pg_temp.n('renglones', 2, jsonb_array_length(d->'renglones')) || pg_temp.t('canal', 'app', d->>'canal');
+  v := v || pg_temp.b('los mismos renglones que manda de vuelta', (SELECT jsonb_agg(jsonb_build_object('id', r->'id', 'cantidad', r->'cantidad') ORDER BY (r->>'id')::bigint) FROM jsonb_array_elements(d->'renglones') r)
+         = (SELECT b->'renglones' FROM jsonb_array_elements(x->'visto'->'boletas') b WHERE (b->>'pedido_id')::bigint = p));
+  v := v || pg_temp.b('con el nombre del producto', (SELECT bool_and(COALESCE(r->>'producto', '') <> '') FROM jsonb_array_elements(d->'renglones') r))
+    || pg_temp.b('uno es regalo', (SELECT count(*) = 1 FROM jsonb_array_elements(d->'renglones') r WHERE (r->>'regalo')::boolean))
+    || pg_temp.b('avisa que la venta tiene promo', (SELECT bool_and((r->>'con_promo')::boolean) FROM jsonb_array_elements(d->'renglones') r));
+  RETURN v || pg_temp.b('sin costos', pg_temp.r('CH', 'SELECT public.mi_reparto()')::text !~* 'costo');
+END $f$;
+CREATE FUNCTION pg_temp.c0_19() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10); d jsonb;
+BEGIN
+  PERFORM pg_temp.hecha('CH', pg_temp.envio(p, pg_temp.sin_pago('nada') || '{"resultado": "no_entregado", "motivo": "cerrado"}'));
+  d := pg_temp.en_mi_ruta('CH', p)->'detalle';
+  RETURN pg_temp.n('renglones', 1, jsonb_array_length(d->'renglones')) || pg_temp.n('fardos', 10, (d->'renglones'->0->>'cantidad')::numeric);
+END $f$;
+CREATE FUNCTION pg_temp.c0_20() RETURNS text LANGUAGE sql AS $f$
+  SELECT pg_temp.n('margen', 70, (pg_temp.r('CH', 'SELECT public.mi_reparto()')->>'margen_redondeo')::numeric) $f$;
+-- ------------------------------------------------------------ 0 · Lo que le vuelve de una parada que ya terminó -
+INSERT INTO casos VALUES
+ ('0.31', 'de una parada terminada le vuelve lo que llevaba, también lo que se rechazó entero, con su nombre y su precio'),
+ ('0.32', 'y dice cuánto tenía pago antes de lo que cobró él'),
+ ('0.33', 'el envío viene aparte y la hora es la suya'),
+ ('0.34', 'la promoción dice cuántas unidades piden cuántas de regalo'),
+ ('0.35', 'a la oficina le llega el nombre de lo que no dejó, también de lo que se rechazó entero y ya no está en la boleta'),
+ ('0.36', 'y el de una entrega que no se pudo marcar'),
+ ('0.37', 'si el regalo se perdió entero, a la parada terminada le vuelve igual cuál era y la cuenta de la promoción');
+CREATE FUNCTION pg_temp.renglones_de(d jsonb) RETURNS jsonb LANGUAGE sql AS $f$
+  SELECT jsonb_agg(jsonb_build_array(r->'id', r->'producto', r->'cantidad', (r->>'precio')::numeric, r->'regalo') ORDER BY (r->>'id')::bigint) FROM jsonb_array_elements(d->'renglones') r $f$;
+CREATE FUNCTION pg_temp.c0_31() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10, 'CH', 0, 1); v_antes jsonb; v_otro bigint; d jsonb; v text;
+BEGIN
+  -- Un renglón más, para que rechazar entero el primero no vacíe la boleta.
+  INSERT INTO public.pedido_items (pedido_id, producto_id, cantidad, precio_unitario, subtotal, sucursal_id)
+  VALUES (p, pg_temp.x('fardo'), 2, 100, 200, 1) RETURNING id INTO v_otro;
+  UPDATE public.pedidos SET total = total + 200 WHERE id = p;
+  v_antes := pg_temp.renglones_de(pg_temp.en_mi_ruta('CH', p)->'detalle');
+  PERFORM pg_temp.hecha('CH', pg_temp.envio(p, pg_temp.menos((SELECT min(id) FROM public.pedido_items WHERE pedido_id = p AND NOT COALESCE(es_bonificacion, false) AND id <> v_otro), 10, 'rechazo')));
+  d := pg_temp.en_mi_ruta('CH', p)->'detalle';
+  v := pg_temp.b('el renglón ya no está en la boleta', (SELECT count(*) FROM public.pedido_items WHERE pedido_id = p) = 1);
+  RETURN v || pg_temp.b(format('los mismos renglones: antes %s y después %s', v_antes, pg_temp.renglones_de(d)),
+    (SELECT jsonb_agg(x - 1) FROM jsonb_array_elements(v_antes) x) = (SELECT jsonb_agg(x - 1) FROM jsonb_array_elements(pg_temp.renglones_de(d)) x)
+    AND NOT pg_temp.renglones_de(d)::text ~ 'eliminado');
+END $f$;
+CREATE FUNCTION pg_temp.c0_32() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10); d jsonb;
+BEGIN
+  IF pg_temp.oficina('AD', p, pg_temp.ef(300)) ? 'error' THEN RETURN ' · la oficina no pudo cobrar'; END IF;
+  PERFORM pg_temp.hecha('CH', pg_temp.envio(p, pg_temp.pago(pg_temp.ef(700))));
+  d := pg_temp.en_mi_ruta('CH', p)->'detalle';
+  RETURN pg_temp.n('pagado', 1000, (d->>'pagado')::numeric) || pg_temp.n('antes', 300, (d->>'pagado_antes')::numeric);
+END $f$;
+CREATE FUNCTION pg_temp.c0_33() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10); e jsonb := pg_temp.envio(p); x jsonb;
+BEGIN
+  PERFORM pg_temp.hecha('CH', e);
+  x := pg_temp.en_mi_ruta('CH', p);
+  RETURN pg_temp.n('envío', 0, (x->'detalle'->>'cargo_envio')::numeric) || pg_temp.b('la hora', (x->>'terminada_at')::timestamptz = (e->>'terminada_at')::timestamptz);
+END $f$;
+CREATE FUNCTION pg_temp.c0_34() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10, 'CH', 0, 1); d jsonb := pg_temp.en_mi_ruta('CH', p)->'detalle';
+BEGIN
+  RETURN pg_temp.n('promos', 1, jsonb_array_length(d->'promos')) || pg_temp.b('los renglones que la arman', d->'promos'->0->'ventas' = jsonb_build_array(pg_temp.renglon(p)))
+    || pg_temp.b('el regalo', d->'promos'->0->'regalos' = jsonb_build_array(pg_temp.renglon(p, true))) || pg_temp.b('piden algo', (d->'promos'->0->>'compra')::numeric > 0);
+END $f$;
+CREATE FUNCTION pg_temp.nombre_de(p_item bigint) RETURNS text LANGUAGE sql AS $f$
+  SELECT pg_temp.r('EN', 'SELECT public.vuelta_del_reparto_pendientes()')->'productos'->>p_item::text $f$;
+CREATE FUNCTION pg_temp.c0_35() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10); v_i bigint := pg_temp.renglon(p); v_otro bigint; v_id bigint; v text; e jsonb;
+BEGIN
+  INSERT INTO public.pedido_items (pedido_id, producto_id, cantidad, precio_unitario, subtotal, sucursal_id)
+  VALUES (p, pg_temp.x('fardo_promo'), 2, 100, 200, 1) RETURNING id INTO v_otro;
+  UPDATE public.pedidos SET total = total + 200 WHERE id = p;
+  e := pg_temp.envio(p, pg_temp.menos(v_i, 10, 'rechazo'));
+  v_id := pg_temp.hecha('CH', e);
+  v := pg_temp.b('sin nada para decidir no viaja', pg_temp.nombre_de(v_otro) IS NULL);
+  PERFORM pg_temp.corregir('CH', v_id, 'mercaderia', (pg_temp.envio(p, pg_temp.menos(v_otro, 1, 'roto')) || jsonb_build_object('cobro', e->'cobro')) - 'visto' - 'terminada_at' - 'recorrido_id');
+  RETURN v || pg_temp.b('el renglón que se rechazó ya no está', NOT EXISTS (SELECT 1 FROM public.pedido_items WHERE id = v_i))
+    || pg_temp.b(format('lo de antes: %s', pg_temp.nombre_de(v_i)), pg_temp.nombre_de(v_i) = 'ZZ fardo') || pg_temp.b(format('lo que dice ahora: %s', pg_temp.nombre_de(v_otro)), pg_temp.nombre_de(v_otro) = 'ZZ fardo con promo');
+END $f$;
+CREATE FUNCTION pg_temp.c0_36() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10); v_i bigint := pg_temp.renglon(p); e jsonb := pg_temp.envio(p, pg_temp.menos(pg_temp.renglon(p), 2, 'roto')); j jsonb;
+BEGIN
+  UPDATE public.pedidos SET transportista_id = pg_temp.u('C2') WHERE id = p;
+  j := pg_temp.r('CH', format('SELECT public.terminar_parada(%L::jsonb, gen_random_uuid())', e));
+  RETURN pg_temp.b(format('quedó sin aplicar: %s', j), j->>'entrega' = 'sin_aplicar') || pg_temp.b('el nombre', pg_temp.nombre_de(v_i) = 'ZZ fardo');
+END $f$;
+CREATE FUNCTION pg_temp.promo_de(d jsonb) RETURNS jsonb LANGUAGE sql AS $f$
+  SELECT jsonb_build_object('promos', d->'promos', 'renglones', (SELECT jsonb_agg(jsonb_build_array(r->'id', r->'producto', r->'cantidad', r->'regalo', r->'con_promo') ORDER BY (r->>'id')::bigint) FROM jsonb_array_elements(d->'renglones') r)) $f$;
+CREATE FUNCTION pg_temp.c0_37() RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE c bigint := pg_temp.cliente(); p bigint := pg_temp.boleta(c, 10, 'CH', 0, 1); q bigint := pg_temp.boleta(c, 10, 'CH', 0, 1); v_antes jsonb; v_despues jsonb; v text := '';
+BEGIN
+  -- Rechaza una unidad: el renglón de la venta queda, el del regalo no.
+  v_antes := pg_temp.promo_de(pg_temp.en_mi_ruta('CH', p)->'detalle');
+  PERFORM pg_temp.hecha('CH', pg_temp.envio(p, pg_temp.menos(pg_temp.renglon(p), 1, 'rechazo')));
+  v_despues := pg_temp.promo_de(pg_temp.en_mi_ruta('CH', p)->'detalle');
+  v := v || pg_temp.b('el regalo ya no está en la boleta', pg_temp.renglon(p, true) IS NULL) || pg_temp.b(format('antes %s y después %s', v_antes, v_despues), v_antes = v_despues);
+  -- Rechaza la venta entera: no queda ninguno de los dos.
+  INSERT INTO public.pedido_items (pedido_id, producto_id, cantidad, precio_unitario, subtotal, sucursal_id) VALUES (q, pg_temp.x('fardo'), 2, 100, 200, 1);
+  UPDATE public.pedidos SET total = total + 200 WHERE id = q;
+  v_antes := pg_temp.promo_de(pg_temp.en_mi_ruta('CH', q)->'detalle');
+  PERFORM pg_temp.hecha('CH', pg_temp.envio(q, pg_temp.menos(pg_temp.renglon_de(q, 'fardo_promo'), 10, 'rechazo')));
+  v_despues := pg_temp.promo_de(pg_temp.en_mi_ruta('CH', q)->'detalle');
+  RETURN v || pg_temp.b(format('entera: antes %s y después %s', v_antes, v_despues), v_antes = v_despues);
+END $f$;
 
 -- ================================================================== 1 · la parada entera en un solo envío =
 INSERT INTO casos VALUES
