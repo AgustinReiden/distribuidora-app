@@ -322,7 +322,7 @@ export default function VistaDashboard({
 
     // Los rechazos totales entran en el denominador (#1197).
     const tasaEntrega = metricas.pedidosPorEstado
-      ? calcularTasaEntrega(metricas.pedidosPorEstado, metricas.pedidosRechazados)
+      ? calcularTasaEntrega({ ...metricas.pedidosPorEstado, entregado: metricas.tomadosEntregados }, metricas.pedidosRechazados)
       : 0;
 
     return { ticketPromedio, tasaEntrega };
@@ -499,6 +499,9 @@ export default function VistaDashboard({
               </span>
             )}
           </div>
+          <p className="-mt-2 mb-3 text-xs text-stone-500 dark:text-stone-400">
+            Lo entregado, en el día de la entrega. Lo que falta entregar, en el día del pedido.
+          </p>
           <div className="space-y-2.5">
             {metricas.ventasPorDia.map((d, i) => {
               const maxVenta = Math.max(...metricas.ventasPorDia.map(x => x.ventas)) || 1;
@@ -580,7 +583,7 @@ export default function VistaDashboard({
           <div className="flex items-center justify-between mb-3">
             <div>
               <h3 className="text-base font-semibold text-stone-900 dark:text-white">Tasa de entrega</h3>
-              <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">Porcentaje de pedidos entregados del total</p>
+              <p className="text-xs text-stone-500 dark:text-stone-400 mt-0.5">De los pedidos tomados en el período, cuántos se entregaron</p>
             </div>
             <span
               className="text-3xl text-emerald-700 dark:text-emerald-300 tabular-nums"

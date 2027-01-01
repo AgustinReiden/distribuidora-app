@@ -32,6 +32,7 @@ export const METRICAS_DASHBOARD: DashboardMetricasExtended = {
   ],
   pedidosPorEstado: { pendiente: 5, asignado: 9, entregado: 50 },
   pedidosRechazados: 2,
+  tomadosEntregados: 50,
   ventasPorDia: [
     { dia: 'lun', ventas: 610000, pedidos: 8 },
     { dia: 'mar', ventas: 745000, pedidos: 10 },

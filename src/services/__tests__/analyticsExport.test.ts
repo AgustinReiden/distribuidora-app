@@ -76,7 +76,7 @@ describe('analyticsExport', () => {
       const mockPedidos = [
         {
           id: 'p1',
-          fecha: '2026-01-15',
+          fecha: '2026-01-15', dia_venta: '2026-01-15',
           estado: 'entregado',
           estado_pago: 'pagado',
           forma_pago: 'efectivo',
@@ -159,8 +159,8 @@ describe('analyticsExport', () => {
       expect(supabase.from).toHaveBeenCalledWith('perfiles')
       // mig 029: pedidos.fecha es la fecha de venta canónica, no created_at
       // (que es sólo de auditoría y puede quedar en el día siguiente).
-      expect(pedidosChain.gte).toHaveBeenCalledWith('fecha', '2026-01-01')
-      expect(pedidosChain.lte).toHaveBeenCalledWith('fecha', '2026-01-31')
+      expect(pedidosChain.gte).toHaveBeenCalledWith('dia_venta', '2026-01-01')
+      expect(pedidosChain.lte).toHaveBeenCalledWith('dia_venta', '2026-01-31')
 
       expect(result).toHaveLength(2)
 
@@ -210,7 +210,7 @@ describe('analyticsExport', () => {
       const mockPedidos = [
         {
           id: 'p1',
-          fecha: '2026-01-15',
+          fecha: '2026-01-15', dia_venta: '2026-01-15',
           estado: 'pendiente',
           estado_pago: null,
           forma_pago: null,
@@ -243,7 +243,7 @@ describe('analyticsExport', () => {
       const mockPedidos = [
         {
           id: 'p1',
-          fecha: '2026-01-15',
+          fecha: '2026-01-15', dia_venta: '2026-01-15',
           estado: 'pendiente',
           usuario_id: null,
           transportista_id: null,
@@ -275,7 +275,7 @@ describe('analyticsExport', () => {
       const mockPedidos = [
         {
           id: 'p1',
-          fecha: '2026-01-15',
+          fecha: '2026-01-15', dia_venta: '2026-01-15',
           estado: 'entregado',
           usuario_id: null,
           transportista_id: null,
@@ -316,7 +316,7 @@ describe('analyticsExport', () => {
     it('toma los costos vivos de la RPC, no del embed', async () => {
       const mockPedidos = [
         {
-          id: 'p1', fecha: '2026-01-15', estado: 'entregado', total: 200,
+          id: 'p1', fecha: '2026-01-15', dia_venta: '2026-01-15', estado: 'entregado', total: 200,
           cliente: { id: 'c1', nombre_fantasia: 'Cliente' },
           items: [{
             id: 'i1', cantidad: 2, precio_unitario: 100, subtotal: 200,
@@ -343,7 +343,7 @@ describe('analyticsExport', () => {
     it('no pide costo_unitario_al_crear por REST: el costo de la venta sale de la RPC', async () => {
       const mockPedidos = [
         {
-          id: 'p1', fecha: '2026-01-15', estado: 'entregado', total: 200,
+          id: 'p1', fecha: '2026-01-15', dia_venta: '2026-01-15', estado: 'entregado', total: 200,
           cliente: { id: 'c1', nombre_fantasia: 'Cliente' },
           items: [{
             id: 11, cantidad: 2, precio_unitario: 100, subtotal: 200,
@@ -378,9 +378,9 @@ describe('analyticsExport', () => {
       ]
 
       const mockPedidos = [
-        { id: 'p1', estado: 'entregado', cliente_id: 'c1', total: 120000, fecha: '2026-01-15' },
-        { id: 'p2', estado: 'entregado', cliente_id: 'c2', total: 60000, fecha: '2026-01-16' },
-        { id: 'p3', estado: 'entregado', cliente_id: 'c3', total: 30000, fecha: '2026-01-17' },
+        { id: 'p1', estado: 'entregado', cliente_id: 'c1', total: 120000, fecha: '2026-01-15', dia_venta: '2026-01-15' },
+        { id: 'p2', estado: 'entregado', cliente_id: 'c2', total: 60000, fecha: '2026-01-16', dia_venta: '2026-01-16' },
+        { id: 'p3', estado: 'entregado', cliente_id: 'c3', total: 30000, fecha: '2026-01-17', dia_venta: '2026-01-17' },
       ]
 
       const clientesChain = createChainableMock({ data: mockClientes, error: null })
@@ -401,7 +401,7 @@ describe('analyticsExport', () => {
 
     it('un pedido con cargo cuenta sólo sus productos como venta', async () => {
       const clientesChain = createChainableMock({ data: [{ id: 'c1', nombre_fantasia: 'A' }], error: null })
-      const pedidosChain = createChainableMock({ data: [{ id: 'p1', estado: 'entregado', cliente_id: 'c1', total: 12500, cargo_envio: 500, fecha: '2026-01-15' }], error: null })
+      const pedidosChain = createChainableMock({ data: [{ id: 'p1', estado: 'entregado', cliente_id: 'c1', total: 12500, cargo_envio: 500, fecha: '2026-01-15', dia_venta: '2026-01-15' }], error: null })
       let callCount = 0
       vi.mocked(supabase.from).mockImplementation(() => {
         callCount++
@@ -425,9 +425,9 @@ describe('analyticsExport', () => {
       ]
 
       const mockPedidos = [
-        { id: 'p1', estado: 'entregado', cliente_id: 'c1', total: 1000, fecha: recentDate },
-        { id: 'p2', estado: 'entregado', cliente_id: 'c2', total: 1000, fecha: midDate },
-        { id: 'p3', estado: 'entregado', cliente_id: 'c3', total: 1000, fecha: oldDate },
+        { id: 'p1', estado: 'entregado', cliente_id: 'c1', total: 1000, fecha: recentDate, dia_venta: recentDate },
+        { id: 'p2', estado: 'entregado', cliente_id: 'c2', total: 1000, fecha: midDate, dia_venta: midDate },
+        { id: 'p3', estado: 'entregado', cliente_id: 'c3', total: 1000, fecha: oldDate, dia_venta: oldDate },
       ]
 
       const clientesChain = createChainableMock({ data: mockClientes, error: null })
@@ -472,14 +472,14 @@ describe('analyticsExport', () => {
           cantidad: 55,
           precio_unitario: 100,
           subtotal: 5500,
-          pedido: { fecha: '2026-01-15', estado: 'entregado' },
+          pedido: { dia_venta: '2026-01-15', estado: 'entregado' },
         },
         {
           producto_id: 'p1',
           cantidad: 55,
           precio_unitario: 100,
           subtotal: 5500,
-          pedido: { fecha: '2026-01-16', estado: 'entregado' },
+          pedido: { dia_venta: '2026-01-16', estado: 'entregado' },
         },
         // p2: 8 units over 2 days = 4 per day -> Media (> 3 but <= 10)
         {
@@ -487,14 +487,14 @@ describe('analyticsExport', () => {
           cantidad: 4,
           precio_unitario: 60,
           subtotal: 240,
-          pedido: { fecha: '2026-01-15', estado: 'entregado' },
+          pedido: { dia_venta: '2026-01-15', estado: 'entregado' },
         },
         {
           producto_id: 'p2',
           cantidad: 4,
           precio_unitario: 60,
           subtotal: 240,
-          pedido: { fecha: '2026-01-16', estado: 'entregado' },
+          pedido: { dia_venta: '2026-01-16', estado: 'entregado' },
         },
         // p3: 2 units over 1 day = 2 per day -> Lenta (<= 3)
         {
@@ -502,7 +502,7 @@ describe('analyticsExport', () => {
           cantidad: 2,
           precio_unitario: 40,
           subtotal: 80,
-          pedido: { fecha: '2026-01-15', estado: 'entregado' },
+          pedido: { dia_venta: '2026-01-15', estado: 'entregado' },
         },
       ]
 
@@ -534,7 +534,7 @@ describe('analyticsExport', () => {
           cantidad: 10,
           precio_unitario: 100,
           subtotal: 1000,
-          pedido: { fecha: '2026-01-15', estado: 'entregado' },
+          pedido: { dia_venta: '2026-01-15', estado: 'entregado' },
         },
       ]
 
@@ -584,14 +584,14 @@ describe('analyticsExport', () => {
           cantidad: 10,
           precio_unitario: 100,
           subtotal: 1000,
-          pedido: { fecha: '2026-01-15', estado: 'entregado' },
+          pedido: { dia_venta: '2026-01-15', estado: 'entregado' },
         },
         {
           producto_id: 'p2',
           cantidad: 10,
           precio_unitario: 100,
           subtotal: 1000,
-          pedido: { fecha: '2026-01-15', estado: 'entregado' },
+          pedido: { dia_venta: '2026-01-15', estado: 'entregado' },
         },
       ]
 
@@ -677,14 +677,14 @@ describe('analyticsExport', () => {
           cantidad: 10,
           precio_unitario: 100,
           subtotal: 1000,
-          pedido: { fecha: '2026-01-15', estado: 'entregado' },
+          pedido: { dia_venta: '2026-01-15', estado: 'entregado' },
         },
         {
           producto_id: 'p1',
           cantidad: 99,
           precio_unitario: 100,
           subtotal: 9900,
-          pedido: { fecha: '2026-01-16', estado: 'cancelado' },
+          pedido: { dia_venta: '2026-01-16', estado: 'cancelado' },
         },
       ]
 
@@ -717,7 +717,7 @@ describe('analyticsExport', () => {
           precio_unitario: 100,
           subtotal: 1000,
           es_bonificacion: false,
-          pedido: { fecha: '2026-01-15', estado: 'entregado' },
+          pedido: { dia_venta: '2026-01-15', estado: 'entregado' },
         },
         {
           producto_id: 'p1',
@@ -725,7 +725,7 @@ describe('analyticsExport', () => {
           precio_unitario: 0,
           subtotal: 0,
           es_bonificacion: true,
-          pedido: { fecha: '2026-01-15', estado: 'entregado' },
+          pedido: { dia_venta: '2026-01-15', estado: 'entregado' },
         },
       ]
 
@@ -1025,7 +1025,7 @@ describe('analyticsExport', () => {
         id, cantidad: 1, precio_unitario: 50, subtotal: 50, costo_unitario_al_crear: 50,
         producto: { id: 'prod1', nombre: 'A', codigo: 'A1', categoria: 'X' },
       })
-      const base = { fecha: '2026-01-15', estado: 'entregado', estado_pago: 'pagado', forma_pago: 'efectivo', total: 50, usuario_id: null, transportista_id: null, cliente: { id: 'c1', nombre_fantasia: 'C' } }
+      const base = { fecha: '2026-01-15', dia_venta: '2026-01-15', estado: 'entregado', estado_pago: 'pagado', forma_pago: 'efectivo', total: 50, usuario_id: null, transportista_id: null, cliente: { id: 'c1', nombre_fantasia: 'C' } }
       const mockPedidos = [
         { ...base, id: 'p1', tipo_factura: 'VB', items: [item('i1')] },
         { ...base, id: 'p2', tipo_factura: 'FC', items: [item('i2')] },
@@ -1046,8 +1046,8 @@ describe('analyticsExport', () => {
       const clientesChain = createChainableMock({ data: [{ id: 'c1', nombre_fantasia: 'Refugio' }], error: null })
       const pedidosChain = createChainableMock({
         data: [
-          { id: 'p1', estado: 'entregado', cliente_id: 'c1', total: 1000, fecha: hoy, tipo_factura: 'ZZ' },
-          { id: 'p2', estado: 'entregado', cliente_id: 'c1', total: 9000, fecha: hoy, tipo_factura: 'VB' },
+          { id: 'p1', estado: 'entregado', cliente_id: 'c1', total: 1000, fecha: hoy, dia_venta: hoy, tipo_factura: 'ZZ' },
+          { id: 'p2', estado: 'entregado', cliente_id: 'c1', total: 9000, fecha: hoy, dia_venta: hoy, tipo_factura: 'VB' },
         ],
         error: null,
       })
@@ -1064,8 +1064,8 @@ describe('analyticsExport', () => {
       const productosChain = createChainableMock({ data: [{ id: 'p1', nombre: 'A', stock: 10, costo_promedio: 50, activo: true }], error: null })
       const itemsChain = createChainableMock({
         data: [
-          { producto_id: 'p1', cantidad: 2, precio_unitario: 100, subtotal: 200, pedido: { fecha: '2026-01-15', estado: 'entregado', tipo_factura: 'ZZ' } },
-          { producto_id: 'p1', cantidad: 40, precio_unitario: 50, subtotal: 2000, pedido: { fecha: '2026-01-16', estado: 'entregado', tipo_factura: 'VB' } },
+          { producto_id: 'p1', cantidad: 2, precio_unitario: 100, subtotal: 200, pedido: { dia_venta: '2026-01-15', estado: 'entregado', tipo_factura: 'ZZ' } },
+          { producto_id: 'p1', cantidad: 40, precio_unitario: 50, subtotal: 2000, pedido: { dia_venta: '2026-01-16', estado: 'entregado', tipo_factura: 'VB' } },
         ],
         error: null,
       })
@@ -1109,10 +1109,10 @@ describe('analyticsExport', () => {
       const clientesChain = createChainableMock({ data: [{ id: 'c1', nombre_fantasia: 'A' }], error: null })
       const pedidosChain = createChainableMock({
         data: [
-          { id: 'p1', estado: 'entregado', canal: 'app', cliente_id: 'c1', total: 1000, fecha: hoy },
-          { id: 'p2', estado: 'cancelado', canal: 'app', cliente_id: 'c1', total: 0, fecha: hoy },
-          { id: 'p3', estado: 'pendiente', canal: 'app', cliente_id: 'c1', total: 5000, fecha: hoy },
-          { id: 'p4', estado: 'entregado', canal: 'cambio', cliente_id: 'c1', total: 0, fecha: hoy },
+          { id: 'p1', estado: 'entregado', canal: 'app', cliente_id: 'c1', total: 1000, fecha: hoy, dia_venta: hoy },
+          { id: 'p2', estado: 'cancelado', canal: 'app', cliente_id: 'c1', total: 0, fecha: hoy, dia_venta: hoy },
+          { id: 'p3', estado: 'pendiente', canal: 'app', cliente_id: 'c1', total: 5000, fecha: hoy, dia_venta: hoy },
+          { id: 'p4', estado: 'entregado', canal: 'cambio', cliente_id: 'c1', total: 0, fecha: hoy, dia_venta: hoy },
         ],
         error: null,
       })
@@ -1140,7 +1140,7 @@ describe('analyticsExport', () => {
       })
       const periodoChain = createChainableMock({ data: [], error: null })
       const historiaChain = createChainableMock({
-        data: [{ id: 'p1', estado: 'entregado', canal: 'app', cliente_id: 'c1', fecha: hace100 }],
+        data: [{ id: 'p1', estado: 'entregado', canal: 'app', cliente_id: 'c1', fecha: hace100, dia_venta: hace100 }],
         error: null,
       })
       let n = 0
@@ -1187,9 +1187,9 @@ describe('analyticsExport', () => {
       const productosChain = createChainableMock({ data: [{ id: 'p1', nombre: 'A', stock: 10, costo_promedio: 50, activo: true }], error: null })
       const itemsChain = createChainableMock({
         data: [
-          { producto_id: 'p1', cantidad: 10, precio_unitario: 100, subtotal: 1000, pedido: { fecha: '2026-01-15', estado: 'entregado', canal: 'app' } },
-          { producto_id: 'p1', cantidad: 5, precio_unitario: 100, subtotal: 500, pedido: { fecha: '2026-01-16', estado: 'pendiente', canal: 'app' } },
-          { producto_id: 'p1', cantidad: 3, precio_unitario: 0, subtotal: 0, pedido: { fecha: '2026-01-17', estado: 'entregado', canal: 'cambio' } },
+          { producto_id: 'p1', cantidad: 10, precio_unitario: 100, subtotal: 1000, pedido: { dia_venta: '2026-01-15', estado: 'entregado', canal: 'app' } },
+          { producto_id: 'p1', cantidad: 5, precio_unitario: 100, subtotal: 500, pedido: { dia_venta: '2026-01-16', estado: 'pendiente', canal: 'app' } },
+          { producto_id: 'p1', cantidad: 3, precio_unitario: 0, subtotal: 0, pedido: { dia_venta: '2026-01-17', estado: 'entregado', canal: 'cambio' } },
         ],
         error: null,
       })

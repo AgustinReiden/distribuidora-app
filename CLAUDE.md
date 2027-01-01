@@ -546,10 +546,21 @@ suelta en `sucursales`.
 - **El stock por lote lo lleva un trigger, no las RPCs** (y cómo devolver, etiquetar y lockear) → `migrations/CLAUDE.md`.
 - **"Venta por vendedor" tiene UNA definición y se escribe siempre igual** (migs 241 y 318, #568):
   `estado = 'entregado'` · `canal <> 'cambio'` · `tipo_factura IS DISTINCT FROM 'VB'` · por
-  `pedidos.fecha` · atribuida a `pedidos.usuario_id` · monto =
+  el **día de venta**, `_dia_de_venta(estado, fecha, fecha_entrega)` · atribuida a `pedidos.usuario_id` · monto =
   **`GREATEST(total - cargo_envio, 0)`** (mig NNN cargo_4: el envío no es venta). Las seis partes importan. La venta se
   reconoce con la **entrega**, no con la carga: un pedido tomado y todavía no entregado no es
-  venta ni comisiona. El canal se filtra **en negativo** —el dominio es `('app','cambio','bot')`
+  venta ni comisiona.
+  **El día de venta es el de la entrega** (#1891, decisión del dueño del 31/12/2026): lo entregado, el día
+  argentino de `fecha_entrega`; lo que falta entregar («Incluir no entregados», lo que está en curso), la
+  fecha del pedido. Rige para los pedidos con `fecha` desde el 1/8/2026; los de antes siguen por su fecha. Las
+  metas y Rendimiento usan `_dia_de_venta_metas`, igual pero desde el 1/1/2027. Venta, costo,
+  bonificaciones, márgenes, comisiones (la pantalla) y estado de resultados van todos por ahí, y cada nota
+  de crédito de venta va el día de su boleta. Siguen por la fecha del pedido la posición fiscal, los
+  rechazos, la tasa de entrega del Dashboard, la rotación de combos (compara contra su vigencia), cada cuánto compra un cliente y quién es empleado (`_es_venta_a_empleado`). El front no
+  calcula el día: pide y filtra por la columna computada `dia_venta` de `pedidos`, que `*` no trae. Cambiar
+  un corte cambia la función, hace `REINDEX` de `idx_pedidos_sucursal_dia_de_venta` (está armado sobre
+  ella) y toca `src/utils/diaDeVenta.espejo.json`. Lo vigila `scripts/check-dia-de-venta.mjs`, con su
+  lista de permitidas que sólo se achica. El canal se filtra **en negativo** —el dominio es `('app','cambio','bot')`
   y `'cambio'` es la comanda de un canje, con `total = 0` por `CAMBIO-01`—: escrito
   `canal = 'app'` hay que acordarse de agregar cada canal nuevo en cada lugar, que es
   exactamente cómo nacieron las cuatro definiciones que había. El vale blanco (`'VB'`) es
@@ -566,8 +577,8 @@ suelta en `sucursales`.
   En `auditoria_integridad()` el filtro VB va sólo en los checks que son de venta.
   **La venta de los rankings es neta de notas de crédito de venta** (REP-D, #1545; decisión del
   dueño): el gerencial, Ventas por cliente, por zona y por preventista, los rubros y el tablero le
-  restan `_ventas_nc`, que es la séptima parte: la nota vigente cuya boleta es venta, por la fecha
-  **de la nota**, al cliente de la nota y al vendedor de la boleta. Resta plata, no pedidos ni
+  restan `_ventas_nc`, que es la séptima parte: la nota vigente cuya boleta es venta, en el
+  **día de venta de la boleta**, al cliente de la nota y al vendedor de la boleta. Resta plata, no pedidos ni
   clientes, y resta toda nota, sea cual sea su motivo: es la venta de la empresa; si la nota devolvió
   mercadería (reingresó o fue a merma: `cantidad_mercaderia` de `_ventas_nc`), el gerencial, los rubros
   del tablero y el bot le restan además sus unidades, y el gerencial su costo, al costo con que la venta
@@ -609,8 +620,8 @@ suelta en `sucursales`.
   es plata (la nota de crédito y el adelanto de sueldo); un pago a cuenta que después una boleta absorbe
   desde saldo a favor sigue en «Pagado» (`separarPagosFicha`, frv-B3).
   **La nota de crédito de venta se imputa al día de su boleta** (B16, #1545; decisión del dueño):
-  `notas_credito_venta.fecha` es la de imputación, la de `pedidos.fecha`, y es la que cuenta para los
-  reportes y la posición fiscal; cuándo se emitió es `created_at`, y su crédito (los pagos) es plata
+  `notas_credito_venta.fecha` es la de `pedidos.fecha`, y es la que cuenta para la posición fiscal; los
+  reportes de venta la cuentan en el día de venta de su boleta (#1891, `_ventas_nc`); cuándo se emitió es `created_at`, y su crédito (los pagos) es plata
   de ese día. La pone `trg_notas_credito_venta_fecha_de_boleta`, mande lo que mande quien escribe, y
   cambiar la fecha de la boleta arrastra sus notas (`trg_pedidos_fecha_arrastra_notas_credito`). Una
   nota sobre una boleta de un mes cerrado cambia ese mes. Un camino nuevo que cree notas no manda la
@@ -682,7 +693,7 @@ suelta en `sucursales`.
   vendedor de un pedido entregado no se cambia (`actualizar_preventista_pedido` sólo acepta pendiente,
   en preparación y asignado): el camino es revertir la entrega, cambiar el vendedor y volver a
   entregar. `calcular_comisiones` es un cálculo y va
-  por `pedidos.fecha`, así que su total puede no coincidir con lo liquidado.
+  por el día de venta (#1891), pero no congela nada ni arrastra ajustes, así que su total puede no coincidir con lo liquidado.
   **La nota de crédito que le descuenta al vendedor resta de la comisión** (B16, #1545; decisiones
   del dueño del 16/11 y del 17/11): `_comision_lineas` baja cada clave por lo que acreditan las notas
   con `resta_comision` de la boleta (`_nc_resta_comision`, con tope en lo que la clave vende; sin

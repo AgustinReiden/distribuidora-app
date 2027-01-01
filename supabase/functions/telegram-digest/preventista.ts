@@ -8,7 +8,7 @@
 // Qué lleva, según las secciones que tenga prendidas:
 //   * mis_ventas    — los pedidos que tomó ayer (todavía no son venta: la
 //                     mayoría se entrega al día siguiente) y lo vendido en el
-//                     mes (la venta de la 241: entregado, sin canjes, por fecha).
+//                     mes (la venta: entregado, sin canjes, por fecha de entrega).
 //   * mis_atrasados — sus clientes atrasados con la plata en juego, y un botón
 //                     por cliente que abre el resumen de visita (tampoco usa IA).
 //

@@ -34,6 +34,7 @@ import { SelectorEmpleados } from './reportes/SelectorEmpleados'
 import {
   AYUDA_FILTRO_EMPLEADOS, FILTRO_EMPLEADOS_DEFAULT, vendedoresGerencialSegunEmpleados, type FiltroEmpleados,
 } from '../../utils/ventaEmpleados'
+import { ACLARACION_FECHA_DE_VENTA } from '../../utils/diaDeVenta'
 
 // Alertas cuyo detalle es una LISTA (modal). El resto hace scroll a su sección.
 const ALERTA_CON_LISTA = new Set(['cobranza_vencida', 'clientes_inactivos', 'productos_sin_costo'])
@@ -585,7 +586,7 @@ export default function VistaReportesGerenciales({
                 accent={ACCENTS.slate}
                 delta={cmp && kp!.consumo_interno != null ? <Delta cur={k.consumo_interno.monto} prev={kp!.consumo_interno.monto} /> : undefined} />
             )}
-            {/* #845: notas de crédito de venta del período (por la fecha de la nota).
+            {/* #845: notas de crédito de venta del período (en el día de venta de su boleta).
                 REP-D (#1545): ya están restadas de la venta y de los márgenes (llega
                 venta_bruta); con un RPC anterior las resta la contribución. */}
             <KpiCard label="Notas de crédito" value={moneyC(k.notas_credito_venta ?? 0)}
@@ -677,7 +678,7 @@ export default function VistaReportesGerenciales({
           {/* Posición fiscal del período (mig 121) — estimación de gestión */}
           {posFiscal && (
             <Card id="sec-fiscal" className="p-5">
-              <SectionTitle icon={FileText} title="Posición fiscal (FC/ZZ)" hint="Estimación de gestión — no reemplaza la liquidación del contador. II es costo; percepciones son créditos." />
+              <SectionTitle icon={FileText} title="Posición fiscal (FC/ZZ)" hint="Estimación de gestión — no reemplaza la liquidación del contador. II es costo; percepciones son créditos. La venta va acá en el día del pedido, no en el de la entrega: su total puede no coincidir con el de arriba." />
               <div className="grid md:grid-cols-3 gap-5 text-sm">
                 <div>
                   <p className="text-xs font-semibold text-gray-500 mb-2">Ventas</p>
@@ -815,7 +816,7 @@ export default function VistaReportesGerenciales({
             />
             <div className="grid lg:grid-cols-3 gap-5">
             {todos && <p className="lg:col-span-3 text-xs text-gray-500 dark:text-gray-400 -mt-2">Comisión: {SOLO_ENTREGADAS}.</p>}
-            <Criterio className="mb-3">Venta por vendedor = pedidos <strong>entregados</strong>, de cualquier canal de venta (app o bot), por fecha del pedido. Es la misma definición que "Por Preventista" de Reportes, que la comisión y que el bot: los cuatro tienen que dar el mismo número.</Criterio>
+            <Criterio className="mb-3">Venta por vendedor = pedidos <strong>entregados</strong>, de cualquier canal de venta (app o bot), por fecha de entrega ({ACLARACION_FECHA_DE_VENTA}). Es la misma definición que "Por Preventista" de Reportes, que la comisión y que el bot: los cuatro tienen que dar el mismo número.</Criterio>
             <div className="lg:col-span-3 flex flex-wrap items-end gap-3 -mt-1">
               <SelectorEmpleados id="gerencial-empleados" value={empleadosVend} onChange={setEmpleadosVend} />
               <p className="text-xs text-gray-500 dark:text-gray-400 max-w-xl">{AYUDA_FILTRO_EMPLEADOS}</p>
@@ -938,7 +939,7 @@ export default function VistaReportesGerenciales({
             </Card>
             <Card id="sec-clientes" className="p-5">
               <SectionTitle icon={TrendingUp} title="Top 10 clientes" hint="Por facturación entregada." right={<div className="flex items-center gap-3">{botonDe(BLOQUES_GERENCIAL.find(b => b.id === 'top-clientes')!)}<VerDetalle tab="clientes" desde={periodoSel.desde} hasta={periodoSel.hasta} sucursalId={sucursalSel} /></div>} />
-              <Criterio className="mb-3">Suma de los ítems de pedidos <strong>entregados</strong>, de cualquier canal de venta, por fecha del pedido. Son los 10 primeros: el listado completo está en Reportes.</Criterio>
+              <Criterio className="mb-3">Suma de los ítems de pedidos <strong>entregados</strong>, de cualquier canal de venta, por fecha de entrega ({ACLARACION_FECHA_DE_VENTA}). Son los 10 primeros: el listado completo está en Reportes.</Criterio>
               <table className="w-full">
                 <thead><tr className="border-b dark:border-gray-700">
                   <th className={`${th} text-left`}>Cliente</th><th className={`${th} text-right`}>Ped.</th><th className={`${th} text-right`}>Venta</th>

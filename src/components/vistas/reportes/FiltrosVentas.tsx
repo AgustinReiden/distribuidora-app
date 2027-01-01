@@ -12,6 +12,7 @@ import { presetsVentas, type PeriodoPreset } from '../../../utils/periodosReport
 import type { FiltrosVentasValue } from './filtrosVentasState';
 import { SelectorEmpleados } from './SelectorEmpleados';
 import { AYUDA_FILTRO_EMPLEADOS, FILTRO_EMPLEADOS_DEFAULT } from '../../../utils/ventaEmpleados';
+import { ACLARACION_FECHA_DE_VENTA } from '../../../utils/diaDeVenta';
 
 export interface FiltrosVentasProps {
   value: FiltrosVentasValue;
@@ -147,7 +148,7 @@ export function FiltrosVentas({ value, onChange }: FiltrosVentasProps): React.Re
       </div>
 
       <p className="text-xs text-gray-500 dark:text-gray-400">
-        Venta = pedidos <strong>entregados</strong>, por fecha del pedido, atribuidos a quien lo
+        Venta = pedidos <strong>entregados</strong>, por fecha de entrega ({ACLARACION_FECHA_DE_VENTA}), atribuidos a quien lo
         cargó. No cuenta cancelados ni cambios/devoluciones.
       </p>
       <p className="text-xs text-gray-500 dark:text-gray-400">{AYUDA_FILTRO_EMPLEADOS}</p>

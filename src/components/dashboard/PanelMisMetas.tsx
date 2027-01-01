@@ -5,6 +5,7 @@ import type { AvanceMetasResultado } from '../../hooks/queries';
 import { formatPrecio } from '../../utils/formatters';
 import { textoVentaEmpleadosMetas } from '../../utils/ventaEmpleados';
 import { nombreMes } from '../../utils/copiaMetas';
+import { METAS_POR_ENTREGA_DESDE } from '../../utils/diaDeVenta'
 
 export interface PanelMisMetasProps {
   avance: AvanceMetasResultado;
@@ -63,7 +64,8 @@ const PanelMisMetas = memo(function PanelMisMetas({ avance, avisarSinMetas = fal
       </div>
 
       <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">
-        Se cuentan los pedidos entregados del mes, sin bonificaciones.
+        Se cuentan los pedidos entregados en el mes, sin bonificaciones. Los cargados antes del{' '}
+        {METAS_POR_ENTREGA_DESDE} cuentan en el mes en que se cargaron.
       </p>
 
       {/* #1727: la venta a empleados va aparte, con lo que dice la configuración. */}

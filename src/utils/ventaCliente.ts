@@ -1,13 +1,12 @@
 /**
  * "Total comprado" de la ficha de cliente, con la definición de venta del
- * proyecto (mig 241, #980): `estado = 'entregado'`, `canal <> 'cambio'`, por
- * `pedidos.fecha`, y `tipo_factura <> 'VB'`. Un pedido tomado y no entregado no es
+ * proyecto (mig 241, #980): `estado = 'entregado'`, `canal <> 'cambio'`
+ * y `tipo_factura <> 'VB'`. Un pedido tomado y no entregado no es
  * venta todavía. Un vale blanco (VB: consumo interno a costo hacia una empresa propia)
  * tampoco es venta: va aparte, en `consumoInterno`.
  *
- * Es una suma sobre toda la historia del cliente, así que el corte de día
- * (`fecha`, no `created_at` en UTC) no mueve el total; sí importaría si algún
- * día se filtra por período, por eso las filas traen `fecha`.
+ * Es una suma sobre toda la historia del cliente, así que el día no mueve el total. Si algún día se filtra
+ * por período, va por `dia_venta` (#1891); `fecha` es para cada cuánto compra.
  *
  * «Total comprado» es NETO de las notas de crédito de venta vigentes del cliente (REP-1, tanda 6;
  * decisión del dueño): con 1.050 vendidos y 350 en notas son 700, como en Ventas por cliente. La
@@ -132,8 +131,8 @@ export interface RitmoCompra {
   frecuenciaCompra: number
 }
 
-/** Día de la venta: `pedidos.fecha` (día argentino). Si falta, el día argentino de `created_at`, no su corte UTC. */
-const diaDeVenta = (p: PedidoVentaCliente): string | null => {
+/** El día en que compró: `pedidos.fecha` (día argentino), no el de la entrega (#1891: cada cuánto compra un cliente es cuándo pidió). Si falta, el día argentino de `created_at`, no su corte UTC. */
+const diaDeCompra = (p: PedidoVentaCliente): string | null => {
   if (p.fecha) return p.fecha
   return p.created_at ? fechaLocalISO(new Date(p.created_at)) : null
 }
@@ -149,7 +148,7 @@ const diaDeVenta = (p: PedidoVentaCliente): string | null => {
 export function calcularRitmoCompra(pedidos: PedidoVentaCliente[], hoyISO: string): RitmoCompra {
   const dias = pedidos
     .filter(esVenta)
-    .map(diaDeVenta)
+    .map(diaDeCompra)
     .filter((d): d is string => d !== null)
     .sort()
   if (dias.length === 0) return { diasDesdeUltimaCompra: null, frecuenciaCompra: 0 }

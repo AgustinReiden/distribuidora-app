@@ -22,6 +22,7 @@ import BarraProgresoMeta from '../metas/BarraProgresoMeta';
 import { Button } from '../ui/Button';
 import type { AvanceMeta, RendimientoPreventista, RendimientoResultado } from '../../hooks/queries';
 import { SinVidrio } from '../ui/vidrio';
+import { METAS_POR_ENTREGA_DESDE } from '../../utils/diaDeVenta';
 
 export interface VistaMetasPreventistasProps {
   resultado?: RendimientoResultado;
@@ -233,7 +234,8 @@ const VistaMetasPreventistas = memo(function VistaMetasPreventistas({
         <div>
           <h1 className="text-2xl font-bold text-gray-800 dark:text-white">Objetivos y rendimiento</h1>
           <p className="text-sm text-gray-500 dark:text-gray-400">
-            Sobre pedidos entregados del mes, sin bonificaciones.
+            Sobre pedidos entregados, sin bonificaciones, por fecha de entrega. Los cargados antes del{' '}
+            {METAS_POR_ENTREGA_DESDE} cuentan en el mes en que se cargaron.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

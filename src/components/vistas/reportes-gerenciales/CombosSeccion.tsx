@@ -15,6 +15,7 @@ import { Button } from '../../ui/Button'
 import { moneyC, pct, N } from './formato'
 import { ratio, serieDeCombos } from '../../../utils/combosReporte'
 import type { ReporteCombos } from '../../../hooks/queries/useReporteGerencialQuery'
+import { ACLARACION_FECHA_DE_VENTA } from '../../../utils/diaDeVenta'
 
 const th = 'px-3 py-2.5 text-xs font-semibold text-gray-500 dark:text-gray-400'
 const td = 'px-3 py-2.5 text-sm text-gray-700 dark:text-gray-200'
@@ -40,7 +41,7 @@ export default function CombosSeccion({ combos }: { combos: ReporteCombos }): Re
   return (
     <div className="space-y-5">
       <Criterio>
-        Venta de las líneas de combo de pedidos <strong>entregados</strong>, por fecha del pedido. El <strong>descuento</strong> es lo que
+        Venta de las líneas de combo de pedidos <strong>entregados</strong>, por fecha de entrega ({ACLARACION_FECHA_DE_VENTA}). El <strong>descuento</strong> es lo que
         el cliente ahorró contra comprar suelto: es <strong>informativo</strong>, ya está adentro de la venta y no se resta de ningún margen.
         El margen es el real (ingreso real − costo). Un producto puede figurar bajo costo dentro del combo aunque el combo gane plata: mirá el margen del combo entero.
       </Criterio>

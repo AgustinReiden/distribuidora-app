@@ -74,7 +74,7 @@ export interface ReporteKpis {
    *  por la fecha de la nota. FC: neto + II · ZZ: total. Ya están SUMADAS en
    *  todos los márgenes (restan del lado del costo); `cmv` no las incluye. */
   descuentos_proveedores?: number
-  /** Notas de crédito de VENTA vigentes del período, por la fecha de la nota
+  /** Notas de crédito de VENTA vigentes del período, en el día de venta de su boleta
    *  (mig 289, #845). Desde REP-D ya están restadas de `venta` y de los márgenes
    *  (llega `venta_bruta`); con un RPC anterior las resta la contribución
    *  (`notasCreditoAparte`). Opcionales por compat con cache. */
@@ -289,7 +289,7 @@ export interface ReporteMes {
   ingreso_sin_costo?: number
   /** Ajustes de proveedores del mes (mig 280). Suman al margen. */
   descuentos_proveedores?: number
-  /** Notas de crédito de venta del mes, por la fecha de la nota (mig 289). */
+  /** Notas de crédito de venta del mes, en el día de venta de su boleta (mig 289). */
   notas_credito_venta?: number
 }
 

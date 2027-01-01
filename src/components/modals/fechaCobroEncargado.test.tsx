@@ -8,6 +8,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import type { ComponentProps, ReactElement } from 'react'
 import { fechaLocalISO, sumarDiasAFechaISO } from '../../utils/formatters'
 
+// A mitad de mes: «Pagos masivos» abre desde el 1°, y la boleta de hace 3 días no se veía los días 1, 2 y 3.
+vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-15T15:00:00Z') })
+
 const hoy = fechaLocalISO()
 const atras = (n: number) => sumarDiasAFechaISO(hoy, -n)
 const boleta = {

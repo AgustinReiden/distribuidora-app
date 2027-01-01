@@ -1,0 +1,20 @@
+{
+  "por_que": "Funciones que miran pedidos entregados y cortan por la fecha del PEDIDO a propósito (#1891). Cada una contesta algo que no es «cuánto se vendió en el período». La lista sólo se achica. La lee scripts/check-dia-de-venta.mjs.",
+  "funciones": {
+    "posicion_fiscal": "La posición fiscal no cambia (decisión del dueño, regla 4 de #1891): va por la fecha de la boleta.",
+    "reporte_rechazos": "Los rechazos siguen por la fecha del pedido (decisión del dueño): un cancelado no tiene entrega.",
+    "clientes_ritmo_compra": "Cada cuánto compra un cliente es cuándo pidió, no cuándo se le entregó (decisión del dueño).",
+    "bot_riesgo_por_preventista": "Quién le vendió a un cliente atrasado: usa el ritmo de compra, que va por la fecha del pedido.",
+    "reporte_alerta_detalle": "El renglón de clientes dormidos mide hace cuánto pidió; el de productos sin costo va por _dia_de_venta.",
+    "bot_historico_pedidos_cliente": "Lista los pedidos de un cliente por cuándo los hizo; no suma venta de un período.",
+    "bot_metricas_admin_dia": "El promedio de 7 días es de los pedidos TOMADOS (también sin entregar); lo entregado va aparte, por la entrega.",
+    "bot_ventas_periodo": "Sólo lo que está en curso, que sin entrega va por la fecha del pedido; la venta va por _dia_de_venta.",
+    "reporte_combos_rotacion": "Compara antes y durante la vigencia de un combo, que rige el día del PEDIDO: por la entrega, lo pedido antes del combo contaría como logrado con él.",
+    "jornadas_transportista": "Lo entregado va por la entrega; la fecha del pedido es sólo para lo cancelado o sin entregar.",
+    "jornadas_preventista": "Lo entregado va por la entrega; la fecha del pedido es sólo para lo cancelado o sin entregar.",
+    "jornada_transportista_detalle": "Como jornadas_transportista: la fecha del pedido es sólo para lo cancelado o sin entregar.",
+    "jornada_preventista_detalle": "Como jornadas_preventista: la fecha del pedido es sólo para lo cancelado o sin entregar.",
+    "bot_digest_preventista": "Los pedidos que TOMÓ ayer, entregados o no; lo vendido en el mes sale de bot_mis_ventas.",
+    "auditoria_integridad": "VENTA-E busca entregados con la fecha del pedido futura: es un control, no un período."
+  }
+}

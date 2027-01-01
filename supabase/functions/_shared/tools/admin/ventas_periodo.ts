@@ -7,7 +7,7 @@
 //
 // Delega 100% a la RPC bot_ventas_periodo (migration 022, redefinida en la
 // 099 y alineada a la venta canónica en la 241): cuenta SOLO entregados, de
-// cualquier canal de venta (app o bot), por pedidos.fecha.
+// cualquier canal de venta (app o bot), por la fecha de entrega (#1891).
 
 import type { Tool } from "../base.ts";
 
@@ -65,10 +65,12 @@ export const ventasPeriodoTool: Tool<VentasPeriodoParams, VentasPeriodoResult> =
     "panel sabiendo cuándo se tomó el dato. Las fechas son inclusive en " +
     "formato YYYY-MM-DD. Filtra por sucursal del bot user. total_ventas cuenta " +
     "SOLO ventas ENTREGADAS (estado='entregado'), de cualquier canal de venta " +
-    "—app o bot—, por pedidos.fecha. Es la definición canónica (mig 241): da el " +
+    "—app o bot—, por fecha de entrega: la venta de un día es lo que se entregó " +
+    "ese día (los pedidos cargados antes del 1/8/2026 van por la del pedido). " +
+    "Es la definición canónica: da el " +
     "mismo número que el reporte gerencial, que 'Por Preventista' de /reportes " +
     "y que la comisión. Los pedidos cargados pero todavía no entregados " +
-    "(pendiente, en preparación o asignado) se devuelven aparte en en_curso_monto/en_curso_pedidos " +
+    "(pendiente, en preparación o asignado) se devuelven aparte, por la fecha en que se cargaron, en en_curso_monto/en_curso_pedidos " +
     "y NO deben sumarse a la venta.",
   parameters: {
     type: "object",

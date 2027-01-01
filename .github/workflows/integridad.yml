@@ -12,7 +12,7 @@ name: Integridad de datos
 # de prod: reportes que cierran, signup cerrado, storage, ledger, embeds con un token real.
 #
 # Los gates que leen el catálogo directo (check-realtime, check-mensajes-trigger,
-# check-search-path y el complemento de check-rol-sin-activo, check-rpcs-definer y
+# check-search-path, check-dia-de-venta y el complemento de check-rol-sin-activo, check-rpcs-definer y
 # check-tablas-anon) se conectan
 # con SUPABASE_DB_URL, el secret que ya usa backup.yml; son de sólo lectura.
 
@@ -262,6 +262,15 @@ jobs:
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: node scripts/check-search-path.mjs
+
+      # La venta se cuenta por la fecha de entrega con una sola función, `_dia_de_venta` (#1891): que
+      # dé lo que dice el espejo del que salen los textos de la app, y que ningún reporte corte la
+      # venta entregada por la fecha del pedido (daría otro número que los demás).
+      - name: Día de venta
+        if: ${{ !cancelled() }}
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: node scripts/check-dia-de-venta.mjs
 
       # Cada select de la app con un embed, probado contra PostgREST con limit=0,
       # con sus filtros y órdenes sobre embeds en el mismo request. Las FKs de
