@@ -11,7 +11,7 @@
 //   node scripts/concurrencia/docker-local.mjs aplicar <archivo.sql> [--tal-cual]   # aplica una migración posterior al dump (LF salvo --tal-cual)
 //   node scripts/concurrencia/docker-local.mjs semilla | sin-semilla   # admin de las sucursales 1 y 2 que pide el ensayo de la 437 (y la 440, 442, 463_permisos, 463d y 468), y su baja
 //   node scripts/concurrencia/docker-local.mjs semilla-ensayos    # personas, clientes, productos y boletas para correr los scripts/test-*.sql (después de `semilla`; no se deshace)
-//   node scripts/concurrencia/docker-local.mjs auth               # sólo el ajuste de `auth` (trigger de alta, auth.uid/role/email)
+//   node scripts/concurrencia/docker-local.mjs auth               # sólo el ajuste de `auth` (triggers de alta y de clave, auth.uid/role/email)
 //   node scripts/concurrencia/docker-local.mjs huella             # etapa 1 de la huella (para comparar con prod)
 //   node scripts/concurrencia/docker-local.mjs sql "<consulta>"   # una consulta, como postgres
 //   node scripts/concurrencia/docker-local.mjs down               # apaga y BORRA el contenedor
@@ -169,6 +169,15 @@ function ajustarAuth() {
   // fixtures no arman perfiles ni usuario_sucursales.
   psql(`DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
         CREATE TRIGGER on_auth_user_created AFTER INSERT ON auth.users FOR EACH ROW EXECUTE FUNCTION public.handle_new_user()`);
+  // El de las claves (mig 624), también el de prod literal. Sólo si el dump ya trae su función: con uno anterior a la 624
+  // lo crea la migración, que se aplica encima (#1895).
+  psql(`DO $$ BEGIN
+          IF to_regprocedure('public.auth_users_clave_cambiada()') IS NOT NULL THEN
+            DROP TRIGGER IF EXISTS trg_auth_users_clave ON auth.users;
+            CREATE TRIGGER trg_auth_users_clave AFTER UPDATE OF encrypted_password ON auth.users FOR EACH ROW
+              WHEN (OLD.encrypted_password IS DISTINCT FROM NEW.encrypted_password) EXECUTE FUNCTION public.auth_users_clave_cambiada();
+          END IF;
+        END $$`);
   // La imagen trae el `auth` viejo: auth.uid()/role()/email() sólo leen los GUC sueltos (`request.jwt.claim.sub`),
   // y PostgREST de hoy sólo setea `request.jwt.claims` (JSON). Se ponen las definiciones de Supabase actual
   // (COALESCE de las dos formas); sin esto auth.uid() da NULL y current_sucursal_id() también. El schema auth
