@@ -1056,7 +1056,10 @@ suelta en `sucursales`.
   un gasto de su piso. La regla es una, `_fecha_entrega_fuera_de_rango`, con espejo en
   `src/utils/fechaEntrega.ts`. La llaman las dos masivas y `pedidos_proteger_columnas` (el PATCH
   del chofer, el de admin y encargado y `actualizar_fechas_y_notas_pedido`), ésta sólo si el día
-  cambia. Un camino nuevo que fije `pedidos.fecha_entrega` con una fecha del usuario la llama. Un
+  cambia. Un camino nuevo que fije `pedidos.fecha_entrega` con una fecha del usuario la llama. El día de
+  entrega de una venta propia ya entregada lo corrigen sólo el encargado y el admin (#1891, decisión del
+  dueño del 01/01/2027): decide en qué mes cuenta la venta, y el preventista con el extra de chofer no lo
+  corre. Un
   ensayo que entrega con una fecha de 2099 para no cruzarse con prod ya no entra: usa una fecha
   dentro del rango.
 - **La entrega programada va de hoy a 60 días adelante** (1559-b6, decisión del dueño). La regla
