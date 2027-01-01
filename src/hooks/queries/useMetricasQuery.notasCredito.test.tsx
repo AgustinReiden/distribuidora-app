@@ -17,6 +17,7 @@ const m = vi.hoisted(() => ({
   pedidos: [] as Array<Record<string, unknown>>,
   notas: [] as Array<Record<string, unknown>>,
   anterior: [] as Array<Record<string, unknown>>,
+  desenlace: [] as Array<Record<string, unknown>>,
   // La RPC de las notas del preventista (tanda 6 bis): lo que devuelve y con qué se la llamó.
   delVendedor: [] as Array<Record<string, unknown>>,
   llamadasRpc: [] as Array<{ nombre: string; args: Record<string, unknown> }>,
@@ -28,15 +29,16 @@ vi.mock('../supabase/base', () => {
     const b: Record<string, unknown> = {}
     const enc = () => b
     b.select = (c: string) => { cols = c; return b }
-    for (const op of ['eq', 'neq', 'or', 'gte', 'lte', 'order']) b[op] = enc
+    for (const op of ['eq', 'neq', 'in', 'or', 'gte', 'lte', 'order']) b[op] = enc
     b.range = (desde: number) => {
       let filas: Array<Record<string, unknown>> = []
       if (desde === 0) {
         if (tabla === 'notas_credito_venta') filas = m.notas
         else if (tabla === 'pedidos' && cols.includes('items:pedido_items')) filas = m.pedidos
         // La serie de 7 días lee las mismas boletas (de hoy); los cancelados, ninguna.
-        else if (tabla === 'pedidos' && cols === 'total, cargo_envio, fecha, canal') filas = m.pedidos
+        else if (tabla === 'pedidos' && cols === 'total, cargo_envio, dia_venta, canal') filas = m.pedidos
         else if (tabla === 'pedidos' && cols === 'total, cargo_envio, estado, canal') filas = m.anterior
+        else if (tabla === 'pedidos' && cols === 'estado, canal, motivo_cancelacion_tipo') filas = m.desenlace
       }
       return Promise.resolve({ data: filas, error: null })
     }
@@ -56,7 +58,7 @@ const hoy = fechaLocalISO()
 
 const boleta = (id: number, cliente: number, total: number, extra: Record<string, unknown> = {}) => ({
   id, cliente_id: cliente, estado: 'entregado', canal: 'app', tipo_factura: 'ZZ', total, cargo_envio: 0,
-  fecha: hoy, usuario_id: 'prev-1', cliente: { nombre_fantasia: `Cliente ${cliente}` }, items: [], ...extra,
+  fecha: hoy, dia_venta: hoy, usuario_id: 'prev-1', cliente: { nombre_fantasia: `Cliente ${cliente}` }, items: [], ...extra,
 })
 
 const nota = (id: number, cliente: number, total: number, pedido: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => ({
@@ -82,6 +84,7 @@ beforeEach(() => {
   // 350 en notas: 300 al cliente 1, 50 al 3.
   m.notas = [nota(1, 1, 100), nota(2, 1, 100), nota(3, 1, 100), nota(4, 3, 50)]
   m.anterior = []
+  m.desenlace = []
   m.delVendedor = []
   m.llamadasRpc = []
 })
@@ -107,6 +110,16 @@ describe('el Dashboard es neto de notas de crédito de venta (REP-1)', () => {
   it('el gráfico de 7 días resta las notas de cada día: hoy 1.050 − 350 = 700', async () => {
     const d = await correr()
     expect(d.ventasPorDia[d.ventasPorDia.length - 1].ventas).toBe(700)
+  })
+
+  it('la tasa de entrega cuenta los pedidos tomados, no los entregados en el período (#1891)', async () => {
+    m.desenlace = [
+      { estado: 'entregado', canal: 'app', motivo_cancelacion_tipo: null },
+      { estado: 'entregado', canal: 'app', motivo_cancelacion_tipo: null },
+      { estado: 'cancelado', canal: 'app', motivo_cancelacion_tipo: 'cliente_rechaza' },
+    ]
+    const d = await correr()
+    expect(d).toMatchObject({ tomadosEntregados: 2, pedidosRechazados: 1, pedidosEntregados: 4 })
   })
 
   it('el período anterior también es neto: la comparación es entre universos iguales', async () => {

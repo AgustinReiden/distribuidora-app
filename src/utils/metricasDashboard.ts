@@ -15,7 +15,7 @@ import type {
 } from '../types'
 import { esPedidoDeBaja } from './pedidoDeBaja'
 import { ventaDePedido } from './montoMinimo'
-import { montoDeNota, notasQueRestan, totalNotasQueRestan, type NotaCreditoVentaMetricaRow } from './notasCreditoVentaMetrica'
+import { diaDeNota, montoDeNota, notasQueRestan, totalNotasQueRestan, type NotaCreditoVentaMetricaRow } from './notasCreditoVentaMetrica'
 
 export interface VentanaPeriodo {
   desde: string | null
@@ -40,7 +40,7 @@ export function diffDiasISO(desdeISO: string, hastaISO: string): number {
 
 /**
  * Ventana [desde, hasta] inclusive del período elegido, para filtrar por
- * `pedidos.fecha` en el server. hasta=null ⇒ sin tope superior (los períodos
+ * `dia_venta` en el server (la entrega; sin entregar, la fecha del pedido). hasta=null ⇒ sin tope superior (los períodos
  * relativos llegan hasta hoy e incluyen pedidos re-fechados a futuro dentro
  * del mes/año, como siempre). Solo 'hoy' y 'personalizado' acotan arriba.
  */
@@ -238,28 +238,29 @@ export function resumenPeriodoAnterior(
 
 /**
  * Serie fija de los últimos 7 días calendario terminando en hoyISO, con los
- * días sin ventas en 0. Independiente del período elegido en el filtro.
+ * días sin ventas en 0. Lo entregado va en el día de la entrega y lo que falta, en el del pedido. Independiente del período elegido en el filtro.
  * Los canjes (canal 'cambio') no cuentan como pedidos del día (mig 241, #1059).
  * Cada día resta las notas de crédito de venta imputadas a él (REP-1): sólo plata, no pedidos.
  */
 export function serieVentas7Dias(
-  rows: Array<{ fecha?: string | null; total: number | null; cargo_envio?: number | null; canal?: string | null }>,
+  rows: Array<{ dia_venta?: string | null; total: number | null; cargo_envio?: number | null; canal?: string | null }>,
   hoyISO: string,
   notas: readonly NotaCreditoVentaMetricaRow[] = [],
 ): VentaPorDia[] {
   const porFecha = new Map<string, { ventas: number; pedidos: number }>()
   for (const r of rows) {
-    if (!r.fecha || esCanje(r)) continue
-    const acc = porFecha.get(r.fecha) ?? { ventas: 0, pedidos: 0 }
+    if (!r.dia_venta || esCanje(r)) continue
+    const acc = porFecha.get(r.dia_venta) ?? { ventas: 0, pedidos: 0 }
     acc.ventas += ventaDe(r)
     acc.pedidos += 1
-    porFecha.set(r.fecha, acc)
+    porFecha.set(r.dia_venta, acc)
   }
   for (const n of notasQueRestan(notas)) {
-    if (!n.fecha) continue
-    const acc = porFecha.get(n.fecha) ?? { ventas: 0, pedidos: 0 }
+    const dia = diaDeNota(n)
+    if (!dia) continue
+    const acc = porFecha.get(dia) ?? { ventas: 0, pedidos: 0 }
     acc.ventas -= montoDeNota(n)
-    porFecha.set(n.fecha, acc)
+    porFecha.set(dia, acc)
   }
 
   const serie: VentaPorDia[] = []

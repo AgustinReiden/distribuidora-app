@@ -1,0 +1,14 @@
+{
+  "desde": "2026-08-01",
+  "metas_desde": "2027-01-01",
+  "casos": [
+    { "que": "lo entregado va al día de la entrega", "estado": "entregado", "fecha": "2026-08-30", "entrega": "2026-09-02T15:00:00+00:00", "dia": "2026-09-02", "dia_metas": "2026-08-30" },
+    { "que": "el primer pedido de la regla", "estado": "entregado", "fecha": "2026-08-01", "entrega": "2026-08-03T15:00:00+00:00", "dia": "2026-08-03", "dia_metas": "2026-08-01" },
+    { "que": "el último de antes sigue por la fecha del pedido", "estado": "entregado", "fecha": "2026-07-31", "entrega": "2026-08-03T15:00:00+00:00", "dia": "2026-07-31", "dia_metas": "2026-07-31" },
+    { "que": "el día es el argentino: 30/9 a las 22:30", "estado": "entregado", "fecha": "2026-09-29", "entrega": "2026-10-01T01:30:00+00:00", "dia": "2026-09-30", "dia_metas": "2026-09-29" },
+    { "que": "lo que falta entregar va por la fecha del pedido", "estado": "asignado", "fecha": "2026-09-15", "entrega": null, "dia": "2026-09-15", "dia_metas": "2026-09-15" },
+    { "que": "un cancelado que llegó a entregarse va por la fecha del pedido", "estado": "cancelado", "fecha": "2026-09-15", "entrega": "2026-10-02T15:00:00+00:00", "dia": "2026-09-15", "dia_metas": "2026-09-15" },
+    { "que": "el último pedido de 2026 cuenta en diciembre para las metas", "estado": "entregado", "fecha": "2026-12-31", "entrega": "2027-01-02T15:00:00+00:00", "dia": "2027-01-02", "dia_metas": "2026-12-31" },
+    { "que": "desde enero las metas también van por la entrega", "estado": "entregado", "fecha": "2027-01-01", "entrega": "2027-02-02T15:00:00+00:00", "dia": "2027-02-02", "dia_metas": "2027-02-02" }
+  ]
+}

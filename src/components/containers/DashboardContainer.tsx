@@ -138,6 +138,7 @@ export default function DashboardContainer(): React.ReactElement {
           clientesMasActivos: [],
           pedidosPorEstado: { pendiente: 0, asignado: 0, entregado: 0 },
           pedidosRechazados: 0,
+          tomadosEntregados: 0,
           ventasPorDia: []
         }}
         loading={cargandoMetricas}

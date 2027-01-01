@@ -10,7 +10,7 @@
 --   A: rubro «Bebidas B8b» (en el producto, «bebidas b8b»), costo 60. B: sin rubro, sin costo.
 --   P1 · ZZ, C1, vendedor V: A×10 a 100 y B×5 a 50 (1.250). Cobrado 300 en efectivo.
 --   P2 · FC, C2, el admin: A×2 a 121 (neto 100, IVA 21; 242).
---   P3 · ZZ, C3, el admin, hace 20 días (fuera del período): A×1 a 100.
+--   P3 · ZZ, C3, el admin, pedido y entregado hace 20 días (fuera del período): A×1 a 100.
 --   Notas de venta en el período: P1 A×2 (200), P1 B×1 (50, sin costo), P2 A×1 (121, IVA 21);
 --   una anulada (P1 B×1) que no cuenta, y una de hoy sobre P3 (A×1, 100) que, desde B16 (la nota
 --   se imputa al día de su boleta), cae fuera del período con P3. El crédito de la primera se
@@ -171,7 +171,7 @@ BEGIN
 
   INSERT INTO pedidos (cliente_id, sucursal_id, usuario_id, total, estado, fecha, fecha_entrega, canal,
                        retiro_deposito, tipo_factura)
-    VALUES (v_c3, v_s, v_adm, 100, 'entregado', v_hoy - 20, now(), 'app', true, 'ZZ') RETURNING id INTO v_p3;
+    VALUES (v_c3, v_s, v_adm, 100, 'entregado', v_hoy - 20, now() - interval '20 days', 'app', true, 'ZZ') RETURNING id INTO v_p3;
   INSERT INTO pedido_items (pedido_id, producto_id, cantidad, precio_unitario, subtotal, sucursal_id)
     VALUES (v_p3, v_a, 1, 100, 100, v_s) RETURNING id INTO v_i3;
 

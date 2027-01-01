@@ -91,7 +91,7 @@ function armarBuilder(tabla: string) {
   // fantasma, sin rangos ni orders, que hace fallar a las aserciones "las tres".
   let consulta: Consulta = { tabla, select: '(sin select)', orders: [], ors: [], neqs: [], eqs: [], rangos: [], awaitDirecto: false }
 
-  const fila = { id: 1, total: 100, estado: 'entregado', fecha: '2026-09-01', items: [] }
+  const fila = { id: 1, total: 100, estado: 'entregado', fecha: '2026-09-01', dia_venta: '2026-09-01', items: [] }
   const builder: Record<string, unknown> = {}
   const encadenable = () => builder
 
@@ -103,6 +103,10 @@ function armarBuilder(tabla: string) {
   }
   builder.eq = (col: string, valor: unknown) => {
     if (consulta.rangos.length === 0) consulta.eqs.push(`${col}:${String(valor)}`)
+    return builder
+  }
+  builder.in = (col: string, valores: unknown[]) => {
+    if (consulta.rangos.length === 0) consulta.eqs.push(`${col}:${valores.join('|')}`)
     return builder
   }
   builder.neq = (col: string, valor: unknown) => {
@@ -170,7 +174,7 @@ beforeEach(() => {
 describe('useMetricasQuery — truncado silencioso', () => {
   it('hace las cuatro consultas de pedidos del dashboard', async () => {
     const consultas = await correrDashboard()
-    // principal (con items), período anterior (total, estado), serie (total, fecha)
+    // principal (con items), período anterior (total, estado), serie (total, dia_venta)
     // y los cancelados del período, para la tasa de entrega (#1197)
     expect(consultas).toHaveLength(4)
   })
@@ -199,7 +203,7 @@ describe('useMetricasQuery — truncado silencioso', () => {
 
     it('la serie de 7 días también', async () => {
       const consultas = await correrDashboard()
-      const serie = consultas.find(c => c.select === 'total, cargo_envio, fecha, canal')
+      const serie = consultas.find(c => c.select === 'total, cargo_envio, dia_venta, canal')
       expect(serie?.rangos).toHaveLength(2)
     })
   })
@@ -236,15 +240,15 @@ describe('useMetricasQuery — truncado silencioso', () => {
     it('período anterior y serie traen `canal` para poder filtrar en el helper puro', async () => {
       const consultas = await correrDashboard()
       expect(consultas.find(c => c.select === 'total, cargo_envio, estado, canal')).toBeDefined()
-      expect(consultas.find(c => c.select === 'total, cargo_envio, fecha, canal')).toBeDefined()
+      expect(consultas.find(c => c.select === 'total, cargo_envio, dia_venta, canal')).toBeDefined()
     })
   })
 
   describe('los rechazos totales entran en la tasa de entrega (#1197)', () => {
-    it('trae sólo los cancelados del período, con su motivo', async () => {
+    it('trae los cancelados, con su motivo, y los entregados del período', async () => {
       const consultas = await correrDashboard()
       const cancelados = consultas.find(c => c.select === SELECT_CANCELADOS)
-      expect(cancelados?.eqs).toContain('estado:cancelado')
+      expect(cancelados?.eqs).toContain('estado:cancelado|entregado')
       expect(cancelados?.rangos).toHaveLength(2)
     })
   })
@@ -272,7 +276,7 @@ describe('useMetricasQuery — truncado silencioso', () => {
       const notas = todas.filter(c => c.tabla === SELECT_NOTAS)
       expect(notas).toHaveLength(1)
       expect(notas[0].eqs).toContain('anulada:false')
-      expect(notas[0].select).toContain('pedido:pedidos!notas_credito_venta_pedido_id_fkey(')
+      expect(notas[0].select).toContain('pedido:pedidos!notas_credito_venta_pedido_id_fkey!inner(')
       expect(notas[0].rangos.length).toBeGreaterThan(0)
       expect(notas[0].orders[notas[0].orders.length - 1]).toBe('id')
       expect(notas[0].awaitDirecto).toBe(false)

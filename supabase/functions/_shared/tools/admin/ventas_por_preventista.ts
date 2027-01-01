@@ -7,8 +7,8 @@
 // Delega 100% a la RPC bot_ventas_por_preventista, que desde la mig 300
 // consume `reporte_ventas_por_preventista` (la de Reportes). Mismas convenciones que
 // ventas_periodo: cuenta SOLO ventas entregadas (estado='entregado'), de
-// cualquier canal de venta —app o bot—, filtro por pedidos.fecha (no
-// created_at), filtra por sucursal del bot user.
+// cualquier canal de venta —app o bot—, filtro por la fecha de entrega (#1891;
+// no created_at), filtra por sucursal del bot user.
 
 import type { Tool } from "../base.ts";
 
@@ -64,10 +64,10 @@ export const ventasPorPreventistaTool: Tool<
     "fechas (admin/encargado). Devuelve total vendido, cantidad de pedidos y " +
     "ticket promedio por cada preventista. Útil para 'ventas de ayer por " +
     "preventista', 'quién vendió más esta semana', etc. Las fechas son " +
-    "inclusive en formato YYYY-MM-DD y filtran por pedidos.fecha. Filtra por " +
+    "inclusive en formato YYYY-MM-DD y filtran por fecha de entrega (los pedidos cargados antes del 1/8/2026, por la del pedido). Filtra por " +
     "sucursal del bot user. total_ventas cuenta SOLO ventas ENTREGADAS " +
-    "(estado='entregado'), de cualquier canal de venta —app o bot—, por " +
-    "pedidos.fecha. Es la definición canónica (mig 241): da el mismo número que " +
+    "(estado='entregado'), de cualquier canal de venta —app o bot—. " +
+    "Es la definición canónica: da el mismo número que " +
     "el reporte gerencial, que 'Por Preventista' de /reportes y que la comisión. " +
     "Con solo_preventistas=true (default) quedan afuera admins y encargados: " +
     "si `excluidos` no está vacío, DECILO y da también total_todos_los_roles, " +

@@ -17,7 +17,7 @@ import {
   type PedidoMetricaRow,
 } from '../../utils/metricasDashboard'
 import {
-  NOTAS_VENTA_METRICA_SELECT,
+  NOTAS_VENTA_DEL_PERIODO_SELECT,
   RPC_NOTAS_DEL_VENDEDOR,
   notaDelVendedorComoMetrica,
   notasDelVendedor,
@@ -82,10 +82,9 @@ async function calcularMetricas(params: MetricasParams): Promise<DashboardMetric
   const hoyISO = fechaLocalISO()
   // Primer día de los 7 del gráfico (hoy incluido).
   const serieDesde = addDiasISO(hoyISO, -6)
-  // Ventana [desde, hasta] sobre `pedidos.fecha` (fecha de entrega, editable):
-  // filtrar por fecha server-side incluye los pedidos re-fechados (patrón del
-  // fix de rutas PR #414) y elimina el viejo hack de +1 día sobre created_at
-  // que perdía el último día del rango personalizado.
+  // Ventana [desde, hasta] sobre `dia_venta` (#1891): lo entregado, el día en que se entregó; lo que
+  // falta entregar, la fecha del pedido. Lo calcula la base (columna computada `dia_venta(pedidos)`), con la
+  // misma regla que los reportes: no se copia acá, y `*` no la trae, hay que pedirla.
   const ventana = ventanaPeriodoDashboard(periodo, hoyISO, fechaDesde, fechaHasta)
 
   // -- Query principal del período (para 'historico' baja todo: intencional) --
@@ -97,28 +96,28 @@ async function calcularMetricas(params: MetricasParams): Promise<DashboardMetric
     () => {
       let query = supabase
         .from('pedidos')
-        .select(`*, cliente:clientes(*), items:pedido_items(${PEDIDO_ITEM_COLUMNAS}, producto:productos(${PRODUCTO_COLUMNAS}))`)
+        .select(`*, dia_venta, cliente:clientes(*), items:pedido_items(${PEDIDO_ITEM_COLUMNAS}, producto:productos(${PRODUCTO_COLUMNAS}))`)
         .neq('estado', 'cancelado')
         .neq('canal', CANAL_CANJE)
         .or(SIN_VALE_BLANCO)
       if (usuarioId) query = query.eq('usuario_id', usuarioId)
-      if (ventana.desde) query = query.gte('fecha', ventana.desde)
-      if (ventana.hasta) query = query.lte('fecha', ventana.hasta)
+      if (ventana.desde) query = query.gte('dia_venta', ventana.desde)
+      if (ventana.hasta) query = query.lte('dia_venta', ventana.hasta)
       return query.order('created_at', { ascending: false }).order('id')
     },
     { etiqueta: 'pedidos del dashboard' },
   )
 
-  // -- Cancelados del período, sólo para separar los rechazos totales (#1197):
-  //    un rechazo se registra cancelando el pedido, así que la query principal
-  //    no los ve y la tasa de entrega de un mes cerrado daba siempre 100%.
-  //    Mismo universo que la principal (sin canjes ni VB, mismo vendedor).
-  const canceladosPromise = traerTodo<PedidoCanceladoRow>(
+  // -- La tasa de entrega (#1197): de los pedidos TOMADOS en el período, cuántos se entregaron y cuántos
+  //    se rechazaron. Va entera por la fecha del pedido, como Rechazos: un rechazo no tiene entrega, y con
+  //    los entregados por su día de entrega (#1891) la cuenta mezclaba pedidos distintos. Mismo universo
+  //    que la principal (sin canjes ni VB, mismo vendedor).
+  const desenlacePromise = traerTodo<PedidoCanceladoRow>(
     () => {
       let query = supabase
         .from('pedidos')
         .select('estado, canal, motivo_cancelacion_tipo')
-        .eq('estado', 'cancelado')
+        .in('estado', ['cancelado', 'entregado'])
         .neq('canal', CANAL_CANJE)
         .or(SIN_VALE_BLANCO)
       if (usuarioId) query = query.eq('usuario_id', usuarioId)
@@ -126,7 +125,7 @@ async function calcularMetricas(params: MetricasParams): Promise<DashboardMetric
       if (ventana.hasta) query = query.lte('fecha', ventana.hasta)
       return query.order('id')
     },
-    { etiqueta: 'cancelados del dashboard' },
+    { etiqueta: 'desenlace de los pedidos del dashboard' },
   )
 
   // -- Período anterior de igual duración terminando el día antes (misma
@@ -149,8 +148,8 @@ async function calcularMetricas(params: MetricasParams): Promise<DashboardMetric
           .neq('estado', 'cancelado')
           .neq('canal', CANAL_CANJE)
           .or(SIN_VALE_BLANCO)
-          .gte('fecha', prev.desde)
-          .lte('fecha', prev.hasta)
+          .gte('dia_venta', prev.desde)
+          .lte('dia_venta', prev.hasta)
         if (usuarioId) query = query.eq('usuario_id', usuarioId)
         return query.order('id')
       },
@@ -163,16 +162,16 @@ async function calcularMetricas(params: MetricasParams): Promise<DashboardMetric
   //    días recientes se verían vacíos hasta cerrar el reparto.
   //    Paginado aunque hoy 7 días sean ~213 pedidos: es la misma consulta con
   //    otra ventana, y lo que la salva es el volumen, no el código.
-  const seriePromise = traerTodo<{ total: number | null; cargo_envio: number | null; fecha: string | null; canal: string | null }>(
+  const seriePromise = traerTodo<{ total: number | null; cargo_envio: number | null; dia_venta: string | null; canal: string | null }>(
     () => {
       let query = supabase
         .from('pedidos')
-        .select('total, cargo_envio, fecha, canal')
+        .select('total, cargo_envio, dia_venta, canal')
         .neq('estado', 'cancelado')
         .neq('canal', CANAL_CANJE)
         .or(SIN_VALE_BLANCO)
-        .gte('fecha', serieDesde)
-        .lte('fecha', hoyISO)
+        .gte('dia_venta', serieDesde)
+        .lte('dia_venta', hoyISO)
       if (usuarioId) query = query.eq('usuario_id', usuarioId)
       return query.order('id')
     },
@@ -182,7 +181,7 @@ async function calcularMetricas(params: MetricasParams): Promise<DashboardMetric
   // -- Notas de crédito de venta vigentes (REP-1, tanda 6): la venta del Dashboard es neta de
   //    ellas, como la de los reportes. Una sola consulta para las tres ventanas (período,
   //    período anterior y los 7 días del gráfico): desde la más vieja, sin tope arriba (la
-  //    nota lleva la fecha de su boleta, y una boleta puede estar re-fechada a futuro). Son
+  //    nota va en el día de venta de su boleta: se filtra por la boleta embebida). Son
   //    pocas, y se recortan por ventana acá. La RLS las deja ver a admin y encargado; para un
   //    preventista vuelve vacía (sin error), y las suyas llegan por la RPC de abajo.
   const notasDesde = ventana.desde ? [ventana.desde, prev?.desde ?? ventana.desde, serieDesde].sort()[0] : null
@@ -190,9 +189,9 @@ async function calcularMetricas(params: MetricasParams): Promise<DashboardMetric
     () => {
       let query = supabase
         .from('notas_credito_venta')
-        .select(NOTAS_VENTA_METRICA_SELECT)
+        .select(NOTAS_VENTA_DEL_PERIODO_SELECT)
         .eq('anulada', false)
-      if (notasDesde) query = query.gte('fecha', notasDesde)
+      if (notasDesde) query = query.gte('pedido.dia_venta', notasDesde)
       // El tipo inferido del embed es un arreglo; PostgREST devuelve la boleta como objeto (FK a uno).
       return query.order('id') as never
     },
@@ -201,7 +200,7 @@ async function calcularMetricas(params: MetricasParams): Promise<DashboardMetric
 
   // -- El Dashboard de un preventista (`usuarioId`) es neto de las notas de SUS boletas (tanda 6
   //    bis; decisión del dueño del 24/11: «que vea $ 700, neto»). La RLS no le deja leerlas por
-  //    REST: la RPC le da la fecha, el cliente y el total de cada una, desde la misma fecha. A
+  //    REST: la RPC le da el día de venta, el cliente y el total de cada una, desde la misma fecha. A
   //    admin y encargado la RPC no les da nada (las leen arriba), así que no se repite ninguna.
   const notasDelVendedorPromise = (async () => {
     if (!usuarioId) return [] as NotaCreditoVentaMetricaRow[]
@@ -212,11 +211,11 @@ async function calcularMetricas(params: MetricasParams): Promise<DashboardMetric
     return filas.map(n => notaDelVendedorComoMetrica(n, usuarioId))
   })()
 
-  const [pedidos, pedidosAnterior, filasSerie, cancelados, notasRest, notasPropias] = await Promise.all([
+  const [pedidos, pedidosAnterior, filasSerie, desenlace, notasRest, notasPropias] = await Promise.all([
     principalPromise,
     anteriorPromise,
     seriePromise,
-    canceladosPromise,
+    desenlacePromise,
     notasPromise,
     notasDelVendedorPromise,
   ])
@@ -232,7 +231,8 @@ async function calcularMetricas(params: MetricasParams): Promise<DashboardMetric
 
   return {
     ...agregarMetricasPeriodo(pedidos, notasPeriodo),
-    pedidosRechazados: contarRechazosTotales(cancelados),
+    pedidosRechazados: contarRechazosTotales(desenlace),
+    tomadosEntregados: desenlace.filter(p => p.estado === 'entregado').length,
     ventasPeriodoAnterior: resumenAnterior ? resumenAnterior.ventas : null,
     pedidosPeriodoAnterior: resumenAnterior ? resumenAnterior.pedidos : null,
     ventasPorDia: serieVentas7Dias(filasSerie, hoyISO, notasSerie),

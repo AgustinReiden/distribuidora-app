@@ -128,6 +128,18 @@ no_muerde "search_path: pg_temp al final, o una INVOKER sin search_path, pasan" 
   "CREATE FUNCTION public.zz_gate_sp_bien() RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path TO 'public', 'pg_catalog', 'pg_temp' AS \$f\$ SELECT 1 \$f\$; REVOKE EXECUTE ON FUNCTION public.zz_gate_sp_bien() FROM PUBLIC, anon, authenticated; CREATE FUNCTION public.zz_gate_sp_invoker() RETURNS int LANGUAGE sql AS \$f\$ SELECT 1 \$f\$; REVOKE EXECUTE ON FUNCTION public.zz_gate_sp_invoker() FROM PUBLIC, anon, authenticated" \
   "DROP FUNCTION IF EXISTS public.zz_gate_sp_bien(); DROP FUNCTION IF EXISTS public.zz_gate_sp_invoker()"
 
+muerde "Día de venta: un reporte que corta lo entregado por la fecha del pedido" check-dia-de-venta.mjs zz_gate_venta \
+  "CREATE FUNCTION public.zz_gate_venta(d date, h date) RETURNS numeric LANGUAGE sql AS \$f\$ SELECT sum(x.total) FROM pedidos x WHERE x.estado = 'entregado' AND x.fecha BETWEEN d AND h \$f\$; REVOKE EXECUTE ON FUNCTION public.zz_gate_venta(date, date) FROM PUBLIC, anon, authenticated" \
+  "DROP FUNCTION IF EXISTS public.zz_gate_venta(date, date)"
+
+muerde "Día de venta: por mes, con date_trunc" check-dia-de-venta.mjs zz_gate_venta_mes \
+  "CREATE FUNCTION public.zz_gate_venta_mes() RETURNS SETOF timestamptz LANGUAGE sql AS \$f\$ SELECT date_trunc('month', x.fecha) FROM pedidos x WHERE x.estado = 'entregado' GROUP BY 1 \$f\$; REVOKE EXECUTE ON FUNCTION public.zz_gate_venta_mes() FROM PUBLIC, anon, authenticated" \
+  "DROP FUNCTION IF EXISTS public.zz_gate_venta_mes()"
+
+no_muerde "Día de venta: el mismo reporte por _dia_de_venta pasa" check-dia-de-venta.mjs \
+  "CREATE FUNCTION public.zz_gate_venta_bien(d date, h date) RETURNS numeric LANGUAGE sql AS \$f\$ SELECT sum(x.total) FROM pedidos x WHERE x.estado = 'entregado' AND public._dia_de_venta(x.estado, x.fecha, x.fecha_entrega) BETWEEN d AND h \$f\$; REVOKE EXECUTE ON FUNCTION public.zz_gate_venta_bien(date, date) FROM PUBLIC, anon, authenticated" \
+  "DROP FUNCTION IF EXISTS public.zz_gate_venta_bien(date, date)"
+
 muerde "Cruce por ids: una RPC que cambia un cliente de otra sucursal" check-cruce-ids.mjs zz_gate_cruce \
   "CREATE FUNCTION public.zz_gate_cruce(p_cliente_id bigint) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public' AS \$f\$ BEGIN UPDATE clientes SET direccion = 'tocada' WHERE id = p_cliente_id; END \$f\$; GRANT EXECUTE ON FUNCTION public.zz_gate_cruce(bigint) TO authenticated" \
   "DROP FUNCTION IF EXISTS public.zz_gate_cruce(bigint)"

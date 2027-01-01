@@ -2,7 +2,7 @@
  * La línea que declara QUÉ mide una tabla.
  *
  * Generaliza la nota que `FiltrosVentas` ya tenía al pie ("Venta = pedidos
- * entregados, por fecha del pedido…"). Vive en `ui/` y no en `vistas/reportes/`
+ * entregados, por fecha de entrega…"). Vive en `ui/` y no en `vistas/reportes/`
  * porque la usan las dos pantallas, y ese es justamente el punto.
  *
  * Por qué nació: /reportes y /reportes-gerenciales medían lo mismo distinto.
@@ -15,7 +15,8 @@
  * silenciosa en dos preguntas con respuesta.
  *
  * La mig 241 unificó las definiciones (#568, #569): venta = pedidos
- * `entregado`, cualquier canal de venta, por `pedidos.fecha`. Así que estos
+ * `entregado`, cualquier canal de venta, por `pedidos.fecha`; desde
+ * #1891, por el día de la entrega (`_dia_de_venta`). Así que estos
  * carteles ya no explican una divergencia — la declaran, que es lo que los hace
  * verificables: `ventaCanonica.criterio.test.tsx` los lee para que nadie mueva
  * el SQL sin mover lo que la pantalla promete.

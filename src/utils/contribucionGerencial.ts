@@ -8,7 +8,7 @@
  * (reglas de `calcular_comisiones` o el simulador de % plano).
  *
  * Las notas de crédito de venta (#845, mig 289) son plata que el negocio le
- * devuelve al cliente, por la fecha de la nota. Desde REP-D (#1545, decisión del
+ * devuelve al cliente, en el día de venta de su boleta. Desde REP-D (#1545, decisión del
  * dueño) la venta del RPC ya es neta de ellas, y con la venta también el margen:
  * restarlas otra vez las contaría dos veces. El RPC que las resta manda
  * `venta_bruta`; uno anterior (o una respuesta cacheada) no la manda, y ahí se

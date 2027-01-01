@@ -69,6 +69,7 @@ const METRICAS_REALES = {
   clientesMasActivos: [],
   pedidosPorEstado: { pendiente: 0, asignado: 0, entregado: 9 },
   pedidosRechazados: 0,
+  tomadosEntregados: 0,
   ventasPorDia: [],
 }
 

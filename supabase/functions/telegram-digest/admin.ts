@@ -87,8 +87,8 @@ function bloqueVentas(m: Fila, dia: Dia): string | null {
 
   const renglones: string[] = [];
   // ventas_dia son los pedidos TOMADOS (cargados, entregados o no) y entregado_dia, lo que se
-  // ENTREGÓ ese día aunque se haya pedido antes (09-3). Ninguno se llama "venta": la de los
-  // reportes es lo entregado, pero por la fecha del pedido.
+  // ENTREGÓ ese día aunque se haya pedido antes (09-3). Desde #1891 la venta de los reportes va por la fecha
+  // de entrega, así que lo entregado ayer es la venta de ayer (sin el envío, y sin restar notas de crédito).
   if (pedidosTomados > 0) {
     let comparacion = "";
     const prom = num(promedio?.total_dia_avg);

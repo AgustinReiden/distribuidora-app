@@ -46,12 +46,12 @@ export const misVentasTool: Tool<MisVentasParams, MisVentasResult> = {
     "Resumen de las ventas del preventista actual en un rango de fechas. " +
     "Devuelve total facturado, cantidad de pedidos, ticket promedio, " +
     "clientes distintos y top clientes del período. Las fechas son " +
-    "inclusive en formato YYYY-MM-DD y filtran por pedidos.fecha. Solo ve " +
+    "inclusive en formato YYYY-MM-DD y filtran por fecha de entrega (los pedidos cargados antes del 1/8/2026, por la del pedido). Solo ve " +
     "sus propias ventas (las que tiene como usuario_id en pedidos). " +
     "total_ventas cuenta SOLO ventas ENTREGADAS (estado='entregado'), de " +
     "cualquier canal de venta —app o bot, así que un pedido que te tomaron por " +
-    "Telegram también suma—, por pedidos.fecha. Es la definición canónica (mig " +
-    "241): da el mismo número que el reporte gerencial y que tu comisión.",
+    "Telegram también suma—. Es la definición canónica: da el " +
+    "mismo número que el reporte gerencial.",
   parameters: {
     type: "object",
     properties: {

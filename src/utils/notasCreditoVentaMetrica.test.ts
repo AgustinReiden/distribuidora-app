@@ -37,6 +37,12 @@ describe('qué nota resta de la venta (REP-1)', () => {
     expect(totalNotasQueRestan([nota(100), nota(0), { ...nota(1), total: '50.5' }, { ...nota(1), total: 'NaN' }])).toBe(150.5)
   })
 
+  it('el día de la nota es el de venta de su boleta, no la fecha fiscal (#1891)', () => {
+    const n = nota(100, { fecha: '2026-08-30' }, { dia_venta: '2026-09-02' })
+    expect(notasEnVentana([n], '2026-08-01', '2026-08-31')).toEqual([])
+    expect(notasEnVentana([n], '2026-09-01', '2026-09-30')).toEqual([n])
+  })
+
   it('se recortan por día (inclusive) y por vendedor', () => {
     const notas = [nota(1, { fecha: '2026-11-01' }), nota(2, { fecha: '2026-11-10' }, { usuario_id: 'u2' }), nota(4, { fecha: '2026-11-20' })]
     expect(notasEnVentana(notas, '2026-11-01', '2026-11-10').map(n => n.total)).toEqual([1, 2])
@@ -73,7 +79,7 @@ describe('las cifras netas (REP-1)', () => {
 
   it('resumenPeriodoAnterior y serieVentas7Dias restan las suyas', () => {
     expect(resumenPeriodoAnterior([{ total: 500, estado: 'entregado' }], [nota(120)]).ventas).toBe(380)
-    const serie = serieVentas7Dias([{ fecha: '2026-11-10', total: 500 }], '2026-11-10', [nota(120, { fecha: '2026-11-10' })])
+    const serie = serieVentas7Dias([{ dia_venta: '2026-11-10', total: 500 }], '2026-11-10', [nota(120, { fecha: '2026-11-10' })])
     expect(serie[serie.length - 1]).toMatchObject({ ventas: 380, pedidos: 1 })
   })
 

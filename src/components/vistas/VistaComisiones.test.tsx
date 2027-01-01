@@ -85,7 +85,7 @@ describe('VistaComisiones', () => {
   it('aclara que el total puede no coincidir con lo liquidado', () => {
     render(<VistaComisiones {...props} resultado={resultado} />)
     expect(screen.getByText(
-      /Este cálculo va por la fecha del pedido, y lo liquidado a cada empleado va por la fecha de entrega: por eso su total del mes puede no coincidir\./,
+      /Este cálculo va por la fecha de entrega.*Lo liquidado a cada empleado puede no coincidir: no cambia después de liquidar, y los ajustes de un mes van en la liquidación siguiente\./,
     )).toBeInTheDocument()
   })
 

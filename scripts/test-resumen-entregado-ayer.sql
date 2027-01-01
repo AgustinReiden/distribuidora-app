@@ -17,7 +17,8 @@
 --   E7 · uno que todavía va en camino, uno cancelado y uno de otra sucursal no suman (regresión).
 --   E8 · sin sucursal (todas), suma el de cada una.
 --   R1 · los pedidos tomados (`ventas_dia`) siguen por la fecha del pedido (regresión).
---   R2 · la venta del reporte gerencial sigue por la fecha del pedido (regresión).
+--   R2 · la venta del reporte gerencial es la de ese mismo día: va por la entrega (#1891; antes, por la fecha
+--        del pedido).
 --   F1 · el JSON conserva sus claves y las de `entregado_dia`: la función de Telegram ya desplegada lo
 --        lee igual, y la migración y la función se publican en cualquier orden (regresión).
 --   F2 · la función la ejecuta sólo el server (regresión).
@@ -108,11 +109,11 @@ BEGIN
   IF v_txt IS DISTINCT FROM 'anteayer 1/900 · ayer 0/0 · hoy 0/0' THEN
     v_fallas := v_fallas || format('R1 · (regresión) los tomados van por la fecha del pedido y sumaron «%s»', v_txt);
   END IF;
-  -- R2: la venta es de anteayer.
+  -- R2: la venta es de ayer, cuando se entregó (#1891).
   v_g1 := (public.reporte_gerencial(1, v_ante, v_ante, false, false)->'kpis'->>'venta')::numeric - v_g1;
   v_g2 := (public.reporte_gerencial(1, v_ayer, v_ayer, false, false)->'kpis'->>'venta')::numeric - v_g2;
-  IF v_g1 IS DISTINCT FROM 900 OR v_g2 IS DISTINCT FROM 0 THEN
-    v_fallas := v_fallas || format('R2 · (regresión) la venta del gerencial sumó %s anteayer y %s ayer; se esperaba 900 y 0', v_g1, v_g2);
+  IF v_g1 IS DISTINCT FROM 0 OR v_g2 IS DISTINCT FROM 900 THEN
+    v_fallas := v_fallas || format('R2 · la venta del gerencial sumó %s anteayer y %s ayer; se esperaba 0 y 900', v_g1, v_g2);
   END IF;
 
   -- -------------------------------------------------------------------- E2 --

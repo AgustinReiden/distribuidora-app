@@ -7,7 +7,7 @@
  * usan los paneles, con los mismos argumentos.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 
@@ -199,8 +199,11 @@ describe('AvisosPedidos · ruta que quedó abierta', () => {
     await user.click(screen.getByRole('button', { name: '1 aviso: 1 ruta quedó abierta' }))
     expect(screen.getByRole('heading', { name: 'La ruta de Chofer Uno del 15/12 quedó abierta 1 boleta sin marcar' })).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'Se entregó: Kiosco de prueba' }))
+    const seEntrego = screen.getByRole('button', { name: 'Se entregó: Kiosco de prueba' })
+    await user.click(seEntrego)
     expect(onSeEntrego).toHaveBeenCalledWith(boleta, '2026-12-15')
+    // Avisa antes de soltar el botón, y mientras revisa no entra otro toque (#1888).
+    await waitFor(() => expect(seEntrego).not.toHaveAttribute('aria-busy'))
     await user.click(screen.getByRole('button', { name: 'No se entregó: Kiosco de prueba' }))
     expect(onNoSeEntrego).toHaveBeenCalledWith(boleta)
   })

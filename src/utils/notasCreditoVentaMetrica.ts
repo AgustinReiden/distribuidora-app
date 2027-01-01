@@ -9,8 +9,8 @@
  * reportes decían 700 y el Dashboard 1.050.
  *
  * Qué resta, igual que `_ventas_nc`: la nota VIGENTE (no anulada) cuya boleta es venta
- * (entregada, canal distinto de 'cambio', tipo_factura distinto de 'VB'), por la fecha de la
- * nota (la de su boleta, B16), al cliente de la nota y al vendedor de la boleta. Resta plata y
+ * (entregada, canal distinto de 'cambio', tipo_factura distinto de 'VB'), en el día de venta de
+ * su boleta (#1891; `fecha` de la nota es la de la posición fiscal), al cliente de la nota y al vendedor de la boleta. Resta plata y
  * toda nota, sea cual sea su motivo: es la venta de la empresa. No resta pedidos ni clientes.
  * La plata es `total` de la nota (nunca cantidad × precio, B22) y nunca incluye el envío.
  *
@@ -19,7 +19,7 @@
  *
  * El preventista (tanda 6 bis; decisión del dueño del 24/11: «que vea $ 700, neto») las lee por
  * la RPC `notas_credito_venta_del_vendedor`: de cada nota que resta de una boleta que ÉL vendió,
- * en la sucursal activa, sólo la fecha, el cliente y el total. A admin y encargado la RPC no les
+ * en la sucursal activa, sólo el día de venta, el cliente y el total. A admin y encargado la RPC no les
  * da nada (leen por REST), así que las dos fuentes se suman sin repetir ninguna nota.
  */
 import { esTipoVB } from './valeBlanco'
@@ -30,7 +30,11 @@ import { esTipoVB } from './valeBlanco'
  * No se embebe `perfiles`: la tabla tiene dos FKs a perfiles y un embed sin hint da PGRST201.
  */
 export const NOTAS_VENTA_METRICA_SELECT =
-  'id, fecha, cliente_id, total, anulada, pedido:pedidos!notas_credito_venta_pedido_id_fkey(estado, canal, tipo_factura, usuario_id)'
+  'id, fecha, cliente_id, total, anulada, pedido:pedidos!notas_credito_venta_pedido_id_fkey(estado, canal, tipo_factura, usuario_id, dia_venta)'
+
+/** La misma, para filtrar por el día de venta de la boleta: sin `!inner` el filtro no descarta notas. */
+export const NOTAS_VENTA_DEL_PERIODO_SELECT =
+  'id, fecha, cliente_id, total, anulada, pedido:pedidos!notas_credito_venta_pedido_id_fkey!inner(estado, canal, tipo_factura, usuario_id, dia_venta)'
 
 export interface NotaCreditoVentaMetricaRow {
   fecha?: string | null
@@ -43,8 +47,14 @@ export interface NotaCreditoVentaMetricaRow {
     canal?: string | null
     tipo_factura?: string | null
     usuario_id?: string | null
+    /** El día de venta de la boleta (`dia_venta(pedidos)`): ése es el de la nota. */
+    dia_venta?: string | null
   } | null
 }
+
+/** El día al que la nota le resta: el de venta de su boleta. La RPC del vendedor ya lo manda en `fecha`. */
+export const diaDeNota = (n: NotaCreditoVentaMetricaRow): string | null =>
+  n.pedido?.dia_venta ?? n.fecha ?? null
 
 export const montoDeNota = (n: { total: number | string | null }): number => {
   const v = Number(n.total)
@@ -79,14 +89,15 @@ export function notasEnVentana(
   hasta: string | null,
 ): NotaCreditoVentaMetricaRow[] {
   return notas.filter(n => {
-    if (!n.fecha) return false
-    if (desde && n.fecha < desde) return false
-    if (hasta && n.fecha > hasta) return false
+    const dia = diaDeNota(n)
+    if (!dia) return false
+    if (desde && dia < desde) return false
+    if (hasta && dia > hasta) return false
     return true
   })
 }
 
-/** La RPC con las notas del preventista que llama (fecha, cliente y total; nada más). */
+/** La RPC con las notas del preventista que llama (día de venta, cliente y total; nada más). */
 export const RPC_NOTAS_DEL_VENDEDOR = 'notas_credito_venta_del_vendedor'
 
 /** Una fila de `notas_credito_venta_del_vendedor`. */

@@ -7,7 +7,7 @@
  * pantalla lo confesaba en su `<Criterio>`: Reportes decía "no cancelados, sin
  * filtro de canal", Gerenciales decía "entregados del canal app", y los dos
  * agregaban que **no coinciden**. La 241 fijó la definición canónica —pedidos
- * `entregado`, cualquier canal de venta (app o bot), por `pedidos.fecha`— así
+ * `entregado`, cualquier canal de venta (app o bot), por la fecha de entrega (#1891)— así
  * que ahora los números cierran y esa advertencia sería mentira.
  *
  * Este test existe porque el `<Criterio>` es texto suelto en el JSX: no lo mira
@@ -87,7 +87,7 @@ function reporteGerencial(): ReporteGerencial {
 }
 
 describe('El criterio de venta que declaran las dos pantallas', () => {
-  it('/reportes → "Por Preventista" dice entregados, cualquier canal, fecha del pedido', () => {
+  it('/reportes → "Por Preventista" dice entregados, cualquier canal, fecha de entrega', () => {
     render(
       <MemoryRouter initialEntries={['/reportes?tab=preventistas']}>
         <VistaReportes
@@ -102,7 +102,7 @@ describe('El criterio de venta que declaran las dos pantallas', () => {
     const texto = criterios();
     expect(texto).toMatch(/entregados/i);
     expect(texto).toMatch(/cualquier canal de venta/i);
-    expect(texto).toMatch(/fecha del pedido/i);
+    expect(texto).toMatch(/fecha de entrega/i);
     // La definición vieja, y la advertencia de que las pantallas no cierran.
     expect(texto).not.toMatch(/no cancelados/i);
     expect(texto).not.toMatch(/canal app/i);
@@ -122,7 +122,7 @@ describe('El criterio de venta que declaran las dos pantallas', () => {
     );
 
     const texto = criterios();
-    expect(texto).toMatch(/fecha del\s+pedido/i);
+    expect(texto).toMatch(/fecha de\s+entrega/i);
     expect(texto).not.toMatch(/created_at/i);
     expect(texto).not.toMatch(/fecha de carga/i);
     expect(texto).not.toMatch(/no cierra/i);

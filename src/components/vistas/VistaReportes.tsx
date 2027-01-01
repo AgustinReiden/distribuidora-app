@@ -54,6 +54,7 @@ import {
 } from './reportes';
 import { FILTROS_COMBOS, type FiltroCombos } from './reportes/filtrosVentasState';
 import { sacaEmpleados } from '../../utils/ventaEmpleados';
+import { ACLARACION_FECHA_DE_VENTA } from '../../utils/diaDeVenta';
 
 // =============================================================================
 // TYPES
@@ -345,7 +346,7 @@ export default function VistaReportes({
           <>
             <Criterio className="mb-3">
               Venta = pedidos <strong>entregados</strong>, de cualquier canal de venta (app o bot), por fecha
-              del pedido, atribuidos a quien lo cargó. Un pedido tomado y todavía no entregado{' '}
+              de entrega ({ACLARACION_FECHA_DE_VENTA}), atribuidos a quien lo cargó. Un pedido tomado y todavía no entregado{' '}
               <strong>no</strong> cuenta: la venta se reconoce cuando sale la mercadería. Es la misma
               definición que "Equipo comercial" del reporte gerencial, que la comisión y que el bot, así que
               los cuatro dan el mismo número.
@@ -381,8 +382,8 @@ export default function VistaReportes({
         {activeTab === 'rentabilidad' && (
           <>
             <Criterio className="mb-3">
-              Margen por producto de los pedidos <strong>entregados</strong>, por <strong>fecha del
-              pedido</strong> igual que el resto de los reportes, así que cierra contra "Por Cliente" y contra
+              Margen por producto de los pedidos <strong>entregados</strong>, por <strong>fecha de
+              entrega</strong> ({ACLARACION_FECHA_DE_VENTA}) igual que el resto de los reportes, así que cierra contra "Por Cliente" y contra
               el gerencial. Ingreso = ingreso real (FC neto · ZZ final); costo = cascada canónica.
             </Criterio>
             <div className="flex flex-wrap items-center gap-2">
@@ -497,7 +498,7 @@ export default function VistaReportes({
         {activeTab === 'bonificaciones' && (
           <>
             <Criterio className="mb-3">
-              Regalos de promoción de los pedidos <strong>entregados</strong>, por <strong>fecha del pedido</strong>.
+              Regalos de promoción de los pedidos <strong>entregados</strong>, por <strong>fecha de entrega</strong> ({ACLARACION_FECHA_DE_VENTA}).
               Costo con la cascada canónica (el congelado de la línea primero); valor a precio de lista de hoy.
               Es el mismo número que Bonificaciones del reporte gerencial.
             </Criterio>

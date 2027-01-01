@@ -11,6 +11,7 @@ import { costoCanonicoUnitario } from '../utils/costoCanonico'
 import type { ProductoCosto } from '../utils/costoCanonico'
 import { traerTodo } from '../utils/paginacion'
 import { ventaDePedido } from '../utils/montoMinimo'
+import { VENTA_POR_ENTREGA_DESDE } from '../utils/diaDeVenta'
 import { PRODUCTO_COLUMNAS } from '../lib/productoColumnas'
 import { conCostos, fetchCostosProductos } from '../hooks/queries/costosProductos'
 import { fetchCostosPedidoItems } from '../hooks/queries/costosPedidoItems'
@@ -95,7 +96,7 @@ function esValeBlanco(p: { tipo_factura?: unknown } | null | undefined): boolean
 
 /**
  * La venta de CLAUDE.md (migs 241 y 318): entregado, sin canjes (`canal <>
- * 'cambio'`, comanda de total 0) y sin vales blancos, por `pedidos.fecha`, con
+ * 'cambio'`, comanda de total 0) y sin vales blancos, por `dia_venta` (#1891), con
  * el monto de `ventaDePedido` (sin el envío). La atribución a `usuario_id` no
  * entra: Clientes, Productos y Canasta agregan por cliente y por producto, no
  * por vendedor. Las consultas ya filtran estado y canal server-side; esto queda
@@ -127,6 +128,7 @@ function safe(val: unknown, fallback: string | number = ''): string | number {
 const SELECT_VENTAS: string = `
   id,
   fecha,
+  dia_venta,
   estado,
   estado_pago,
   forma_pago,
@@ -156,11 +158,11 @@ export async function fetchVentasDetallado(
     () => (supabase
       .from('pedidos')
       .select(SELECT_VENTAS)
-      // pedidos.fecha es la fecha de venta canónica; created_at es sólo de
-      // auditoría y puede quedar en otro día (carga al día siguiente) — mig 029.
-      .gte('fecha', desde)
-      .lte('fecha', hasta)
-      .order('fecha', { ascending: false })
+      // `dia_venta` lo calcula la base: la entrega o, sin entregar, la fecha del
+      // pedido (#1891). created_at es sólo de auditoría (mig 029).
+      .gte('dia_venta', desde)
+      .lte('dia_venta', hasta)
+      .order('dia_venta', { ascending: false })
       .order('id')) as any,
     // Un mes típico ya son ~1.064 pedidos: sin paginar el export a BI salía
     // truncado y con forma de archivo oficial.
@@ -229,7 +231,7 @@ export async function fetchVentasDetallado(
       const costoTotal = costoUnitario * cantidad
       const margenTotal = subtotal - costoTotal
 
-      const dt = formatDate(String(p.fecha))
+      const dt = formatDate(String(p.dia_venta))
 
       rows.push({
         pedido_id: p.id,
@@ -238,6 +240,7 @@ export async function fetchVentasDetallado(
         mes: dt.mes,
         mes_nombre: dt.mes_nombre,
         dia_semana: dt.dia_semana,
+        fecha_pedido: formatDate(String(p.fecha)).fecha,
         cliente_id: safe(cliente?.id),
         cliente_nombre: safe(cliente?.nombre_fantasia),
         cliente_zona: safe(nombreZona(cliente)),
@@ -294,20 +297,19 @@ export async function fetchClientesDimension(
     traerTodo<PedidoVentaBI>(
       () => supabase
         .from('pedidos')
-        // pedidos.fecha es la fecha de venta canónica (mig 029): created_at
-        // es sólo de auditoría y un pedido cargado al día siguiente lo movía
-        // de mes en este dataset.
+        // El mismo día de venta que los reportes (#1891).
         .select('id, cliente_id, total, cargo_envio, fecha, tipo_factura, estado, canal')
         .eq('estado', 'entregado')
         .neq('canal', 'cambio')
-        .gte('fecha', desde)
-        .lte('fecha', hasta)
+        .gte('dia_venta', desde)
+        .lte('dia_venta', hasta)
         .order('id'),
       { etiqueta: 'pedidos por cliente' },
     ),
     // La última compra se mide contra TODA la historia, no contra el período
     // (#1263): con la ventana, un export de un mes marcaba "Nuevo" a todo
-    // cliente que no compró ese mes, o sea a casi toda la cartera.
+    // cliente que no compró ese mes, o sea a casi toda la cartera. Cada cuánto
+    // compra va por la fecha del pedido, como en la ficha.
     traerTodo<Omit<PedidoVentaBI, 'total' | 'cargo_envio'>>(
       () => supabase
         .from('pedidos')
@@ -398,9 +400,9 @@ export async function fetchProductosDimension(
     traerTodo<ItemBI>(
       () => supabase
         .from('pedido_items')
-        .select('producto_id, cantidad, precio_unitario, subtotal, es_bonificacion, pedido:pedidos!inner(fecha, estado, canal, tipo_factura)')
-        .gte('pedido.fecha', desde)
-        .lte('pedido.fecha', hasta)
+        .select('producto_id, cantidad, precio_unitario, subtotal, es_bonificacion, pedido:pedidos!inner(dia_venta, estado, canal, tipo_factura)')
+        .gte('pedido.dia_venta', desde)
+        .lte('pedido.dia_venta', hasta)
         // Sólo ventas: entregado y sin canjes. cancelar_pedido (mig 175) deja
         // los items intactos, y lo pendiente o un canje inflaban unidades,
         // ingresos y días con venta, o sea la rotación.
@@ -430,8 +432,8 @@ export async function fetchProductosDimension(
     const existing = ventasPorProducto.get(item.producto_id) || { cantidad: 0, ingresos: 0, dias: new Set<string>() }
     existing.cantidad += item.cantidad || 0
     existing.ingresos += item.subtotal || (item.precio_unitario || 0) * (item.cantidad || 0)
-    if (pedido?.fecha) {
-      existing.dias.add(String(pedido.fecha))
+    if (pedido?.dia_venta) {
+      existing.dias.add(String(pedido.dia_venta))
     }
     ventasPorProducto.set(item.producto_id, existing)
   }
@@ -642,8 +644,8 @@ export async function fetchCanastaProductos(
         // que sin esto un cancelado seguía armando canastas.
         .eq('estado', 'entregado')
         .neq('canal', 'cambio')
-        .gte('fecha', desde)
-        .lte('fecha', hasta)
+        .gte('dia_venta', desde)
+        .lte('dia_venta', hasta)
         .order('id'),
       { etiqueta: 'pedidos para canasta' },
     ),
@@ -701,16 +703,16 @@ export async function exportarBI(desde: string, hasta: string): Promise<void> {
     { Campo: 'Periodo hasta', Valor: hasta },
     {
       Campo: 'Criterio de fecha',
-      Valor: 'Ventas/Clientes/Productos/Canasta filtran por pedidos.fecha, Compras por '
-        + 'compras.fecha_compra y Cobranzas por pagos.fecha (fecha de venta/compra/cobro, '
-        + 'no de carga en el sistema)',
+      Valor: 'Ventas/Clientes/Productos/Canasta van por la fecha de entrega; lo que falta entregar y los '
+        + `pedidos anteriores al ${VENTA_POR_ENTREGA_DESDE}, por la del pedido (columna fecha_pedido). Compras va por `
+        + 'compras.fecha_compra y Cobranzas por pagos.fecha',
     },
     {
       Campo: 'Criterio de venta',
       Valor: 'Clientes, Productos y Canasta cuentan sólo ventas: pedidos entregados, sin canjes ni vales '
         + 'blancos. Clientes mide el monto sin el envío y Productos deja afuera los regalos de promoción. '
         + 'En Clientes, estado_actividad y dias_desde_ultimo_pedido miran la '
-        + 'última venta de toda la historia, no sólo la del período. Ventas_Detallado trae todos los '
+        + 'última venta de toda la historia, no sólo la del período, en la fecha en que se pidió. Ventas_Detallado trae todos los '
         + 'estados (filtrar por estado_pedido)',
     },
     { Campo: 'Filas en Ventas_Detallado', Valor: ventas.length },

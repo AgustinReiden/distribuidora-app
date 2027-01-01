@@ -2,7 +2,7 @@
  * Reporte de bonificaciones: lo regalado por promoción, agregado y desagregado.
  *
  * Todo lo calcula el RPC `reporte_bonificaciones` sobre los pedidos ENTREGADOS
- * del período (por fecha del pedido); la pantalla no re-deriva ningún total. Es
+ * del período (por fecha de entrega, #1891); la pantalla no re-deriva ningún total. Es
  * el mismo número que "Bonificaciones" del reporte gerencial.
  *
  * No es la merma "Promociones" de la pestaña Mermas: esa es la salida de stock
@@ -290,7 +290,7 @@ export function ReporteBonificaciones({
       <div className="bg-gray-50 dark:bg-gray-800/60 rounded-lg p-4">
         <div className="grid gap-3 md:grid-cols-4">
           <div>
-            <label htmlFor="bonif-periodo" className={CLASE_LABEL}>Período (fecha del pedido)</label>
+            <label htmlFor="bonif-periodo" className={CLASE_LABEL}>Período (fecha de entrega)</label>
             <select id="bonif-periodo" value={presetId} onChange={(e) => elegirPreset(e.target.value)} className={CLASE_INPUT}>
               {presets.map((p) => (<option key={p.id} value={p.id}>{p.label}</option>))}
               <option value={PRESET_CUSTOM}>Personalizado…</option>

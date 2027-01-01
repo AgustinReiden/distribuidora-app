@@ -15,6 +15,7 @@ import { Button } from '../ui/Button';
 import { formatPrecio, fechaLocalISO } from '../../utils/formatters';
 import { etiquetaOrigen } from '../../utils/origenPrecio';
 import type { ComisionesResultado, ComisionPreventista } from '../../hooks/queries/useComisionesQuery';
+import { ACLARACION_FECHA_DE_VENTA } from '../../utils/diaDeVenta';
 
 type PeriodoComision = 'mes' | 'personalizado';
 
@@ -247,13 +248,13 @@ export default function VistaComisiones({
         <p className="text-xs text-gray-500 dark:text-gray-400">
           Base: pedidos entregados, sin canjes, vales blancos ni bonificaciones, menos las notas de
           crédito que le descuentan al vendedor (cliente que rechaza, pedido mal tomado, descuento
-          comercial) emitidas antes de liquidar esa boleta; lo cobrado con adelanto de sueldo no comisiona. Cada mes se calcula con el porcentaje y las reglas que
-          regían en él: cambiarlos no reescribe un mes cerrado. Sin regla que aplique se comisiona con
+          comercial) emitidas antes de liquidar esa boleta; lo cobrado con adelanto de sueldo no comisiona. Cada pedido se calcula con el porcentaje y las reglas que
+          regían en el mes en que se cargó: cambiarlos no reescribe un mes cerrado. Sin regla que aplique se comisiona con
           el default por rol, que al final del período es{' '}
           {resultado.comision_pct_preventista ?? resultado.comision_default}% para quien vende como
-          preventista y {resultado.comision_pct_otros ?? 0}% para el resto. Este cálculo va por la fecha del
-          pedido, y lo liquidado a cada empleado va por la fecha de entrega: por eso su total del mes
-          puede no coincidir.
+          preventista y {resultado.comision_pct_otros ?? 0}% para el resto. Este cálculo va por la fecha de
+          entrega ({ACLARACION_FECHA_DE_VENTA}). Lo liquidado a cada empleado puede no coincidir: no cambia después
+          de liquidar, y los ajustes de un mes van en la liquidación siguiente.
         </p>
       )}
     </div>

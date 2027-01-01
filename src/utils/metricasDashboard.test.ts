@@ -22,7 +22,7 @@ describe('un pedido con cargo cuenta sólo sus productos como venta', () => {
     expect(resumenPeriodoAnterior([fila]).ventas).toBe(12000)
   })
   it('serieVentas7Dias', () => {
-    const s = serieVentas7Dias([{ fecha: '2026-10-01', total: 12500, cargo_envio: 500 }], '2026-10-01')
+    const s = serieVentas7Dias([{ dia_venta: '2026-10-01', total: 12500, cargo_envio: 500 }], '2026-10-01')
     expect(s[s.length - 1].ventas).toBe(12000)
   })
 })
@@ -331,10 +331,10 @@ describe('serieVentas7Dias', () => {
   it('devuelve 7 buckets terminando hoy y rellena con 0 los días sin filas', () => {
     const serie = serieVentas7Dias(
       [
-        { fecha: '2026-07-10', total: 100 },
-        { fecha: '2026-07-10', total: 50 },
-        { fecha: '2026-07-08', total: 30 },
-        { fecha: '2026-07-01', total: 999 }, // fuera de la ventana de 7 días
+        { dia_venta: '2026-07-10', total: 100 },
+        { dia_venta: '2026-07-10', total: 50 },
+        { dia_venta: '2026-07-08', total: 30 },
+        { dia_venta: '2026-07-01', total: 999 }, // fuera de la ventana de 7 días
       ],
       '2026-07-10',
     )
@@ -344,17 +344,17 @@ describe('serieVentas7Dias', () => {
   })
 
   it('ignora filas sin fecha', () => {
-    const serie = serieVentas7Dias([{ fecha: null, total: 100 }], '2026-07-10')
+    const serie = serieVentas7Dias([{ dia_venta: null, total: 100 }], '2026-07-10')
     expect(serie.every(s => s.ventas === 0)).toBe(true)
   })
 
   it('no cuenta los canjes (canal cambio) en pedidos por día (#1059)', () => {
     const serie = serieVentas7Dias(
       [
-        { fecha: '2026-07-10', total: 100, canal: 'app' },
-        { fecha: '2026-07-10', total: 0, canal: 'cambio' },
-        { fecha: '2026-07-09', total: 0, canal: 'cambio' },
-        { fecha: '2026-07-08', total: 30, canal: null },
+        { dia_venta: '2026-07-10', total: 100, canal: 'app' },
+        { dia_venta: '2026-07-10', total: 0, canal: 'cambio' },
+        { dia_venta: '2026-07-09', total: 0, canal: 'cambio' },
+        { dia_venta: '2026-07-08', total: 30, canal: null },
       ],
       '2026-07-10',
     )

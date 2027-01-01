@@ -7,7 +7,7 @@
  * dos pestañas ("Por Cliente" y "Por Zona").
  *
  * Criterio (vive en el RPC, ver el comentario de la migración): pedidos
- * ENTREGADOS, por `pedidos.fecha`, atribuidos a quien los cargó
+ * ENTREGADOS, por el día de venta (la entrega, #1891), atribuidos a quien los cargó
  * (`pedidos.usuario_id`). Excluye cancelados y cambios/devoluciones.
  *
  * La agregación es del lado del servidor a propósito: la versión anterior la

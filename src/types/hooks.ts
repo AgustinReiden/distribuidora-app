@@ -563,13 +563,15 @@ export interface DashboardMetricasExtended {
   pedidosPorEstado: PedidosPorEstado;
   /** Rechazos totales del período: cancelados por motivo no administrativo (#1197). */
   pedidosRechazados: number;
+  /** De los pedidos tomados en el período (fecha del pedido), los que se entregaron: sólo para la tasa de entrega. */
+  tomadosEntregados: number;
   /** Siempre los últimos 7 días calendario, independiente del período. */
   ventasPorDia: VentaPorDia[];
 }
 
 /**
  * Venta por vendedor, definición canónica (mig 241): pedidos `entregado`, de
- * cualquier canal de venta, por `pedidos.fecha`. Ya no trae contadores de
+ * cualquier canal de venta, por el día de venta (la entrega, #1891). Ya no trae contadores de
  * pipeline —pendientes/asignados/entregados—: con el universo acotado a
  * entregados valían 0, 0 y "todos".
  */
