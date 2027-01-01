@@ -1,5 +1,5 @@
 -- =========================================================================
--- NNN · EL DÍA DE ENTREGA DE UNA VENTA PROPIA LO CORRIGE LA OFICINA (#1891)
+-- 629 · EL DÍA DE ENTREGA DE UNA VENTA PROPIA LO CORRIGE LA OFICINA (#1891)
 --
 -- Desde la migración de «la venta por fecha de entrega», el día de entrega decide en qué mes cuenta la venta (y,
 -- desde enero de 2027, la meta). Un preventista que además reparte podía correr, con su permiso de chofer, el de
@@ -7,7 +7,7 @@
 --
 -- Qué sigue igual: entrega sus pedidos como siempre, corrige el día de lo que les entregó a otros vendedores y un
 -- reintento del mismo día no se rechaza. La app no le ofrecía ese cambio, así que no hay pantalla que tocar, y es
--- independiente de la app y de la otra migración de este PR (van en cualquier orden).
+-- independiente de la app y de las otras migraciones de este PR (625 a 628; van en cualquier orden).
 -- Ensayo: scripts/test-entrega-propia-1891.sql (sin esta migración falla).
 --
 -- LOCKS: ninguno sobre tablas. Reemplaza el cuerpo de una función de trigger.
